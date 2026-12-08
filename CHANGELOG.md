@@ -261,6 +261,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Added: a run history of the root, `state/history/` (monthly JSON Lines files and `meta.json`, enabled by the first command that reads `server.toml`, the closing `status` of `install.sh` on a new or updated root), and the `server.toml` key `history_months` (default 6) for how long its months are kept (server/docs/protocol.md §2) (progon-136)
+- Added: the end of a grant writes its facts to the run history (`grant` and `update` lines: owner, project, run kind, request, its moments, how it ended, exit code, OOM, pending cleanup, broker refusals, image preparation seconds); release, cleanup and `diagnostics` try the history lock once and never wait for it or fail through it, and an expired grant records whether it outlived its activation window or its lease (server/docs/protocol.md §2) (progon-136)
+
 ### 0.11.2 - 2026-12-07
 
 - Fixed: `stop` answers `stopped: false` when the run container ended before the Docker daemon handled the stop (the server now stops it through the Engine API, whose 304 says it was already stopped; `docker stop` reports that as a success), so the client reports such a run's own end, not a stall's `TIMEOUT` (server/docs/protocol.md §3) (progon-129)

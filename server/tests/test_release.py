@@ -5,6 +5,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -14,13 +15,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import admission, preparation, release, store
+from progon_server import admission, grants, history, preparation, release, store
 from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import FakeDocker as FakeDaemon
 from tests.broker_fakes import FakeNative
-from tests.support import Site, force_remove, foreign_directory, make_tar
+from tests.support import (START, HistoryLockGuard, Site, failing_open, force_remove, foreign_directory,
+                           held_history_lock, make_tar)
 
 O_DIR = os.O_RDONLY | os.O_DIRECTORY
 # Deeper than Python's recursion limit, and its path longer than PATH_MAX.
@@ -860,6 +862,376 @@ class DiagnosticsTest(unittest.TestCase):
         self.assertEqual(len(document["events"]), 128)
         self.assertEqual(document["events"][-1]["kind"], "probe-129")
         self.assertTrue(document["refusal_digest"]["dropped"])
+
+
+UNIT_TASK = "progon unit demo-unit-1"
+LINE_KEYS = {"v", "kind", "grant_id", "at", "fseq"}
+
+
+def history_lines(root, gid=None, kind=None):
+    """Every line the history holds (of grant `gid`, of `kind`), in month and file order."""
+    lines = []
+    directory = history.history_dir(root)
+    if directory.is_dir():
+        for path in sorted(directory.glob("*" + history.SUFFIX)):
+            lines.extend(history.read_file(path)[0])
+    return [line for line in lines
+            if (gid is None or line.get("grant_id") == gid) and (kind is None or line.get("kind") == kind)]
+
+
+def normalized(value):
+    """`value` as JSON text with every id (a run of 12 or more hex digits) as `H`: two sites give their grants and
+    containers ids of their own."""
+    return re.sub(r"[0-9a-f]{12,}", "H", json.dumps(value, sort_keys=True))
+
+
+class HistoryLinesTest(unittest.TestCase):
+    """The lines of a grant at its end (protocol §2, "Run history")."""
+
+    def unit_grant(self, site, key="request-1"):
+        return site.grant(key=key, task=UNIT_TASK)
+
+    def run_container(self, site, grant):
+        return site.stored(grant)["run_container"]
+
+    def keep_once(self, site, cid, times=1):
+        """`docker rm` of `cid` does nothing `times` times (None: always): its cleanup cannot finish."""
+        real = site.docker.remove_container
+        left = [times]
+
+        def remove(ref):
+            if ref == cid and (left[0] is None or left[0] > 0):
+                if left[0] is not None:
+                    left[0] -= 1
+                return
+            real(ref)
+
+        site.docker.remove_container = remove
+
+    # ---- one `grant` line per terminal transition ----------------------------
+
+    def path_release(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        site.docker.finish(self.run_container(site, grant), 3)
+        site.ok(site.call("release", *site.cred(grant)))
+        return grant, "released", True, 3
+
+    def path_operator_release(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        site.ok(site.call("release", "--grant", grant["grant_id"], "--force", "--reason", "lost its token"))
+        return grant, "released", True, None
+
+    def path_upload_late(self, site):
+        grant = self.unit_grant(site)
+        site.clock.advance(901)  # past activation_seconds = 900
+        code, _, _ = site.call("upload", *site.cred(grant), stdin=make_tar([("a.txt", "file", b"a")]))
+        self.assertNotEqual(code, 0)
+        return grant, "expired:activation", False, None
+
+    def path_wait_late(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        site.clock.advance(10_000)  # past the lease deadline
+        code, document, _ = site.call("wait", *site.cred(grant), "--seconds", "0")
+        self.assertEqual(document["error"]["code"], "grant_expired")
+        return grant, "expired:lease", True, None
+
+    def path_gc_detached(self, site):
+        grant = self.unit_grant(site)
+        site.clock.advance(901)
+        self.unit_grant(site, key="request-2")  # its acquire starts the detached gc pass (in place here)
+        return grant, "expired:activation", False, None
+
+    def path_drain_status(self, site):
+        grant = self.unit_grant(site)
+        site.clock.advance(901)
+        site.ok(site.call("drain", "--status"))
+        return grant, "expired:activation", False, None
+
+    def test_each_terminal_transition_writes_one_grant_line_with_the_facts_and_its_end(self):
+        paths = (self.path_release, self.path_operator_release, self.path_upload_late, self.path_wait_late,
+                 self.path_gc_detached, self.path_drain_status)
+        for path in paths:
+            with self.subTest(path=path.__name__):
+                site = Site(self)
+                grant, end, started, exit_code = path(site)
+                lines = history_lines(site.root, grant["grant_id"])
+                self.assertEqual([line["kind"] for line in lines], ["grant"])
+                line = lines[0]
+                self.assertEqual(set(line), set(history.FACT_KEYS) | LINE_KEYS)
+                stored = site.stored(grant)
+                self.assertEqual((line["end"], line["started"], line["exit_code"], line["fseq"]),
+                                 (end, started, exit_code, 1))
+                self.assertEqual((line["owner"], line["project"], line["run_kind"], line["cpu"], line["memory_mib"],
+                                  line["disk_mib"]), ("alice", "demo", "unit", 2.0, 2048, 1024))
+                self.assertEqual((line["acquired_at"], line["ended_at"], line["started_at"], line["finished_at"]),
+                                 (store.iso(START), stored["released_at"], stored["started_at"],
+                                  stored["finished_at"]))
+                self.assertIsNotNone(line["ended_at"])
+                self.assertEqual(started, line["started_at"] is not None)
+
+    def test_no_line_is_written_before_the_terminal_state_is_on_record(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        with mock.patch.object(store, "write_grant", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            code, document, _ = site.call("release", *site.cred(grant))
+        self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
+        self.assertFalse(grants.is_terminal(site.stored(grant)))
+        self.assertEqual(history_lines(site.root, grant["grant_id"]), [])
+        site.ok(site.call("gc"))
+        lines = history_lines(site.root, grant["grant_id"])
+        self.assertEqual([(line["kind"], line["end"]) for line in lines], [("grant", "released")])
+
+    # ---- the start is what the server saw ------------------------------------
+
+    def test_a_start_is_a_recorded_start_or_a_recorded_state_of_a_run_that_ran(self):
+        cid = "c" * 64
+        base = {"state": "released", "started_at": None, "run_container": None, "container_states": {}}
+        cases = {
+            "an image preparation failed, nothing started": (dict(base), False),
+            "a container made, never started": (dict(base, run_container=cid,
+                                                     container_states={cid[:12]: {"state": "created"}}), False),
+            "a container in a state Docker did not tell": (dict(base, run_container=cid,
+                                                               container_states={cid[:12]: {"state": "unknown"}}),
+                                                          False),
+            "a container id alone": (dict(base, run_container=cid), False),
+            "running, its start not recorded": (dict(base, run_container=cid,
+                                                     container_states={cid[:12]: {"state": "running"}}), True),
+            "exited, its start not recorded": (dict(base, run_container=cid,
+                                                    container_states={cid[:12]: {"state": "exited"}}), True),
+            "the start recorded, no state kept": (dict(base, run_container=cid, started_at=store.iso(START)), True),
+        }
+        for name, (grant, expected) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(history.started(grant), expected)
+
+    def test_a_refused_docker_start_leaves_a_grant_that_never_started(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+
+        def refuse(cid):
+            raise ProgonError("docker_error", "docker start failed", {"command": "start"})
+
+        site.docker.start = refuse
+        self.assertNotEqual(site.start(grant)[0], 0)
+        self.assertIsNotNone(self.run_container(site, grant))
+        site.ok(site.call("release", *site.cred(grant)))
+        line = history_lines(site.root, grant["grant_id"], "grant")[0]
+        self.assertEqual((line["started"], line["started_at"]), (False, None))
+
+    def test_a_run_whose_start_was_not_recorded_started_with_no_known_duration(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        real_start, real_write = site.docker.start, store.write_grant
+        started = []
+
+        def start(cid):
+            real_start(cid)
+            started.append(cid)
+
+        def write_grant(root, record):
+            if started:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(root, record)
+
+        site.docker.start = start
+        with mock.patch.object(store, "write_grant", write_grant):
+            self.assertNotEqual(site.start(grant)[0], 0)
+        self.assertIsNone(site.stored(grant)["started_at"])
+        site.ok(site.call("release", *site.cred(grant)))
+        line = history_lines(site.root, grant["grant_id"], "grant")[0]
+        self.assertEqual((line["started"], line["started_at"]), (True, None))
+
+    # ---- later facts: one `update` -------------------------------------------
+
+    def test_an_oom_a_later_cleanup_counts_and_its_end_make_one_update_line(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        gid = grant["grant_id"]
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(gid) + "fixture",
+                                            {"progon.grant": gid, "progon.owner": "alice"}, status="exited")
+        self.keep_once(site, fixture)
+        site.clock.advance(10_000)  # past the lease deadline
+        site.call("wait", *site.cred(grant), "--seconds", "0")
+        first = history_lines(site.root, gid)
+        self.assertEqual([(line["kind"], line["cleanup_pending"], line["oom"]) for line in first],
+                         [("grant", True, False)])
+        site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        site.ok(site.call("gc"))
+        lines = history_lines(site.root, gid)
+        self.assertEqual(len(lines), 2)
+        update = lines[1]
+        self.assertEqual(update["kind"], "update")
+        self.assertEqual({key: update[key] for key in set(update) - LINE_KEYS},
+                         {"cleanup_pending": False, "oom": True, "oom_total": 1})
+        self.assertEqual(update["fseq"], 2)
+        stored = site.stored(grant)
+        self.assertEqual(stored["history_mark"],
+                         {"fseq": 2, "facts": history.facts(site.root, stored), "outcome_oseq": None,
+                          "files": [history.month_of(site.clock())]})
+        site.ok(site.call("gc"))
+        self.assertEqual(len(history_lines(site.root, gid)), 2)
+
+    # ---- the critical paths never wait for the history ------------------------
+
+    def fill_events(self, site, grant):
+        """The grant's event window full (older events dropped)."""
+        stored = site.stored(grant)
+        stored["events"] = [store.make_event(site.clock(), "note", None, None, "filler %d" % index)
+                            for index in range(store.MAX_EVENTS)]
+        stored["events_dropped"] = True
+        store.write_grant(site.root, stored)
+
+    def critical_release(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        self.fill_events(site, grant)
+        return grant, lambda: site.call("release", *site.cred(grant))
+
+    def critical_retry(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(grant["grant_id"]) + "fixture",
+                                            {"progon.grant": grant["grant_id"], "progon.owner": "alice"})
+        self.keep_once(site, fixture)
+        self.assertEqual(site.call("release", *site.cred(grant))[1]["error"]["code"], "cleanup_pending")
+        self.fill_events(site, grant)
+        return grant, lambda: site.call("release", *site.cred(grant))
+
+    def critical_cleanup_failed(self, site):
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(grant["grant_id"]) + "fixture",
+                                            {"progon.grant": grant["grant_id"], "progon.owner": "alice"})
+        self.keep_once(site, fixture, times=None)
+        self.fill_events(site, grant)
+        site.clock.advance(10_000)  # past the lease deadline: the expiry's cleanup fails and ends the grant
+        return grant, lambda: site.call("wait", *site.cred(grant), "--seconds", "0")
+
+    def critical_diagnostics(self, site):
+        grant = self.unit_grant(site)
+        gid = grant["grant_id"]
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(gid) + "fixture",
+                                            {"progon.grant": gid, "progon.owner": "alice"}, status="exited")
+        site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        self.fill_events(site, grant)
+        real_inspect = site.docker.inspect_container
+        armed = [True]
+
+        def inspect(ref, timeout=None):
+            if armed and ref == fixture:
+                armed.clear()  # another process ends the grant while diagnostics looks
+                record = store.read_grant(site.root, gid)
+                record.update(state="released", released_at=store.iso(site.clock()))
+                store.write_grant(site.root, record)
+            return real_inspect(ref, timeout)
+
+        site.docker.inspect_container = inspect
+        return grant, lambda: site.call("diagnostics", *site.cred(grant))
+
+    def history_held(self, site):
+        return held_history_lock(site.root)
+
+    def history_full(self, site):
+        return failing_open(lambda path: path.endswith(history.SUFFIX))
+
+    def history_disabled(self, site):
+        os.unlink(history.meta_path(site.root))
+        return failing_open(lambda path: path.startswith(str(history.meta_path(site.root)) + ".tmp-"))
+
+    def test_a_held_full_or_disabled_history_neither_delays_nor_changes_a_critical_path(self):
+        paths = (self.critical_release, self.critical_retry, self.critical_cleanup_failed, self.critical_diagnostics)
+        states = (self.history_held, self.history_full, self.history_disabled)
+        for path in paths:
+            control = Site(self)
+            grant, call = path(control)
+            code, document, _ = call()
+            expected = (code, normalized(document))
+            expected_events = normalized((control.stored(grant)["events"], control.stored(grant)["events_dropped"]))
+            self.assertEqual([line["kind"] for line in history_lines(control.root, grant["grant_id"])], ["grant"],
+                             path.__name__)
+            for state in states:
+                with self.subTest(path=path.__name__, history=state.__name__):
+                    site = Site(self)
+                    grant, call = path(site)
+                    guard = HistoryLockGuard(site.root)
+                    with state(site), guard.watching():
+                        code, document, _ = call()
+                    self.assertEqual(guard.violations, [])
+                    self.assertLessEqual(guard.attempts, 1)
+                    self.assertEqual((code, normalized(document)), expected)
+                    stored = site.stored(grant)
+                    self.assertEqual(normalized((stored["events"], stored["events_dropped"])), expected_events)
+                    self.assertNotIn("history_mark", stored)
+                    self.assertTrue(grants.is_terminal(stored))
+                    self.assertEqual(history_lines(site.root, grant["grant_id"]), [])
+                    site.ok(site.call("gc"))
+                    self.assertEqual([line["kind"] for line in history_lines(site.root, grant["grant_id"])][:1],
+                                     ["grant"])
+
+    def test_a_line_is_written_while_the_global_and_the_preparation_locks_are_held(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        site.ok(site.start(grant))
+        held = []
+        for path in (store.state_dir(site.root) / "lock", preparation.lock_path(site.root)):
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            held.append(fd)
+        results = []
+        worker = threading.Thread(target=lambda: results.append(site.call("release", *site.cred(grant))),
+                                  daemon=True)
+        worker.start()
+        worker.join(20)
+        self.assertFalse(worker.is_alive(), "the release waited for a lock it must not take")
+        self.assertEqual(results[0][0], 0, results[0][1])
+        self.assertEqual([line["kind"] for line in history_lines(site.root, grant["grant_id"])], ["grant"])
+
+    # ---- broker refusals and image preparation --------------------------------
+
+    def test_broker_refusals_are_those_a_client_counts_and_incomplete_when_events_were_dropped(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        stored = site.stored(grant)
+        refusal = {"at": store.iso(site.clock()), "kind": store.REFUSAL_KIND, "http_status": 403}
+        stored["events"] += [dict(refusal, code="policy_denied", message="POST /containers/create: denied"),
+                             dict(refusal, code="policy_denied", message="POST /networks/create: denied"),
+                             dict(refusal, code="not_found", message="GET /containers/x/json: no such container"),
+                             dict(refusal, code="policy_denied", message="GET /_ping: denied")]
+        stored["events_dropped"] = True
+        store.write_grant(site.root, stored)
+        self.assertEqual(sum(1 for event in stored["events"] if store.counted_refusal(event)), 2)
+        site.ok(site.call("release", *site.cred(grant)))
+        line = history_lines(site.root, grant["grant_id"], "grant")[0]
+        self.assertEqual((line["broker_refusals"], line["broker_refusals_incomplete"]), (2, True))
+        other = self.unit_grant(site, key="request-2")
+        site.ok(site.call("release", *site.cred(other)))
+        line = history_lines(site.root, other["grant_id"], "grant")[0]
+        self.assertEqual((line["broker_refusals"], line["broker_refusals_incomplete"]), (0, False))
+
+    def test_image_preparation_seconds_are_the_grants_own_by_kind(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        gid = grant["grant_id"]
+        begun = "2026-11-16T08:57:57+00:00"
+        write_job(site.root, "a" * 24, gid, state="succeeded", kind="pull", started_at=begun,
+                  finished_at="2026-11-16T08:58:27+00:00")
+        write_job(site.root, "b" * 24, gid, state="failed", kind="build", started_at=begun,
+                  finished_at="2026-11-16T08:59:27+00:00")
+        write_job(site.root, "c" * 24, gid, state="succeeded", kind="build", started_at=begun,
+                  finished_at="2026-11-16T08:57:59+00:00")
+        write_job(site.root, "d" * 24, "f" * 32, state="succeeded", kind="pull", started_at=begun,
+                  finished_at="2026-11-16T09:57:57+00:00")  # another grant's
+        site.ok(site.call("release", *site.cred(grant)))
+        line = history_lines(site.root, gid, "grant")[0]
+        self.assertEqual(line["preparation_seconds"], {"pull": 30, "build": 92})
+
 
 
 if __name__ == "__main__":

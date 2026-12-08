@@ -14,7 +14,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, drain, store, tree
+from . import admission, drain, history, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -446,6 +446,9 @@ def _count_live_ooms(ctx, grant, containers):
     with locked_grant(ctx, grant["grant_id"]) as fresh:
         for record in new:
             store.count_oom(fresh, {key: value for key, value in record.items() if key != "removed"})
+    if is_terminal(fresh):
+        # the grant ended while diagnostics looked: its lines carry the OOM counted now
+        history.sync_quietly(ctx, fresh["grant_id"])
     return fresh
 
 

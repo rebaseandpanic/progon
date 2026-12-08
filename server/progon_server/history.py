@@ -24,6 +24,12 @@ record still holds the facts then.
 
 The history is enabled by the first command that reads the config (`enable`, from `cli.main`); until `meta.json`
 exists nothing is written, and gc keeps every grant record (`history_disabled`).
+
+Lines of a grant (`sync`): once its terminal state is on record, a `grant` line carries its facts (`facts`, the
+closed list FACT_KEYS); a later change of them (a cleanup that finished, an OOM counted by a later cleanup) is an
+`update` line with every changed fact; a client outcome taken into the record is an `outcome` line. The record keeps
+`history_mark` = {fseq, facts, outcome_oseq, files}: what the history holds of it, moved line by line, never ahead of
+the lines written. A repeated `sync` writes only what the mark lacks.
 """
 
 import contextlib
@@ -34,7 +40,7 @@ import json
 import os
 from pathlib import Path
 
-from . import store
+from . import preparation, store
 
 VERSION = 1
 META_NAME = "meta.json"
@@ -299,3 +305,158 @@ def make_durable(root, months):
         store.sync_directory(history_dir(root))
     except OSError as exc:
         raise HistoryUnavailable("history_fsync_failed", exc) from None
+
+
+# ---- facts of a grant -------------------------------------------------------
+
+# The facts a `grant` line carries, in the closed list of protocol §2; an `update` line carries those that changed.
+FACT_KEYS = ("owner", "project", "run_kind", "cpu", "memory_mib", "disk_mib", "acquired_at", "started", "started_at",
+             "finished_at", "ended_at", "end", "exit_code", "oom", "oom_total", "cleanup_pending", "broker_refusals",
+             "broker_refusals_incomplete", "preparation_seconds")
+# Docker states of a recorded run container that do not prove it ever ran.
+NOT_STARTED_STATES = ("created", "unknown")
+EXPIRED_REASONS = ("activation", "lease")
+
+
+def run_kind(task):
+    """The kind of the run from the grant's task: `progon <kind> <run id>` as the client writes it; None for any
+    other task text."""
+    words = task.split() if isinstance(task, str) else []
+    if len(words) == 3 and words[0] == "progon":
+        return words[1]
+    return None
+
+
+def started(grant):
+    """Whether the server saw the grant's run start: `started_at` is recorded, or the recorded state of its run
+    container is one Docker gives only a container that ran (not `created`, not `unknown`). A run container id alone
+    is no start: the start may have been refused."""
+    if grant.get("started_at"):
+        return True
+    cid = grant.get("run_container")
+    if not cid:
+        return False
+    record = (grant.get("container_states") or {}).get(str(cid)[:12])
+    return isinstance(record, dict) and record.get("state") not in NOT_STARTED_STATES + (None,)
+
+
+def end(grant):
+    """How the grant ended: `released`, `expired:activation` (before its start), `expired:lease`, or `unknown` (a
+    record of an older server, which kept no reason); None while it is not over."""
+    state = grant.get("state")
+    if state == "released":
+        return "released"
+    if state == "expired":
+        reason = grant.get("expired_reason")
+        return "expired:" + reason if reason in EXPIRED_REASONS else "unknown"
+    return None
+
+
+def preparation_seconds(root, gid):
+    """Seconds the grant's finished image preparations took, by kind (`pull`, `build`, `commit`, `load`)."""
+    totals = {}
+    for job in preparation.grant_jobs(root, gid):
+        begun, ended = store.epoch(job.get("started_at")), store.epoch(job.get("finished_at"))
+        if begun is None or ended is None or not isinstance(job.get("kind"), str):
+            continue
+        totals[job["kind"]] = totals.get(job["kind"], 0) + max(0, int(round(ended - begun)))
+    return totals
+
+
+def facts(root, grant):
+    """The server's facts of a grant (protocol §2, FACT_KEYS): metadata only, never its spec, environment, secret,
+    events, paths or output."""
+    oom_total = store.oom_counters(grant)[1]
+    return {
+        "owner": grant.get("owner"),
+        "project": grant.get("project"),
+        "run_kind": run_kind(grant.get("task")),
+        "cpu": grant.get("cpu"),
+        "memory_mib": grant.get("memory_mib"),
+        "disk_mib": grant.get("disk_mib"),
+        "acquired_at": grant.get("created_at"),
+        "started": started(grant),
+        "started_at": grant.get("started_at"),
+        "finished_at": grant.get("finished_at"),
+        "ended_at": grant.get("released_at"),
+        "end": end(grant),
+        "exit_code": grant.get("exit_code"),
+        "oom": bool(grant.get("oom_killed")) or oom_total > 0,
+        "oom_total": oom_total,
+        "cleanup_pending": bool(grant.get("cleanup_pending")),
+        "broker_refusals": sum(1 for event in grant.get("events") or [] if store.counted_refusal(event)),
+        "broker_refusals_incomplete": bool(grant.get("events_dropped")),
+        "preparation_seconds": preparation_seconds(root, grant["grant_id"]),
+    }
+
+
+def outcome_line(grant, outcome, moment):
+    """The `outcome` line of the client outcome `outcome` the record holds."""
+    line = {key: value for key, value in outcome.items()}
+    line.update(v=VERSION, kind="outcome", grant_id=grant["grant_id"], written_at=store.iso(moment))
+    return line
+
+
+# ---- sync of a grant's lines ------------------------------------------------
+
+def sync(ctx, gid, wait):
+    """Write what the history lacks of the terminal grant `gid`, under its grant lock, from the record read again:
+    the `grant` line when there is none, else an `update` line with every changed fact, and an `outcome` line when
+    the record's client outcome is not written yet. The mark moves with each line written; the record is stored with
+    it at the end, so it never claims a line that is not there.
+
+    Raises HistoryUnavailable when a line or the record with the mark cannot be written; the lines before it are in
+    the mark. `wait`: wait for the history lock (gc only); every other caller does not (`sync_quietly`)."""
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        if grant is None or grant.get("state") not in store.TERMINAL_STATES:
+            return
+        mark = grant.get("history_mark") or {}
+        mark = {"fseq": mark.get("fseq") or 0, "facts": mark.get("facts"), "outcome_oseq": mark.get("outcome_oseq"),
+                "files": list(mark.get("files") or [])}
+        current = facts(ctx.root, grant)
+        outcome = grant.get("client_outcome")
+        need_facts = mark["facts"] != current
+        need_outcome = isinstance(outcome, dict) and outcome.get("oseq") != mark["outcome_oseq"]
+        if not need_facts and not need_outcome:
+            return
+        moment = ctx.now()
+        failure = None
+        moved = False
+        try:
+            with writer(ctx.root, wait) as history:
+                if need_facts:
+                    fseq = mark["fseq"] + 1
+                    if mark["facts"] is None:
+                        line = dict(current, v=VERSION, kind="grant", grant_id=gid, at=store.iso(moment), fseq=fseq)
+                    else:
+                        changed = {key: value for key, value in current.items()
+                                   if key not in mark["facts"] or mark["facts"][key] != value}
+                        line = dict(changed, v=VERSION, kind="update", grant_id=gid, at=store.iso(moment), fseq=fseq)
+                    month = history.append(line, moment)
+                    mark.update(fseq=fseq, facts=current, files=sorted(set(mark["files"]) | {month}))
+                    moved = True
+                if need_outcome:
+                    month = history.append(outcome_line(grant, outcome, moment), moment)
+                    mark.update(outcome_oseq=outcome.get("oseq"), files=sorted(set(mark["files"]) | {month}))
+                    moved = True
+        except HistoryUnavailable as exc:
+            failure = exc
+        if moved:
+            grant["history_mark"] = mark
+            try:
+                store.write_grant(ctx.root, grant)
+            except OSError as exc:
+                raise HistoryUnavailable("history_write_failed", exc) from None
+        if failure is not None:
+            raise failure
+
+
+def sync_quietly(ctx, gid):
+    """`sync` on a path that must not wait for the history or fail through it (release, cleanup, diagnostics): the
+    lock is tried once; when it is held, the history is not enabled or anything fails, nothing is written and nothing
+    is said. The terminal record stays the source gc writes the lines from."""
+    try:
+        sync(ctx, gid, wait=False)
+    except (HistoryUnavailable, OSError, ValueError):
+        pass

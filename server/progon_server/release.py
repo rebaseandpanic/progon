@@ -25,7 +25,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import grants, hostimage, preparation, store, tree
+from . import grants, history, hostimage, preparation, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -204,6 +204,7 @@ def cleanup(ctx, gid, final_state):
                 # and writes it.
                 raise ProgonError("cleanup_pending", "cleanup is not complete: the grant record cannot be written",
                                   {"grant_id": gid, "cause": "state_write_failed"})
+            history.sync_quietly(ctx, gid)  # the terminal state is on record: its lines follow, never ahead of it
             return grant["state"]
 
 
@@ -233,12 +234,17 @@ def _cleanup_failed(ctx, grant, final_state, exc):
     if final_state == "expired" and not grants.is_terminal(grant):
         _finish(ctx, grant, "expired")
     grants.record(ctx, grant, "cleanup_failed", exc.message, exc.code)
-    _write(ctx, grant)
+    if _write(ctx, grant) and grants.is_terminal(grant):
+        history.sync_quietly(ctx, grant["grant_id"])
     return ProgonError("cleanup_pending", "cleanup is not complete: %s" % exc.message,
                        {"grant_id": grant["grant_id"], "cause": exc.code, **exc.details})
 
 
 def _finish(ctx, grant, state):
+    if state == "expired":
+        # why, from the state it ends in: a grant that never started outlived its activation window, one that did
+        # its lease (protocol §2, `end`)
+        grant["expired_reason"] = "activation" if grant["state"] in grants.WAITING_STATES else "lease"
     grant["state"] = state
     grant["released_at"] = store.iso(ctx.now())
     grants.record(ctx, grant, state)

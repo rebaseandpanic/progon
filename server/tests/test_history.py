@@ -14,7 +14,7 @@ from unittest import mock
 
 import progon_server
 from progon_server import history, store
-from tests.support import (HistoryLockGuard, Site, failing_open, fd_path, force_remove, held_history_lock)
+from tests.support import (HistoryLockGuard, Site, failing_open, fd_path, force_remove, held_history_lock, make_tar)
 
 MOMENT = store.epoch("2026-12-08T10:00:00Z")
 MONTH = "2026-12"
@@ -294,6 +294,92 @@ class LayoutTest(unittest.TestCase):
         for path in (site.month_file(), history.meta_path(site.root), history.lock_path(site.root)):
             with self.subTest(path=path.name):
                 self.assertEqual(mode(path), 0o600)
+
+
+LINE_KEYS = {"v", "kind", "grant_id", "at", "fseq"}
+
+
+def terminal_record(text, kind_text):
+    """A terminal grant record whose text fields are `text` and whose run kind is `kind_text`; every number at the
+    protocol's bounds of a run."""
+    return {"grant_id": "a" * 32, "owner": text, "project": text, "task": "progon %s %s" % (kind_text, "r" * 40),
+            "cpu": 1024.5, "memory_mib": 4_194_304, "disk_mib": 16_777_216, "created_at": "2027-01-15T08:00:00Z",
+            "started_at": "2027-01-15T08:01:00Z", "finished_at": "2027-01-15T09:01:00Z",
+            "released_at": "2027-01-15T09:02:00Z", "state": "expired", "expired_reason": "lease",
+            "exit_code": -2_147_483_648, "oom_killed": True, "oom_killed_total": 1_000_000_000,
+            "oom_killed_ids": [], "cleanup_pending": True, "events": [], "events_dropped": True,
+            "run_container": "c" * 64, "container_states": {}}
+
+
+class GrantLineSizeTest(unittest.TestCase):
+    def lines(self, root, text, kind_text):
+        record = terminal_record(text, kind_text)
+        facts = history.facts(root, record)
+        facts["preparation_seconds"] = {"pull": 10 ** 9, "build": 10 ** 9, "commit": 10 ** 9, "load": 10 ** 9}
+        moment = store.iso(MOMENT)
+        grant = dict(facts, v=1, kind="grant", grant_id=record["grant_id"], at=moment, fseq=1)
+        update = dict(facts, v=1, kind="update", grant_id=record["grant_id"], at=moment, fseq=10 ** 9)
+        return grant, update
+
+    def test_grant_and_update_lines_fit_2_kib_with_ascii_at_the_limits_and_are_whole_with_wide_characters(self):
+        site = HistoryRoot(self)
+        doubled = '"\\' * 64  # 128 characters JSON writes as two each
+        narrow = self.lines(site.root, doubled, '"' * 64)
+        for line in narrow:
+            with self.subTest(kind=line["kind"], text="ascii"):
+                self.assertLessEqual(len(history.encode(line)), 2048)
+        wide = "\U0001F600" * 128
+        written = self.lines(site.root, wide, "\U0001F600" * 64)
+        for line in written:
+            site.append(line)
+        raw = site.month_file().read_bytes()
+        self.assertIn(wide.encode("utf-8"), raw)
+        lines, skipped = site.read()
+        self.assertEqual((lines, skipped), (list(written), 0))
+        for wide_line, narrow_line in zip(written, narrow):
+            self.assertGreater(len(history.encode(wide_line)), len(history.encode(narrow_line)))
+
+
+class MetadataOnlyTest(unittest.TestCase):
+    MARKER = "MARKER-7f3a9c"
+
+    def test_the_history_holds_metadata_only_and_its_lines_keys_of_the_closed_list(self):
+        site = Site(self)
+        grant = site.grant(task="progon unit demo-unit-1")
+        gid = grant["grant_id"]
+        cred = site.cred(grant)
+        site.ok(site.call("upload", *cred, stdin=make_tar([("notes.txt", "file", self.MARKER.encode())])))
+        site.ok(site.call("secret", *cred, "--kind", "netrc", stdin=("machine %s\n" % self.MARKER).encode()))
+        site.ok(site.start(grant, environment={"SECRET_MARKER": self.MARKER}))
+        stored = site.stored(grant)
+        site.docker.logs_data[stored["run_container"]] = ("test output %s\n" % self.MARKER).encode()
+        workdir = Path(stored["workdir"])
+        (workdir / "results").mkdir(exist_ok=True)
+        (workdir / "results" / "out.txt").write_text(self.MARKER)
+        stored["events"].append(store.make_event(site.clock(), "note", None, None, "event " + self.MARKER))
+        store.write_grant(site.root, stored)
+        site.ok(site.call("release", *cred))
+        # a later fact of the ended grant (a cleanup left pending, an OOM it found): an `update` line
+        stored = site.stored(grant)
+        stored.update(cleanup_pending=True, oom_killed=True)
+        stored["events"].append(store.make_event(site.clock(), "note", None, None, "later " + self.MARKER))
+        store.write_grant(site.root, stored)
+        site.ok(site.call("release", *cred))
+
+        raw = b"".join(path.read_bytes() for path in sorted(history.history_dir(site.root).iterdir())
+                       if path.is_file())
+        for secret in (self.MARKER, grant["token"], str(workdir), str(site.root)):
+            with self.subTest(found=secret[:16]):
+                self.assertNotIn(secret.encode(), raw)
+        lines = {}
+        for path in sorted(history.history_dir(site.root).glob("*" + history.SUFFIX)):
+            for line in history.read_file(path)[0]:
+                if line["grant_id"] == gid:
+                    lines.setdefault(line["kind"], []).append(line)
+        self.assertEqual(sorted(lines), ["grant", "update"])
+        self.assertEqual(set(lines["grant"][0]), set(history.FACT_KEYS) | LINE_KEYS)
+        self.assertEqual(set(lines["update"][0]), {"oom"} | LINE_KEYS)
+        self.assertTrue(set(lines["update"][0]) <= set(history.FACT_KEYS) | LINE_KEYS)
 
 
 if __name__ == "__main__":

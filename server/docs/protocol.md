@@ -122,6 +122,42 @@ not a JSON object. A line with a field they do not know is read.
 gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
 passed for the last moment of M.
 
+Every line has `v`, `kind`, `grant_id` and `at` (when it was written; its file is the month of `at`). The lines of a
+grant are written once its terminal state (`released` or `expired`) is on record, by the command that recorded it
+(release, an expiry, a cleanup; `diagnostics` when the grant ended while it looked), or else by gc:
+
+- `grant`: the grant's facts, every key below, and `fseq`;
+- `update`: the facts that changed since the grant's last `grant` or `update` line (a cleanup that finished, an OOM a
+  later cleanup counted), and `fseq`;
+- `outcome`: the client outcome the record holds, with its `at` and `oseq` (`report`, §3), and `written_at`.
+
+The facts, a closed list (metadata only: never the run's environment, secret, token, events, paths or output):
+
+| Key | Value |
+|---|---|
+| `owner`, `project` | as `acquire` took them |
+| `run_kind` | the kind of the run: the middle word of a task `progon <kind> <run id>`, else null |
+| `cpu`, `memory_mib`, `disk_mib` | the request |
+| `acquired_at`, `started_at`, `finished_at`, `ended_at` | ISO 8601 UTC or null: the grant made, its run container started and ended, the grant's terminal record |
+| `started` | the server saw the run start: `started_at` is recorded, or the recorded state of the run container is one other than `created` and `unknown` (then `started_at` may be null: the duration is not known). A run container id alone is no start |
+| `end` | `released`, `expired:activation` (expired before its start), `expired:lease`, `unknown` (a record of an older server) |
+| `exit_code` | of the run container, or null |
+| `oom`, `oom_total` | whether any container of the grant was OOM-killed, and how many the grant counted |
+| `cleanup_pending` | the cleanup is not complete |
+| `broker_refusals`, `broker_refusals_incomplete` | the refusals of the grant's Docker API a client counts, among its recorded events, and whether older events were dropped (then the count is a lower bound) |
+| `preparation_seconds` | seconds of the grant's finished image preparations by kind (`pull`, `build`, `commit`, `load`) |
+
+`fseq` numbers a grant's `grant` and `update` lines from 1. Its record keeps `history_mark` {fseq, facts,
+outcome_oseq, files}: the last `fseq` written with the facts it carried, the `oseq` of the last `outcome` line, and the
+month files its lines went to. The mark moves with each line written and is stored with the record after them, so it
+never claims a line the history does not hold; a later write compares the record with the mark and writes only what
+is missing. A fact's value is the one of highest rank: a line ranks with its `fseq`; the record ranks with `fseq` of
+its mark when its facts equal the mark's, else that `fseq` + ½. A client outcome's order is `(at, oseq)`.
+
+Release, cleanup and `diagnostics` try the history lock once and never wait: while it is held, the history is not
+enabled or a write fails, they write nothing, their answer and the grant's events stay as they would be, and gc writes
+the lines later from the record.
+
 ## 3. Protocol
 
 Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <command> --protocol 1 [--root DIR] [args]`.
