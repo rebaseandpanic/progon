@@ -49,6 +49,9 @@ SUFFIX = ".jsonl"
 READ_CHUNK = 1 << 20
 
 
+BUSY = "history_busy"  # the history lock is held by another writer
+
+
 class HistoryUnavailable(Exception):
     """A write of the history that did not happen. `code`: `history_disabled` (no `meta.json`), `history_busy` (the
     lock is held and the caller does not wait), `history_write_failed` (an I/O error), `history_fsync_failed` (a
@@ -258,7 +261,7 @@ def writer(root, wait):
         raise HistoryUnavailable("history_write_failed", exc) from None
     with stack:
         if not held:
-            raise HistoryUnavailable("history_busy")
+            raise HistoryUnavailable(BUSY)
         try:
             meta = read_meta(root)
         except (OSError, ValueError) as exc:
@@ -463,7 +466,7 @@ def sync(ctx, gid, wait):
     it at the end, so it never claims a line that is not there.
 
     Raises HistoryUnavailable when a line or the record with the mark cannot be written; the lines before it are in
-    the mark. `wait`: wait for the history lock (gc only); every other caller does not (`sync_quietly`)."""
+    the mark. `wait`: wait for the history lock; no caller under a grant lock does (gc and `sync_quietly`)."""
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
         if grant is None or grant.get("state") not in store.TERMINAL_STATES:
@@ -601,9 +604,9 @@ def settled(root, grant):
 
 def prepare_month(root, moment):
     """Register the month of `moment` and create its file ahead of time, under the history lock, so a release in it
-    does not pay for the write of `meta.json`. Raises HistoryUnavailable."""
+    does not pay for the write of `meta.json`. The lock is not waited for. Raises HistoryUnavailable."""
     month = month_of(moment)
-    with writer(root, wait=True) as history:
+    with writer(root, wait=False) as history:
         history.register(month)
         try:
             os.close(os.open(month_path(root, month), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
@@ -615,8 +618,9 @@ def prepare_month(root, moment):
 def prune(root, now, months):
     """Remove every month past its retention at `now` (`month_expired`): from `meta.months` first, then its file.
     A month only in `meta.months` or only on disk goes as well; a file already gone is no error, so a repeated or a
-    parallel pass finds nothing to do. Returns the months removed. Raises HistoryUnavailable."""
-    with writer(root, wait=True) as history:
+    parallel pass finds nothing to do. Returns the months removed. The lock is not waited for. Raises
+    HistoryUnavailable (`history_busy` while another writer holds it: the next pass does it)."""
+    with writer(root, wait=False) as history:
         try:
             on_disk = {name[:-len(SUFFIX)] for name in os.listdir(history_dir(root)) if is_month_name(name)}
         except OSError as exc:

@@ -549,7 +549,8 @@ def gc(ctx):
         history.prepare_month(ctx.root, now)
         removed_months = history.prune(ctx.root, now, ctx.config.history_months)
     except history.HistoryUnavailable as exc:
-        if exc.code != "history_disabled":  # a disabled history is told by the grants it keeps
+        # a disabled history is told by the grants it keeps; a busy one is the next pass's
+        if exc.code not in ("history_disabled", history.BUSY):
             errors.setdefault(None, exc.code)
     except Exception as exc:  # the months wait for the next pass; the grants' results stand
         errors.setdefault(None, _as_error(exc).code)
@@ -559,13 +560,16 @@ def gc(ctx):
 
 
 def _sync_history(ctx, gid, errors):
-    """The lines the history lacks of the grant, waiting for the history lock (gc only); a failure is the pass's
-    `history.errors`, never `pending`: the record stays the source."""
+    """The lines the history lacks of the grant. The history lock is tried without waiting, since the grant's lock is
+    held: a held history lock leaves the grant to the next pass, and the record stays the source. A failure is the
+    pass's `history.errors`, never `pending`."""
     try:
-        history.sync(ctx, gid, wait=True)
-    except (history.HistoryUnavailable, OSError, ValueError) as exc:
-        code = exc.code if isinstance(exc, history.HistoryUnavailable) else "history_write_failed"
-        errors.setdefault(gid, code)
+        history.sync(ctx, gid, wait=False)
+    except history.HistoryUnavailable as exc:
+        if exc.code != history.BUSY:
+            errors.setdefault(gid, exc.code)
+    except (OSError, ValueError):
+        errors.setdefault(gid, "history_write_failed")
 
 
 def _delete_after_history(ctx, gid, now, retention, errors):
@@ -581,13 +585,17 @@ def _delete_after_history(ctx, gid, now, retention, errors):
         try:
             history.require_enabled(ctx.root)
             if not history.settled(ctx.root, grant):
-                history.sync(ctx, gid, wait=True)
+                history.sync(ctx, gid, wait=False)  # a held history lock: the record waits for the next pass
                 grant = store.read_grant(ctx.root, gid)
                 if not history.settled(ctx.root, grant):
                     raise history.HistoryUnavailable("history_write_failed")
             history.make_durable(ctx.root, (grant.get("history_mark") or {}).get("files") or [])
-        except (history.HistoryUnavailable, OSError, ValueError) as exc:
-            errors[gid] = exc.code if isinstance(exc, history.HistoryUnavailable) else "history_write_failed"
+        except history.HistoryUnavailable as exc:
+            if exc.code != history.BUSY:
+                errors[gid] = exc.code
+            return False
+        except (OSError, ValueError):
+            errors[gid] = "history_write_failed"
             return False
         store.delete_grant(ctx.root, gid)
         return True

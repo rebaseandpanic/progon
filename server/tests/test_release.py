@@ -1365,6 +1365,26 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertIn({"grant_id": old["grant_id"], "action": "deleted"}, swept["removed"])
                 self.assertEqual([line["kind"] for line in history_lines(site.root, old["grant_id"])], ["grant"])
 
+    def test_a_held_history_lock_holds_up_no_pass_and_leaves_the_record_to_the_next_one(self):
+        site = Site(self)
+        old = self.retention_scenario(site, True)  # its release wrote no line: the line is gc's to write
+        results = []
+        with held_history_lock(site.root):  # another writer holds the history all along
+            worker = threading.Thread(target=lambda: results.append(
+                (site.call("gc"), site.call("drain", "--status"))), daemon=True)
+            worker.start()
+            worker.join(30)
+            self.assertFalse(worker.is_alive(), "gc waited for the history lock")
+        (code, swept, _), (status_code, _, _) = results[0]
+        self.assertEqual((code, status_code), (0, 0))
+        self.assertNotIn({"grant_id": old["grant_id"], "action": "deleted"}, swept["removed"])
+        self.assertIn("expired", [entry["action"] for entry in swept["removed"]])  # the others' work is done
+        self.assertEqual(swept["history"]["errors"], [])  # a busy history is no error: it is the next pass's
+        self.assertIsNotNone(site.stored(old))
+        swept = self.gc(site)
+        self.assertIn({"grant_id": old["grant_id"], "action": "deleted"}, swept["removed"])
+        self.assertEqual([line["kind"] for line in history_lines(site.root, old["grant_id"])], ["grant"])
+
     # ---- one `grant` line, whatever the passes ---------------------------------
 
     def test_passes_one_after_another_or_at_once_write_a_grants_line_once(self):
