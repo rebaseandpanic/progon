@@ -145,7 +145,10 @@ class ClassifyTest(unittest.TestCase):
         return result, [command for _, command, _, _ in transport.calls]
 
     def test_every_outcome_of_a_vm_is_one_class(self):
+        daemons = []
+
         def defect(argv, timeout):
+            daemons.append(threading.current_thread().daemon)
             raise ValueError("a defect")
 
         cases = [
@@ -167,6 +170,7 @@ class ClassifyTest(unittest.TestCase):
                 result, calls = self.classify(stats_reply, hello_reply)
                 self.assertEqual((result.label, result.status, result.code, calls), ("vm1", status, code, commands))
                 self.assertEqual(result.document is not None, status == stats.VALID)
+        self.assertEqual(daemons, [True])  # asked from the main thread, on a daemon thread: a stuck VM holds no exit
         # an error with exactly MIN_CALL_SECONDS of the budget left still asks hello, for that second
         ticks = iter([0.0, stats.POLL_SECONDS - stats.MIN_CALL_SECONDS])
         transport = Transport({("u@h1", "stats"): fail("invalid_arguments", 2),
@@ -283,11 +287,10 @@ class PollTest(unittest.TestCase):
 
     def test_all_three_requests_are_in_before_any_answer(self):
         clock = GateClock()
-        entered, release, daemons = set(), threading.Event(), []
+        entered, release = set(), threading.Event()
 
         def held(host):
             def answer(argv, timeout):
-                daemons.append(threading.current_thread().daemon)
                 entered.add(host)
                 release.wait(10)  # no VM answers until every one has been asked
                 return ok(**vm_document())
@@ -306,7 +309,6 @@ class PollTest(unittest.TestCase):
         self.assertEqual([(r.label, r.status) for r in results[0]],
                          [("vm1", stats.VALID), ("vm2", stats.VALID), ("vm3", stats.VALID)])
         self.assertEqual([timeout for _, command, _, timeout in transport.calls if command == "stats"], [15] * 3)
-        self.assertEqual(daemons, [True] * 3)
 
     def test_every_call_carries_the_base_of_the_config_not_the_owner_with_its_session(self):
         home = Path(tempfile.mkdtemp())
