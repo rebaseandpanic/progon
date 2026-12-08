@@ -26,7 +26,8 @@ class ArgumentsTest(unittest.TestCase):
 
     def test_every_form_of_since_gives_its_start_in_utc_and_its_own_label(self):
         cases = {"12h": NOW - 12 * 3600, "3d": NOW - 3 * 86400, "2w": NOW - 14 * 86400, "1d": NOW - 86400,
-                 "52w": NOW - 364 * 86400, "2026-12-01": float(calendar.timegm((2026, 12, 1, 0, 0, 0)))}
+                 "52w": NOW - 364 * 86400, "2026-12-01": float(calendar.timegm((2026, 12, 1, 0, 0, 0))),
+                 "1970-01-01": 0.0}
         for text, start in cases.items():
             with self.subTest(since=text):
                 for argv in (["--since", text], ["--since=" + text]):
@@ -43,7 +44,7 @@ class ArgumentsTest(unittest.TestCase):
         with mock.patch("progon.server.SshTransport", side_effect=AssertionError("a VM was asked")), \
                 mock.patch("progon.server.Server.call", side_effect=AssertionError("a VM was asked")):
             for text in ("0d", "-1d", "1.5d", "3m", "HEAD", "main~1", "2026-13-01", "2026-12-1", "", "2026-02-30",
-                         "7 d", "d", "1D"):
+                         "7 d", "d", "1D", "1969-12-31", "3000w"):
                 with self.subTest(since=text):
                     with self.assertRaises(UsageError):
                         stats.parse_args(["--since", text], NOW)
@@ -144,6 +145,9 @@ class ClassifyTest(unittest.TestCase):
         return result, [command for _, command, _, _ in transport.calls]
 
     def test_every_outcome_of_a_vm_is_one_class(self):
+        def defect(argv, timeout):
+            raise ValueError("a defect")
+
         cases = [
             (SILENT, None, stats.UNREACHABLE, None, ["stats"]),
             (fail("state_corrupt"), None, stats.CORRUPT, None, ["stats"]),
@@ -154,12 +158,23 @@ class ClassifyTest(unittest.TestCase):
             ((0, b"not json\n", b""), None, stats.FAILED, "bad_reply", ["stats"]),
             (ok(**vm_document(extra_field={"x": 1})), None, stats.VALID, None, ["stats"]),
             (ok(**vm_document()), None, stats.VALID, None, ["stats"]),  # a window without grants: an answer
+            (ok(**vm_document(coverage=dict(vm_document()["coverage"], refusals=None))), None, stats.VALID, None,
+             ["stats"]),  # no history to read the refusals from
+            (defect, None, stats.FAILED, "ValueError", ["stats"]),  # a defect of the call is this VM's mark only
         ]
         for stats_reply, hello_reply, status, code, commands in cases:
             with self.subTest(status=status, code=code):
                 result, calls = self.classify(stats_reply, hello_reply)
-                self.assertEqual((result.status, result.code, calls), (status, code, commands))
+                self.assertEqual((result.label, result.status, result.code, calls), ("vm1", status, code, commands))
                 self.assertEqual(result.document is not None, status == stats.VALID)
+        # an error with exactly MIN_CALL_SECONDS of the budget left still asks hello, for that second
+        ticks = iter([0.0, stats.POLL_SECONDS - stats.MIN_CALL_SECONDS])
+        transport = Transport({("u@h1", "stats"): fail("invalid_arguments", 2),
+                               ("u@h1", "hello"): ok(features=["export_paths"])})
+        result = stats.ask(vms(transport, 1)[0], NOW - 86400, "team", False, mock.Mock(monotonic=lambda: next(ticks)))
+        self.assertEqual((result.label, result.status), ("vm1", stats.TOO_OLD))
+        self.assertEqual([(command, timeout) for _, command, _, timeout in transport.calls],
+                         [("stats", stats.POLL_SECONDS), ("hello", stats.MIN_CALL_SECONDS)])
 
     def test_an_answer_without_any_part_of_the_skeleton_is_bad_reply(self):
         whole = vm_document()
@@ -178,7 +193,12 @@ class ClassifyTest(unittest.TestCase):
                 result, _ = self.classify(ok(**document))
                 self.assertEqual((result.status, result.code, result.document), (stats.FAILED, "bad_reply", None))
         for broken in ({"format": 2}, {"ended": -1}, {"verdicts": dict(whole["verdicts"], green="1")},
-                       {"wait": dict(whole["wait"], n=None)}):
+                       {"wait": dict(whole["wait"], n=None)}, {"wait": dict(whole["wait"], exact=[[1, 2, 3]])},
+                       {"wait": dict(whole["wait"], exact=[[1, -1]])}, {"capacity": dict(whole["capacity"], cpu="14")},
+                       {"coverage": dict(whole["coverage"], history="2026-11-01")},
+                       {"coverage": dict(whole["coverage"], skipped_lines=-1)},
+                       {"coverage": dict(whole["coverage"], refusals=[])},
+                       {"projects": dict(whole["projects"], items=[{"project": 1, "grants": 1}])}):
             with self.subTest(broken=broken):
                 result, _ = self.classify(ok(**vm_document(**broken)))
                 self.assertEqual((result.status, result.code), (stats.FAILED, "bad_reply"))
@@ -263,10 +283,11 @@ class PollTest(unittest.TestCase):
 
     def test_all_three_requests_are_in_before_any_answer(self):
         clock = GateClock()
-        entered, release = set(), threading.Event()
+        entered, release, daemons = set(), threading.Event(), []
 
         def held(host):
             def answer(argv, timeout):
+                daemons.append(threading.current_thread().daemon)
                 entered.add(host)
                 release.wait(10)  # no VM answers until every one has been asked
                 return ok(**vm_document())
@@ -285,6 +306,7 @@ class PollTest(unittest.TestCase):
         self.assertEqual([(r.label, r.status) for r in results[0]],
                          [("vm1", stats.VALID), ("vm2", stats.VALID), ("vm3", stats.VALID)])
         self.assertEqual([timeout for _, command, _, timeout in transport.calls if command == "stats"], [15] * 3)
+        self.assertEqual(daemons, [True] * 3)
 
     def test_every_call_carries_the_base_of_the_config_not_the_owner_with_its_session(self):
         home = Path(tempfile.mkdtemp())
@@ -415,11 +437,27 @@ class ShortOutputTest(unittest.TestCase):
         self.assertTrue(line.startswith("verdicts: INFRA <0.1% "), line)
         line = stats.short_lines([answer("vm1", ended=3, with_outcome=0)], "7d", "team")[1][2]
         self.assertEqual(line, "verdicts: INFRA - TIMEOUT - CANCELLED - OOM 0% expired 0% (no verdict: 100%)")
+        # whole from 10 on, one decimal below it, and 0.05 is the least share printed as a number
+        self.assertEqual([stats.percent(part, 2000) for part in (209, 200, 37, 1)], ["10%", "10%", "1.9%", "0.1%"])
+        self.assertEqual([stats.hours(value) for value in (10.4, 10, 2.25, 0.3, 0)], ["10", "10", "2.2", "0.3", "0"])
 
     def test_pool_percentiles_come_from_the_merged_distributions(self):
         first, second = [1, 2, 3], [100, 100, 100, 100, 130]
         merged = stats.merge_distributions([distribution(first), distribution(second)])
-        self.assertEqual((merged["n"], merged["max"]), (8, 130))
+        self.assertEqual(merged, {"n": 8, "max": 130, "exact": [[1, 1], [2, 1], [3, 1]], "geometric": [[33, 4], [39, 1]],
+                                  "exact_limit": 20, "alpha": 0.05})
+        own = {"n": 4, "max": 12.5, "exact": [[1, 1], [2, 1]], "geometric": [[1, 1], [3, 1]], "exact_limit": 10,
+               "alpha": 0.1}
+        without = {"n": 3, "max": 11, "exact": [[2, 2]], "geometric": [[1, 1]]}  # keeps the limit and growth before it
+        mixed = stats.merge_distributions([own, without])
+        self.assertEqual(mixed, {"n": 7, "max": 12.5, "exact": [[1, 1], [2, 3]], "geometric": [[1, 2], [3, 1]],
+                                 "exact_limit": 10, "alpha": 0.1})
+        # ranks 1, 4, 6 and 7 of 1 2 2 2 (10, 11] (10, 11] (12.1, 13.31]: a bucket is its upper bound, at most max
+        self.assertEqual([stats.percentile(mixed, fraction) for fraction in (0.1, 0.5, 0.8, 0.95)], [1, 2, 11.0, 12.5])
+        # without its own limit and growth, those of format 1: (20 * 1.05^8, 20 * 1.05^9], to 3 decimals
+        self.assertEqual(stats.percentile({"n": 1, "max": 40, "exact": [], "geometric": [[9, 1]]}, 0.5), 31.027)
+        # cells that count fewer than n: the rest is at most max
+        self.assertEqual(stats.percentile({"n": 3, "max": 40, "exact": [[1, 1]], "geometric": []}, 0.95), 40)
         for fraction, exact in ((0.5, 100), (0.95, 130)):  # nearest rank over 1 2 3 100 100 100 100 130
             self.assertEqual(exact_percentile(first + second, fraction), exact)
             self.assertLessEqual(abs(stats.percentile(merged, fraction) - exact), max(0.05 * exact, 1))
@@ -629,6 +667,72 @@ VM2_FULL = full_document(
                          cleanup_pending=True, exit_code=137)])
 
 
+def counters_only(record, **counts):
+    """`record` with an outcome that has only the named test counters (the others unknown)."""
+    outcome = dict(record["outcome"], passed=None, failed=None, skipped=None, other=None)
+    outcome.update(counts)
+    return dict(record, outcome=outcome)
+
+
+# Two answers that reach every branch of the aggregates and of --full: rows of one name on both VMs, a missing name,
+# keys a row leaves out, an other label, a tie of the end, each test counter alone, sums that need their rounding.
+WINDOW_SINCE = "2026-12-01T13:30:15Z"
+RICH_A = full_document(
+    ended=3, live=1, with_outcome=2, verdicts=verdicts(infra=1, other=1), oom=1,
+    expired={"activation": 1, "lease": 0}, mine=mine(2, 0, 0.100001), projects=projects([("beta", 1), ("alpha", 1)]),
+    wait=distribution([2] * 10), preparation=distribution([3, 3]), run=distribution([10]),
+    capacity={"cpu": 14.0, "memory_mib": 61440, "disk_mib": 100000},
+    peaks={"cpu": 2.12345, "memory_mib": 4096, "disk_mib": 2048, "grants": 3},
+    coverage=dict(vm_document()["coverage"], refusals={"since": WINDOW_SINCE, "incomplete_months": ["2026-11", "2026-12"]}),
+    days=[{"day": "2026-12-02", "grants": 2}, {"day": "2026-12-03", "grants": 1}],
+    verdicts_by_project=[
+        {"project": "beta", "started": cell(infra=1, other_labels={"WEIRD": 1}),
+         "not_started": {"verdicts": verdicts(), "other_labels": {"WEIRD": 1}}},
+        {"project": None, "started": cell(no_outcome=1), "not_started": cell()}],
+    verdicts_by_kind=[{"run_kind": "unit", "started": cell(infra=1, other=1, no_outcome=1, other_labels={"WEIRD": 1}),
+                       "not_started": cell()}],
+    expired_by_project=[{"project": "beta", "activation": 1, "lease": 0}],
+    expired_by_kind=[{"run_kind": "unit", "activation": 1, "lease": 0}],
+    usage={"by_base": [{"base": "team", "belonging": "inferred", "cpu_hours": 1, "gib_hours": 1},
+                       {"base": "team", "belonging": "confirmed", "cpu_hours": 0.100001, "gib_hours": 0.1},
+                       {"base": "alpha", "belonging": "inferred", "cpu_hours": 10.5, "gib_hours": 2}],
+           "by_project": [{"project": "beta", "cpu_hours": 1, "gib_hours": 1},
+                          {"project": "alpha", "cpu_hours": 9, "gib_hours": 1.5}],
+           "by_kind": [{"run_kind": "unit", "cpu_hours": 10.5, "gib_hours": 2.5}]},
+    refusals=[{"refusal": "transient_shortage", "count": 1}, {"refusal": "transient_shortage", "count": 2}],
+    broker_refusals={"count": 2, "incomplete": False},
+    grants=[counters_only(grant_record("g-b", "2026-12-03T10:00:00Z", "GREEN", 0), passed=1),
+            counters_only(grant_record("g-a", "2026-12-03T10:00:00Z", "FAILED", 3600, exit_code=1, oom=True,
+                                       cleanup_pending=True), failed=2),
+            grant_record("g-c", None, end=None, oom=None, cleanup_pending=None, cpu=0.5, exit_code=None, project=None,
+                         run_kind=None, started_at=None, finished_at=None)])
+RICH_B = full_document(
+    ended=2, live=0, with_outcome=2, verdicts=verdicts(failed=1, green=1), mine=mine(3, 0, 0.2),
+    projects=projects([("gamma", 3)]), wait=distribution([2] * 9 + [50]), preparation=distribution([30]),
+    run=distribution([100, 10]), peaks={"cpu": 16, "memory_mib": 8192, "disk_mib": 4096, "grants": 2},
+    coverage=dict(vm_document()["coverage"], refusals={"since": None, "incomplete_months": []}),
+    days=[{"day": "2026-12-02", "grants": 1}],
+    verdicts_by_project=[{"project": "beta", "started": cell(failed=1, other_labels={"WEIRD": 2}), "not_started": cell()},
+                         {"project": "alpha", "started": cell(green=1), "not_started": cell()}],
+    verdicts_by_kind=[{"run_kind": "e2e", "started": cell(failed=1, green=1), "not_started": cell()}],
+    expired_by_project=[{"project": "beta", "activation": 0, "lease": 2}, {"project": "alpha", "lease": 1}],
+    expired_by_kind=[{"run_kind": None, "activation": 0, "lease": 1}],
+    usage={"by_base": [{"base": "team", "belonging": "confirmed", "cpu_hours": 0.2},
+                       {"base": None, "belonging": "unknown", "cpu_hours": 2, "gib_hours": 1},
+                       {"base": "alpha", "belonging": "inferred", "gib_hours": 1}],
+           "by_project": [{"project": "проект", "cpu_hours": 1, "gib_hours": 1},
+                          {"project": None, "cpu_hours": 0.5, "gib_hours": 0.5}],
+           "by_kind": [{"run_kind": "e2e", "cpu_hours": 3, "gib_hours": 1.5}]},
+    refusals=[{"refusal": "draining", "count": 1}, {"refusal": "transient_shortage", "count": 4}],
+    grants=[counters_only(grant_record("g-d", "2026-12-02T08:00:00Z", "INFRASTRUCTURE FAILURE", 60, started=False,
+                                       started_at=None, finished_at=None, project="проект"), skipped=3),
+            counters_only(grant_record("g-e", "2026-12-04T00:00:00Z", "WEIRD", 59, base=None, belonging="unknown"),
+                          other=4)])
+del RICH_B["broker_refusals"]  # a document without it counts no refusal of the broker
+RICH_POLLS = [stats.Poll("vm0", stats.UNREACHABLE), stats.Poll("vm1", stats.VALID, document=RICH_A),
+              stats.Poll("vm2", stats.VALID, document=RICH_B), stats.Poll("vm3", stats.TOO_OLD)]
+
+
 class FullAndJsonTest(unittest.TestCase):
     """`--json` and `--full` (US-2, US-6, ФТ-001, ФТ-007, SC-004, SC-008, SC-010, SC-011, SC-019)."""
 
@@ -736,6 +840,150 @@ class FullAndJsonTest(unittest.TestCase):
         self.assertEqual((code, err), (0, []))
         self.assertIn("verdicts: INFRA 0% TIMEOUT 0% CANCELLED 0% OOM 0% expired 0%", out)
 
+    def test_json_holds_exactly_the_pool_of_two_answers_that_reach_every_branch(self):
+        code, out, err = stats.output(RICH_POLLS, stats.parse_args(["--json", "--since", "7d"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        half = {"numerator": 1, "denominator": 4}
+        none_of = {"numerator": 0, "denominator": 4}
+        pool = {
+            "ended": 5, "live": 1, "with_outcome": 4,
+            "vms": [{"label": "vm1", "ended": {"numerator": 3, "denominator": 5}},
+                    {"label": "vm2", "ended": {"numerator": 2, "denominator": 5}}],
+            "verdicts": {"infra": half, "timeout": none_of, "cancelled": none_of, "green": half, "failed": half,
+                         "configuration": none_of, "not_green": none_of, "baseline_not_confirmed": none_of,
+                         "other": half},
+            "no_verdict": {"numerator": 1, "denominator": 5}, "oom": {"numerator": 1, "denominator": 5},
+            "expired": {"activation": {"numerator": 1, "denominator": 5}, "lease": {"numerator": 0, "denominator": 5}},
+            "wait": {"n": 20, "max": 50, "p50": 2, "p95": 2},
+            "preparation": {"n": 3, "max": 30, "p50": 3, "p95": 30},
+            "run": {"n": 3, "max": 100, "p50": 10, "p95": 100},
+            "mine": {"confirmed": 5, "inferred": 0, "cpu_hours": 0.300001, "runs": {"numerator": 5, "denominator": 5},
+                     "projects": [{"project": "gamma", "grants": {"numerator": 3, "denominator": 5}},
+                                  {"project": "alpha", "grants": {"numerator": 1, "denominator": 5}},
+                                  {"project": "beta", "grants": {"numerator": 1, "denominator": 5}}],
+                     "projects_rest": {"numerator": 0, "denominator": 5}, "projects_approximate": False},
+            "days": [{"day": "2026-12-02", "grants": 3}, {"day": "2026-12-03", "grants": 1}],
+            "verdicts_by_project": [
+                {"project": "alpha", "started": cell(green=1), "not_started": cell()},
+                {"project": "beta", "started": cell(infra=1, failed=1, other_labels={"WEIRD": 3}),
+                 "not_started": cell(other_labels={"WEIRD": 1})},
+                {"project": None, "started": cell(no_outcome=1), "not_started": cell()}],
+            "verdicts_by_kind": [
+                {"run_kind": "e2e", "started": cell(failed=1, green=1), "not_started": cell()},
+                {"run_kind": "unit", "started": cell(infra=1, other=1, no_outcome=1, other_labels={"WEIRD": 1}),
+                 "not_started": cell()}],
+            "expired_by_project": [{"project": "alpha", "activation": 0, "lease": 1},
+                                   {"project": "beta", "activation": 1, "lease": 2}],
+            "expired_by_kind": [{"run_kind": "unit", "activation": 1, "lease": 0},
+                                {"run_kind": None, "activation": 0, "lease": 1}],
+            "usage": {"by_base": [{"base": "alpha", "belonging": "inferred", "cpu_hours": 10.5, "gib_hours": 3},
+                                  {"base": "team", "belonging": "confirmed", "cpu_hours": 0.300001, "gib_hours": 0.1},
+                                  {"base": "team", "belonging": "inferred", "cpu_hours": 1, "gib_hours": 1},
+                                  {"base": None, "belonging": "unknown", "cpu_hours": 2, "gib_hours": 1}],
+                      "by_project": [{"project": "alpha", "cpu_hours": 9, "gib_hours": 1.5},
+                                     {"project": "beta", "cpu_hours": 1, "gib_hours": 1},
+                                     {"project": "проект", "cpu_hours": 1, "gib_hours": 1},
+                                     {"project": None, "cpu_hours": 0.5, "gib_hours": 0.5}],
+                      "by_kind": [{"run_kind": "e2e", "cpu_hours": 3, "gib_hours": 1.5},
+                                  {"run_kind": "unit", "cpu_hours": 10.5, "gib_hours": 2.5}]},
+            "refusals": {"by_vm": [{"label": "vm1", "refusals": [{"refusal": "transient_shortage", "count": 3}]},
+                                   {"label": "vm2", "refusals": [{"refusal": "draining", "count": 1},
+                                                                 {"refusal": "transient_shortage", "count": 4}]}],
+                         "total": [{"refusal": "draining", "count": 1}, {"refusal": "transient_shortage", "count": 7}]},
+            "broker_refusals": {"count": 2, "incomplete": False},
+        }
+
+        def entry(label, outcome, document=None):
+            document = document or {}
+            return {"label": label, "outcome": outcome, "code": None, "window": document.get("window"),
+                    "capacity": document.get("capacity"), "coverage": document.get("coverage"),
+                    "peaks": document.get("peaks"), "ended": document.get("ended"), "live": document.get("live")}
+
+        grants = [dict(RICH_A["grants"][2], vm="vm1"), dict(RICH_B["grants"][0], vm="vm2"),
+                  dict(RICH_A["grants"][1], vm="vm1"), dict(RICH_A["grants"][0], vm="vm1"),
+                  dict(RICH_B["grants"][1], vm="vm2")]
+        expected = {"format": 1, "window": {"period": "7d", "since": WINDOW_SINCE}, "base": "team",
+                    "vms": [entry("vm0", "unreachable"), entry("vm1", "valid", RICH_A), entry("vm2", "valid", RICH_B),
+                            entry("vm3", "too_old")],
+                    "pool": pool, "grants": grants}
+        document = json.loads(out[0])
+        self.maxDiff = None
+        self.assertEqual(sorted(document), sorted(list(expected) + ["by_vm"]))
+        self.assertEqual(sorted(document["pool"]), sorted(pool))
+        for key in pool:
+            with self.subTest(pool=key):
+                self.assertEqual(document["pool"][key], pool[key])
+        for key in ("format", "window", "base", "vms", "grants"):
+            with self.subTest(key=key):
+                self.assertEqual(document[key], expected[key])
+        self.assertEqual([entry["label"] for entry in document["by_vm"]], ["vm1", "vm2"])
+        self.assertEqual(out, [json.dumps(document, ensure_ascii=False, sort_keys=True)])  # keys sorted, UTF-8 as is
+        self.assertIn('"project": "проект"', out[0])
+
+    def test_full_prints_exactly_the_pool_of_two_answers_that_reach_every_branch(self):
+        code, out, err = stats.output(RICH_POLLS, stats.parse_args(["--full", "--since", "7d"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        cpu, memory, disk = (note for _, _, _, note in (
+            ("cpu", "", "", "admission counts the measured load and, after a grant's start window, holds only its "
+                            "cpu_floor"),
+            ("memory", "", "", "after a grant's start window admission holds its measured memory, not what it requested"),
+            ("disk", "", "", "admission holds only the part of a grant's request not yet used")))
+        common = "owner team/claude=s1 base team (confirmed) "
+        self.assertEqual(out, [
+            "progon stats 7d (since 2026-12-01T13:30:15Z), base team",
+            "vm0 unreachable",
+            "vm1: answered, 3 ended, 1 live; peak 3 grants at once",
+            "  cpu: capacity 14, peak requested 2.123 (%s)" % cpu,
+            "  memory: capacity 61440 MiB, peak requested 4096 MiB (%s)" % memory,
+            "  disk: capacity 100000 MiB, peak requested 2048 MiB (%s)" % disk,
+            "vm2: answered, 2 ended, 0 live; peak 2 grants at once",
+            "  cpu: capacity 14, peak requested 16 (%s)" % cpu,
+            "  memory: capacity 61440 MiB, peak requested 8192 MiB (%s)" % memory,
+            "  disk: capacity 100000 MiB, peak requested 4096 MiB (%s)" % disk,
+            "vm3: server too old for stats, update it",
+            "pool 7d: 5 runs  vm1 60% vm2 40%  now: 1 running",
+            "wait: p50 2s p95 2s | prep p50 3s | run p50 10s",
+            "verdicts: INFRA 25% TIMEOUT 0% CANCELLED 0% OOM 20% expired 20% (no verdict: 20%)",
+            "you (team): 5 runs 100%, 0.3 cpu·h; top projects (of 5 confirmed): gamma 60%, alpha 20%, others 20%",
+            "wait for quota: 20 measured, p50 2s, p95 2s, max 50s",
+            "grants a day: 2026-12-02 3, 2026-12-03 1",
+            "verdicts by project:",
+            "  alpha: started: GREEN 1; not started: -",
+            "  beta: started: INFRA 1, FAILED 1, WEIRD 3; not started: WEIRD 1",
+            "  -: started: no verdict 1; not started: -",
+            "verdicts by kind:",
+            "  e2e: started: GREEN 1, FAILED 1; not started: -",
+            "  unit: started: INFRA 1, WEIRD 1, no verdict 1; not started: -",
+            "expired by project: alpha activation 0 lease 1, beta activation 1 lease 2",
+            "expired by kind: unit activation 1 lease 0, - activation 0 lease 1",
+            "OOM: 1",
+            "usage by base: alpha (inferred) 10 cpu·h 3 GiB·h, team (confirmed) 0.3 cpu·h 0.1 GiB·h, "
+            "team (inferred) 1 cpu·h 1 GiB·h, - (unknown) 2 cpu·h 1 GiB·h",
+            "usage by project: alpha 9 cpu·h 1.5 GiB·h, beta 1 cpu·h 1 GiB·h, проект 1 cpu·h 1 GiB·h, - 0.5 cpu·h 0.5 GiB·h",
+            "usage by kind: e2e 3 cpu·h 1.5 GiB·h, unit 10 cpu·h 2.5 GiB·h",
+            "refusals: vm1 transient_shortage 3 (partial: months incomplete 2026-11 2026-12); "
+            "vm2 draining 1, transient_shortage 4",
+            "broker refusals: 2",
+            "grants (5):",
+            "- vm1 g-c " + common + "project - kind - cpu 0.5 memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z "
+            "started - container ended - ended - end unknown exit - oom - cleanup pending - verdict - waited - tests -",
+            "2026-12-02T08:00:00Z vm2 g-d " + common + "project проект kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
+            "acquired 2026-12-01T10:00:00Z started - container ended - ended 2026-12-02T08:00:00Z end released exit 0 "
+            "oom no cleanup pending no verdict INFRASTRUCTURE FAILURE waited 1m00s tests -/-/3/-",
+            "2026-12-03T10:00:00Z vm1 g-a " + common + "project demo kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
+            "acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z container ended 2026-12-01T10:02:00Z "
+            "ended 2026-12-03T10:00:00Z end released exit 1 oom yes cleanup pending yes verdict FAILED waited 1h00m "
+            "tests -/2/-/-",
+            "2026-12-03T10:00:00Z vm1 g-b " + common + "project demo kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
+            "acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z container ended 2026-12-01T10:02:00Z "
+            "ended 2026-12-03T10:00:00Z end released exit 0 oom no cleanup pending no verdict GREEN waited 0s "
+            "tests 1/-/-/-",
+            "2026-12-04T00:00:00Z vm2 g-e owner team/claude=s1 base - (unknown) project demo kind unit cpu 2 "
+            "memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z "
+            "container ended 2026-12-01T10:02:00Z ended 2026-12-04T00:00:00Z end released exit 0 oom no "
+            "cleanup pending no verdict WEIRD waited 59s tests -/-/-/4",
+        ])
+
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]
         polls = [stats.Poll("vm1", stats.VALID, document=full_document()),
@@ -746,8 +994,16 @@ class FullAndJsonTest(unittest.TestCase):
                      coverage, refusals={"since": "2026-12-04T00:00:00Z", "incomplete_months": ["2026-12"]}),
                      refusals=[{"refusal": "draining", "count": 1}]))]
         _, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
-        self.assertIn("refusals: vm1 0; vm2 not measured (no history); vm3 0 (partial: since 2026-12-04T00:00:00Z); "
-                      "vm4 draining 1 (partial: since 2026-12-04T00:00:00Z, months incomplete 2026-12)", out)
+        self.assertEqual([stats.refusal_coverage(result.document) for result in polls],
+                         ["full", "none", "partial", "partial"])
+        tail = out[out.index("wait for quota: 0 measured, p50 -, p95 -, max -"):]
+        self.assertEqual(tail, [
+            "wait for quota: 0 measured, p50 -, p95 -, max -", "grants a day: -", "verdicts by project: -",
+            "verdicts by kind: -", "expired by project: -", "expired by kind: -", "OOM: 0", "usage by base: -",
+            "usage by project: -", "usage by kind: -",
+            "refusals: vm1 0; vm2 not measured (no history); vm3 0 (partial: since 2026-12-04T00:00:00Z); "
+            "vm4 draining 1 (partial: since 2026-12-04T00:00:00Z, months incomplete 2026-12)",
+            "broker refusals: 0", "grants (0):"])
 
     def test_with_no_valid_answer_json_still_prints_its_object_and_the_marks_go_to_stderr(self):
         polls = [stats.Poll("vm1", stats.TOO_OLD), stats.Poll("vm2", stats.FAILED, "internal_error"),
@@ -763,6 +1019,7 @@ class FullAndJsonTest(unittest.TestCase):
                                "vm2: stats failed (internal_error); vm3 unreachable"])
         for argv in ([], ["--full"]):
             self.assertEqual(stats.output(polls, stats.parse_args(argv, NOW), "team"), (2, [], err))
+        self.assertEqual(stats.short_lines(polls, "7d", "team"), (2, err))
 
     def test_json_keeps_a_late_coverage_and_the_refusals_it_misses(self):
         code, out, _ = stats.output(self.POLLS, stats.parse_args(["--json"], NOW), "team")
