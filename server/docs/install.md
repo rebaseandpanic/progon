@@ -215,9 +215,10 @@ The end of `install.sh` prints two JSON lines:
   `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7).
   A `config_invalid` error names the file and, when one is at fault, the key.
 
-`status`, the first command of the root that reads `server.toml`, also enables the run
-history: `ROOT/state/history/meta.json` then exists and records when (protocol §2, "Run
-history"). An updated root gets it from the same `status`; one that has it keeps it.
+`status`, the first command of the root that reads `server.toml`, also tries to enable the
+run history: `ROOT/state/history/meta.json` then exists and records when (protocol §2, "Run
+history"). While the history lock is held or the file cannot be made, the next command that
+reads `server.toml` enables it. An updated root is the same; one that has the file keeps it.
 
 `status` reads `/proc` and the root's filesystem; on an empty root it does not call
 Docker. Docker access, the image pull and the run container are proven by the first
