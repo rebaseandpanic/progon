@@ -194,6 +194,17 @@ def _days(env_name, section, key, default, source):
     return value
 
 
+def owner_base(explicit, run_owner, source, base=user_at_host):
+    """The owner's base (protocol §3 `report`, `stats`): PROGON_OWNER as it is; else run.owner from the config file
+    `source`; else `<user>@<hostname>`. Never a session suffix: the grants of every session of the base are the
+    caller's. The source taken must be usable as an owner, as for `compose_owner`."""
+    if explicit:
+        return _usable(explicit, "PROGON_OWNER")
+    if run_owner:
+        return _usable(run_owner, "run.owner in %s" % source)
+    return _usable(base(), "<user>@<hostname>")
+
+
 class Config:
     def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None, *,
                  run_owner=None, owner_env=(), keep_days=KEEP_DAYS, keep_results_days=KEEP_RESULTS_DAYS):
@@ -204,6 +215,7 @@ class Config:
         self._run_owner = run_owner
         self.owner_env = list(owner_env)
         self._composed = None
+        self._base = None
         self.home = home
         self.profile_path = profile_path
         self.notify_command = notify_command
@@ -222,6 +234,13 @@ class Config:
         """The grant owner (`compose_owner`), needed only by a run's request: worked out at the first use and kept
         for this process, so every part a command prepares gets the same one."""
         return self._compose()[0]
+
+    @property
+    def owner_base(self):
+        """The owner's base (`owner_base`): worked out at the first use and kept for this process."""
+        if self._base is None:
+            self._base = owner_base(self._explicit_owner, self._run_owner, self.source)
+        return self._base
 
     @property
     def owner_warnings(self):
@@ -333,10 +352,12 @@ def load_config(path=None):
     for name, section in (("vm", vm), ("run", run)):
         if not isinstance(section, dict):
             raise ProgonError("config", "%s: [%s] must be a table" % (source, name))
-    for name, section, keys in (("vm", vm, ("env_script",)), ("run", run, ("owner", "home"))):
+    for name, section, keys in (("vm", vm, ("env_script",)), ("run", run, ("home",))):
         for key in keys:
             if key in section and (not isinstance(section[key], str) or not section[key]):
                 raise ProgonError("config", "%s: %s.%s must be a non-empty string" % (source, name, key))
+    if "owner" in run and not isinstance(run["owner"], str):  # an empty string is no owner: the default is taken
+        raise ProgonError("config", "%s: run.owner must be a string" % source)
     for section, allowed in ((vm, {"hosts", "root", "env_script"}),
                              (run, {"owner", "owner_env", "home", "profile_path", "notify_command", "netrc_file",
                                     "keep_days", "keep_results_days"})):
@@ -376,5 +397,5 @@ def load_config(path=None):
     keep_days = _days("PROGON_KEEP_DAYS", run, "keep_days", KEEP_DAYS, source)
     keep_results_days = _days("PROGON_KEEP_RESULTS_DAYS", run, "keep_results_days", KEEP_RESULTS_DAYS, source)
     return Config(hosts, root, env_script, explicit_owner, home, profile_path, notify, source, netrc_file,
-                  run_owner=run.get("owner"), owner_env=owner_env, keep_days=keep_days,
+                  run_owner=run.get("owner") or None, owner_env=owner_env, keep_days=keep_days,
                   keep_results_days=keep_results_days)

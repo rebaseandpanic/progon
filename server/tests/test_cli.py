@@ -1,10 +1,12 @@
 """Protocol envelope (protocol §3): one JSON object, exit classes, protocol mismatch, stream errors on stderr."""
 
+import argparse
 import fcntl
 import functools
 import io
 import json
 import os
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -12,7 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import progon_server
-from progon_server import cli, preparation
+from progon_server import cli, preparation, store
 from tests.broker_fakes import FakeNative, image_id
 from tests.test_preparation import checked
 from tests.support import Site
@@ -142,12 +144,73 @@ class CliTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
 
+    def test_report_ignores_arguments_it_does_not_know_and_every_other_command_refuses_them(self):
+        grant = self.site.grant()
+        cred = self.site.cred(grant)
+        outcome = ("--verdict", "GREEN", "--waited-seconds", "0", "--base", "alice")
+        self.site.ok(self.site.call("report", *cred, *outcome, "--future-x", "1"))
+        # `--pass` is no abbreviation of `--passed`: the outcome has no counter
+        self.site.ok(self.site.call("report", *cred, "--verdict", "FAILED", "--waited-seconds", "0", "--base", "alice",
+                                    "--pass", "3"))
+        recorded = self.site.stored(grant)["client_outcome"]
+        self.assertEqual(recorded["verdict"], "FAILED")
+        self.assertNotIn("passed", recorded)
+        parser = cli.build_parser()
+        commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+        for command in sorted(commands.choices):
+            if command in ("report", "stats"):
+                continue
+            with self.subTest(command=command):
+                before, _, _ = self.site.call(command)  # a usage error already without it, or none
+                code, document, _ = self.site.call(command, "--future-x", "1")
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"), document)
+                if before != 2:
+                    self.assertIn("unrecognized arguments: --future-x 1", document["error"]["message"])
+        self.assertNotIn("refused:report", [event["kind"] for event in self.site.stored(grant)["events"]])
+
+    def test_stats_answers_its_document_for_the_window_it_is_given(self):
+        grant = self.site.grant()
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        self.site.clock.advance(5)
+        short = self.site.ok(self.site.call("stats", "--base", "alice"))
+        skeleton = {"ok", "format", "window", "coverage", "ended", "live", "with_outcome", "verdicts", "oom", "expired",
+                    "mine", "projects", "wait", "preparation", "run", "capacity", "peaks"}
+        self.assertEqual(set(short), skeleton)
+        self.assertEqual((short["ended"], short["mine"]["inferred"]), (1, 1))
+        self.assertEqual(short["window"]["since"], store.iso(self.site.clock() - 7 * 86400))
+        full = self.site.ok(self.site.call("stats", "--base", "alice", "--full"))
+        self.assertEqual([record["grant_id"] for record in full["grants"]], [grant["grant_id"]])
+        self.assertTrue(skeleton < set(full))
+        # unknown arguments are ignored, and `--ful` is none of the known ones: the document stays short
+        self.assertEqual(set(self.site.ok(self.site.call("stats", "--future-x", "1"))), skeleton)
+        self.assertEqual(set(self.site.ok(self.site.call("stats", "--ful"))), skeleton)
+
+    def test_stats_reads_since_as_utc_whatever_the_zone_and_refuses_another_form(self):
+        zone = os.environ.get("TZ")
+        self.addCleanup(time.tzset)
+        self.addCleanup(lambda: os.environ.__setitem__("TZ", zone) if zone is not None else os.environ.pop("TZ", None))
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        document = self.site.ok(self.site.call("stats", "--since", "2026-12-01T00:00:00Z"))
+        self.assertEqual(document["window"]["since"], "2026-12-01T00:00:00Z")
+        for since in ("2026-12-01", "2026-12-01T00:00:00+03:00", "2026-12-01 00:00:00Z", "2026-13-01T00:00:00Z",
+                      "2026-12-01T00:00:00.5Z", "yesterday", ""):
+            with self.subTest(since=since):
+                code, document, _ = self.site.call("stats", "--since", since)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+    def test_stats_answers_on_a_drained_vm(self):
+        self.site.ok(self.site.call("drain", "--reason", "maintenance"))
+        code, document = self.site.acquire()
+        self.assertEqual(code, 10, document)
+        self.assertEqual(self.site.ok(self.site.call("stats"))["ended"], 0)
+
     def test_hello_reports_protocol_and_client_location(self):
         code, document, _ = self.site.call("hello")
         self.assertEqual(code, 0)
         self.assertTrue(document["ok"])
         self.assertEqual(document["protocol"], 1)
-        self.assertEqual(document["features"], ["export_paths", "token_stdin"])  # none that needs the config
+        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report", "stats"])  # none needs the config
         self.assertEqual(document["client_path"], str(self.site.root / "dist" / "progon.pyz"))
         self.assertIsNone(document["client_version"])
 

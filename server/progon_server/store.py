@@ -10,10 +10,11 @@ Layout (protocol §2):
   state/grants/<gid>.open    present while the grant is open: a cleanup removes it first, which needs no room on
                              the disk, so the grant is closed to image preparation and its cleanup is found again
                              even when the record cannot be written (grants that carry `open_file`)
+  state/history/lock         flock of every write of the run history (progon_server/history.py)
 
-Lock order is global, then cleanup, then per-grant; nothing takes the global lock while
-holding a grant lock, nor the cleanup lock while holding a grant lock. Locks are reentrant inside one thread, so code
-that already holds a grant lock may call `append_event` for the same grant. Another thread of the same process (the
+Lock order is global, then cleanup, then per-grant, then history; nothing takes the global lock while
+holding a grant lock, nor the cleanup lock while holding a grant lock, nor any of them while holding the history
+lock. Locks are reentrant inside one thread, so code that already holds a grant lock may call `append_event` for the same grant. Another thread of the same process (the
 broker serves requests in threads) opens a descriptor of its own and waits in `flock` like another process: flocks of
 separate open files conflict inside one process too.
 """

@@ -60,6 +60,22 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual((caught.exception.code, caught.exception.details["key"]),
                                  ("config_invalid", "cpu_floor"))
 
+    def test_history_months_is_a_whole_number_of_at_least_one_and_six_by_default(self):
+        self.assertEqual(config.parse(tomllib.loads(SERVER_TOML)).history_months, 6)
+        for value in (1, 12):
+            with self.subTest(value=value):
+                document = tomllib.loads(SERVER_TOML)
+                document["history_months"] = value
+                self.assertEqual(config.parse(document).history_months, value)
+        for value in (0, -1, 1.5, "6", True):
+            with self.subTest(value=value):
+                document = tomllib.loads(SERVER_TOML)
+                document["history_months"] = value
+                with self.assertRaises(ProgonError) as caught:
+                    config.parse(document)
+                self.assertEqual((caught.exception.code, caught.exception.details["key"]),
+                                 ("config_invalid", "history_months"))
+
     def test_buildkit_image_is_optional_and_a_string_when_set(self):
         self.assertIsNone(config.parse(tomllib.loads(SERVER_TOML)).buildkit_image)
         document = tomllib.loads(SERVER_TOML)

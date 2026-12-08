@@ -45,6 +45,7 @@ EXIT_CODES = {
     "reclaim_failed": EXIT_INFRASTRUCTURE,
     "buildkit_failed": EXIT_INFRASTRUCTURE,
     "state_corrupt": EXIT_INFRASTRUCTURE,
+    "report_unrecorded": EXIT_INFRASTRUCTURE,
     "remove_failed": EXIT_INFRASTRUCTURE,
     "internal_error": EXIT_INFRASTRUCTURE,
 }

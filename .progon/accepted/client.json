@@ -1,0 +1,1761 @@
+{
+  "entries": [
+    {
+      "date": "2026-12-08T17:13:16Z",
+      "digest": "sha256:37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:bb90f007d966c3d43525dcb6b3beeb2877df1af6e00bc5ea840d32c77228e5c0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, None, server.CALL_TIMEOUT,",
+          "scope": "progon.orchestrate.x__send_outcome",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, None, server.CALL_TIMEOUT,",
+        "source": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,"
+      },
+      "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:16Z",
+      "digest": "sha256:639dfcfaa4481488ff35d3920b29a49e089431192bab78c7f97ac1904cabe22e",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:bb90f007d966c3d43525dcb6b3beeb2877df1af6e00bc5ea840d32c77228e5c0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", None,",
+          "scope": "progon.orchestrate.x__send_outcome",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r639dfcfaa4481488ff35d3920b29a49e089431192bab78c7f97ac1904cabe22e",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", None,",
+        "source": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,"
+      },
+      "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:16Z",
+      "digest": "sha256:63bc8c153005e1a1973fa437c13d5a99f0c877fe044d842576ccdb15462c798e",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:bb90f007d966c3d43525dcb6b3beeb2877df1af6e00bc5ea840d32c77228e5c0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise server.ServerError(None, \"report\", server.CALL_TIMEOUT,",
+          "scope": "progon.orchestrate.x__send_outcome",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r63bc8c153005e1a1973fa437c13d5a99f0c877fe044d842576ccdb15462c798e",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                raise server.ServerError(None, \"report\", server.CALL_TIMEOUT,",
+        "source": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,"
+      },
+      "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:16Z",
+      "digest": "sha256:759055b770f35e436e53367f398d6e89368936a61cdc4ccc6bfe3132fb67c9b5",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:bb90f007d966c3d43525dcb6b3beeb2877df1af6e00bc5ea840d32c77228e5c0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"XXreportXX\", server.CALL_TIMEOUT,",
+          "scope": "progon.orchestrate.x__send_outcome",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r759055b770f35e436e53367f398d6e89368936a61cdc4ccc6bfe3132fb67c9b5",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"XXreportXX\", server.CALL_TIMEOUT,",
+        "source": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,"
+      },
+      "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:16Z",
+      "digest": "sha256:afc53ae44d4e0081e208701b389d669984acff437bd6b65b885fd24a64ee7640",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:bb90f007d966c3d43525dcb6b3beeb2877df1af6e00bc5ea840d32c77228e5c0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"REPORT\", server.CALL_TIMEOUT,",
+          "scope": "progon.orchestrate.x__send_outcome",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rafc53ae44d4e0081e208701b389d669984acff437bd6b65b885fd24a64ee7640",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                raise server.ServerError(delivery[\"grant\"].server.label, \"REPORT\", server.CALL_TIMEOUT,",
+        "source": "                raise server.ServerError(delivery[\"grant\"].server.label, \"report\", server.CALL_TIMEOUT,"
+      },
+      "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:14Z",
+      "digest": "sha256:73dbdb8ee929082cc8bbfe234b1a7d6dbebd3a21a180d9e68b5ce64981380dfe",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:88c3c5b282093892bfc047e36418422215bc571bc5bbb135d011177132cd5e26",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Server"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return self.call(\"stats\", args, timeout=timeout, interrupt=interrupt)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "        return self.call(\"stats\", args, timeout=timeout, interrupt=None)",
+          "scope": "progon.server.xǁServerǁstats",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r73dbdb8ee929082cc8bbfe234b1a7d6dbebd3a21a180d9e68b5ce64981380dfe",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "        return self.call(\"stats\", args, timeout=timeout, interrupt=None)",
+        "source": "        return self.call(\"stats\", args, timeout=timeout, interrupt=interrupt)"
+      },
+      "reason": "equivalent for every caller: the only callers of Grant.report (orchestrate._send_outcome) and Server.stats (stats.ask) pass no interrupt, so it is None either way",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:14Z",
+      "digest": "sha256:c429974e60a1c98361bb2bc25c9b4e52aae4e13baaf613cc2f4acdf6fcbd4f49",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:88c3c5b282093892bfc047e36418422215bc571bc5bbb135d011177132cd5e26",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Server"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return self.call(\"stats\", args, timeout=timeout, interrupt=interrupt)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "        return self.call(\"stats\", args, timeout=timeout, )",
+          "scope": "progon.server.xǁServerǁstats",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc429974e60a1c98361bb2bc25c9b4e52aae4e13baaf613cc2f4acdf6fcbd4f49",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "        return self.call(\"stats\", args, timeout=timeout, )",
+        "source": "        return self.call(\"stats\", args, timeout=timeout, interrupt=interrupt)"
+      },
+      "reason": "equivalent for every caller: the only callers of Grant.report (orchestrate._send_outcome) and Server.stats (stats.ask) pass no interrupt, so it is None either way",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:14Z",
+      "digest": "sha256:2e8c689a36f4ae194e9bfe0c78d0efc7ce1f0097db9ad2a7b8fc2aa3b4848eb7",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ddb1cec6de8b5b187f35f97382148dc848a7d0f165687f03b9933ebec6b34e4f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Grant"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 11,
+            "whole_lines": true
+          },
+          "replacement": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=None)",
+          "scope": "progon.server.xǁGrantǁreport",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2e8c689a36f4ae194e9bfe0c78d0efc7ce1f0097db9ad2a7b8fc2aa3b4848eb7",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 518,
+        "mutator": "mutmut",
+        "replacement": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=None)",
+        "source": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)"
+      },
+      "reason": "equivalent for every caller: the only callers of Grant.report (orchestrate._send_outcome) and Server.stats (stats.ask) pass no interrupt, so it is None either way",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:13Z",
+      "digest": "sha256:7a8a0dd1a5b6e7d022823fa9686f1e0b571f67d7a6fa5823d70de7449928cfe0",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ddb1cec6de8b5b187f35f97382148dc848a7d0f165687f03b9933ebec6b34e4f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Grant"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 11,
+            "whole_lines": true
+          },
+          "replacement": "        return self._call(\"report\", args, observe=None, timeout=limit, interrupt=interrupt)",
+          "scope": "progon.server.xǁGrantǁreport",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7a8a0dd1a5b6e7d022823fa9686f1e0b571f67d7a6fa5823d70de7449928cfe0",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 518,
+        "mutator": "mutmut",
+        "replacement": "        return self._call(\"report\", args, observe=None, timeout=limit, interrupt=interrupt)",
+        "source": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)"
+      },
+      "reason": "equivalent: observe=None is as false as observe=False for the observer test in Server._call",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:14Z",
+      "digest": "sha256:ad04f4d0cb806d17867e4233e0af223d44126c38116d180e33a758915c918199",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ddb1cec6de8b5b187f35f97382148dc848a7d0f165687f03b9933ebec6b34e4f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Grant"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 11,
+            "whole_lines": true
+          },
+          "replacement": "        return self._call(\"report\", args, observe=False, timeout=limit, )",
+          "scope": "progon.server.xǁGrantǁreport",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rad04f4d0cb806d17867e4233e0af223d44126c38116d180e33a758915c918199",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 518,
+        "mutator": "mutmut",
+        "replacement": "        return self._call(\"report\", args, observe=False, timeout=limit, )",
+        "source": "        return self._call(\"report\", args, observe=False, timeout=limit, interrupt=interrupt)"
+      },
+      "reason": "equivalent for every caller: the only callers of Grant.report (orchestrate._send_outcome) and Server.stats (stats.ask) pass no interrupt, so it is None either way",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:6afe027b6c256d151238e9be79faf57a0638577178c9650f92a4c2c2cfe3f731",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ce24237b20f2347c786ad81f87f08e94133f2dfe4705fa70954f8656c6bfe00c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise UsageError(\"--since takes <N>h, <N>d, <N>w (N from 1) or YYYY-MM-DD, not %r\\n%s\" % (text, USAGE))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            raise UsageError(\"--since takes <n>h, <n>d, <n>w (n from 1) or yyyy-mm-dd, not %r\\n%s\" % (text, USAGE))",
+          "scope": "progon.stats.x_window_start",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6afe027b6c256d151238e9be79faf57a0638577178c9650f92a4c2c2cfe3f731",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 43,
+        "mutator": "mutmut",
+        "replacement": "            raise UsageError(\"--since takes <n>h, <n>d, <n>w (n from 1) or yyyy-mm-dd, not %r\\n%s\" % (text, USAGE))",
+        "source": "            raise UsageError(\"--since takes <N>h, <N>d, <N>w (N from 1) or YYYY-MM-DD, not %r\\n%s\" % (text, USAGE))"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:17512914d753aebe7a4356b083591e508c35901b4faaf42f2fc87a98eb102246",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ce24237b20f2347c786ad81f87f08e94133f2dfe4705fa70954f8656c6bfe00c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise UsageError(\"--SINCE %S STARTS BEFORE 1970\\n%S\" % (text, USAGE))",
+          "scope": "progon.stats.x_window_start",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r17512914d753aebe7a4356b083591e508c35901b4faaf42f2fc87a98eb102246",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 51,
+        "mutator": "mutmut",
+        "replacement": "        raise UsageError(\"--SINCE %S STARTS BEFORE 1970\\n%S\" % (text, USAGE))",
+        "source": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:8bfb1ead745f8a9cbe90b91a51ac9eeb0d59ca4bf6a28be8ddf4dd1a8d468491",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ce24237b20f2347c786ad81f87f08e94133f2dfe4705fa70954f8656c6bfe00c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise UsageError(None)",
+          "scope": "progon.stats.x_window_start",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8bfb1ead745f8a9cbe90b91a51ac9eeb0d59ca4bf6a28be8ddf4dd1a8d468491",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 51,
+        "mutator": "mutmut",
+        "replacement": "        raise UsageError(None)",
+        "source": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:a3e7634bdfa85ee4c568e10031f963a34838d9f15192811ca04fdcdfb75d6bde",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ce24237b20f2347c786ad81f87f08e94133f2dfe4705fa70954f8656c6bfe00c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise UsageError(\"XX--since %s starts before 1970\\n%sXX\" % (text, USAGE))",
+          "scope": "progon.stats.x_window_start",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra3e7634bdfa85ee4c568e10031f963a34838d9f15192811ca04fdcdfb75d6bde",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 51,
+        "mutator": "mutmut",
+        "replacement": "        raise UsageError(\"XX--since %s starts before 1970\\n%sXX\" % (text, USAGE))",
+        "source": "        raise UsageError(\"--since %s starts before 1970\\n%s\" % (text, USAGE))"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:2c26c6f3152771ed07d5ad82e5536ebd303ef75a8b525042f72994307e52b7ec",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:643b371f2dfa2f5198a42cdc7b5d9b63fd6b6823f4b8754dc18976f006d16a8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise UsageError(\"--since is given twice\\n%s\" % USAGE)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "                raise UsageError(None)",
+          "scope": "progon.stats.x_parse_args",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2c26c6f3152771ed07d5ad82e5536ebd303ef75a8b525042f72994307e52b7ec",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 67,
+        "mutator": "mutmut",
+        "replacement": "                raise UsageError(None)",
+        "source": "                raise UsageError(\"--since is given twice\\n%s\" % USAGE)"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:ef6cfcd668270484cfed33fac65917f605f32dc89a99028a76bf0894d830aebe",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:643b371f2dfa2f5198a42cdc7b5d9b63fd6b6823f4b8754dc18976f006d16a8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise UsageError(\"--since is given twice\\n%s\" % USAGE)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "                raise UsageError(\"XX--since is given twice\\n%sXX\" % USAGE)",
+          "scope": "progon.stats.x_parse_args",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ref6cfcd668270484cfed33fac65917f605f32dc89a99028a76bf0894d830aebe",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 67,
+        "mutator": "mutmut",
+        "replacement": "                raise UsageError(\"XX--since is given twice\\n%sXX\" % USAGE)",
+        "source": "                raise UsageError(\"--since is given twice\\n%s\" % USAGE)"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:4cedd08cf470a2fb47e854339f716007bcc8f8afde1a9fb978bf109265ee4011",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:643b371f2dfa2f5198a42cdc7b5d9b63fd6b6823f4b8754dc18976f006d16a8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    raise UsageError(\"--since needs a value\\n%s\" % USAGE)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "                    raise UsageError(None)",
+          "scope": "progon.stats.x_parse_args",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4cedd08cf470a2fb47e854339f716007bcc8f8afde1a9fb978bf109265ee4011",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 71,
+        "mutator": "mutmut",
+        "replacement": "                    raise UsageError(None)",
+        "source": "                    raise UsageError(\"--since needs a value\\n%s\" % USAGE)"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:08Z",
+      "digest": "sha256:70352d9a134f60f387b5e527fc7f9703851e265a9dd910577d696d4ed58e23ca",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:643b371f2dfa2f5198a42cdc7b5d9b63fd6b6823f4b8754dc18976f006d16a8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    raise UsageError(\"--since needs a value\\n%s\" % USAGE)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "                    raise UsageError(\"XX--since needs a value\\n%sXX\" % USAGE)",
+          "scope": "progon.stats.x_parse_args",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r70352d9a134f60f387b5e527fc7f9703851e265a9dd910577d696d4ed58e23ca",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 71,
+        "mutator": "mutmut",
+        "replacement": "                    raise UsageError(\"XX--since needs a value\\n%sXX\" % USAGE)",
+        "source": "                    raise UsageError(\"--since needs a value\\n%s\" % USAGE)"
+      },
+      "reason": "unproductive: the text of a UsageError of stats --since; it stays a UsageError (exit 64, tested), and no code branches on its exact text",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:09Z",
+      "digest": "sha256:52b9314cdae54a5ee18b6bb23cfd0fe3ec664812731fdae41e09825db1a0866c",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:659927895faeb174608b1b7b93002798c2b78d7cd8f161e0239f8979cf90e48e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        document = srv.stats(since, base, full, timeout=POLL_SECONDS)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "        document = srv.stats(since, base, full, )",
+          "scope": "progon.stats.x_ask",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r52b9314cdae54a5ee18b6bb23cfd0fe3ec664812731fdae41e09825db1a0866c",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 172,
+        "mutator": "mutmut",
+        "replacement": "        document = srv.stats(since, base, full, )",
+        "source": "        document = srv.stats(since, base, full, timeout=POLL_SECONDS)"
+      },
+      "reason": "equivalent: without a timeout Server.call takes TIMEOUTS[stats], 15 s, the same as POLL_SECONDS",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:09Z",
+      "digest": "sha256:9354c2ef8452f674470b36f4e80d4ee6f3f3f343b6df0464d6d361260b5aec2d",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:659927895faeb174608b1b7b93002798c2b78d7cd8f161e0239f8979cf90e48e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        document = srv.stats(since, base, full, timeout=POLL_SECONDS)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "        document = srv.stats(since, base, full, timeout=None)",
+          "scope": "progon.stats.x_ask",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9354c2ef8452f674470b36f4e80d4ee6f3f3f343b6df0464d6d361260b5aec2d",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 172,
+        "mutator": "mutmut",
+        "replacement": "        document = srv.stats(since, base, full, timeout=None)",
+        "source": "        document = srv.stats(since, base, full, timeout=POLL_SECONDS)"
+      },
+      "reason": "equivalent: without a timeout Server.call takes TIMEOUTS[stats], 15 s, the same as POLL_SECONDS",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:11Z",
+      "digest": "sha256:db23aeeff35ebe09adca989874801eee1d5c922ac9cfb175ac23a363ade75fee",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9c4d7331c5d84e2143c9dd51f6ad45621b77843c8f0c59e35816a1bec0e959ee",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return poll(servers, options.since, config.owner_base, options.full or options.json, clock)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "    return poll(servers, options.since, config.owner_base, options.full or options.json, )",
+          "scope": "progon.stats.x_ask_pool",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdb23aeeff35ebe09adca989874801eee1d5c922ac9cfb175ac23a363ade75fee",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 217,
+        "mutator": "mutmut",
+        "replacement": "    return poll(servers, options.since, config.owner_base, options.full or options.json, )",
+        "source": "    return poll(servers, options.since, config.owner_base, options.full or options.json, clock)"
+      },
+      "reason": "equivalent for every caller: no caller passes a clock to ask_pool (cli.cmd_stats takes its default), and its default and poll's are both the time module",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:55Z",
+      "digest": "sha256:6e2dfb23ad6cb4f6a9d264394e957c34ea7c7f03f32b9491467edf9d531c5f46",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:4faf5cd8826d99f165cdd802abda148ff55701ede5a4d8572bb659c1c8689c5b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                 \"cpu_hours\": round(sum(document[\"mine\"][\"cpu_hours\"] for document in documents), 6)},",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "                 \"cpu_hours\": round(sum(document[\"mine\"][\"cpu_hours\"] for document in documents), 7)},",
+          "scope": "progon.stats.x_pool",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6e2dfb23ad6cb4f6a9d264394e957c34ea7c7f03f32b9491467edf9d531c5f46",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 297,
+        "mutator": "mutmut",
+        "replacement": "                 \"cpu_hours\": round(sum(document[\"mine\"][\"cpu_hours\"] for document in documents), 7)},",
+        "source": "                 \"cpu_hours\": round(sum(document[\"mine\"][\"cpu_hours\"] for document in documents), 6)},"
+      },
+      "reason": "equivalent: the server rounds every cpu_hours and gib_hours to 6 decimals, so a sum of them rounds to the same float at 7 decimals as at 6",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:02Z",
+      "digest": "sha256:7882bff9eb79e0b316403cbb97cdc634d025b980dda9061650878cc6c3b6f855",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dcfb776a6199b385877f217f3d945cf2404fa1bbe664c130a9391f08f6d0913f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if value >= 10:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "    if value > 10:",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7882bff9eb79e0b316403cbb97cdc634d025b980dda9061650878cc6c3b6f855",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 314,
+        "mutator": "mutmut",
+        "replacement": "    if value > 10:",
+        "source": "    if value >= 10:"
+      },
+      "reason": "equivalent: at exactly 10 the whole form and the one-decimal form both print 10 (10.0 with its zero and point stripped)",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:04Z",
+      "digest": "sha256:05106c6fa2ae2afcf1ff5a76e91db7148146a6743487fd34ba65829ae35de275",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dcfb776a6199b385877f217f3d945cf2404fa1bbe664c130a9391f08f6d0913f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r05106c6fa2ae2afcf1ff5a76e91db7148146a6743487fd34ba65829ae35de275",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 319,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: %.1F formats a finite number exactly as %.1f; only inf and nan differ, and a share or an hour count is finite",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:05Z",
+      "digest": "sha256:bdc17e8633746c96d16f10c1f27380fbf4ac6d2146f421ac6e98243cc01eacb7",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dcfb776a6199b385877f217f3d945cf2404fa1bbe664c130a9391f08f6d0913f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbdc17e8633746c96d16f10c1f27380fbf4ac6d2146f421ac6e98243cc01eacb7",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 319,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: rstrip takes a set of characters and a formatted number holds no X, so XX0XX strips as 0 and XX.XX as .",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:05Z",
+      "digest": "sha256:cd529a87cefbbdcb257cce765718d3e4ba642ff0737b001a87c9103c150ee974",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dcfb776a6199b385877f217f3d945cf2404fa1bbe664c130a9391f08f6d0913f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcd529a87cefbbdcb257cce765718d3e4ba642ff0737b001a87c9103c150ee974",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 319,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: rstrip takes a set of characters and a formatted number holds no X, so XX0XX strips as 0 and XX.XX as .",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:07Z",
+      "digest": "sha256:0bef8907737f3d2ddbde8495f8f06374e1af1410aece5e71dba48ac5cd8c4dc8",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ebacc3ae226a11fa82e6eb26e0364e133e82a6bd906754715fdc3a823f26a264",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%dh%02dm\" % (hours, rest // 60)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%dh%02dm\" % (hours, rest / 60)",
+          "scope": "progon.stats.x_duration",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0bef8907737f3d2ddbde8495f8f06374e1af1410aece5e71dba48ac5cd8c4dc8",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 333,
+        "mutator": "mutmut",
+        "replacement": "    return \"%dh%02dm\" % (hours, rest / 60)",
+        "source": "    return \"%dh%02dm\" % (hours, rest // 60)"
+      },
+      "reason": "equivalent: %02d truncates the non-negative quotient rest / 60 to the same whole minutes as rest // 60",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:05Z",
+      "digest": "sha256:27494a87a04c941b947ffab26119c17d2032da91df0b52bea456a3cfe7db9d10",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:edd742b3ef47d9b7326281d9d1694be996b13a9fa38e46ba5c0738cc014aeb8e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r27494a87a04c941b947ffab26119c17d2032da91df0b52bea456a3cfe7db9d10",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 337,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: rstrip takes a set of characters and a formatted number holds no X, so XX0XX strips as 0 and XX.XX as .",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:02Z",
+      "digest": "sha256:6f7ee04892bf6895265a714fb336d58405972749de790c9fa3627aa01ebf4e69",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:edd742b3ef47d9b7326281d9d1694be996b13a9fa38e46ba5c0738cc014aeb8e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value > 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6f7ee04892bf6895265a714fb336d58405972749de790c9fa3627aa01ebf4e69",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 337,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value > 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: at exactly 10 the whole form and the one-decimal form both print 10 (10.0 with its zero and point stripped)",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:04Z",
+      "digest": "sha256:b753d83b385e1e2f1c2ae7671119559e1aa404a4c2edf814268db99a106db1b3",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:edd742b3ef47d9b7326281d9d1694be996b13a9fa38e46ba5c0738cc014aeb8e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb753d83b385e1e2f1c2ae7671119559e1aa404a4c2edf814268db99a106db1b3",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 337,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: %.1F formats a finite number exactly as %.1f; only inf and nan differ, and a share or an hour count is finite",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:05Z",
+      "digest": "sha256:dfc1772b1afcacd79666480865384159a03e62d8733f201b5a18b3b4f73744eb",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:edd742b3ef47d9b7326281d9d1694be996b13a9fa38e46ba5c0738cc014aeb8e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdfc1772b1afcacd79666480865384159a03e62d8733f201b5a18b3b4f73744eb",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 337,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "equivalent: rstrip takes a set of characters and a formatted number holds no X, so XX0XX strips as 0 and XX.XX as .",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:59Z",
+      "digest": "sha256:11b59ab03ea30aa1395eb376f00149b77164f31d8f99b01acaef421496604f23",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:db5d43fcd8143de535651840cc8aa02e528b2dc28ae02d9ea949e9f4a540a237",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        item[0] is None, \"\" if item[1] is None else str(item[0])))]",
+          "scope": "progon.stats.x__keyed",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r11b59ab03ea30aa1395eb376f00149b77164f31d8f99b01acaef421496604f23",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 463,
+        "mutator": "mutmut",
+        "replacement": "        item[0] is None, \"\" if item[1] is None else str(item[0])))]",
+        "source": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]"
+      },
+      "reason": "equivalent: a None name is one key of its table and the first sort element already puts it after every name, so the text the second element gives it is never compared",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:59Z",
+      "digest": "sha256:9e3e0d33db52f1076a2e5b75f6b7f66237cab6528161c268c57e8deab6cbc88b",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:db5d43fcd8143de535651840cc8aa02e528b2dc28ae02d9ea949e9f4a540a237",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        item[0] is None, \"XXXX\" if item[0] is None else str(item[0])))]",
+          "scope": "progon.stats.x__keyed",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9e3e0d33db52f1076a2e5b75f6b7f66237cab6528161c268c57e8deab6cbc88b",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 463,
+        "mutator": "mutmut",
+        "replacement": "        item[0] is None, \"XXXX\" if item[0] is None else str(item[0])))]",
+        "source": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]"
+      },
+      "reason": "equivalent: a None name is one key of its table and the first sort element already puts it after every name, so the text the second element gives it is never compared",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:59Z",
+      "digest": "sha256:b26f44d71346651eaa8cb07638c9dca3b5288f626459b23bba1bebe5501e0bc4",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:db5d43fcd8143de535651840cc8aa02e528b2dc28ae02d9ea949e9f4a540a237",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        item[0] is None, \"\" if (item[0] is None) and False else str(item[0])))]",
+          "scope": "progon.stats.x__keyed",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb26f44d71346651eaa8cb07638c9dca3b5288f626459b23bba1bebe5501e0bc4",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 463,
+        "mutator": "mutmut",
+        "replacement": "        item[0] is None, \"\" if (item[0] is None) and False else str(item[0])))]",
+        "source": "        item[0] is None, \"\" if item[0] is None else str(item[0])))]"
+      },
+      "reason": "equivalent: a None name is one key of its table and the first sort element already puts it after every name, so the text the second element gives it is never compared",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:55Z",
+      "digest": "sha256:1e31dea229e4d609a2e4dda51e5f9712690dd64e67ad2ea00c30d035a47cec9d",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:43914ad187d5ded47fddb0576cecb117ba17ed2012bb89ef69387361f3c14b7b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                held[\"cpu_hours\"] = round(held[\"cpu_hours\"] + row.get(\"cpu_hours\", 0), 6)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "                held[\"cpu_hours\"] = round(held[\"cpu_hours\"] + row.get(\"cpu_hours\", 0), 7)",
+          "scope": "progon.stats.x_aggregates",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1e31dea229e4d609a2e4dda51e5f9712690dd64e67ad2ea00c30d035a47cec9d",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 496,
+        "mutator": "mutmut",
+        "replacement": "                held[\"cpu_hours\"] = round(held[\"cpu_hours\"] + row.get(\"cpu_hours\", 0), 7)",
+        "source": "                held[\"cpu_hours\"] = round(held[\"cpu_hours\"] + row.get(\"cpu_hours\", 0), 6)"
+      },
+      "reason": "equivalent: the server rounds every cpu_hours and gib_hours to 6 decimals, so a sum of them rounds to the same float at 7 decimals as at 6",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:55Z",
+      "digest": "sha256:4344a94e421bd2b1f142f13906d1efe9861e50d33104eac6087665094f117cae",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:43914ad187d5ded47fddb0576cecb117ba17ed2012bb89ef69387361f3c14b7b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                held[\"gib_hours\"] = round(held[\"gib_hours\"] + row.get(\"gib_hours\", 0), 6)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 31,
+            "whole_lines": true
+          },
+          "replacement": "                held[\"gib_hours\"] = round(held[\"gib_hours\"] + row.get(\"gib_hours\", 0), 7)",
+          "scope": "progon.stats.x_aggregates",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4344a94e421bd2b1f142f13906d1efe9861e50d33104eac6087665094f117cae",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 497,
+        "mutator": "mutmut",
+        "replacement": "                held[\"gib_hours\"] = round(held[\"gib_hours\"] + row.get(\"gib_hours\", 0), 7)",
+        "source": "                held[\"gib_hours\"] = round(held[\"gib_hours\"] + row.get(\"gib_hours\", 0), 6)"
+      },
+      "reason": "equivalent: the server rounds every cpu_hours and gib_hours to 6 decimals, so a sum of them rounds to the same float at 7 decimals as at 6",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:12:59Z",
+      "digest": "sha256:6981b013f6e3201b41d111fd4918e19e7ae56b6881608c99c9a22a1c46e217b8",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:43914ad187d5ded47fddb0576cecb117ba17ed2012bb89ef69387361f3c14b7b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or \"\"), str(item[0][1])))],",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 56,
+            "whole_lines": true
+          },
+          "replacement": "                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or \"XXXX\"), str(item[0][1])))],",
+          "scope": "progon.stats.x_aggregates",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6981b013f6e3201b41d111fd4918e19e7ae56b6881608c99c9a22a1c46e217b8",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 522,
+        "mutator": "mutmut",
+        "replacement": "                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or \"XXXX\"), str(item[0][1])))],",
+        "source": "                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or \"\"), str(item[0][1])))],"
+      },
+      "reason": "equivalent: a None name is one key of its table and the first sort element already puts it after every name, so the text the second element gives it is never compared",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:01Z",
+      "digest": "sha256:b0aeae26c8c5880187e94e78c0730f23b72841b77d10b296417f99852cbe6cdf",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dbcadd2e0bb29d93dd7f68fd01fd0e109f6ac0ecd1a0e27b4d9998148dd04a2a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        _name(outcome.get(\"verdict\")), NO_VALUE if waited is None else duration(waited), tests)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "        _name(outcome.get(\"verdict\")), NO_VALUE if (waited is None) and False else duration(waited), tests)",
+          "scope": "progon.stats.x_grant_line",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb0aeae26c8c5880187e94e78c0730f23b72841b77d10b296417f99852cbe6cdf",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 686,
+        "mutator": "mutmut",
+        "replacement": "        _name(outcome.get(\"verdict\")), NO_VALUE if (waited is None) and False else duration(waited), tests)",
+        "source": "        _name(outcome.get(\"verdict\")), NO_VALUE if waited is None else duration(waited), tests)"
+      },
+      "reason": "equivalent: duration(None) already returns NO_VALUE, so skipping the waited-is-None branch prints the same -",
+      "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-08T17:13:17Z",
+      "digest": "sha256:8617ba95d66d8729071d73f7c22acff7b2770c760f8725457db16837f338578d",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:544e7feaf699d76b0f089ef21e4fc2e5d84288028cfd8d36ee4df050bf874d8d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=False, sort_keys=True)], error",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=None, sort_keys=True)], error",
+          "scope": "progon.stats.x_output",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8617ba95d66d8729071d73f7c22acff7b2770c760f8725457db16837f338578d",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 696,
+        "mutator": "mutmut",
+        "replacement": "        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=None, sort_keys=True)], error",
+        "source": "        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=False, sort_keys=True)], error"
+      },
+      "reason": "equivalent: json.dumps treats ensure_ascii=None as false, the same as ensure_ascii=False",
+      "run": "client-mutation-20261208-160605-db42"
+    }
+  ],
+  "format": 1
+}

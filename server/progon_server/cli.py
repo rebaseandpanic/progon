@@ -15,12 +15,14 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from . import PROTOCOL, config, drain, grants, release, runs, server_version, store
+from . import PROTOCOL, config, drain, grants, history, release, runs, server_version, stats, store
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
 STREAM_COMMANDS = ("upload", "results")
 CREDENTIALED = ("image", "upload", "secret", "start", "wait", "live", "stop", "results", "diagnostics", "release")
+# Commands that take and ignore arguments they do not know (protocol §3): a newer client may send more.
+TOLERANT = ("report", "stats")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -82,6 +84,18 @@ def build_parser():
     live.add_argument("--max-bytes", type=int, required=True)
     for name in ("upload", "start", "stop", "results", "diagnostics"):
         commands.add_parser(name, parents=[common, credential])
+    report = commands.add_parser("report", parents=[common, credential], allow_abbrev=False,
+                                 help="the client's outcome of the grant's run (unknown arguments are ignored)")
+    report.add_argument("--verdict", required=True)
+    report.add_argument("--waited-seconds", required=True)
+    report.add_argument("--base", required=True)
+    for name in grants.COUNTERS:
+        report.add_argument("--" + name)
+    stats_command = commands.add_parser("stats", parents=[common], allow_abbrev=False,
+                                        help="what this VM did in a window (unknown arguments are ignored)")
+    stats_command.add_argument("--since", help="the window's start, YYYY-MM-DDTHH:MM:SSZ (default: 7 days ago)")
+    stats_command.add_argument("--base", help="the caller's base, for the grants that are yours")
+    stats_command.add_argument("--full", action="store_true", help="add the grants and the aggregates by name")
     release_command = commands.add_parser("release", parents=[common],
                                           help="release a grant: with its --token, or as the operator --force --reason")
     release_command.add_argument("--grant", required=True)
@@ -183,6 +197,8 @@ def dispatch(ctx, args, stdin, stdout):
         return ctx.preparation.clear(ctx.root, args.job)
     if command == "status":
         return grants.status(ctx, args.owner)
+    if command == "stats":
+        return stats.command(ctx, args.since, args.base, args.full)
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib)
@@ -209,6 +225,9 @@ def dispatch(ctx, args, stdin, stdout):
         return None
     if command == "diagnostics":
         return grants.diagnostics(ctx, gid, token)
+    if command == "report":
+        return grants.report(ctx, gid, token, args.verdict, args.waited_seconds, args.base,
+                             {name: getattr(args, name) for name in grants.COUNTERS})
     if command == "release":
         if args.force:
             if token is not None:
@@ -235,7 +254,9 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
     ctx = None
     args = None
     try:
-        args = build_parser().parse_args(argv)
+        args, unknown = build_parser().parse_known_args(argv)
+        if unknown and args.command not in TOLERANT:
+            raise ProgonError("invalid_arguments", "unrecognized arguments: %s" % " ".join(unknown))
         root = Path(args.root).resolve() if args.root else config.default_root()
         if args.protocol != PROTOCOL:
             raise ProgonError("client_outdated", "the client speaks protocol %d, the server %d"
@@ -250,6 +271,8 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
                       "client_version": client_version(root), "client_path": str(root / CLIENT_PATH)}
         else:
             ctx = make_context(root, config.load(root))
+            # The first command that reads the config enables the run history of the root (never failing it).
+            history.enable(ctx.root, ctx.now())
             result = dispatch(ctx, args, stdin, stdout)
         if result is not None:
             _emit(stdout, {"ok": True, **result})

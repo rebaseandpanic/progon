@@ -64,7 +64,9 @@ DRAINING = "draining"
 CONNECT_TIMEOUT = 10
 # Local limits of one call, in seconds: the server bounds its own work, these only end a hung connection.
 TIMEOUTS = {"hello": 60, "status": 60, "acquire": 120, "image": 1800, "upload": 900, "secret": 60, "start": 180,
-            "live": 60, "stop": 90, "results": 900, "diagnostics": 60, "release": 600}
+            "live": 60, "stop": 90, "results": 900, "diagnostics": 60, "release": 600, "report": 10, "stats": 15}
+# `report` after the summary holds the process at most this long (it never delays the summary).
+REPORT_MAX_SECONDS = TIMEOUTS["report"]
 WAIT_MAX_SECONDS = 300
 WAIT_SLACK = 60
 # How often the quota wait asks the VMs again.
@@ -186,6 +188,9 @@ def scp_host(host):
 
 
 TOKEN_STDIN = "token_stdin"  # the feature of a server that reads the grant token from stdin (protocol §3)
+REPORT = "report"  # the feature of a server that takes the client's outcome of a grant (protocol §3 `report`)
+STATS = "stats"  # the feature of a server that answers `stats` (protocol §3)
+COUNTERS = ("passed", "failed", "skipped", "other")  # the test counters `report` takes, each optional
 
 
 class Prefixed:
@@ -379,6 +384,17 @@ class Server:
     def status(self, owner, timeout=None):
         return self.call("status", ["--owner", owner], timeout=timeout)
 
+    def stats(self, since, base=None, full=False, timeout=None, interrupt=None):
+        """The `stats` document of this VM for the window from `since` (epoch seconds, sent as a moment in UTC) to its
+        own clock's now; `base` the caller's, for the grants that are theirs; `full` adds the grants and the
+        aggregates by name."""
+        args = ["--since", utc_moment(since)]
+        if base is not None:
+            args += ["--base", base]
+        if full:
+            args.append("--full")
+        return self.call("stats", args, timeout=timeout, interrupt=interrupt)
+
     def acquire(self, request):
         reply = self.call("acquire", ["--owner", request["owner"], "--request-key", request["request_key"],
                                       "--project", request["project"], "--task", request["task"],
@@ -389,6 +405,11 @@ class Server:
             raise self._failed("acquire", ServerError(self.label, "acquire", BAD_REPLY,
                                                       "the reply names no grant_id and token"))
         return Grant(self, reply["grant_id"], reply["token"], reply)
+
+
+def utc_moment(epoch):
+    """Epoch seconds as `stats --since` takes them: `YYYY-MM-DDTHH:MM:SSZ`, in UTC whatever the local zone."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(epoch)))
 
 
 def _number(value):
@@ -408,7 +429,7 @@ class Grant:
         self.observer = None  # observer(command, reply) after each command that answered: the release debt
         self.debt = None  # its release debt (progon.debts), while it has one
 
-    def _call(self, command, args=(), **kwargs):
+    def _call(self, command, args=(), observe=True, **kwargs):
         if TOKEN_STDIN in (self.reply.get("features") or ()):
             # the token on the first line of stdin, never on the command line other users of the VM can read
             line = self.token.encode() + b"\n"
@@ -419,7 +440,7 @@ class Grant:
         else:
             credential = ["--grant", self.grant_id, "--token", self.token]
         reply = self.server.call(command, [*credential, *args], **kwargs)
-        if self.observer is not None:
+        if observe and self.observer is not None:
             try:
                 self.observer(command, reply if isinstance(reply, dict) else {})
             except Exception:  # noqa: BLE001 - a record of the debt never stops the run
@@ -477,6 +498,24 @@ class Grant:
 
     def release(self, timeout=None, interrupt=None):
         return self._call("release", timeout=timeout, interrupt=interrupt)
+
+    @property
+    def takes_report(self):
+        """Whether the grant's VM takes the client's outcome (it names `report` in `features`)."""
+        return REPORT in (self.reply.get("features") or ())
+
+    def report(self, verdict, waited_seconds, base, counts=None, timeout=None, interrupt=None):
+        """Tell the VM how the grant's run ended (protocol §3 `report`): the verdict label as the summary printed it,
+        the whole seconds waited for quota, the owner's base and the test counters known (`counts`: name -> number,
+        COUNTERS). The call is bounded by REPORT_MAX_SECONDS whatever `timeout` asks; the grant's deadlines do not
+        move, so the release debt is not told of it."""
+        args = ["--verdict", verdict, "--waited-seconds", str(max(0, int(waited_seconds))), "--base", base]
+        for name in COUNTERS:
+            value = (counts or {}).get(name)
+            if value is not None:
+                args += ["--" + name, str(int(value))]
+        limit = min(timeout or REPORT_MAX_SECONDS, REPORT_MAX_SECONDS)
+        return self._call("report", args, observe=False, timeout=limit, interrupt=interrupt)
 
 
 def reach_plan(servers):

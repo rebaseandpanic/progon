@@ -155,6 +155,14 @@ trusted users, not a determined attacker with a shell on the VM.
   read, is not one or names another format is never written over.
   The registry and its own files are never in a snapshot nor in a `--since`
   patch (`client/docs/profiles.md`).
+- **Run history and `stats`.** `state/history/` (mode 0700, its files 0600, the
+  server's user only) holds metadata of grants and runs: owner, project, the
+  kind of run, resources, moments, how a grant ended, counters and the client's
+  verdict, never a spec, an environment, a secret, a token, a path or any output
+  (`server/docs/protocol.md` §2). `stats` reads it with the grant records and
+  takes no lock. Its short answer names no other owner or project, but that
+  filter is about noise, not protection: whoever can reach the server's user can
+  ask for `--full`, which names every owner and project of the window.
 
 ## Reporting a vulnerability
 

@@ -13,6 +13,7 @@
     progon accept <run|group> --drop <handle|entry id>...  # drop those decisions
     progon list [--limit N]
     progon clean [--dry-run] [--days N]   # remove old runs from this machine's run cache
+    progon stats [--full] [--json] [--since P]   # what the pool of VMs did in a window (default 7d)
     progon check <project> <kind> [options] [narrowing...]
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
     progon version
@@ -42,8 +43,8 @@ from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingT
 
 SPLIT_QUOTA_WAIT = 900
 
-COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "clean", "check", "update", "version", "help",
-            "_supervise")
+COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "clean", "stats", "check", "update", "version",
+            "help", "_supervise")
 
 RUN_OPTIONS = {
     # option: (destination, takes value, converter)
@@ -2021,6 +2022,20 @@ def outdated_advice(label, details, where=None):
         label, VERSION, PROTOCOL, protocol if protocol is not None else "?", served, command)
 
 
+def cmd_stats(config, args):
+    """`progon stats`: every VM polled at once for the window, with this machine's base. Exit 0 while any VM gave a
+    valid answer, 2 when none did (the marks of every VM on stderr), 64 for a wrong argument, before any VM."""
+    from . import server, stats
+    options = stats.parse_args(args, time.time())
+    polls = stats.ask_pool(config, server.local_transport(config), options)
+    code, out, err = stats.output(polls, options, config.owner_base)
+    for line in out:
+        _emit(line)
+    for line in err:
+        sys.stderr.write(line + "\n")
+    return code
+
+
 UPDATE_COMMAND_PYZ = "progon update"
 
 
@@ -2164,6 +2179,8 @@ def _main(argv):
             return cmd_list(config, rest)
         if command == "clean":
             return cmd_clean(config, rest)
+        if command == "stats":
+            return cmd_stats(config, rest)
         if command == "update":
             return cmd_update(config, rest)
         if command == "check":

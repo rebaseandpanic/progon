@@ -25,7 +25,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import grants, hostimage, preparation, store, tree
+from . import grants, history, hostimage, preparation, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -204,6 +204,7 @@ def cleanup(ctx, gid, final_state):
                 # and writes it.
                 raise ProgonError("cleanup_pending", "cleanup is not complete: the grant record cannot be written",
                                   {"grant_id": gid, "cause": "state_write_failed"})
+            history.sync_quietly(ctx, gid)  # the terminal state is on record: its lines follow, never ahead of it
             return grant["state"]
 
 
@@ -233,12 +234,17 @@ def _cleanup_failed(ctx, grant, final_state, exc):
     if final_state == "expired" and not grants.is_terminal(grant):
         _finish(ctx, grant, "expired")
     grants.record(ctx, grant, "cleanup_failed", exc.message, exc.code)
-    _write(ctx, grant)
+    if _write(ctx, grant) and grants.is_terminal(grant):
+        history.sync_quietly(ctx, grant["grant_id"])
     return ProgonError("cleanup_pending", "cleanup is not complete: %s" % exc.message,
                        {"grant_id": grant["grant_id"], "cause": exc.code, **exc.details})
 
 
 def _finish(ctx, grant, state):
+    if state == "expired":
+        # why, from the state it ends in: a grant that never started outlived its activation window, one that did
+        # its lease (protocol §2, `end`)
+        grant["expired_reason"] = "activation" if grant["state"] in grants.WAITING_STATES else "lease"
     grant["state"] = state
     grant["released_at"] = store.iso(ctx.now())
     grants.record(ctx, grant, state)
@@ -484,6 +490,7 @@ def gc(ctx):
     """
     removed = []
     pending = []
+    errors = {}  # grant id -> the code of the history write that failed for it this pass
     now = ctx.now()
     retention = ctx.config.retention_days * SECONDS_PER_DAY
     leftovers = None  # grant ids that Docker objects carry, read once when a finished grant is there to check
@@ -514,6 +521,8 @@ def gc(ctx):
                 cleanup(ctx, gid, grant["state"])
                 removed.append({"grant_id": gid, "action": "cleaned"})
             else:
+                # the history first: its lines are written before Docker is asked anything
+                _sync_history(ctx, gid, errors)
                 if leftovers is None:
                     leftovers = _labelled(ctx)
                 if isinstance(leftovers, ProgonError):
@@ -527,13 +536,69 @@ def gc(ctx):
                     removed.append({"grant_id": gid, "action": "cleaned"})
                     continue
                 ended = store.epoch(grant.get("released_at") or grant["created_at"])
-                if now - ended > retention:
-                    with store.grant_lock(ctx.root, gid):
-                        store.delete_grant(ctx.root, gid)
+                if now - ended > retention and _delete_after_history(ctx, gid, now, retention, errors):
                     removed.append({"grant_id": gid, "action": "deleted"})
+                continue
+            # a grant this pass ended or cleaned: its lines, should the cleanup not have written them
+            _sync_history(ctx, gid, errors)
         except Exception as exc:
             pending.append({"grant_id": gid, "code": _as_error(exc).code})
-    return {"removed": removed, "pending": pending}
+    removed_months = []
+    try:
+        history.require_enabled(ctx.root)
+        history.prepare_month(ctx.root, now)
+        removed_months = history.prune(ctx.root, now, ctx.config.history_months)
+    except history.HistoryUnavailable as exc:
+        # a disabled history is told by the grants it keeps; a busy one is the next pass's
+        if exc.code not in ("history_disabled", history.BUSY):
+            errors.setdefault(None, exc.code)
+    except Exception as exc:  # the months wait for the next pass; the grants' results stand
+        errors.setdefault(None, _as_error(exc).code)
+    return {"removed": removed, "pending": pending,
+            "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
+                        "removed_months": removed_months}}
+
+
+def _sync_history(ctx, gid, errors):
+    """The lines the history lacks of the grant. The history lock is tried without waiting, since the grant's lock is
+    held: a held history lock leaves the grant to the next pass, and the record stays the source. A failure is the
+    pass's `history.errors`, never `pending`."""
+    try:
+        history.sync(ctx, gid, wait=False)
+    except history.HistoryUnavailable as exc:
+        if exc.code != history.BUSY:
+            errors.setdefault(gid, exc.code)
+    except (OSError, ValueError):
+        errors.setdefault(gid, "history_write_failed")
+
+
+def _delete_after_history(ctx, gid, now, retention, errors):
+    """Delete the finished grant's record past its retention once the history holds its facts for good: under its
+    grant lock, on the record read again (a fact may have changed since the pass began), the missing lines are
+    written, then the month files of its lines and the history directory are fsynced; only then the record goes.
+    False, with the code in `errors`, while any of it fails: the record stays for the next pass."""
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        if grant is None or not grants.is_terminal(grant) or grant.get("cleanup_pending") \
+                or now - store.epoch(grant.get("released_at") or grant["created_at"]) <= retention:
+            return False
+        try:
+            history.require_enabled(ctx.root)
+            if not history.settled(ctx.root, grant):
+                history.sync(ctx, gid, wait=False)  # a held history lock: the record waits for the next pass
+                grant = store.read_grant(ctx.root, gid)
+                if not history.settled(ctx.root, grant):
+                    raise history.HistoryUnavailable("history_write_failed")
+            history.make_durable(ctx.root, (grant.get("history_mark") or {}).get("files") or [])
+        except history.HistoryUnavailable as exc:
+            if exc.code != history.BUSY:
+                errors[gid] = exc.code
+            return False
+        except (OSError, ValueError):
+            errors[gid] = "history_write_failed"
+            return False
+        store.delete_grant(ctx.root, gid)
+        return True
 
 
 def _labelled(ctx):

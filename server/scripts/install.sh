@@ -16,9 +16,12 @@
 # file (a running one has every module of its own pyz loaded already); the temporary files of
 # a failed or interrupted install are removed. A ROOT that exists and is not empty must
 # already be a progon-server root (holds bin/progon-server.pyz): the script never
-# writes into another tool's directory. It ends with `hello` and a read-only
-# `status`, which also validates server.toml; on a root without grants `status` does not
-# call Docker, so Docker access is proven by the first run.
+# writes into another tool's directory. It ends with `hello` and `status`, which also
+# validates server.toml; on a root without grants `status` does not call Docker, so Docker
+# access is proven by the first run. That closing `status` is the first command of a new root
+# that reads the config: it tries to enable the run history (`state/history/meta.json` with
+# `enabled_at`), on an updated root as well; while the history lock is held or the file cannot
+# be made, the next command that reads server.toml enables it. A root that has one keeps it.
 # runner_uid/runner_gid of SERVER_TOML must be the uid/gid of the ssh user on HOST (the server owns the
 # runs; a runner with another id cannot write /work): the script refuses a mismatch, so a server.toml of
 # another VM is not installed by mistake. PROGON_INSTALL_OTHER_RUNNER=1 allows a deliberate other id.

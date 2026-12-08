@@ -11,7 +11,8 @@ the progon CLI (`../client`), the only caller.
 object (contract: [docs/protocol.md](docs/protocol.md)). The root is the parent of the directory holding
 the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md](docs/install.md),
 section 3, and [docs/protocol.md](docs/protocol.md) §2). There is no daemon and no cron job: `gc` and
-`drain --status` run the cleanup of expired grants, `acquire` starts it in the background (`gc --detached`), a command on a grant past its deadline ends that grant, and a
+`drain --status` run the cleanup of expired grants (and move the facts of finished grants into the run history,
+`state/history/`, before their records are deleted; protocol §2), `acquire` starts it in the background (`gc --detached`), a command on a grant past its deadline ends that grant, and a
 grant's broker process lives as long as the grant. On an idle VM a grant whose client died therefore stays until
 the next of these calls, or until the operator releases it by its id: `release --grant ID --force --reason TEXT`
 (no token; the grant's events keep the reason, `operator_release`).
@@ -36,6 +37,15 @@ the files a tool writes in the project as it goes) also gets those files of `rep
 with the marker `.progon-export/export.json` last: what was declared, taken, skipped or changed while read, and
 whether a limit cut the walk. `acquire` names the capability in `features`, and a client sends the key only to a
 server that names it, so clients and servers of either age work together (protocol §3, "Declared exports").
+
+A client tells the server how its run ended with `report` (verdict, seconds it waited for quota, the owner's base,
+test counters), with the grant's credential, before or after the grant's end; the record keeps it and the run
+history gets it with the grant's facts. A server that takes it names `report` in `features` (protocol §3).
+
+`stats [--since T] [--base B] [--full]` answers what the root did in a window (default 7 days): grants that ended,
+verdict buckets, OOM and expiries, your grants and projects, distributions of wait, preparation and run, capacity
+and peaks; `--full` adds the grants and the aggregates by name. It reads the grant records and the run history
+without a lock, and a server that has it names `stats` in `features` (protocol §3).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they

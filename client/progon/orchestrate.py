@@ -129,6 +129,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         entry.write_text(text, encoding="utf-8")  # whatever the client's locale: $PROGON_NARROWING is UTF-8
         os.chmod(entry, 0o755)
         spec = build_spec(config, profile, run_id)
+        # The owner's base the run's outcome goes to its VM with (protocol §3 `report`); a run.json prepared before
+        # it has none and sends no outcome.
+        spec["owner_base"] = config.owner_base
         # The files under repo/ the adapter declares for the results archive (server/docs/protocol.md, "Declared
         # exports"): asked here, where the profile and the selection are known, and sent only to a server that takes
         # them (_run_grant).
@@ -273,6 +276,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     outcome = None
     activity = None
     live_broker = None
+    delivery = None
     terminate = {"requested": cancelled}
     kept = plan.get("state") or {}
     if kept.get("restored"):
@@ -294,8 +298,8 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
                 config.require_vm()
             if transport is None and not cancelled:
                 transport = server.SshTransport(server.load_environment(config.env_script))
-            outcome, activity, live_broker = _run_remote(config, transport, run_dir, plan, emit, terminate, started,
-                                                         clock)
+            outcome, activity, live_broker, delivery = _run_remote(config, transport, run_dir, plan, emit, terminate,
+                                                                   started, clock)
         except ProgonError as exc:
             report["stages"].append(model.new_stage(exc.stage, "fail", exc.reason, exc.log))
         except Exception as exc:  # noqa: BLE001 - a defect of progon still ends the run with a report and a state
@@ -323,12 +327,53 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
             emit(line, final=True)
     except OSError:
         pass  # a background run's progress.log on a full disk: the summary is in summary.txt
+    printed = clock.monotonic()  # the budget counts from the summary's last line
+    # Only now, the summary printed: the outcome goes to the VM beside the rest, within REPORT_BUDGET_SECONDS of it.
+    sender = _send_outcome(delivery, report, printed + REPORT_BUDGET_SECONDS, clock)
     try:
         _cleanup(run_dir, plan, code, report["meta"].get("files"))
     except OSError:
         pass  # temporary files left behind are not the result
     _notify(config, run_dir, plan, code)
+    if sender is not None:
+        # the process waits for it no longer than the budget's rest; past it, a hung ssh is left to end with it
+        sender.join(max(0.0, printed + REPORT_BUDGET_SECONDS - clock.monotonic()))
     return code
+
+
+# How long after the summary's last line the client's outcome may hold the process (its `report` call included):
+# below the 10 s the run promises, so that the end of the interpreter after it still fits in them.
+REPORT_BUDGET_SECONDS = 9.5
+
+
+def _send_outcome(delivery, report, deadline, clock):
+    """Start telling the grant's VM the run's outcome (protocol §3 `report`) in a daemon thread: the verdict label
+    as the summary printed it, the test counters, the seconds waited for quota and the owner's base. The call gets
+    what is left of the budget until `deadline`; a failure is written to the run's calls.log only. None when there
+    is nothing to send (no grant, a VM without `report`, a run.json without `owner_base`)."""
+    if delivery is None:
+        return None
+    _, overall = model.totals(report["results"]["tests"])
+    counts = {name: overall[name] for name in server.COUNTERS}
+    label = verdict(report)[1]
+
+    def send():
+        left = deadline - clock.monotonic()
+        try:
+            if left <= 0:
+                raise server.ServerError(delivery["grant"].server.label, "report", server.CALL_TIMEOUT,
+                                         "no time left of the %g s after the summary" % REPORT_BUDGET_SECONDS)
+            delivery["grant"].report(label, delivery["waited"], delivery["base"], counts, timeout=left)
+        except Exception as exc:  # noqa: BLE001 - the outcome is a record for `stats`; the run is over and shown
+            delivery["log"]("report not sent: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
+
+    thread = threading.Thread(target=send, name="progon-report", daemon=True)
+    try:
+        thread.start()
+    except Exception as exc:  # noqa: BLE001 - e.g. no thread can be made: the outcome is not delivered, nothing else
+        delivery["log"]("report not sent: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
+        return None
+    return thread
 
 
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
@@ -379,12 +424,14 @@ def _server_error(stage, exc):
 
 
 def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
-    """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest)."""
+    """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest, delivery):
+    delivery the grant, the seconds waited for quota and the owner's base for its outcome after the summary, or
+    None."""
     if terminate["requested"]:
         # cancelled before any grant was asked for (while earlier debts were settled): none is
         outcome = new_outcome()
         outcome["run_state"] = "interrupted"
-        return outcome, None, None
+        return outcome, None, None, None
     spec = store.read_json(run_dir / "run.json")
     # Read before any VM contact, so a file gone since the run was prepared fails as configuration.
     netrc = read_netrc(spec["netrc_file"]) if spec.get("netrc_file") else None
@@ -420,6 +467,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     request = {"owner": spec["owner"], "request_key": spec["request_key"], "project": spec["project"],
                "task": spec["task"], "cpu": budget["cpu"], "memory_mib": budget["memory_mib"],
                "disk_mib": budget["disk_mib"]}
+    asked = clock.monotonic()
     try:
         chosen, grant = server.acquire(servers, request, quota_wait, on_wait, interrupted, clock, choice)
     except server.Refused as exc:
@@ -427,15 +475,22 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             log("refused: " + exc.capacity_line)
         outcome["refusal"] = exc.refusal
         outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None
+        return outcome, printer.activity, None, None
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
         outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None
+        return outcome, printer.activity, None, None
     except server.ServerError as exc:
         outcome["error"] = _server_error("quota", exc)
         outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None
+        return outcome, printer.activity, None, None
+    # The wait for quota: from the search's start to the reply of the grant the run takes, every attempt and VM.
+    # The grant (with the token of its latest reply) outlives its release and debt for the outcome after the summary;
+    # a reclaimed or a debt's grant never gets one.
+    delivery = None
+    if grant.takes_report and spec.get("owner_base"):
+        delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
+                    "base": spec["owner_base"], "log": log}
     # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
     debt = hold(chosen, grant)
     reclaims = {}
@@ -467,7 +522,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             thread.join(RECLAIM_WAIT_SECONDS)
         outcome["notes"] = vm_notes(choice, chosen.label, {label: result for label, (_, result) in reclaims.items()},
                                     log)
-    return outcome, printer.activity, printer.broker
+    return outcome, printer.activity, printer.broker, delivery
 
 
 def _reclaimed_notes(choice, request, ran_on, log, hold=None):

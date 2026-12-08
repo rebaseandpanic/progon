@@ -8,6 +8,7 @@ import shlex
 import shutil
 import stat
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -715,6 +716,85 @@ class TokenStdinTest(unittest.TestCase):
             code, out, _ = SshTransport(env).run("user@h1", ["python3", "x.pyz", "upload"],
                                                  stdin=server.Prefixed(b"tok\n", handle), timeout=30)
         self.assertEqual((code, out), (0, b"tok\n" + payload.read_bytes()))
+
+
+class ReportAndStatsCallTest(unittest.TestCase):
+    """`Grant.report` and `Server.stats` as protocol §3 has them: arguments, the token, the time limit."""
+
+    TOKEN = "tok-SECRET-1"
+
+    class Timed(FakeTransport):
+        def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+            self.timeouts = getattr(self, "timeouts", []) + [timeout]
+            return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+    def transport(self):
+        return self.Timed({("h1", "report"): ok(grant_id="g-1", at="2026-12-01T00:00:00Z", oseq=1, changed=True),
+                           ("h1", "stats"): ok(format=1),
+                           ("h1", "acquire"): [ok(grant_id="g-1", token="tok-first", features=["token_stdin"]),
+                                               ok(grant_id="g-1", token="tok-latest", features=["token_stdin"],
+                                                  replayed=True)]})
+
+    def test_stats_sends_the_window_start_in_utc_whatever_the_local_zone(self):
+        zone = os.environ.get("TZ")
+        self.addCleanup(time.tzset)
+        self.addCleanup(lambda: os.environ.__setitem__("TZ", zone) if zone is not None else os.environ.pop("TZ", None))
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        transport = self.transport()
+        vm = Server(transport, "h1", ROOT, "vm1")
+        since = 1796083200  # 2026-12-01T00:00:00Z
+        self.assertEqual(vm.stats(since, "alice", full=True, timeout=7), {"ok": True, "format": 1})
+        vm.stats(since)
+        (_, full, _), (_, short, _) = transport.calls
+        self.assertEqual(full[2:], ["stats", "--protocol", "1", "--since", "2026-12-01T00:00:00Z", "--base", "alice",
+                                    "--full"])
+        self.assertEqual(short[2:], ["stats", "--protocol", "1", "--since", "2026-12-01T00:00:00Z"])
+        self.assertEqual(transport.timeouts, [7, server.TIMEOUTS["stats"]])
+
+    def test_report_sends_the_outcome_with_the_token_on_stdin_and_at_most_10_seconds(self):
+        transport = self.transport()
+        grant = Grant(Server(transport, "h1", ROOT, "vm1"), "g-1", self.TOKEN,
+                      {"grant_id": "g-1", "token": self.TOKEN, "features": ["token_stdin", "report"]})
+        seen = []
+        grant.observer = lambda command, reply: seen.append(command)
+        self.assertTrue(grant.takes_report)
+        grant.report("INFRASTRUCTURE FAILURE", 12.7, "alice", {"passed": 3, "failed": 1, "skipped": None},
+                     timeout=60)
+        [(_, argv, data)] = transport.calls
+        self.assertNotIn(self.TOKEN, " ".join(argv))
+        self.assertEqual(argv[2:], ["report", "--protocol", "1", "--grant", "g-1", "--token-stdin",
+                                    "--verdict", "INFRASTRUCTURE FAILURE", "--waited-seconds", "12",
+                                    "--base", "alice", "--passed", "3", "--failed", "1"])
+        self.assertEqual(data, self.TOKEN.encode() + b"\n")
+        self.assertEqual(transport.timeouts, [10])
+        self.assertLessEqual(server.TIMEOUTS["report"], 10)
+        self.assertEqual(seen, [])  # report moves no deadline: the release debt is not told
+
+    def test_report_without_token_stdin_carries_the_token_and_a_vm_without_report_is_not_asked(self):
+        transport = self.transport()
+        grant = Grant(Server(transport, "h1", ROOT, "vm1"), "g-1", self.TOKEN,
+                      {"grant_id": "g-1", "token": self.TOKEN, "features": ["report"]})
+        grant.report("GREEN", 0, "alice", timeout=3)
+        [(_, argv, data)] = transport.calls
+        self.assertEqual(argv[5:15], ["--grant", "g-1", "--token", self.TOKEN, "--verdict", "GREEN",
+                                      "--waited-seconds", "0", "--base", "alice"])
+        self.assertEqual(len(argv), 15)
+        self.assertIsNone(data)
+        self.assertEqual(transport.timeouts, [3])
+        self.assertFalse(Grant(Server(transport, "h1", ROOT, "vm1"), "g-1", self.TOKEN,
+                               {"features": ["token_stdin"]}).takes_report)
+
+    def test_after_a_replayed_acquire_report_sends_the_latest_token(self):
+        transport = self.transport()
+        vm = Server(transport, "h1", ROOT, "vm1")
+        request = {"owner": "alice", "request_key": "k", "project": "demo", "task": "progon unit r", "cpu": 2,
+                   "memory_mib": 512, "disk_mib": 1024}
+        vm.acquire(request)
+        latest = vm.acquire(request)
+        latest.report("GREEN", 0, "alice")
+        _, argv, data = transport.calls[-1]
+        self.assertEqual((argv[2], data), ("report", b"tok-latest\n"))
 
 
 class ArchiveTest(unittest.TestCase):

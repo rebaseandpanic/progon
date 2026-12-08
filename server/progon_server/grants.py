@@ -14,7 +14,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, drain, store, tree
+from . import admission, drain, history, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -26,7 +26,7 @@ WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
-FEATURES = ("export_paths", "token_stdin")
+FEATURES = ("export_paths", "token_stdin", "report", "stats")
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
@@ -122,11 +122,15 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     (ctx.spawn_gc or release.spawn_gc)(ctx)
 
     while True:
-        with store.global_lock(ctx.root):
-            grants = store.list_grants(ctx.root)
-            existing = _find_request(grants, owner, key_hash)
-            if existing is None:
-                drain.refuse_if_drained(ctx.root)
+        try:
+            with store.global_lock(ctx.root):
+                grants = store.list_grants(ctx.root)
+                existing = _find_request(grants, owner, key_hash)
+                if existing is None:
+                    drain.refuse_if_drained(ctx.root)
+        except ProgonError as exc:
+            _note_refusal(ctx, exc, owner, project, requested)  # outside the global lock, as it is unchanged
+            raise
         if existing is None:
             break
         # A replay waits for the grant's own lock (a cleanup holds it through its Docker calls) without the state
@@ -137,16 +141,42 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
     while True:
-        with store.global_lock(ctx.root):
-            grants = store.list_grants(ctx.root)
-            existing = _find_request(grants, owner, key_hash)
-            if existing is None:
-                drain.refuse_if_drained(ctx.root)
-                admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-                return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+        try:
+            with store.global_lock(ctx.root):
+                grants = store.list_grants(ctx.root)
+                existing = _find_request(grants, owner, key_hash)
+                if existing is None:
+                    drain.refuse_if_drained(ctx.root)
+                    admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
+                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+        except ProgonError as exc:
+            _note_refusal(ctx, exc, owner, project, requested)
+            raise
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+
+
+def _note_refusal(ctx, exc, owner, project, requested):
+    """A `refusal` line for an acquire refused for a new grant (`insufficient_capacity` of any kind, `draining`),
+    each call its own. Written after the global lock is let go, trying the history lock once: when it is held, the
+    history is not enabled or the write fails, the line is lost and nothing says so (protocol §2); the refusal itself
+    never changes."""
+    if exc.code == "insufficient_capacity":
+        kind, resources = (exc.details or {}).get("kind"), list((exc.details or {}).get("resources") or [])
+    elif exc.code == "draining":
+        kind, resources = "draining", []
+    else:
+        return
+    moment = ctx.now()
+    line = {"v": history.VERSION, "kind": "refusal", "at": store.iso(moment), "owner": owner, "project": project,
+            "cpu": requested["cpu"], "memory_mib": requested["memory_mib"], "disk_mib": requested["disk_mib"],
+            "refusal": kind, "resources": resources}
+    try:
+        with history.writer(ctx.root, wait=False) as writer:
+            writer.append(line, moment)
+    except (history.HistoryUnavailable, OSError, ValueError):
+        pass
 
 
 def _find_request(grants, owner, key_hash):
@@ -434,6 +464,61 @@ def diagnostics(ctx, gid, token):
             "last_oom_container": store.oom_counters(grant)[2]}
 
 
+# ---- the client's outcome of a grant (`report`) ------------------------------------
+
+VERDICT_LIMIT = 64
+WAITED_LIMIT = 30 * 86400
+COUNTER_LIMIT = 10 ** 9
+COUNTERS = ("passed", "failed", "skipped", "other")
+DIGITS = re.compile(r"[0-9]+")
+
+
+def _whole(name, text, limit):
+    """`text` as a whole number 0..limit, written in decimal digits only (no sign, point or exponent)."""
+    if not isinstance(text, str) or not DIGITS.fullmatch(text) or len(text) > len(str(limit)) or int(text) > limit:
+        raise ProgonError("invalid_arguments", "%s must be a whole number 0..%d" % (name, limit), {"field": name})
+    return int(text)
+
+
+def client_outcome(verdict, waited_seconds, base, counters):
+    """The client's outcome of a run as `report` takes it (protocol §3), validated: the verdict label as the summary
+    printed it, the seconds it waited for quota, the owner's base, and the test counters it has (each optional)."""
+    validate_text("verdict", verdict, VERDICT_LIMIT)
+    validate_text("base", base)
+    if base.startswith("-"):
+        raise ProgonError("invalid_arguments", "base must not start with '-'", {"field": "base"})
+    outcome = {"verdict": verdict, "waited_seconds": _whole("waited_seconds", waited_seconds, WAITED_LIMIT),
+               "base": base}
+    for name in COUNTERS:
+        if counters.get(name) is not None:
+            outcome[name] = _whole(name, counters[name], COUNTER_LIMIT)
+    return outcome
+
+
+def report(ctx, gid, token, verdict, waited_seconds, base, counters):
+    """Take the client's outcome of the grant into its record (protocol §3 `report`): with the grant's credential,
+    before and after its end while the record exists. The same outcome again changes nothing; another one replaces it
+    with the next `oseq`. `ok` means the record holds it; for a grant that has ended, its history lines follow
+    without waiting (`history.sync_quietly`). Neither the grant's state, its deadlines nor its release change."""
+    outcome = client_outcome(verdict, waited_seconds, base, counters)
+    with store.grant_lock(ctx.root, gid):
+        grant = authenticate(ctx, gid, token)
+        current = grant.get("client_outcome")
+        if isinstance(current, dict) and {key: value for key, value in current.items()
+                                          if key not in ("at", "oseq")} == outcome:
+            return {"grant_id": gid, "at": current["at"], "oseq": current["oseq"], "changed": False}
+        oseq = (current.get("oseq") or 0) + 1 if isinstance(current, dict) else 1
+        grant["client_outcome"] = dict(outcome, at=store.iso(ctx.now()), oseq=oseq)
+        try:
+            store.write_grant(ctx.root, grant)
+        except OSError as exc:
+            raise ProgonError("report_unrecorded", "the outcome could not be recorded: %s"
+                              % (exc.strerror or type(exc).__name__), {"grant_id": gid}) from None
+        if is_terminal(grant):
+            history.sync_quietly(ctx, gid)
+        return {"grant_id": gid, "at": grant["client_outcome"]["at"], "oseq": oseq, "changed": True}
+
+
 def _count_live_ooms(ctx, grant, containers):
     """The grant with the OOM-killed containers diagnostics sees live counted and stored. The only write of
     diagnostics, and only when such a container is not counted yet: a container removed by the daemon itself
@@ -446,6 +531,9 @@ def _count_live_ooms(ctx, grant, containers):
     with locked_grant(ctx, grant["grant_id"]) as fresh:
         for record in new:
             store.count_oom(fresh, {key: value for key, value in record.items() if key != "removed"})
+    if is_terminal(fresh):
+        # the grant ended while diagnostics looked: its lines carry the OOM counted now
+        history.sync_quietly(ctx, fresh["grant_id"])
     return fresh
 
 

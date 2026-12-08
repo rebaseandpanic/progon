@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon.config import compose_owner, default_config_path, load_config
+from progon.config import Config, compose_owner, default_config_path, load_config
 from progon.errors import EXIT_USAGE, ProgonError
 
 LOCAL = """
@@ -179,12 +179,19 @@ class RelativePathsTest(ConfigCase):
 
     def test_a_section_that_is_not_a_table_or_a_value_that_is_not_a_string_is_a_configuration_error(self):
         os.environ["PROGON_OWNER"] = "o"
-        for text in ('vm = "x"\n', '[run]\nhome = 3\n', '[run]\nowner = []\n', '[vm]\nenv_script = false\n'):
+        for text, fault in (('vm = "x"\n', "[vm] must be a table"),
+                            ('[run]\nhome = 3\n', "run.home must be a non-empty string"),
+                            ('[run]\nhome = ""\n', "run.home must be a non-empty string"),
+                            ('[run]\nowner = []\n', "run.owner must be a string"),
+                            ('[vm]\nenv_script = false\n', "vm.env_script must be a non-empty string"),
+                            ('[vm]\nenv_script = ""\n', "vm.env_script must be a non-empty string")):
             with self.subTest(text=text):
                 (self.workspace / ".progon" / "config.local.toml").write_text(text)
                 with self.assertRaises(ProgonError) as caught:
                     load_config()
                 self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+                self.assertEqual(caught.exception.reason,
+                                 "%s: %s" % (self.workspace / ".progon" / "config.local.toml", fault))
 
 
 class RecordingEnvironment(dict):
@@ -294,17 +301,73 @@ class OwnerSourceTest(OwnerCase):
         self.assertEqual(self.owner('owner = "team"\n', {"PROGON_OWNER": ""}), ("team", []))
         self.assertEqual(self.owner("", {"PROGON_OWNER": ""}), ("me@box", []))
 
-    def test_an_empty_run_owner_does_not_load_even_with_an_explicit_owner(self):
-        self.write_run('owner = ""\n')
-        with self.environment({"PROGON_OWNER": "explicit"}), self.assertRaises(ProgonError) as caught:
-            load_config()
-        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+    def test_an_empty_run_owner_is_unset_with_or_without_an_explicit_owner(self):
+        self.assertEqual(self.owner('owner = ""\n', {"PROGON_OWNER": "explicit"}), ("explicit", []))
+        self.assertEqual(self.owner('owner = ""\n'), ("me@box", []))
 
     def test_no_user_and_no_run_owner_is_the_earlier_error_whatever_identity_there_is(self):
         for error in (KeyError("getpwuid(): uid not found: 1000"), OSError("No username set in the environment")):
             with self.subTest(error=type(error).__name__):
                 reason, _ = self.refusal("", {"CLAUDE_CODE_SESSION_ID": "idvalqgood"}, user=error)
                 self.assertEqual(reason, NO_OWNER)
+
+
+class OwnerBaseTest(OwnerCase):
+    """The owner's base (`Config.owner_base`): the owner without a session identity, for `report` and `stats`."""
+
+    def base(self, run="", env=(), user="me", host="box"):
+        self.write_run(run)
+        with self.environment(env, user, host):
+            return load_config().owner_base
+
+    def test_the_base_is_progon_owner_else_run_owner_else_user_at_host_never_with_a_session(self):
+        session = {"CLAUDE_CODE_SESSION_ID": "idvalqgood", "CODEX_THREAD_ID": "t1"}
+        self.assertEqual(self.base('owner = "team"\n', dict(session, PROGON_OWNER="x")), "x")
+        self.assertEqual(self.base('owner = "team"\n', session), "team")
+        self.assertEqual(self.base("", session), "me@box")
+        self.assertEqual(self.base("", dict(session, PROGON_OWNER="")), "me@box")
+        with self.environment(session):
+            self.assertEqual(Config([], "/r", None, None, Path("/h"), [], None, "f.toml", run_owner="").owner_base,
+                             "me@box")
+            self.assertEqual(Config([], "/r", None, None, Path("/h"), [], None, "f.toml", run_owner="team").owner,
+                             "team/claude=idvalqgood,codex=t1")
+
+    def test_an_empty_run_owner_in_the_file_is_unset(self):
+        session = {"CLAUDE_CODE_SESSION_ID": "idvalqgood"}
+        self.assertEqual(self.base('owner = ""\n', session), "me@box")
+        self.assertEqual(self.base('owner = ""\n', dict(session, PROGON_OWNER="x")), "x")
+        self.write_run('owner = ""\n')
+        with self.environment(session, "me", "box"):
+            self.assertEqual(load_config().owner, "me@box/claude=idvalqgood")
+        for run in ("owner = 1\n", "owner = []\n"):
+            with self.subTest(run=run):
+                self.write_run(run)
+                with self.environment({}), self.assertRaises(ProgonError) as caught:
+                    load_config()
+                self.assertIn("run.owner must be a string", caught.exception.reason)
+
+    def test_an_unusable_source_is_the_owner_refusal(self):
+        for run, env, user, source in (('owner = "-team"\n', {}, "me", "run.owner in "),
+                                       ("", {"PROGON_OWNER": "-x"}, "me", "PROGON_OWNER "),
+                                       ("", {}, "-me", "<user>@<hostname> ")):
+            with self.subTest(source=source):
+                self.write_run(run)
+                with self.environment(env, user):
+                    config = load_config()
+                    with self.assertRaises(ProgonError) as caught:
+                        config.owner_base
+                    with self.assertRaises(ProgonError) as composed:
+                        config.owner
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+                self.assertTrue(caught.exception.reason.startswith("the run owner from " + source),
+                                caught.exception.reason)
+                self.assertEqual(caught.exception.reason, composed.exception.reason)  # the owner's refusal, word for word
+        with self.environment(user=KeyError("no user")):
+            self.write_run("")
+            config = load_config()
+            with self.assertRaises(ProgonError) as caught:
+                config.owner_base
+        self.assertEqual(caught.exception.reason, NO_OWNER)
 
 
 class OwnerUsableTest(OwnerCase):

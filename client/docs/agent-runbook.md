@@ -204,6 +204,7 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 - Mutation: `progon <project> mutation` mutates the diff to the main branch; `--full` everything, targets exactly
   the targets; `NOT GREEN (nothing to mutate)` means the diff holds no code the tool mutates.
 - Mutation and other long kinds: the exact command is in this file's testing section.
+- Is the pool busy, and what failed on it lately: `progon stats` (`--since 30d`, `--full`, `--json`).
 - Not installed, no profile or outdated: `progon help start`, `progon help setup`, `progon update`.
 ````
 

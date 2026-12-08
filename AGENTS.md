@@ -25,7 +25,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
-  `diagnostics`, `errors`, `help`, `install` (how progon runs: pyz, package,
+  `diagnostics`, `errors`, `help`, `stats` (`progon stats`: the poll of the VMs,
+  the pool, its output), `install` (how progon runs: pyz, package,
   checkout, and how each updates).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
   registered in `client/progon/adapters/__init__.py`, with its `*.awk` progress

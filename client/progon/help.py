@@ -104,6 +104,18 @@ and the space it took.
               results at most N
 The defaults are run.keep_days and run.keep_results_days: progon help configuration.""" % {
         "days": KEEP_DAYS, "results": KEEP_RESULTS_DAYS, "newest": KEEP_NEWEST},
+    "stats": """\
+progon stats [--full] [--json] [--since P]
+
+What the pool of VMs did in a window: every VM asked at once, each within 15 s.
+  --since P   the window's start: <N>h, <N>d or <N>w ago (N from 1), or YYYY-MM-DD (that day's start in UTC);
+              default 7d
+  (none)      at most 6 lines: runs and each VM's share, waits, verdict shares, yours (your base: run.owner or
+              PROGON_OWNER, else user@host) and the marks of VMs that gave no answer or a partial one
+  --full      every VM's answer, capacity and peaks, the aggregates by project, kind and base, a line per grant
+  --json      the same as one JSON object (format 1); wins over --full
+Exit codes: 0 with at least one VM's answer, 2 with none (the marks on stderr; --json still prints its object),
+64 usage.""",
     "check": """\
 progon check <project> <kind> [options] [narrowing...]
 
@@ -128,6 +140,7 @@ COMMANDS = """\
                                                      details of a run; --accepted: its accepted survivors' reasons
   progon status <run>    progon wait <run>... | --all    progon cancel <run>    progon list
   progon clean [--dry-run] [--days N]                remove old runs from this machine's run cache
+  progon stats [--full] [--json] [--since P]         what the pool of VMs did in a window (default 7d)
   progon update          progon version
   progon <command> --help, progon help <command>     one command's arguments (e.g. progon help wait)"""
 

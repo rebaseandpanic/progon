@@ -1,11 +1,41 @@
 """Grant lifecycle through the command line: acquire, idempotency, admission, deadlines, status, gc."""
 
 import contextlib
+import errno
+import fcntl
 import json
+import os
+import re
+import threading
 import unittest
+from unittest import mock
 
-from progon_server import store
-from tests.support import START, Site, host_sample, make_tar
+from progon_server import grants, history, store
+from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, held_history_lock, host_sample,
+                           make_tar)
+
+REFUSAL_KEYS = {"v", "kind", "at", "owner", "project", "cpu", "memory_mib", "disk_mib", "refusal", "resources"}
+
+
+def refusal_lines(root):
+    lines = []
+    directory = history.history_dir(root)
+    if directory.is_dir():
+        for path in sorted(directory.glob("*" + history.SUFFIX)):
+            lines.extend(line for line in history.read_file(path)[0] if line.get("kind") == "refusal")
+    return lines
+
+
+def with_sampler(site, sampler):
+    """Every context of `site` samples the host with `sampler` (the seam between acquire's two looks at the drain)."""
+    make = site.context
+
+    def context(root, config):
+        ctx = make(root, config)
+        ctx.sampler = sampler
+        return ctx
+
+    site.context = context
 
 
 class AcquireTest(unittest.TestCase):
@@ -423,6 +453,582 @@ class ReconcileTest(unittest.TestCase):
         code, _, _ = site.start(grant, cpu=2)
         self.assertEqual(code, 0)
         self.assertEqual(len(site.stored(grant)["containers"]), 1)
+
+
+class RefusalLineTest(unittest.TestCase):
+    """The `refusal` line of an acquire refused for a new grant (protocol §2, §3 `acquire`)."""
+
+    def site(self):
+        site = Site(self)
+        site.spawned = []  # acquire's detached gc pass is recorded, not run: only acquire itself is looked at
+        site.sample = host_sample(cpu_total=16)  # static capacity: 14 CPUs
+        return site
+
+    def refused(self, site, key="new", owner="alice", cpu="1", memory="512", disk="1024"):
+        code, document = site.acquire(key=key, owner=owner, cpu=cpu, memory=memory, disk=disk)
+        self.assertEqual(code, 10, document)
+        return document["error"]
+
+    def test_each_refused_call_for_a_new_grant_is_one_line_with_its_kind_and_resources(self):
+        site = self.site()
+        site.grant(key="holder", cpu="10")
+        expected = []
+        for _ in range(3):  # three identical calls, three lines
+            error = self.refused(site, cpu="8")
+            self.assertEqual((error["details"]["kind"], error["details"]["resources"]), ("transient_shortage", ["cpu"]))
+            expected.append(("transient_shortage", ["cpu"], 8.0))
+        self.assertEqual(self.refused(site, cpu="15")["details"]["kind"], "exceeds_static_cap")
+        expected.append(("exceeds_static_cap", ["cpu"], 15.0))
+        self.assertEqual(self.refused(site, cpu="14")["details"]["kind"], "measurement_boundary")
+        expected.append(("measurement_boundary", ["cpu"], 14.0))
+        site.sample = host_sample(cpu_total=16, inodes_free=10)
+        self.assertEqual(self.refused(site)["details"]["resources"], ["inodes"])
+        expected.append(("transient_shortage", ["inodes"], 1.0))
+        site.sample = host_sample(cpu_total=16)
+        site.ok(site.call("drain", "--reason", "kernel"))
+        self.assertEqual(self.refused(site)["code"], "draining")  # the first look at the drain
+        expected.append(("draining", [], 1.0))
+        site.ok(site.call("undrain"))
+        sample = site.sample
+
+        def sampler(ctx, grants):  # between the two looks: the operator drains now
+            site.ok(site.call("drain", "--reason", "kernel"))
+            return sample
+
+        with_sampler(site, sampler)
+        self.assertEqual(self.refused(site)["code"], "draining")  # the second look
+        expected.append(("draining", [], 1.0))
+        lines = refusal_lines(site.root)
+        self.assertEqual([(line["refusal"], line["resources"], line["cpu"]) for line in lines], expected)
+        for line in lines:
+            self.assertEqual(set(line), REFUSAL_KEYS)
+            self.assertEqual((line["owner"], line["project"], line["memory_mib"], line["disk_mib"], line["at"]),
+                             ("alice", "demo", 512, 1024, store.iso(site.clock())))
+
+    def test_refusals_of_a_replay_of_the_arguments_and_status_write_no_line(self):
+        site = self.site()
+        late = site.grant(key="late")
+        conflicting = site.grant(key="conflicting")
+        closing = site.grant(key="closing")
+        os.unlink(store.open_path(site.root, closing["grant_id"]))  # a cleanup began, its record could not say so
+        self.assertEqual(site.acquire(key="conflicting", cpu="3")[1]["error"]["code"], "idempotency_conflict")
+        self.assertEqual(site.acquire(key="closing")[1]["error"]["code"], "cleanup_pending")
+        self.assertEqual(site.acquire(cpu="0")[1]["error"]["code"], "invalid_arguments")
+        site.clock.advance(901)
+        self.assertEqual(site.acquire(key="late")[1]["error"]["code"], "grant_expired")
+        site.ok(site.call("status", "--owner", "alice"))
+        self.assertEqual(refusal_lines(site.root), [])
+        self.assertTrue(late and conflicting)
+
+    def history_held(self, site):
+        return held_history_lock(site.root)
+
+    def history_full(self, site):
+        return failing_open(lambda path: path.endswith(history.SUFFIX))
+
+    def history_disabled(self, site):
+        os.unlink(history.meta_path(site.root))
+        return failing_open(lambda path: path.startswith(str(history.meta_path(site.root)) + ".tmp-"))
+
+    def test_a_held_full_or_disabled_history_leaves_the_refusal_byte_for_byte_as_it_is(self):
+        arguments = ("--owner", "alice", "--request-key", "new", "--project", "demo", "--task", "unit", "--cpu", "15",
+                     "--memory-mib", "512", "--disk-mib", "1024")
+        control = self.site()
+        control.ok(control.call("status", "--owner", "alice"))
+        code, _, raw = control.call("acquire", *arguments)
+        expected = (code, raw)
+        self.assertEqual(len(refusal_lines(control.root)), 1)
+        for state in (self.history_held, self.history_full, self.history_disabled):
+            with self.subTest(history=state.__name__):
+                site = self.site()
+                site.ok(site.call("status", "--owner", "alice"))
+                guard = HistoryLockGuard(site.root)
+                with state(site), guard.watching():
+                    code, _, raw = site.call("acquire", *arguments)
+                self.assertEqual(guard.violations, [])
+                self.assertLessEqual(guard.attempts, 1)
+                self.assertEqual((code, raw), expected)
+                self.assertEqual(refusal_lines(site.root), [])
+
+    def test_a_refusal_line_fits_2_kib_with_ascii_text_and_is_whole_with_wide_text_or_huge_numbers(self):
+        site = self.site()
+        doubled = '"\\' * 64  # 128 characters JSON writes as two each
+        self.refused(site, owner=doubled, cpu="15")
+        wide = "\U0001F600" * 128
+        self.refused(site, owner=wide, cpu="15")
+        huge = "9" * 2500
+        error = self.refused(site, memory=huge)
+        self.assertEqual((error["code"], error["details"]["kind"]), ("insufficient_capacity", "exceeds_static_cap"))
+        raw = b"".join(path.read_bytes() for path in sorted(history.history_dir(site.root).glob("*.jsonl")))
+        narrow_line, wide_line, huge_line = [line + b"\n" for line in raw.split(b"\n") if b'"refusal"' in line]
+        self.assertLessEqual(len(narrow_line), 2048)
+        self.assertIn(wide.encode("utf-8"), wide_line)
+        self.assertIn(huge.encode(), huge_line)
+        lines = refusal_lines(site.root)
+        self.assertEqual([(line["owner"], line["memory_mib"]) for line in lines],
+                         [(doubled, 512), (wide, 512), ("alice", int(huge))])
+
+    def test_the_line_is_written_outside_the_global_lock(self):
+        site = self.site()
+        real_write = os.write
+        paused, go = threading.Event(), threading.Event()
+
+        def write(fd, data):
+            if (fd_path(fd) or "").endswith(history.SUFFIX) and b'"refusal"' in bytes(data):
+                paused.set()
+                go.wait(60)
+            return real_write(fd, data)
+
+        results = {}
+        with mock.patch("os.write", write):
+            refused = threading.Thread(target=lambda: results.update(refused=site.acquire(key="big", cpu="15")),
+                                       daemon=True)
+            refused.start()
+            self.assertTrue(paused.wait(30))  # the refused acquire is writing its line, held there
+            fitting = threading.Thread(target=lambda: results.update(fitting=site.acquire(key="small")), daemon=True)
+            fitting.start()
+            fitting.join(20)
+            self.assertFalse(fitting.is_alive(), "a refusal line was written under the global lock")
+            go.set()
+            refused.join(30)
+        self.assertEqual(results["fitting"][0], 0)
+        code, document = results["refused"]
+        self.assertEqual((code, document["error"]["details"]["kind"]), (10, "exceeds_static_cap"))
+        self.assertEqual([line["refusal"] for line in refusal_lines(site.root)], ["exceeds_static_cap"])
+
+
+DAY = 86400
+OUTCOME = ("--verdict", "GREEN", "--waited-seconds", "30", "--base", "alice")
+OUTCOME_KEYS = {"v", "kind", "grant_id", "at", "oseq", "written_at", "verdict", "waited_seconds", "base", "base_cut",
+                "passed", "failed", "skipped", "other"}
+
+
+def lines_of(root, gid, kind=None):
+    lines = []
+    directory = history.history_dir(root)
+    if directory.is_dir():
+        for path in sorted(directory.glob("*" + history.SUFFIX)):
+            lines.extend(line for line in history.read_file(path)[0]
+                         if line.get("grant_id") == gid and (kind is None or line.get("kind") == kind))
+    return lines
+
+
+def normalized(value):
+    """JSON text of `value` with every id (12 or more hex digits) as `H`: two sites have ids of their own."""
+    return re.sub(r"[0-9a-f]{12,}", "H", json.dumps(value, sort_keys=True))
+
+
+class ReportTest(unittest.TestCase):
+    """`report`: the client's outcome of a grant (protocol §3), into its record and the run history (§2)."""
+
+    def setUp(self):
+        self.site = Site(self)
+        self.site.spawned = []  # acquire's detached gc pass is recorded, not run
+
+    def report(self, grant, *arguments, site=None):
+        site = site or self.site
+        return site.call("report", *site.cred(grant), *arguments)
+
+    def record_bytes(self, grant):
+        return store.grant_path(self.site.root, grant["grant_id"]).read_bytes()
+
+    def keep(self, site, cid, times=None):
+        """`docker rm` of `cid` does nothing (`times` times; None: until `released` is set)."""
+        real = site.docker.remove_container
+        state = {"left": times, "released": False}
+
+        def remove(ref):
+            if ref == cid and not state["released"] and (state["left"] is None or state["left"] > 0):
+                if state["left"] is not None:
+                    state["left"] -= 1
+                return
+            real(ref)
+
+        site.docker.remove_container = remove
+        return state
+
+    def fixture(self, site, grant, **kwargs):
+        gid = grant["grant_id"]
+        return site.docker.add_container(store.name_prefix(gid) + "fixture",
+                                         {"progon.grant": gid, "progon.owner": grant.get("owner", "alice")}, **kwargs)
+
+    # ---- validation ------------------------------------------------------------
+
+    def test_an_invalid_outcome_is_an_argument_error_that_changes_nothing(self):
+        grant = self.site.grant()
+        valid = {"verdict": "GREEN", "waited-seconds": "30", "base": "alice"}
+        invalid = [("verdict", ""), ("verdict", "V" * 65), ("verdict", "a\x01b"),
+                   ("waited-seconds", "-1"), ("waited-seconds", "2592001"), ("waited-seconds", "soon"),
+                   ("base", ""), ("base", "b" * 129), ("base", "a\x01b"), ("base", "-alice")]
+        invalid += [(counter, value) for counter in grants.COUNTERS
+                    for value in ("-1", "1000000001", "1.5", "1e3", "abc")]
+        before = self.record_bytes(grant)
+        for name, value in invalid:
+            with self.subTest(name=name, value=value):
+                fields = dict(valid, **{name: value})
+                arguments = ["--%s=%s" % item for item in fields.items()]
+                code, document, _ = self.report(grant, *arguments)
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+                self.assertEqual(self.record_bytes(grant), before)
+        self.assertNotIn("refused:report", [event["kind"] for event in self.site.stored(grant)["events"]])
+        self.assertEqual(self.site.ok(self.site.call("release", *self.site.cred(grant)))["state"], "released")
+
+    def test_the_bounds_are_taken_and_the_counters_are_optional(self):
+        grant = self.site.grant()
+        self.site.ok(self.report(grant, *OUTCOME))
+        self.assertFalse(set(grants.COUNTERS) & set(self.site.stored(grant)["client_outcome"]))
+        for waited, counter in (("0", "0"), ("2592000", "1000000000")):
+            with self.subTest(waited=waited):
+                arguments = ["--verdict", "V" * 64, "--waited-seconds", waited, "--base", "b" * 128]
+                for name in grants.COUNTERS:
+                    arguments += ["--" + name, counter]
+                self.site.ok(self.report(grant, *arguments))
+                recorded = self.site.stored(grant)["client_outcome"]
+                self.assertEqual([recorded[name] for name in grants.COUNTERS], [int(counter)] * 4)
+                self.assertEqual(recorded["waited_seconds"], int(waited))
+
+    # ---- `ok` means the record holds it ----------------------------------------
+
+    def test_ok_means_recorded_and_a_record_that_cannot_be_written_is_report_unrecorded(self):
+        grant = self.site.grant()
+        before = self.record_bytes(grant)
+        with mock.patch.object(store, "write_grant", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            code, document, _ = self.report(grant, *OUTCOME)
+        self.assertEqual((code, document["error"]["code"]), (12, "report_unrecorded"))
+        self.assertEqual(self.record_bytes(grant), before)
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        self.site.ok(self.site.call("gc"))
+        self.assertEqual(lines_of(self.site.root, grant["grant_id"], "outcome"), [])
+        self.assertNotIn("outcome", lines_of(self.site.root, grant["grant_id"], "grant")[0])
+        self.site.clock.advance(8 * DAY)  # past retention_days: the record goes
+        self.site.ok(self.site.call("gc"))
+        code, document, _ = self.report(grant, *OUTCOME)
+        self.assertEqual((code, document["error"]["code"]), (3, "unknown_grant"))
+
+    def test_report_takes_the_latest_token_and_changes_neither_state_deadline_nor_release(self):
+        grant = self.site.grant()
+        replay = self.site.grant()  # the same request again: a new token
+        self.assertEqual(replay["grant_id"], grant["grant_id"])
+        code, document, _ = self.report(grant, *OUTCOME)
+        self.assertEqual((code, document["error"]["code"]), (3, "invalid_credential"))
+        before = self.site.stored(replay)
+        self.site.clock.advance(60)
+        answer = self.site.ok(self.report(replay, *OUTCOME))
+        self.assertEqual((answer["grant_id"], answer["oseq"], answer["changed"]), (grant["grant_id"], 1, True))
+        after = self.site.stored(replay)
+        self.assertEqual((after["state"], after["activation_deadline"], after["events"]),
+                         (before["state"], before["activation_deadline"], before["events"]))
+        self.assertEqual(self.site.ok(self.site.call("release", *self.site.cred(replay)))["state"], "released")
+
+    # ---- the same outcome, another outcome ---------------------------------------
+
+    def test_the_same_outcome_changes_nothing_and_another_in_the_same_second_takes_the_next_oseq(self):
+        grant = self.site.grant()
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        first = self.site.ok(self.report(grant, *OUTCOME))
+        self.assertEqual((first["oseq"], first["changed"]), (1, True))
+        before, lines = self.record_bytes(grant), lines_of(self.site.root, grant["grant_id"])
+        self.site.clock.advance(5)
+        again = self.site.ok(self.report(grant, *OUTCOME))
+        self.assertEqual((again["at"], again["oseq"], again["changed"]), (first["at"], 1, False))
+        self.assertEqual(self.record_bytes(grant), before)
+        self.assertEqual(lines_of(self.site.root, grant["grant_id"]), lines)
+        other = self.site.ok(self.report(grant, "--verdict", "FAILED", "--waited-seconds", "30", "--base", "alice"))
+        last = self.site.ok(self.report(grant, "--verdict", "TIMEOUT", "--waited-seconds", "30", "--base", "alice"))
+        self.assertEqual((other["oseq"], last["oseq"], other["at"]), (2, 3, last["at"]))
+        outcomes = lines_of(self.site.root, grant["grant_id"], "outcome")
+        self.assertEqual([(line["oseq"], line["verdict"], line["at"]) for line in outcomes],
+                         [(1, "GREEN", first["at"]), (2, "FAILED", other["at"]), (3, "TIMEOUT", last["at"])])
+
+    # ---- a late OOM and an outcome in one sync -------------------------------------
+
+    def ended_with_pending_cleanup(self, site):
+        """A started grant expired with its cleanup left pending: one fixture container it could not remove,
+        found OOM-killed by the next cleanup."""
+        grant = site.grant()
+        site.ok(site.start(grant))
+        fixture = self.fixture(site, grant, status="exited")
+        kept = self.keep(site, fixture, times=1)
+        site.clock.advance(10_000)  # past the lease
+        site.call("wait", *site.cred(grant), "--seconds", "0")
+        site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        self.assertEqual([line["kind"] for line in lines_of(site.root, grant["grant_id"])], ["grant"])
+        return grant, kept
+
+    def test_a_late_oom_and_an_outcome_reach_the_history_in_one_sync(self):
+        grant, _ = self.ended_with_pending_cleanup(self.site)
+        with held_history_lock(self.site.root):
+            self.site.ok(self.report(grant, *OUTCOME))
+        self.site.ok(self.site.call("gc"))
+        lines = lines_of(self.site.root, grant["grant_id"])
+        self.assertEqual([line["kind"] for line in lines], ["grant", "update", "outcome"])
+        self.assertEqual((lines[1]["oom"], lines[1]["cleanup_pending"]), (True, False))
+        self.site.ok(self.site.call("gc"))
+        self.assertEqual(len(lines_of(self.site.root, grant["grant_id"])), 3)
+
+    def test_a_failed_outcome_line_after_a_written_update_moves_the_mark_by_the_update_only(self):
+        grant, _ = self.ended_with_pending_cleanup(self.site)
+        with held_history_lock(self.site.root):
+            self.site.ok(self.report(grant, *OUTCOME))
+        real_write = os.write
+
+        def write(fd, data):
+            if (fd_path(fd) or "").endswith(history.SUFFIX) and b'"kind":"outcome"' in bytes(data):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(fd, data)
+
+        with mock.patch("os.write", write):
+            self.site.ok(self.site.call("gc"))
+        lines = lines_of(self.site.root, grant["grant_id"])
+        self.assertEqual([line["kind"] for line in lines], ["grant", "update"])
+        stored = self.site.stored(grant)
+        mark, update = stored["history_mark"], lines[1]
+        self.assertEqual(mark["fseq"], update["fseq"])
+        self.assertEqual(mark["facts"], history.facts(self.site.root, stored))
+        self.assertEqual({key: mark["facts"][key] for key in update if key in mark["facts"]},
+                         {key: update[key] for key in update if key in mark["facts"]})
+        self.assertIn(history.month_of(self.site.clock()), mark["files"])
+        self.assertIsNone(mark["outcome_oseq"])
+        self.site.ok(self.site.call("gc"))
+        lines = lines_of(self.site.root, grant["grant_id"])
+        self.assertEqual([line["kind"] for line in lines], ["grant", "update", "outcome"])
+        self.assertEqual(self.site.stored(grant)["history_mark"]["fseq"], 2)
+
+    # ---- an outcome before and after the end ------------------------------------
+
+    def test_an_outcome_before_the_end_is_inside_the_grant_line_and_one_after_is_its_own_line(self):
+        grant = self.site.grant()
+        self.site.ok(self.site.start(grant))
+        fixture = self.fixture(self.site, grant)
+        kept = self.keep(self.site, fixture)
+        early = self.site.ok(self.report(grant, *OUTCOME))
+        self.assertEqual(self.site.call("release", *self.site.cred(grant))[1]["error"]["code"], "cleanup_pending")
+        self.site.clock.advance(31 * DAY)
+        kept["released"] = True
+        self.site.ok(self.site.call("gc"))
+        lines = lines_of(self.site.root, grant["grant_id"])
+        self.assertEqual([line["kind"] for line in lines], ["grant"])
+        inside = lines[0]["outcome"]
+        self.assertEqual((inside["verdict"], inside["at"], inside["oseq"], inside["base_cut"]),
+                         ("GREEN", early["at"], 1, 0))
+        month = history.month_of(self.site.clock())
+        self.assertEqual([line["grant_id"] for line in history.read_file(history.month_path(self.site.root,
+                                                                                            month))[0]],
+                         [grant["grant_id"]])
+        self.site.clock.advance(5)
+        late = self.site.ok(self.report(grant, "--verdict", "FAILED", "--waited-seconds", "30", "--base", "alice"))
+        outcome = lines_of(self.site.root, grant["grant_id"], "outcome")
+        self.assertEqual([(line["verdict"], line["at"], line["oseq"]) for line in outcome], [("FAILED", late["at"], 2)])
+        self.assertGreaterEqual(store.epoch(late["at"]), store.epoch(lines[0]["ended_at"]))
+
+    # ---- line sizes -------------------------------------------------------------
+
+    def test_lines_with_an_outcome_fit_2_kib_at_every_ascii_limit_and_are_whole_with_wide_characters(self):
+        def outcome(verdict, base):
+            arguments = ["--verdict", verdict, "--waited-seconds", "2592000", "--base", base]
+            for name in grants.COUNTERS:
+                arguments += ["--" + name, "1000000000"]
+            return arguments
+
+        wide_verdict = "\U0001F602\U0001F603" * 32  # reversed it reads otherwise: the second report is another outcome
+        for owner, base, verdict, limited in (('"\\' * 64, '\\"' * 64, '"\\' * 32, True),
+                                              ("\U0001F600" * 128, "\U0001F601" * 128, wide_verdict, False)):
+            with self.subTest(limited=limited):
+                site = Site(self)
+                site.spawned = []
+                code, document, _ = site.call("acquire", "--owner", owner, "--request-key", "joint", "--project",
+                                              owner, "--task", "progon unit run", "--cpu", "1", "--memory-mib",
+                                              "512", "--disk-mib", "1024")
+                self.assertEqual(code, 0, document)
+                site.ok(self.report(document, *outcome(verdict, base), site=site))
+                site.ok(site.call("release", *site.cred(document)))
+                site.ok(self.report(document, *outcome(verdict[::-1], base), site=site))
+                raw = b"".join(path.read_bytes() for path in sorted(history.history_dir(site.root).glob("*.jsonl")))
+                found = [line + b"\n" for line in raw.split(b"\n") if document["grant_id"].encode() in line]
+                self.assertEqual(len(found), 2)
+                if limited:
+                    for line in found:
+                        self.assertLessEqual(len(line), 2048)
+                else:
+                    self.assertTrue(all(base.encode("utf-8") in line for line in found))
+                grant_line, outcome_line = lines_of(site.root, document["grant_id"])
+                self.assertEqual((grant_line["owner"], grant_line["project"]), (owner, owner))
+                self.assertEqual((grant_line["outcome"]["base"], grant_line["outcome"]["verdict"]), (base, verdict))
+                self.assertEqual((outcome_line["base"], outcome_line["verdict"]), (base, verdict[::-1]))
+                self.assertTrue(set(outcome_line) <= OUTCOME_KEYS)
+                self.assertEqual(set(grant_line["outcome"]) | {"v", "kind", "grant_id", "written_at"},
+                                 set(outcome_line))
+
+    # ---- the history never holds report up -----------------------------------
+
+    def history_held(self, site):
+        return held_history_lock(site.root)
+
+    def history_full(self, site):
+        return failing_open(lambda path: path.endswith(history.SUFFIX))
+
+    def history_disabled(self, site):
+        os.unlink(history.meta_path(site.root))
+        return failing_open(lambda path: path.startswith(str(history.meta_path(site.root)) + ".tmp-"))
+
+    def ended_with_full_events(self, site):
+        grant = site.grant()
+        site.ok(site.call("release", *site.cred(grant)))
+        stored = site.stored(grant)
+        stored["events"] = [store.make_event(site.clock(), "note", None, None, "filler %d" % index)
+                            for index in range(store.MAX_EVENTS)]
+        stored["events_dropped"] = True
+        store.write_grant(site.root, stored)
+        return grant
+
+    def ended_with_room_for_events(self, site):
+        grant = site.grant()
+        site.ok(site.call("release", *site.cred(grant)))
+        self.assertFalse(site.stored(grant)["events_dropped"])
+        return grant
+
+    def observed(self, site, grant, call):
+        code, document, _ = call()
+        stored = site.stored(grant)
+        return (code, normalized(document)), normalized((stored["state"], stored["events"], stored["events_dropped"]))
+
+    def test_report_on_an_ended_grant_never_waits_for_the_history_and_its_outcome_reaches_it_by_gc(self):
+        calls = {"report": lambda site, grant: lambda: self.report(grant, *OUTCOME, site=site),
+                 "release": lambda site, grant: lambda: site.call("release", *site.cred(grant))}
+        for ended in (self.ended_with_full_events, self.ended_with_room_for_events):
+            for name, call in calls.items():
+                control = Site(self)
+                control_grant = ended(control)
+                expected = self.observed(control, control_grant, call(control, control_grant))
+                for state in (self.history_held, self.history_full, self.history_disabled):
+                    with self.subTest(events=ended.__name__, call=name, history=state.__name__):
+                        site = Site(self)
+                        grant = ended(site)
+                        guard = HistoryLockGuard(site.root)
+                        with state(site), guard.watching():
+                            self.assertEqual(self.observed(site, grant, call(site, grant)), expected)
+                        self.assertEqual(guard.violations, [])
+                        self.assertLessEqual(guard.attempts, 1)
+                        if name != "report":
+                            continue
+                        self.assertEqual(site.stored(grant)["client_outcome"]["verdict"], "GREEN")
+                        self.assertEqual(lines_of(site.root, grant["grant_id"], "outcome"), [])
+                        site.ok(site.call("gc"))
+                        self.assertEqual([line["verdict"]
+                                          for line in lines_of(site.root, grant["grant_id"], "outcome")], ["GREEN"])
+                if name == "report":
+                    self.assertEqual(len(lines_of(control.root, control_grant["grant_id"], "outcome")), 1)
+
+    # ---- an outcome while gc moves the grant into the history --------------------
+
+    def watch_deletion(self, site, gid):
+        """Patch store.delete_grant to record, at the moment the record goes: whether the grant's lock is held (a
+        take without waiting on a descriptor of its own fails) and the outcome lines the history holds then."""
+        seen = []
+        real_delete, real_flock = store.delete_grant, fcntl.flock
+        lock_path = store.grants_dir(site.root) / (gid + ".lock")
+
+        def delete_grant(root, name):
+            if name == gid:
+                fd = os.open(lock_path, os.O_RDWR | os.O_CLOEXEC)
+                try:
+                    real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held = False
+                except BlockingIOError:
+                    held = True
+                finally:
+                    os.close(fd)
+                seen.append({"lock_held": held, "outcomes": [(line["verdict"], line["at"], line["oseq"])
+                                                             for line in lines_of(root, gid, "outcome")]})
+            return real_delete(root, name)
+
+        return seen, mock.patch.object(store, "delete_grant", delete_grant)
+
+    def test_an_outcome_taken_during_the_pass_is_in_the_history_before_the_record_goes(self):
+        site = self.site
+        grant = site.grant()
+        gid = grant["grant_id"]
+        site.ok(site.call("release", *site.cred(grant)))
+        site.ok(self.report(grant, *OUTCOME))
+        site.clock.advance(8 * DAY)
+        real = site.docker.labelled_grants
+        answers = []
+
+        def labelled_grants(key):  # the inventory: after the pass's first sync, before its decision to delete
+            with held_history_lock(site.root):
+                worker = threading.Thread(target=lambda: answers.append(self.report(
+                    grant, "--verdict", "FAILED", "--waited-seconds", "30", "--base", "alice")), daemon=True)
+                worker.start()
+                worker.join(30)
+                self.assertEqual(len(lines_of(site.root, gid, "outcome")), 1)  # the new one is not written yet
+            return real(key)
+
+        site.docker.labelled_grants = labelled_grants
+        seen, watching = self.watch_deletion(site, gid)
+        with watching:
+            swept = site.ok(site.call("gc"))
+        answer = site.ok(answers[0])
+        self.assertIn({"grant_id": gid, "action": "deleted"}, swept["removed"])
+        # at the moment the record goes, under its lock, the accepted outcome is already a line of the history
+        [moment] = seen
+        self.assertTrue(moment["lock_held"])
+        self.assertEqual(moment["outcomes"][-1:], [("FAILED", answer["at"], answer["oseq"])])
+        outcomes = lines_of(site.root, gid, "outcome")
+        self.assertEqual([(line["verdict"], line["at"], line["oseq"]) for line in outcomes][-1:],
+                         [("FAILED", answer["at"], answer["oseq"])])
+
+    def test_a_report_waiting_for_the_grant_lock_of_the_deletion_finds_the_record_gone(self):
+        site = self.site
+        grant = site.grant()
+        gid = grant["grant_id"]
+        site.ok(site.call("release", *site.cred(grant)))
+        accepted = site.ok(self.report(grant, *OUTCOME))  # the outcome accepted before the pass
+        site.clock.advance(8 * DAY)
+        in_fsync, let_go, entered = threading.Event(), threading.Event(), threading.Event()
+        record_after = []
+        real_fsync, real_flock = os.fsync, fcntl.flock
+        lock_path = str(store.grants_dir(site.root) / (gid + ".lock"))
+        gc_thread = []
+
+        def fsync(fd):
+            if (fd_path(fd) or "").endswith(history.SUFFIX) and threading.current_thread() in gc_thread:
+                in_fsync.set()
+                let_go.wait(30)
+            return real_fsync(fd)
+
+        def flock(fd, operation):
+            waiting = (fd_path(fd) == lock_path and not operation & fcntl.LOCK_NB and not operation & fcntl.LOCK_UN
+                       and threading.current_thread() not in gc_thread)
+            if waiting:
+                entered.set()
+            result = real_flock(fd, operation)
+            if waiting:
+                record_after.append(store.grant_path(site.root, gid).exists())
+            return result
+
+        results = {}
+        seen, watching = self.watch_deletion(site, gid)
+        with watching, mock.patch("os.fsync", fsync), mock.patch("fcntl.flock", flock):
+            sweeper = threading.Thread(target=lambda: results.update(gc=site.call("gc")), daemon=True)
+            gc_thread.append(sweeper)
+            sweeper.start()
+            self.assertTrue(in_fsync.wait(30))  # gc holds the grant lock inside its decision to delete
+            reporter = threading.Thread(target=lambda: results.update(report=self.report(grant, *OUTCOME)),
+                                        daemon=True)
+            reporter.start()
+            self.assertTrue(entered.wait(30))
+            let_go.set()
+            sweeper.join(30)
+            reporter.join(30)
+        self.assertIn({"grant_id": gid, "action": "deleted"}, site.ok(results["gc"])["removed"])
+        # the deletion itself: the grant lock still held (the report still waits) and the accepted outcome in the
+        # history
+        [moment] = seen
+        self.assertTrue(moment["lock_held"])
+        self.assertEqual(moment["outcomes"], [("GREEN", accepted["at"], accepted["oseq"])])
+        code, document, _ = results["report"]
+        self.assertEqual((code, document["error"]["code"]), (3, "unknown_grant"))
+        self.assertEqual(record_after, [False])
 
 
 if __name__ == "__main__":

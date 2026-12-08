@@ -84,7 +84,7 @@ tests does.
    clients gave for the same config and environment.
 
 Loading the config comes first and does not depend on `PROGON_OWNER`: `run.owner`,
-when the file has it, must be a non-empty string, and `run.owner_env` must be a
+when the file has it, must be a string (an empty one counts as unset), and `run.owner_env` must be a
 valid list (below), else the config does not load (exit 64). What a source not
 taken escapes is only the usability check below, and the identity values are
 read only when the owner is built from a base.
@@ -152,6 +152,15 @@ or two different bases, give different owners (in the fingerprint form, unless
 the 128-bit fingerprints collide). The owner is the string: two sources that give
 the same string, for example `run.owner = "team/codex=x"` and the base `team`
 with `CODEX_THREAD_ID=x`, are the same owner.
+
+**The owner's base** is the owner without its session identity: `PROGON_OWNER` as it
+is, else `run.owner`, else `<user>@<hostname>` (an empty `run.owner` counts as unset).
+It is "you" of `progon stats`: the grants of every session of the base are yours. A run
+prepared by this client keeps it in its `run.json`, and after the summary sends it to the
+grant's VM with the run's verdict, counters and the seconds it waited for quota, when the
+VM takes it (`report`, server/docs/protocol.md §3). Sending it never changes the output,
+the exit code or the moment of the summary, holds the process at most 10 s after the
+summary (the call gets at most 9.5 s from its last line, the rest is left for the process to end), and a failure is written only to the run's `server/calls.log`.
 
 **`run.owner_env`** lists more variables with a session id: an agent CLI progon
 does not recognise, or a site's own session id. It is a list of environment
