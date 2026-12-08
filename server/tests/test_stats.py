@@ -8,7 +8,7 @@ import os
 import time
 import unittest
 
-from progon_server import config, history, stats, store
+from progon_server import admission, config, history, stats, store
 from progon_server.errors import ProgonError
 
 from support import Site, failing_open
@@ -404,6 +404,325 @@ class WindowTest(unittest.TestCase):
         result = site.collect(since)
         inside = [g["grant_id"] for g in result["grants"] if stats.ended_in(g, since, result["now"])]
         self.assertEqual(inside, [GID % 1])
+
+
+# ---- the document of one VM (T008) ----------------------------------------------------
+
+LABELS = {  # every label of client/docs/model.md "Verdict" -> its bucket
+    "INFRASTRUCTURE FAILURE": "infra", "TIMEOUT": "timeout", "CANCELLED": "cancelled", "GREEN": "green",
+    "FAILED": "failed", "CONFIGURATION ERROR": "configuration",
+    "NOT GREEN (no test executed)": "not_green", "NOT GREEN (no mutant measured)": "not_green",
+    "NOT GREEN (incomplete mutants)": "not_green", "NOT GREEN (incomplete tests)": "not_green",
+    "BASELINE NOT CONFIRMED": "baseline_not_confirmed", "BASELINE NOT CONFIRMED (cannot tell)": "baseline_not_confirmed",
+}
+OTHER_LABELS = ("SOMETHING NEW", "NOT GREEN", "GREEN ", "BASELINE NOT CONFIRMED (maybe)", "infrastructure failure")
+SINCE = "2027-01-08T00:00:00Z"
+
+
+def with_outcome(line, verdict, waited=0, base="alice", at_text="2027-01-10T10:02:00Z", oseq=1):
+    line["outcome"] = {"at": at_text, "oseq": oseq, "verdict": verdict, "waited_seconds": waited, "base": base}
+    return line
+
+
+def build(site, lines, full=False, base="alice", since=SINCE):
+    site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+    site.write_month("2027-01", lines)
+    return stats.build(site.ctx(), at(since), base, full)
+
+
+def short_bytes(document):
+    return json.dumps(document, sort_keys=True).encode()  # as the command line writes it
+
+
+def cells(table, name):
+    """{key: {side: (the buckets that are not zero, other labels, no_outcome)}} of a verdict table."""
+    return {entry[name]: {side: ({k: v for k, v in entry[side]["verdicts"].items() if v},
+                                 entry[side]["other_labels"], entry[side]["no_outcome"])
+                          for side in ("started", "not_started")} for entry in table}
+
+
+class SkeletonTest(unittest.TestCase):
+    """An empty window still has every part of the document: zeros, `n = 0` and `null` (ФТ-007, SC-007)."""
+
+    def test_a_window_without_grants_has_the_whole_skeleton(self):
+        site = StatsSite(self)
+        short = build(site, [])
+        self.assertEqual(short["format"], 1)
+        self.assertEqual(short["window"], {"since": SINCE, "now": "2027-01-15T08:00:00Z"})
+        self.assertEqual(set(short["coverage"]), {"history", "records", "data_since", "incomplete", "skipped_lines",
+                                                  "refusals"})
+        self.assertEqual((short["ended"], short["live"], short["with_outcome"], short["oom"]), (0, 0, 0, 0))
+        self.assertEqual(short["verdicts"], {name: 0 for name in stats.BUCKETS})
+        self.assertEqual(set(short["verdicts"]), {"infra", "timeout", "cancelled", "green", "failed", "configuration",
+                                                  "not_green", "baseline_not_confirmed", "other"})
+        self.assertEqual(short["expired"], {"activation": 0, "lease": 0})
+        self.assertEqual(short["mine"], {"confirmed": 0, "inferred": 0, "cpu_hours": 0})
+        self.assertEqual(short["projects"], {"items": [], "rest": 0, "truncated": False})
+        for name in ("wait", "preparation", "run"):
+            self.assertEqual((short[name]["n"], short[name]["max"], short[name]["exact"], short[name]["geometric"]),
+                             (0, None, [], []))
+            self.assertIsNone(stats.percentile(short[name], 0.5))
+        self.assertEqual(short["capacity"], admission.static_capacity(site.sample, config.load(site.root).reserve))
+        self.assertEqual(short["peaks"], {"cpu": 0, "memory_mib": 0, "disk_mib": 0, "grants": 0})
+        full = stats.build(site.ctx(), at(SINCE), "alice", True)
+        self.assertEqual({key: full[key] for key in short}, short)
+        self.assertEqual((full["days"], full["verdicts_by_project"], full["verdicts_by_kind"], full["expired_by_project"],
+                          full["expired_by_kind"], full["refusals"], full["grants"]), ([], [], [], [], [], [], []))
+        self.assertEqual(full["usage"], {"by_base": [], "by_project": [], "by_kind": []})
+        self.assertEqual(full["broker_refusals"], {"count": 0, "incomplete": False})
+
+    def test_a_line_longer_than_2_kib_reaches_the_full_document_whole(self):
+        site = StatsSite(self)
+        owner, project = "\U0001F600" * 128, "\U0001F601" * 128
+        full = build(site, [grant_line(GID % 1, owner=owner, project=project)], full=True)
+        self.assertEqual([(g["owner"], g["project"]) for g in full["grants"]], [(owner, project)])
+        self.assertEqual(full["coverage"]["skipped_lines"], 0)
+
+
+class VerdictTest(unittest.TestCase):
+    """Buckets by the exact label (decision 9), their denominator the grants with an outcome (SC-014, SC-012)."""
+
+    def test_every_label_lands_in_its_bucket_and_any_other_is_other_kept_as_it_is(self):
+        site = StatsSite(self)
+        labels = list(LABELS) + list(OTHER_LABELS)
+        lines = [with_outcome(grant_line(GID % index), label) for index, label in enumerate(labels)]
+        short = build(site, lines)
+        expected = {name: 0 for name in stats.BUCKETS}
+        for label in LABELS.values():
+            expected[label] += 1
+        expected["other"] = len(OTHER_LABELS)
+        self.assertEqual(short["verdicts"], expected)
+        for label, name in LABELS.items():
+            self.assertEqual(stats.bucket(label), name)
+        full = stats.build(site.ctx(), at(SINCE), "alice", True)
+        self.assertEqual(full["verdicts_by_project"][0]["started"]["other_labels"],
+                         {label: 1 for label in OTHER_LABELS})
+
+    def test_problem_verdicts_count_among_grants_with_an_outcome_oom_and_expiry_among_all(self):
+        site = StatsSite(self)
+        lines = [with_outcome(grant_line(GID % 0, end="expired:lease", oom=True), "TIMEOUT")]
+        lines += [grant_line(GID % index, oom=index == 5, end="expired:activation" if index == 7 else "released",
+                             started=index != 7) for index in range(1, 10)]
+        short = build(site, lines)
+        self.assertEqual((short["ended"], short["with_outcome"], short["verdicts"]["timeout"]), (10, 1, 1))
+        self.assertEqual((short["oom"], short["expired"]), (2, {"activation": 1, "lease": 1}))
+
+    def test_another_outcome_moves_the_grant_between_buckets(self):
+        site = StatsSite(self)
+        line = with_outcome(grant_line(GID % 1), "FAILED")
+        before = build(site, [line])
+        after = build(site, [line, outcome_line(GID % 1, "2027-01-10T10:03:00Z", 2, "GREEN")])
+        self.assertEqual((before["ended"], before["verdicts"]["failed"], before["verdicts"]["green"]), (1, 1, 0))
+        self.assertEqual((after["ended"], after["verdicts"]["failed"], after["verdicts"]["green"]), (1, 0, 1))
+
+    def test_a_grant_that_never_started_is_among_the_not_started_with_its_verdict_or_none(self):
+        site = StatsSite(self)
+        site.spawned = []
+        failed = site.grant(key="r1")  # its image preparation failed: never started, the client says INFRA
+        site.ok(site.call("report", *site.cred(failed), "--verdict", "INFRASTRUCTURE FAILURE",
+                          "--waited-seconds", "4", "--base", "alice"))
+        site.ok(site.call("release", *site.cred(failed)))
+        spare = site.grant(key="r2")  # a grant of a replayed request: never started, no outcome
+        site.ok(site.call("release", *site.cred(spare)))
+        ran = site.grant(key="r3")
+        site.ok(site.start(ran))
+        site.docker.finish(site.stored(ran)["run_container"], 0)
+        site.ok(site.call("release", *site.cred(ran)))
+        site.clock.advance(5)
+        full = stats.build(site.ctx(), site.clock() - DAY, "alice", True)
+        self.assertEqual(full["ended"], 3)
+        self.assertEqual(cells(full["verdicts_by_project"], "project"), {"demo": {
+            "started": ({}, {}, 1), "not_started": ({"infra": 1}, {}, 1)}})
+
+
+class HoldingTest(unittest.TestCase):
+    """Peaks and usage over the holding of grants in the window: `[acquired, end)`, a live one to `now` (SC-022)."""
+
+    @staticmethod
+    def held(acquired, ended=None, cpu=1, memory_mib=0, disk_mib=0, **fields):
+        grant = {"acquired_at": store.iso(acquired), "ended_at": store.iso(ended) if ended is not None else None,
+                 "live": ended is None, "cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib}
+        grant.update(fields)
+        return grant
+
+    def test_the_peak_of_a_window_already_empty_is_its_occupancy_and_intervals_are_half_open(self):
+        since, now = 1_000_000.0, 1_001_000.0
+        a = self.held(since + 10, since + 20, cpu=2, memory_mib=100, disk_mib=10)
+        b = self.held(since + 20, since + 30, cpu=3, memory_mib=50, disk_mib=300)
+        c = self.held(since - 100, since + 5, cpu=1, memory_mib=70, disk_mib=5)
+        self.assertEqual(stats.peaks([a, b, c], since, now), {"cpu": 3, "memory_mib": 100, "disk_mib": 300,
+                                                              "grants": 1})
+        self.assertEqual(stats.holding(c, since, now), (since, since + 5))
+        for got, expected in zip(stats.usage(c, since, now), (5 / 3600, 70 / 1024 * 5 / 3600)):
+            self.assertAlmostEqual(got, expected, places=12)
+        e = self.held(since + 15, since + 25, cpu=1)
+        self.assertEqual(stats.peaks([a, b, c, e], since, now)["cpu"], 4)
+        self.assertEqual(stats.peaks([a, b, c, e], since, now)["grants"], 2)
+        before = self.held(since - 50, since - 10, cpu=50)
+        self.assertEqual(stats.peaks([before], since, now)["cpu"], 0)
+
+    def test_a_live_grant_holds_to_the_moment_of_the_query(self):
+        since, now = 1_000_000.0, 1_001_000.0
+        live = self.held(now - 500, cpu=4, memory_mib=2048, disk_mib=1024)
+        self.assertEqual(stats.holding(live, since, now), (now - 500, now))
+        for got, expected in zip(stats.usage(live, since, now), (4 * 500 / 3600, 2 * 500 / 3600)):
+            self.assertAlmostEqual(got, expected, places=12)
+        self.assertEqual(stats.peaks([live], since, now), {"cpu": 4, "memory_mib": 2048, "disk_mib": 1024,
+                                                           "grants": 1})
+
+    def test_usage_is_cut_by_the_window_and_split_by_base_project_and_kind(self):
+        site = StatsSite(self)
+        lines = [
+            with_outcome(grant_line(GID % 1, cpu=2, memory_mib=2048, acquired_at="2027-01-13T23:30:00Z",
+                                    ended_at="2027-01-14T00:30:00Z", run_kind="unit"), "GREEN"),
+            grant_line(GID % 2, owner="alice/claude=a", cpu=4, memory_mib=1024, acquired_at="2027-01-14T01:00:00Z",
+                       ended_at="2027-01-14T01:15:00Z", run_kind="e2e"),
+            grant_line(GID % 3, owner="bob", project="other", cpu=1, memory_mib=4096,
+                       acquired_at="2027-01-14T02:00:00Z", ended_at="2027-01-14T03:00:00Z", run_kind="unit"),
+        ]
+        full = build(site, lines, full=True, since="2027-01-14T00:00:00Z")
+        self.assertEqual(full["mine"], {"confirmed": 1, "inferred": 1, "cpu_hours": 2.0})
+        self.assertEqual(full["usage"], {
+            "by_base": [{"base": "alice", "belonging": "confirmed", "cpu_hours": 1.0, "gib_hours": 1.0},
+                        {"base": "alice", "belonging": "inferred", "cpu_hours": 1.0, "gib_hours": 0.25},
+                        {"base": "bob", "belonging": "inferred", "cpu_hours": 1.0, "gib_hours": 4.0}],
+            "by_project": [{"project": "demo", "cpu_hours": 2.0, "gib_hours": 1.25},
+                           {"project": "other", "cpu_hours": 1.0, "gib_hours": 4.0}],
+            "by_kind": [{"run_kind": "e2e", "cpu_hours": 1.0, "gib_hours": 0.25},
+                        {"run_kind": "unit", "cpu_hours": 2.0, "gib_hours": 5.0}]})
+        self.assertEqual(full["days"], [{"day": "2027-01-14", "grants": 3}])
+
+
+class HistogramTest(unittest.TestCase):
+    """Exact seconds up to 20 s, geometric buckets of α = 0.05 above; nearest-rank percentiles (НФ-2, SC-015)."""
+
+    def close(self, value, exact):
+        self.assertLessEqual(abs(value - exact), max(0.05 * exact, 1), (value, exact))
+
+    def test_percentiles_of_literal_sets_are_the_nearest_rank_within_5_percent_or_a_second(self):
+        sets = [  # values, p50, p95 (nearest rank, written out)
+            ([0, 1, 1, 2, 3, 5, 8, 13, 20, 20], 3, 20),
+            ([1, 1, 1, 1, 1, 20, 20, 20, 20, 20], 1, 20),
+            ([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 25, 40, 61, 90, 150, 600, 3600, 86400, 604800, 2592000], 10, 604800),
+            ([21, 25, 33, 47, 59, 77, 100, 250, 1000, 4000, 9000], 77, 9000),
+            ([30] * 50 + [2000] * 50, 30, 2000),
+        ]
+        for values, p50, p95 in sets:
+            with self.subTest(values=values[:4]):
+                distribution = stats.histogram(values)
+                self.assertEqual((distribution["n"], distribution["max"]), (len(values), max(values)))
+                self.close(stats.percentile(distribution, 0.5), p50)
+                self.close(stats.percentile(distribution, 0.95), p95)
+                if p50 <= 20:
+                    self.assertEqual(stats.percentile(distribution, 0.5), p50)
+
+    def test_a_bucket_is_never_wider_than_alpha(self):
+        for value in [20.5, 21, 22, 99, 1000, 12345, 86400, 2592000]:
+            index = stats.bucket_index(value)
+            upper = stats.EXACT_LIMIT * stats.GROWTH ** index
+            self.assertGreaterEqual(upper, value)
+            self.assertLessEqual(upper / value, 1.05 + 1e-9)
+            self.assertTrue(index == 1 or stats.EXACT_LIMIT * stats.GROWTH ** (index - 1) < value)
+
+
+class YouTest(unittest.TestCase):
+    """«You» in the short document: your confirmed projects, at most 100 of a VM, and no name of anyone else (ФТ-011,
+    ИНВ-2, НФ-1)."""
+
+    def test_a_101st_project_goes_into_the_rest_and_an_inferred_grant_names_none(self):
+        site = StatsSite(self)
+        lines, index = [], 0
+        for number in range(101):
+            for _ in range(1 if number == 100 else 2):
+                lines.append(with_outcome(grant_line(GID % index, project="p%03d" % number), "GREEN"))
+                index += 1
+        for _ in range(3):
+            lines.append(grant_line(GID % index, owner="alice/claude=a", project="inferred-only"))
+            index += 1
+        short = build(site, lines)
+        self.assertEqual([item["project"] for item in short["projects"]["items"]], ["p%03d" % n for n in range(100)])
+        self.assertEqual({item["grants"] for item in short["projects"]["items"]}, {2})
+        self.assertEqual((short["projects"]["rest"], short["projects"]["truncated"]), (1, True))
+        self.assertEqual((short["mine"]["confirmed"], short["mine"]["inferred"]), (201, 3))
+        self.assertNotIn(b"inferred-only", short_bytes(short))
+
+    def test_the_short_document_names_no_other_owner_or_project(self):
+        site = StatsSite(self)
+        lines = [with_outcome(grant_line(GID % 1, project="demo"), "GREEN"),
+                 with_outcome(grant_line(GID % 2, owner="bob", project="secret-proj"), "FAILED", base="bob"),
+                 grant_line(GID % 3, owner="alice/ci", project="ci-proj"),
+                 grant_line(GID % 4, owner="alice/codex=x", project="x")]
+        short = build(site, lines)
+        raw = short_bytes(short)
+        self.assertEqual(short["ended"], 4)
+        self.assertIn(b'"demo"', raw)
+        for name in (b"bob", b"secret-proj", b"alice/ci", b"ci-proj", b'"x"', b"codex", GID.encode() % 2):
+            self.assertNotIn(name, raw)
+        self.assertNotIn("grants", short)
+
+    def test_100_projects_of_128_ascii_characters_fit_64_kib_and_wide_names_come_whole(self):
+        for wide in (False, True):
+            with self.subTest(wide=wide):
+                site = StatsSite(self)
+                names = ["%03d" % n + ("\U0001F600" if wide else "a") * 125 for n in range(100)]
+                lines = [with_outcome(grant_line(GID % n, project=name), "GREEN") for n, name in enumerate(names)]
+                raw = short_bytes(build(site, lines))
+                if wide:
+                    self.assertGreater(len(raw), 65536)
+                else:
+                    self.assertLessEqual(len(raw), 65536)
+                items = json.loads(raw)["projects"]["items"]
+                self.assertEqual(sorted(item["project"] for item in items), names)
+
+
+class FullDocumentTest(unittest.TestCase):
+    """One VM's full document keeps every counter apart (ФТ-007, ФТ-005, ФТ-008)."""
+
+    def test_each_counter_of_the_full_document_is_its_own(self):
+        site = StatsSite(self)
+        plan = [  # project, kind, started, verdict (None: no outcome), grants
+            ("p1", "unit", True, "GREEN", 1), ("p1", "unit", True, "FAILED", 2),
+            ("p1", "e2e", False, "INFRASTRUCTURE FAILURE", 3), ("p1", "e2e", True, None, 4),
+            ("p2", "unit", False, None, 5), ("p2", "e2e", True, "TIMEOUT", 6), ("p2", "unit", True, "GREEN", 7)]
+        lines, index = [], 0
+        for project, kind, started, verdict, count in plan:
+            for _ in range(count):
+                line = grant_line(GID % index, project=project, run_kind=kind, started=started)
+                if verdict is not None:
+                    with_outcome(line, verdict, waited=4321 if index == 0 else 7)
+                lines.append(line)
+                index += 1
+        lines.append(grant_line(GID % 100, project="p3", run_kind="lint", started=False, end="expired:activation"))
+        lines += [grant_line(GID % (101 + n), project="p4", run_kind="bench", end="expired:lease") for n in range(2)]
+        lines.append(grant_line(GID % 110, project="p5", run_kind="unit", broker_refusals=1))
+        lines.append(grant_line(GID % 111, project="p5", run_kind="unit", broker_refusals=3,
+                                broker_refusals_incomplete=True))
+        for kind, count in (("transient_shortage", 2), ("exceeds_static_cap", 3), ("measurement_boundary", 5),
+                            ("draining", 7)):
+            lines += [dict(refusal_line("2027-01-10T00:00:00Z"), refusal=kind) for _ in range(count)]
+        full = build(site, lines, full=True)
+        self.assertEqual(cells(full["verdicts_by_project"], "project"), {
+            "p1": {"started": ({"green": 1, "failed": 2}, {}, 4), "not_started": ({"infra": 3}, {}, 0)},
+            "p2": {"started": ({"timeout": 6, "green": 7}, {}, 0), "not_started": ({}, {}, 5)},
+            "p3": {"started": ({}, {}, 0), "not_started": ({}, {}, 1)},
+            "p4": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)},
+            "p5": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)}})
+        self.assertEqual(cells(full["verdicts_by_kind"], "run_kind"), {
+            "unit": {"started": ({"green": 8, "failed": 2}, {}, 2), "not_started": ({}, {}, 5)},
+            "e2e": {"started": ({"timeout": 6}, {}, 4), "not_started": ({"infra": 3}, {}, 0)},
+            "lint": {"started": ({}, {}, 0), "not_started": ({}, {}, 1)},
+            "bench": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)}})
+        self.assertEqual(full["expired_by_project"], [{"project": "p3", "activation": 1, "lease": 0},
+                                                      {"project": "p4", "activation": 0, "lease": 2}])
+        self.assertEqual(full["expired_by_kind"], [{"run_kind": "bench", "activation": 0, "lease": 2},
+                                                   {"run_kind": "lint", "activation": 1, "lease": 0}])
+        self.assertEqual(full["refusals"], [{"refusal": "draining", "count": 7},
+                                            {"refusal": "exceeds_static_cap", "count": 3},
+                                            {"refusal": "measurement_boundary", "count": 5},
+                                            {"refusal": "transient_shortage", "count": 2}])
+        self.assertEqual(full["broker_refusals"], {"count": 4, "incomplete": True})
+        self.assertEqual((full["wait"]["n"], full["wait"]["max"]), (19, 4321))
+        self.assertEqual((full["expired"], full["ended"]), ({"activation": 1, "lease": 2}, 33))
 
 
 if __name__ == "__main__":

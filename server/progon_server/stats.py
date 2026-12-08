@@ -15,9 +15,10 @@ Nothing here takes a lock: records are replaced atomically, history lines are re
 """
 
 import datetime
+import math
 import re
 
-from . import history, preparation, store
+from . import admission, history, preparation, store
 
 SECONDS_PER_DAY = 86400
 # A session suffix the client appends to the owner's base: `/label=value(,label=value)*` (protocol §3 `stats`).
@@ -26,6 +27,32 @@ SESSION_SUFFIX = re.compile(r"/%s=%s(?:,%s=%s)*\Z" % (_NAME, _NAME, _NAME, _NAME
 # An owner the client cut to fit: the cut base and `/id-<32 hex>`; its base cannot be told.
 CUT_OWNER = re.compile(r"/id-[0-9a-f]{32}\Z")
 CONFIRMED, INFERRED, UNKNOWN = "confirmed", "inferred", "unknown"
+FORMAT = 1
+# A verdict label of the client's summary -> the bucket `stats` counts it in (protocol §3, `report`); any other label
+# is `other`, and the full document keeps it as it is.
+BUCKETS = ("infra", "timeout", "cancelled", "green", "failed", "configuration", "not_green", "baseline_not_confirmed",
+           "other")
+VERDICT_BUCKETS = {
+    "INFRASTRUCTURE FAILURE": "infra",
+    "TIMEOUT": "timeout",
+    "CANCELLED": "cancelled",
+    "GREEN": "green",
+    "FAILED": "failed",
+    "CONFIGURATION ERROR": "configuration",
+    "NOT GREEN (no test executed)": "not_green",
+    "NOT GREEN (no mutant measured)": "not_green",
+    "NOT GREEN (incomplete mutants)": "not_green",
+    "NOT GREEN (incomplete tests)": "not_green",
+    "BASELINE NOT CONFIRMED": "baseline_not_confirmed",
+    "BASELINE NOT CONFIRMED (cannot tell)": "baseline_not_confirmed",
+}
+# The projects of your confirmed grants one VM names; the rest is one sum (protocol §3 `stats`).
+PROJECT_LIMIT = 100
+# A distribution (protocol §3 `stats`): whole seconds up to EXACT_LIMIT, kept exactly; above, geometric buckets
+# (EXACT_LIMIT * GROWTH^(k-1), EXACT_LIMIT * GROWTH^k], k >= 1. `n` and `max` are exact.
+EXACT_LIMIT = 20
+ALPHA = 0.05
+GROWTH = 1 + ALPHA
 OUTCOME_KEYS = ("at", "oseq", "verdict", "waited_seconds", "base", "passed", "failed", "skipped", "other")
 
 
@@ -203,3 +230,276 @@ def collect(ctx, since, caller_base):
 def ended_in(grant, since, now):
     """Whether the grant ended in the window: by the end of the grant, not of its container."""
     return in_window(moment_of(grant.get("ended_at")), since, now)
+
+
+# ---- distributions ----------------------------------------------------------------
+
+def bucket_index(value):
+    """The geometric bucket of seconds `value` > EXACT_LIMIT: the least k >= 1 with value <= EXACT_LIMIT * GROWTH^k."""
+    index = max(1, math.ceil(math.log(value / EXACT_LIMIT) / math.log(GROWTH)))
+    while EXACT_LIMIT * GROWTH ** index < value:
+        index += 1
+    while index > 1 and EXACT_LIMIT * GROWTH ** (index - 1) >= value:
+        index -= 1
+    return index
+
+
+def histogram(values):
+    """The distribution of `values` (seconds, >= 0): {n, max, exact: [[second, count]], geometric: [[k, count]],
+    exact_limit, alpha}; `max` is null without a value."""
+    exact, geometric = {}, {}
+    measured = [max(0, value) for value in values]
+    for value in measured:
+        if value <= EXACT_LIMIT:
+            second = int(round(value))
+            exact[second] = exact.get(second, 0) + 1
+        else:
+            index = bucket_index(value)
+            geometric[index] = geometric.get(index, 0) + 1
+    return {"n": len(measured), "max": max(measured) if measured else None,
+            "exact": [[key, exact[key]] for key in sorted(exact)],
+            "geometric": [[key, geometric[key]] for key in sorted(geometric)],
+            "exact_limit": EXACT_LIMIT, "alpha": ALPHA}
+
+
+def percentile(distribution, fraction):
+    """The nearest-rank percentile of a distribution: the value of rank ceil(fraction * n) (at least 1) in order; a
+    geometric bucket stands for its upper bound, never above `max`. None without a value."""
+    total = distribution["n"]
+    if not total:
+        return None
+    rank = max(1, math.ceil(fraction * total))
+    seen = 0
+    for second, count in distribution["exact"]:
+        seen += count
+        if seen >= rank:
+            return second
+    for index, count in distribution["geometric"]:
+        seen += count
+        if seen >= rank:
+            return min(round(EXACT_LIMIT * GROWTH ** index, 3), distribution["max"])
+    return distribution["max"]
+
+
+# ---- holding --------------------------------------------------------------------------
+
+def holding(grant, since, now):
+    """The part of the window the grant held its resources: [acquired, end of the grant), a live one to `now`, cut by
+    `[since, now)`; None when it held nothing in the window."""
+    start = moment_of(grant.get("acquired_at"))
+    end = now if grant.get("live") else moment_of(grant.get("ended_at"))
+    if start is None or end is None:
+        return None
+    start, end = max(start, since), min(end, now)
+    return (start, end) if start < end else None
+
+
+RESOURCES = (("cpu", "cpu"), ("memory_mib", "memory_mib"), ("disk_mib", "disk_mib"))
+
+
+def _amount(grant, key):
+    value = grant.get(key)
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+
+def peaks(grants, since, now):
+    """The peak over the moments of the window of what the holding grants requested, per resource, and of their
+    number: half-open intervals, so a grant that ends at the moment another is acquired is not held with it."""
+    events = []
+    for grant in grants:
+        held = holding(grant, since, now)
+        if held is not None:
+            events.append((held[0], 1, grant))
+            events.append((held[1], 0, grant))
+    events.sort(key=lambda event: (event[0], event[1]))
+    current = {key: 0 for key, _ in RESOURCES}
+    current["grants"] = 0
+    peak = dict(current)
+    for _, added, grant in events:
+        sign = 1 if added else -1
+        for key, field in RESOURCES:
+            current[key] += sign * _amount(grant, field)
+        current["grants"] += sign
+        if added:
+            for key in peak:
+                peak[key] = max(peak[key], current[key])
+    return {key: round(value, 6) if isinstance(value, float) else value for key, value in peak.items()}
+
+
+def usage(grant, since, now):
+    """(CPU·h, GiB·h) the grant requested over its holding in the window."""
+    held = holding(grant, since, now)
+    if held is None:
+        return 0.0, 0.0
+    hours = (held[1] - held[0]) / 3600
+    return _amount(grant, "cpu") * hours, _amount(grant, "memory_mib") / 1024 * hours
+
+
+def _add_usage(table, key, cpu_hours, gib_hours):
+    entry = table.setdefault(key, [0.0, 0.0])
+    entry[0] += cpu_hours
+    entry[1] += gib_hours
+
+
+# ---- the document of one VM --------------------------------------------------------------
+
+def bucket(verdict):
+    return VERDICT_BUCKETS.get(verdict, "other")
+
+
+def _zero_buckets():
+    return {name: 0 for name in BUCKETS}
+
+
+def _verdict_cell():
+    return {"verdicts": _zero_buckets(), "other_labels": {}, "no_outcome": 0}
+
+
+def _count_verdict(cell, grant):
+    outcome = grant["outcome"]
+    if outcome is None:
+        cell["no_outcome"] += 1
+        return
+    name = bucket(outcome.get("verdict"))
+    cell["verdicts"][name] += 1
+    if name == "other":
+        label = str(outcome.get("verdict"))
+        cell["other_labels"][label] = cell["other_labels"].get(label, 0) + 1
+
+
+def _measures(grants):
+    wait, prep, run = [], [], []
+    for grant in grants:
+        outcome = grant["outcome"]
+        if outcome is not None and isinstance(outcome.get("waited_seconds"), int):
+            wait.append(outcome["waited_seconds"])
+        seconds = grant.get("preparation_seconds")
+        if isinstance(seconds, dict) and seconds:
+            prep.append(sum(value for value in seconds.values() if isinstance(value, (int, float))))
+        begun, finished = moment_of(grant.get("started_at")), moment_of(grant.get("finished_at"))
+        if begun is not None and finished is not None:
+            run.append(int(round(max(0, finished - begun))))
+    return histogram(wait), histogram(prep), histogram(run)
+
+
+def _projects(ended):
+    counts = {}
+    for grant in ended:
+        if grant["mine"] and grant["belonging"] == CONFIRMED and isinstance(grant.get("project"), str):
+            counts[grant["project"]] = counts.get(grant["project"], 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    named = ranked[:PROJECT_LIMIT]
+    return {"items": [{"project": name, "grants": count} for name, count in named],
+            "rest": sum(count for _, count in ranked[PROJECT_LIMIT:]),
+            "truncated": len(ranked) > PROJECT_LIMIT}
+
+
+def document(collected, capacity, full):
+    """The `stats` document of one VM (protocol §3): the short one holds aggregates of the pool and yours, with no
+    name of another owner or project; the full one adds the grants and the aggregates by name."""
+    since, now, grants = collected["since"], collected["now"], collected["grants"]
+    ended = sorted((grant for grant in grants if not grant["live"] and ended_in(grant, since, now)),
+                   key=lambda grant: (moment_of(grant["ended_at"]), grant["grant_id"]))
+    live = [grant for grant in grants if grant["live"]]
+    held = ended + live
+    verdicts = _zero_buckets()
+    for grant in ended:
+        if grant["outcome"] is not None:
+            verdicts[bucket(grant["outcome"].get("verdict"))] += 1
+    mine = [grant for grant in ended if grant["mine"]]
+    wait, prep, run = _measures(ended)
+    result = {
+        "format": FORMAT,
+        "window": {"since": store.iso(since), "now": store.iso(now)},
+        "coverage": collected["coverage"],
+        "ended": len(ended),
+        "live": len(live),
+        "with_outcome": sum(1 for grant in ended if grant["outcome"] is not None),
+        "verdicts": verdicts,
+        "oom": sum(1 for grant in ended if grant.get("oom")),
+        "expired": {"activation": sum(1 for grant in ended if grant.get("end") == "expired:activation"),
+                    "lease": sum(1 for grant in ended if grant.get("end") == "expired:lease")},
+        "mine": {"confirmed": sum(1 for grant in mine if grant["belonging"] == CONFIRMED),
+                 "inferred": sum(1 for grant in mine if grant["belonging"] == INFERRED),
+                 "cpu_hours": round(sum(usage(grant, since, now)[0] for grant in held if grant["mine"]), 6)},
+        "projects": _projects(ended),
+        "wait": wait,
+        "preparation": prep,
+        "run": run,
+        "capacity": capacity,
+        "peaks": peaks(grants, since, now),
+    }
+    if full:
+        result.update(_full(collected, ended, held))
+    return result
+
+
+def _full(collected, ended, held):
+    since, now = collected["since"], collected["now"]
+    days = {}
+    by_project, by_kind, expired_project, expired_kind = {}, {}, {}, {}
+    for grant in ended:
+        day = utc_day(moment_of(grant["ended_at"]))
+        days[day] = days.get(day, 0) + 1
+        side = "started" if grant.get("started") else "not_started"
+        for table, key in ((by_project, grant.get("project")), (by_kind, grant.get("run_kind"))):
+            cells = table.setdefault(key, {"started": _verdict_cell(), "not_started": _verdict_cell()})
+            _count_verdict(cells[side], grant)
+        end = grant.get("end")
+        if end in ("expired:activation", "expired:lease"):
+            for table, key in ((expired_project, grant.get("project")), (expired_kind, grant.get("run_kind"))):
+                counts = table.setdefault(key, {"activation": 0, "lease": 0})
+                counts[end.split(":", 1)[1]] += 1
+    by_base, use_project, use_kind = {}, {}, {}
+    for grant in held:
+        cpu_hours, gib_hours = usage(grant, since, now)
+        _add_usage(by_base, (grant["base"], grant["belonging"]), cpu_hours, gib_hours)
+        _add_usage(use_project, grant.get("project"), cpu_hours, gib_hours)
+        _add_usage(use_kind, grant.get("run_kind"), cpu_hours, gib_hours)
+    refusals = {}
+    for line in collected["refusals"]:
+        kind = str(line.get("refusal"))
+        refusals[kind] = refusals.get(kind, 0) + 1
+
+    def keyed(table, name):
+        return [dict({name: key}, **value) for key, value in sorted(table.items(), key=lambda item: _sort_key(item[0]))]
+
+    return {
+        "days": [{"day": day, "grants": days[day]} for day in sorted(days)],
+        "verdicts_by_project": keyed(by_project, "project"),
+        "verdicts_by_kind": keyed(by_kind, "run_kind"),
+        "expired_by_project": keyed(expired_project, "project"),
+        "expired_by_kind": keyed(expired_kind, "run_kind"),
+        "usage": {
+            "by_base": [{"base": base, "belonging": kind, "cpu_hours": round(value[0], 6),
+                         "gib_hours": round(value[1], 6)}
+                        for (base, kind), value in sorted(by_base.items(), key=lambda item: (
+                            _sort_key(item[0][0]), item[0][1]))],
+            "by_project": [{"project": key, "cpu_hours": round(value[0], 6), "gib_hours": round(value[1], 6)}
+                           for key, value in sorted(use_project.items(), key=lambda item: _sort_key(item[0]))],
+            "by_kind": [{"run_kind": key, "cpu_hours": round(value[0], 6), "gib_hours": round(value[1], 6)}
+                        for key, value in sorted(use_kind.items(), key=lambda item: _sort_key(item[0]))],
+        },
+        "refusals": [{"refusal": kind, "count": refusals[kind]} for kind in sorted(refusals)],
+        "broker_refusals": {"count": sum(_amount(grant, "broker_refusals") for grant in ended),
+                            "incomplete": any(grant.get("broker_refusals_incomplete") for grant in ended)},
+        "grants": [_record(grant) for grant in ended],
+    }
+
+
+def _sort_key(value):
+    return (value is None, "" if value is None else str(value))
+
+
+def _record(grant):
+    record = {key: grant.get(key) for key in history.FACT_KEYS}
+    record.update(grant_id=grant["grant_id"], outcome=grant["outcome"], belonging=grant["belonging"],
+                  base=grant["base"])
+    return record
+
+
+def build(ctx, since, caller_base, full):
+    """The `stats` document of this VM for the window `[since, now)`."""
+    collected = collect(ctx, since, caller_base)
+    capacity = admission.static_capacity(collected["sample"], ctx.config.reserve)
+    return document(collected, capacity, full)
