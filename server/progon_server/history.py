@@ -390,9 +390,34 @@ def facts(root, grant):
     }
 
 
+def outcome_fields(grant, outcome):
+    """The client outcome `outcome` of the record as a line carries it: `at`, `oseq`, the verdict, the seconds waited
+    and the counters as they are, and the base as its difference with the grant's owner: `base_cut`, the number of
+    characters cut from the end of the owner, when the owner starts with it, else `base` itself."""
+    fields = {key: value for key, value in outcome.items() if key != "base"}
+    owner, base = grant.get("owner"), outcome.get("base")
+    if isinstance(owner, str) and isinstance(base, str) and owner.startswith(base):
+        fields["base_cut"] = len(owner) - len(base)
+    else:
+        fields["base"] = base
+    return fields
+
+
+def base_of(owner, fields):
+    """The base an outcome's `fields` name for a grant of `owner` (the inverse of `outcome_fields`); None when it
+    cannot be told."""
+    if isinstance(fields.get("base"), str):
+        return fields["base"]
+    cut = fields.get("base_cut")
+    if isinstance(owner, str) and isinstance(cut, int) and not isinstance(cut, bool) and 0 <= cut <= len(owner):
+        return owner[:len(owner) - cut]
+    return None
+
+
 def outcome_line(grant, outcome, moment):
-    """The `outcome` line of the client outcome `outcome` the record holds."""
-    line = {key: value for key, value in outcome.items()}
+    """The `outcome` line of the client outcome `outcome` the record holds: its `at` is the outcome's moment,
+    `written_at` the line's."""
+    line = outcome_fields(grant, outcome)
     line.update(v=VERSION, kind="outcome", grant_id=grant["grant_id"], written_at=store.iso(moment))
     return line
 
@@ -427,14 +452,21 @@ def sync(ctx, gid, wait):
             with writer(ctx.root, wait) as history:
                 if need_facts:
                     fseq = mark["fseq"] + 1
+                    embedded = None
                     if mark["facts"] is None:
                         line = dict(current, v=VERSION, kind="grant", grant_id=gid, at=store.iso(moment), fseq=fseq)
+                        if need_outcome:  # an outcome that came before the grant line goes inside it
+                            embedded = outcome.get("oseq")
+                            line["outcome"] = outcome_fields(grant, outcome)
                     else:
                         changed = {key: value for key, value in current.items()
                                    if key not in mark["facts"] or mark["facts"][key] != value}
                         line = dict(changed, v=VERSION, kind="update", grant_id=gid, at=store.iso(moment), fseq=fseq)
                     month = history.append(line, moment)
                     mark.update(fseq=fseq, facts=current, files=sorted(set(mark["files"]) | {month}))
+                    if embedded is not None:
+                        mark["outcome_oseq"] = embedded
+                        need_outcome = False
                     moved = True
                 if need_outcome:
                     month = history.append(outcome_line(grant, outcome, moment), moment)

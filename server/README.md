@@ -38,6 +38,10 @@ with the marker `.progon-export/export.json` last: what was declared, taken, ski
 whether a limit cut the walk. `acquire` names the capability in `features`, and a client sends the key only to a
 server that names it, so clients and servers of either age work together (protocol §3, "Declared exports").
 
+A client tells the server how its run ended with `report` (verdict, seconds it waited for quota, the owner's base,
+test counters), with the grant's credential, before or after the grant's end; the record keeps it and the run
+history gets it with the grant's facts. A server that takes it names `report` in `features` (protocol §3).
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

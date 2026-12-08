@@ -1,5 +1,6 @@
 """Protocol envelope (protocol §3): one JSON object, exit classes, protocol mismatch, stream errors on stderr."""
 
+import argparse
 import fcntl
 import functools
 import io
@@ -142,12 +143,36 @@ class CliTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
 
+    def test_report_ignores_arguments_it_does_not_know_and_every_other_command_refuses_them(self):
+        grant = self.site.grant()
+        cred = self.site.cred(grant)
+        outcome = ("--verdict", "GREEN", "--waited-seconds", "0", "--base", "alice")
+        self.site.ok(self.site.call("report", *cred, *outcome, "--future-x", "1"))
+        # `--pass` is no abbreviation of `--passed`: the outcome has no counter
+        self.site.ok(self.site.call("report", *cred, "--verdict", "FAILED", "--waited-seconds", "0", "--base", "alice",
+                                    "--pass", "3"))
+        recorded = self.site.stored(grant)["client_outcome"]
+        self.assertEqual(recorded["verdict"], "FAILED")
+        self.assertNotIn("passed", recorded)
+        parser = cli.build_parser()
+        commands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+        for command in sorted(commands.choices):
+            if command in ("report", "stats"):
+                continue
+            with self.subTest(command=command):
+                before, _, _ = self.site.call(command)  # a usage error already without it, or none
+                code, document, _ = self.site.call(command, "--future-x", "1")
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"), document)
+                if before != 2:
+                    self.assertIn("unrecognized arguments: --future-x 1", document["error"]["message"])
+        self.assertNotIn("refused:report", [event["kind"] for event in self.site.stored(grant)["events"]])
+
     def test_hello_reports_protocol_and_client_location(self):
         code, document, _ = self.site.call("hello")
         self.assertEqual(code, 0)
         self.assertTrue(document["ok"])
         self.assertEqual(document["protocol"], 1)
-        self.assertEqual(document["features"], ["export_paths", "token_stdin"])  # none that needs the config
+        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report"])  # none that needs the config
         self.assertEqual(document["client_path"], str(self.site.root / "dist" / "progon.pyz"))
         self.assertIsNone(document["client_version"])
 

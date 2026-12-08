@@ -26,7 +26,7 @@ WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
-FEATURES = ("export_paths", "token_stdin")
+FEATURES = ("export_paths", "token_stdin", "report")
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
@@ -462,6 +462,61 @@ def diagnostics(ctx, gid, token):
             "containers_dropped": bool(grant.get("container_states_dropped")),
             "oom_killed_total": store.oom_counters(grant)[1],
             "last_oom_container": store.oom_counters(grant)[2]}
+
+
+# ---- the client's outcome of a grant (`report`) ------------------------------------
+
+VERDICT_LIMIT = 64
+WAITED_LIMIT = 30 * 86400
+COUNTER_LIMIT = 10 ** 9
+COUNTERS = ("passed", "failed", "skipped", "other")
+DIGITS = re.compile(r"[0-9]+")
+
+
+def _whole(name, text, limit):
+    """`text` as a whole number 0..limit, written in decimal digits only (no sign, point or exponent)."""
+    if not isinstance(text, str) or not DIGITS.fullmatch(text) or len(text) > len(str(limit)) or int(text) > limit:
+        raise ProgonError("invalid_arguments", "%s must be a whole number 0..%d" % (name, limit), {"field": name})
+    return int(text)
+
+
+def client_outcome(verdict, waited_seconds, base, counters):
+    """The client's outcome of a run as `report` takes it (protocol §3), validated: the verdict label as the summary
+    printed it, the seconds it waited for quota, the owner's base, and the test counters it has (each optional)."""
+    validate_text("verdict", verdict, VERDICT_LIMIT)
+    validate_text("base", base)
+    if base.startswith("-"):
+        raise ProgonError("invalid_arguments", "base must not start with '-'", {"field": "base"})
+    outcome = {"verdict": verdict, "waited_seconds": _whole("waited_seconds", waited_seconds, WAITED_LIMIT),
+               "base": base}
+    for name in COUNTERS:
+        if counters.get(name) is not None:
+            outcome[name] = _whole(name, counters[name], COUNTER_LIMIT)
+    return outcome
+
+
+def report(ctx, gid, token, verdict, waited_seconds, base, counters):
+    """Take the client's outcome of the grant into its record (protocol §3 `report`): with the grant's credential,
+    before and after its end while the record exists. The same outcome again changes nothing; another one replaces it
+    with the next `oseq`. `ok` means the record holds it; for a grant that has ended, its history lines follow
+    without waiting (`history.sync_quietly`). Neither the grant's state, its deadlines nor its release change."""
+    outcome = client_outcome(verdict, waited_seconds, base, counters)
+    with store.grant_lock(ctx.root, gid):
+        grant = authenticate(ctx, gid, token)
+        current = grant.get("client_outcome")
+        if isinstance(current, dict) and {key: value for key, value in current.items()
+                                          if key not in ("at", "oseq")} == outcome:
+            return {"grant_id": gid, "at": current["at"], "oseq": current["oseq"], "changed": False}
+        oseq = (current.get("oseq") or 0) + 1 if isinstance(current, dict) else 1
+        grant["client_outcome"] = dict(outcome, at=store.iso(ctx.now()), oseq=oseq)
+        try:
+            store.write_grant(ctx.root, grant)
+        except OSError as exc:
+            raise ProgonError("report_unrecorded", "the outcome could not be recorded: %s"
+                              % (exc.strerror or type(exc).__name__), {"grant_id": gid}) from None
+        if is_terminal(grant):
+            history.sync_quietly(ctx, gid)
+        return {"grant_id": gid, "at": grant["client_outcome"]["at"], "oseq": oseq, "changed": True}
 
 
 def _count_live_ooms(ctx, grant, containers):

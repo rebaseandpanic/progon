@@ -35,6 +35,13 @@ class TokenStdinTest(unittest.TestCase):
         self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
         self.assertEqual(self.site.ok(self.site.call("release", *self.site.cred(self.grant)))["state"], "released")
 
+    def test_report_takes_its_token_from_stdin(self):
+        outcome = ("--verdict", "GREEN", "--waited-seconds", "12", "--base", "alice")
+        self.site.ok(self.call("report", *outcome))
+        self.assertEqual(self.site.stored(self.grant)["client_outcome"]["waited_seconds"], 12)
+        code, document, _ = self.call("report", *outcome, token="not-the-token")
+        self.assertEqual((code, document["error"]["code"]), (3, "invalid_credential"))
+
     def test_a_wrong_token_on_stdin_is_a_credential_error(self):
         code, document, _ = self.call("diagnostics", token="not-the-token")
         self.assertEqual((code, document["error"]["code"]), (3, "invalid_credential"))

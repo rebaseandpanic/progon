@@ -21,6 +21,8 @@ from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 CLIENT_PATH = Path("dist") / "progon.pyz"
 STREAM_COMMANDS = ("upload", "results")
 CREDENTIALED = ("image", "upload", "secret", "start", "wait", "live", "stop", "results", "diagnostics", "release")
+# Commands that take and ignore arguments they do not know (protocol §3): a newer client may send more.
+TOLERANT = ("report", "stats")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -82,6 +84,13 @@ def build_parser():
     live.add_argument("--max-bytes", type=int, required=True)
     for name in ("upload", "start", "stop", "results", "diagnostics"):
         commands.add_parser(name, parents=[common, credential])
+    report = commands.add_parser("report", parents=[common, credential], allow_abbrev=False,
+                                 help="the client's outcome of the grant's run (unknown arguments are ignored)")
+    report.add_argument("--verdict", required=True)
+    report.add_argument("--waited-seconds", required=True)
+    report.add_argument("--base", required=True)
+    for name in grants.COUNTERS:
+        report.add_argument("--" + name)
     release_command = commands.add_parser("release", parents=[common],
                                           help="release a grant: with its --token, or as the operator --force --reason")
     release_command.add_argument("--grant", required=True)
@@ -209,6 +218,9 @@ def dispatch(ctx, args, stdin, stdout):
         return None
     if command == "diagnostics":
         return grants.diagnostics(ctx, gid, token)
+    if command == "report":
+        return grants.report(ctx, gid, token, args.verdict, args.waited_seconds, args.base,
+                             {name: getattr(args, name) for name in grants.COUNTERS})
     if command == "release":
         if args.force:
             if token is not None:
@@ -235,7 +247,9 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
     ctx = None
     args = None
     try:
-        args = build_parser().parse_args(argv)
+        args, unknown = build_parser().parse_known_args(argv)
+        if unknown and args.command not in TOLERANT:
+            raise ProgonError("invalid_arguments", "unrecognized arguments: %s" % " ".join(unknown))
         root = Path(args.root).resolve() if args.root else config.default_root()
         if args.protocol != PROTOCOL:
             raise ProgonError("client_outdated", "the client speaks protocol %d, the server %d"
