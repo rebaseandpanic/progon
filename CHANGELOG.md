@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Added: `progon stats [--full] [--json] [--since P]` asks every VM at once (each within 15 s, with this machine's base) what the pool did in a window (`<N>h`, `<N>d`, `<N>w` or `YYYY-MM-DD`, default `7d`): at most 6 lines of runs and each VM's share, waits, verdict shares and yours, with the marks of VMs that gave no answer; `--full` and `--json` add the aggregates by project, kind and base and the grants; exit 0 with any VM's answer, 2 with none, 64 for a wrong argument (progon-136)
+- Changed: `stats` is now a command: a profile named `stats.toml` cannot be run (`progon check stats <kind>` and `--profile stats.toml` say to rename it) and `progon stats <kind>` is the command's usage error with that reminder; rename such a profile before updating (progon-136)
 - Added: after the summary a run tells its VM how it ended (`report`: the verdict label, test counters, the seconds it waited for quota and the owner's base) when the VM takes it, in the background within 10 s; output, exit code and the moment of the summary do not change, a failure goes only to `server/calls.log`; a run prepared before this client sends nothing (client/docs/configuration.md) (progon-136)
 
 ### 0.20.3 - 2026-12-07

@@ -25,6 +25,7 @@ progon status <run|group>     progon wait <run|group>... | --all     progon canc
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
+progon stats [--full] [--json] [--since P]         # what the pool of VMs did in a window (default 7d)
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
 progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
 progon version

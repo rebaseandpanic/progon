@@ -488,6 +488,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   `git apply -R`, or `patch -R -p1` without git in the image), to show a test was red before a fix; not with
   `--split`; it holds when tests that pass with the patch fail without it (a failed subtest stands for its test),
   never on failures no test of the main run answers for;
+- `progon stats [--full] [--json] [--since P]`: what the pool of VMs did in a window (`<N>h`, `<N>d`, `<N>w` or
+  `YYYY-MM-DD`, default `7d`), at most 6 lines; `stats` is a command, so a profile cannot be named
+  `stats.toml` (rename it);
 - `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
   older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,
   which prints the `progon update` hint instead).

@@ -94,6 +94,7 @@ SYNOPSES = {
     "cancel": "progon cancel <run|group>",
     "accept": "progon accept <run|group> <handle>... --reason TEXT",
     "list": "progon list [--limit N]",
+    "stats": "progon stats [--full] [--json] [--since P]",
     "check": "progon check <project> <kind>",
     "update": "progon update",
     "version": "progon version",

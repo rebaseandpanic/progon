@@ -869,6 +869,52 @@ class OwnerAfterTheRunTest(unittest.TestCase):
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
 
 
+class StatsCommandTest(unittest.TestCase):
+    """`progon stats` through the command line (ИНВ-5, US-6, ФТ-009): 0 with an answer, 2 with none, 64 before any VM
+    for a wrong argument; a profile named `stats` leaves the command as it is."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "profiles").mkdir()
+        (root / "profiles" / "stats.toml").write_text("schema = 1\n")
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(root / "none.toml"), "PROGON_HOME": str(root / "home"), "PROGON_OWNER": "agent",
+            "PROGON_VM_HOSTS": "u@h1,u@h2", "PROGON_VM_ROOT": "/srv/progon",
+            "PROGON_PROFILE_PATH": str(root / "profiles")})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def main(self, argv, replies):
+        from tests.test_stats import Transport
+        transport = Transport(replies)
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("progon.server.local_transport", return_value=transport), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue(), transport.calls
+
+    def test_exit_0_while_a_vm_answers_2_when_none_does_and_64_for_a_wrong_since(self):
+        from tests.test_stats import SILENT, fail, ok, vm_document
+        code, out, err, calls = self.main(["stats"], {("u@h1", "stats"): ok(**vm_document()),
+                                                      ("u@h2", "stats"): SILENT})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.splitlines(), ["pool 7d: 0 runs", "wait: -", "verdicts: -", "you (agent): -",
+                                            "vm2 unreachable"])
+        self.assertEqual([argv[argv.index("--base") + 1] for _, _, argv, _ in calls], ["agent", "agent"])
+        code, out, err, _ = self.main(["stats"], {("u@h1", "stats"): SILENT, ("u@h2", "stats"): fail("state_corrupt")})
+        self.assertEqual((code, out), (2, ""))
+        self.assertEqual(err, "progon stats: no VM answered: vm1 unreachable; vm2: state corrupt, admission closed\n")
+        code, out, err, _ = self.main(["stats", "--json"], {("u@h1", "stats"): SILENT, ("u@h2", "stats"): SILENT})
+        self.assertEqual(code, 2)
+        self.assertEqual([vm["outcome"] for vm in json.loads(out)["vms"]], ["unreachable", "unreachable"])
+        for since in ("HEAD", "0d", "2026-13-01"):
+            with self.subTest(since=since):
+                code, out, err, calls = self.main(["stats", "--since", since], {})
+                self.assertEqual((code, out, calls), (EXIT_USAGE, "", []))
+                self.assertTrue(err.startswith("progon: --since "), err)
+
+
 class MainExitCodeTest(unittest.TestCase):
     """Exit 1 means only "tests failed": a bad argument is 64, anything unexpected 2, as one line."""
 

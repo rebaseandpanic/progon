@@ -148,6 +148,8 @@ share one line), and
   run, read on the VM without following links and within limits
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
+- What the pool did: `progon stats` asks every VM at once and prints at most 6 lines (runs, waits, verdict shares,
+  yours); `--full` and `--json` add the aggregates by project, kind and base and a line per grant
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
 - Hardened run container: no capabilities, no network unless asked, the runner's uid
 - The client from PyPI (`uv tool install progon`) or as one file from the VMs; it keeps up with the VMs: a pyz updates itself, a package names its upgrade command

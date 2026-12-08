@@ -73,7 +73,7 @@ def parse_args(argv, now):
             else:
                 since_text = argument[len("--since="):]
         else:
-            raise UsageError("progon stats does not take %r\n%s" % (argument, USAGE))
+            raise UsageError("stats does not take %r\n%s" % (argument, USAGE))
         index += 1
     period = DEFAULT_SINCE if since_text is None else since_text
     return Options(since=window_start(period, now), period=period, full=full and not as_json, json=as_json)

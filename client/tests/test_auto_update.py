@@ -413,6 +413,18 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("%s is named after the command `progon status`" % (self.directory / "status.toml"),
                       err.getvalue())
 
+    def test_a_profile_named_stats_leaves_progon_stats_the_command_and_its_usage_error_names_it(self):
+        (self.directory / "stats.toml").write_text('schema = 1\n')  # on PROGON_PROFILE_PATH
+        with mock.patch("progon.server.local_transport", side_effect=AssertionError("a VM was asked")):
+            for argv, noted in ((["stats", "unit"], True), (["stats", "last"], False), (["stats", "--bogus"], False)):
+                with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()) as err:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        code = cli.main(argv)
+                    self.assertEqual(code, EXIT_USAGE)
+                    self.assertTrue(err.getvalue().startswith("progon: stats does not take"), err.getvalue())
+                    self.assertEqual("%s is named after the command `progon stats`" % (self.directory / "stats.toml")
+                                     in err.getvalue(), noted)
+
     def profile(self, kinds):
         (self.directory / "demo.toml").write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\n'
                                                   'image = "golang:1.27"\n' + kinds)
