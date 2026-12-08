@@ -654,7 +654,8 @@ class FullAndJsonTest(unittest.TestCase):
         # SC-019: an image that failed to come is among the project's grants that did not start
         self.assertIn("  demo: started: FAILED 1, no verdict 1; not started: INFRA 1", out)
         self.assertIn("expired by project: demo activation 0 lease 1", out)
-        self.assertIn("refusals: vm1 transient_shortage 2; vm2 exceeds_static_cap 4", out)
+        self.assertIn("refusals: vm1 transient_shortage 2; vm2 exceeds_static_cap 4 (partial: months incomplete 2026-11)",
+                      out)
         self.assertIn("broker refusals: 3 (incomplete)", out)
         grants = [line for line in out if re.match(r"\d{4}-\d{2}-\d{2}T\S+ vm\d ", line)]
         self.assertEqual([line.split()[2] for line in grants], ["g-old", "g-late", "g-help"])
@@ -665,6 +666,19 @@ class FullAndJsonTest(unittest.TestCase):
             self.assertIn(part, old)
         self.assertIn("end expired:lease", grants[2])
         self.assertIn("verdict - waited - tests -", grants[2])
+
+    def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
+        coverage = vm_document()["coverage"]
+        polls = [stats.Poll("vm1", stats.VALID, document=full_document()),
+                 stats.Poll("vm2", stats.VALID, document=full_document(coverage=dict(coverage, refusals=None))),
+                 stats.Poll("vm3", stats.VALID, document=full_document(coverage=dict(
+                     coverage, refusals={"since": "2026-12-04T00:00:00Z", "incomplete_months": []}))),
+                 stats.Poll("vm4", stats.VALID, document=full_document(coverage=dict(
+                     coverage, refusals={"since": "2026-12-04T00:00:00Z", "incomplete_months": ["2026-12"]}),
+                     refusals=[{"refusal": "draining", "count": 1}]))]
+        _, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+        self.assertIn("refusals: vm1 0; vm2 not measured (no history); vm3 0 (partial: since 2026-12-04T00:00:00Z); "
+                      "vm4 draining 1 (partial: since 2026-12-04T00:00:00Z, months incomplete 2026-12)", out)
 
     def test_with_no_valid_answer_json_still_prints_its_object_and_the_marks_go_to_stderr(self):
         polls = [stats.Poll("vm1", stats.TOO_OLD), stats.Poll("vm2", stats.FAILED, "internal_error"),

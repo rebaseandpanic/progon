@@ -621,15 +621,41 @@ def full_lines(polls, options, base):
                              ("usage by kind", usage["by_kind"], "run_kind")):
         lines.append("%s: %s" % (title, ", ".join("%s %s cpu·h %s GiB·h" % (
             _name(row[key]), hours(row["cpu_hours"]), hours(row["gib_hours"])) for row in rows) or NO_VALUE))
-    lines.append("refusals: " + ("; ".join("%s %s" % (entry["label"], ", ".join(
-        "%s %d" % (item["refusal"], item["count"]) for item in entry["refusals"]) or "0")
-        for entry in total["refusals"]["by_vm"]) or NO_VALUE))
+    counted = {entry["label"]: entry["refusals"] for entry in total["refusals"]["by_vm"]}
+    lines.append("refusals: " + ("; ".join(_refusals_text(result, counted.get(result.label) or [])
+                                           for result in valid) or NO_VALUE))
     broker = total["broker_refusals"]
     lines.append("broker refusals: %d%s" % (broker["count"], " (incomplete)" if broker["incomplete"] else ""))
     records = grants_in_end_order(valid)
     lines.append("grants (%d):" % len(records))
     lines += [grant_line(record) for record in records]
     return lines
+
+
+def refusal_coverage(document):
+    """How much of the window a VM's refusals cover (only its history keeps them): `full`, `partial` (the history
+    starts later than the window, or months of it are incomplete) or `none` (no history to read)."""
+    refusals = document["coverage"].get("refusals")
+    if not isinstance(refusals, dict):
+        return "none"
+    if refusals.get("incomplete_months") or (refusals.get("since") or "") > document["window"]["since"]:
+        return "partial"
+    return "full"
+
+
+def _refusals_text(result, counted):
+    """One VM's refusals by kind: a measured 0 only over a covered window; otherwise what is known and what is not."""
+    coverage = refusal_coverage(result.document)
+    if coverage == "none":
+        return "%s not measured (no history)" % result.label
+    text = "%s %s" % (result.label, ", ".join("%s %d" % (item["refusal"], item["count"]) for item in counted) or "0")
+    if coverage == "partial":
+        refusals = result.document["coverage"]["refusals"]
+        known = ["since %s" % refusals["since"]] if refusals["since"] > result.document["window"]["since"] else []
+        if refusals.get("incomplete_months"):
+            known.append("months incomplete %s" % " ".join(refusals["incomplete_months"]))
+        text += " (partial: %s)" % ", ".join(known)
+    return text
 
 
 def _number_text(value):
