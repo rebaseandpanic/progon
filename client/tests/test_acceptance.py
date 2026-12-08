@@ -1082,11 +1082,52 @@ class KeptEvidenceTest(HistoryCase):
         self.assertTrue(self.keep("run", running))
         self.assertFalse(self.evidence_file().exists())
 
-    def test_the_same_run_kept_twice_is_one_record(self):
-        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
-        self.assertTrue(self.keep("run", kill))
-        self.assertTrue(self.keep("run", kill))
-        self.assertEqual([r["id"] for r in store.read_json(self.evidence_file())["evidence"]], ["demo-k"])
+    def test_a_fingerprint_measured_again_keeps_only_its_latest_run(self):
+        accepted = dated(1, T0)
+        first = self.finished_run("demo-a", T0 + 10, [numbered(1, "Killed")])
+        second = self.finished_run("demo-b", T0 + 20, [numbered(1, "Timeout")])
+        for run_dir in (second, first, first):  # in any order, and the same run twice
+            self.assertTrue(self.keep("run", run_dir))
+            shutil.rmtree(run_dir, ignore_errors=True)
+        kept = store.read_json(self.evidence_file())
+        self.assertEqual([kill[1:3] for kill in kept["kills"]], [["Timeout", "demo-b"]])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("timeout", "demo-b")})
+
+    def test_projects_and_kinds_whose_names_join_alike_keep_apart(self):
+        self.assertNotEqual(acceptance.evidence_path(self.runs.home, "web-api", "mutation"),
+                            acceptance.evidence_path(self.runs.home, "web", "api-mutation"))
+        accepted = dated(2, T0)
+        bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(7, "Killed"), fingerprint=None)])
+        self.assertTrue(self.keep("run", bare))
+        shutil.rmtree(bare)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+        self.assertEqual(acceptance.history(self.runs.config, "demo", "unit", [accepted]), {})
+        # a file that names another project or kind than its place is no evidence store
+        kept = store.read_json(self.evidence_file())
+        store.write_json(self.evidence_file(), dict(kept, project="other"))
+        self.assertFalse(self.keep("run", self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])))
+
+    def test_a_report_whose_mutants_are_not_of_their_form_is_an_error_of_the_read(self):
+        broken = self.finished_run("demo-x", T0 + 10, [numbered(1, "Killed")])
+        report = model.read_report(broken / "report.json")
+        del report["mutation"]["mutants"][0]["id"]
+        model.write_report(broken / "report.json", report)
+        with self.assertRaises(ValueError):
+            self.keep("run", broken)
+
+    def test_a_run_the_cleanup_removes_while_it_is_read_is_left_to_what_was_kept(self):
+        accepted = dated(1, T0)
+        bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
+        real = acceptance._part_evidence
+
+        def read_then_removed(run_dir, status):
+            real(run_dir, status)
+            shutil.rmtree(run_dir)
+            return [], set(), True  # what a read that lost the files meanwhile sees
+
+        with mock.patch.object(acceptance, "_part_evidence", side_effect=read_then_removed):
+            self.assertEqual(self.marks(accepted), {})
+        self.assertFalse(bare.exists())
 
     def test_the_run_asked_about_is_not_read_from_what_was_kept_of_it(self):
         accepted = dated(1, T0)

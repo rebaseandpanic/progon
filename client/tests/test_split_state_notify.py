@@ -39,6 +39,7 @@ class PartStateTest(unittest.TestCase):
 
 class Config:
     def __init__(self, root):
+        self.home = root  # the run cache's kept evidence (acceptance.history)
         self.runs_dir = root / "runs"
         self.groups_dir = root / "groups"
         self.notify_command = None

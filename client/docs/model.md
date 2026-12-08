@@ -439,7 +439,7 @@ so does one whose report cannot be read at all (a `report.json` that is there bu
 that finished), for every entry before it. A run that ended with a broken state and wrote no `report.json` measured
 nothing and is no evidence. A group whose `group.json` cannot be read is not known to be of the project and is
 passed over. A run or group the run cache's cleanup removed still counts: before it removes one whole, it keeps what
-this reads of it in `<home>/state/evidence/<project>-<kind>.json` ([configuration.md](configuration.md#run-cache)); a
+this reads of it in `<home>/evidence/<project>/<kind>.json` ([configuration.md](configuration.md#run-cache)); a
 file there that cannot be read, or a record in it that is not of its form, marks every entry `history unverifiable`.
 
 The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,

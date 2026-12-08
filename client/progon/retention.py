@@ -9,9 +9,9 @@ Two tiers (client/docs/configuration.md, "Run cache"):
 
 A group and its parts are one unit: it ended when its last part did, and nothing of it is removed before. What the
 history marks of accepted mutants read of a run or group (acceptance.history) is kept before it is removed whole
-(acceptance.keep_evidence, <home>/state/evidence/); one whose evidence cannot be kept stays. Nothing is
-removed while it may still be going: a run whose supervisor is alive, or whose pid runs a process that cannot be told
-apart from it. A run directory still being made (no plan.json yet) counts from its own last change.
+(acceptance.keep_evidence, <home>/evidence/); one whose evidence cannot be kept stays, but for its raw files.
+Nothing is removed while it may still be going: a run whose supervisor is alive, or whose pid runs a process that
+cannot be told apart from it. A run directory still being made (no plan.json yet) counts from its own last change.
 
 `automatic` runs before a run starts, at most once an hour (STAMP), never two at once (LOCK), and within
 AUTO_BUDGET_SECONDS; `clean` is `progon clean`; `ensure_room` refuses a run when the disk is too full for it.
@@ -119,8 +119,8 @@ def run_ended(run_dir):
 
     Finished: its `finished` time (the state file's change without one). Running or starting: None while its supervisor
     is alive or its pid runs a process that cannot be told apart from it, else the last change of what the supervisor
-    writes while it runs (it is gone). Prepared, or of no status: the plan's change (a run is started right after it is prepared).
-    No plan: the directory's own last change (a run still being made, or one whose making died)."""
+    writes while it runs (it is gone). Prepared, or of no status: the plan's change (a run is started right after it
+    is prepared). No plan: the directory's own last change (a run still being made, or one whose making died)."""
     if not (run_dir / "plan.json").is_file():
         return _mtime(run_dir)
     state = _json_object(run_dir / "state.json") or {}
@@ -240,26 +240,55 @@ def raw_present(run_dir, adapter_name=None):
     return False
 
 
+def _aside_blocked(run_dir, adapter_name):
+    """Whether project's files an earlier cleanup moved aside (KEPT_ASIDE: an earlier client, or a cleanup cut off
+    between its two moves) cannot be put back where the report names them: no adapter, or something there already.
+    Then results/ is left alone, and so is the copy aside."""
+    if not os.path.lexists(run_dir / KEPT_ASIDE):
+        return False
+    return not adapter_name or os.path.lexists(run_dir / "results" / adapter_name / files.DIR)
+
+
 def _restore_aside(run_dir, adapter_name):
-    """Put back the project's files a cleanup moved aside (KEPT_ASIDE: an earlier client, or a cleanup cut off between
-    its two moves) where the report names them. False when they cannot be put back: then results/ is left alone."""
+    """Put back the project's files an earlier cleanup moved aside, unless that is blocked (_aside_blocked): True when
+    they were."""
     aside = run_dir / KEPT_ASIDE
-    if not os.path.lexists(aside):
-        return True
-    if not adapter_name:
+    if not os.path.lexists(aside) or _aside_blocked(run_dir, adapter_name):
         return False
     target = run_dir / "results" / adapter_name / files.DIR
-    if os.path.lexists(target):
-        return False
     target.parent.mkdir(parents=True, exist_ok=True)
     os.replace(aside, target)
     return True
 
 
-def _raw_paths(run_dir, adapter_name, files_meta, names):
-    """The paths a raw cleanup of `names` removes: each that is there, but for results/<adapter>/files when the run
-    put the project's files the profile names there (`files_meta`): then the rest of results/ around it."""
-    kept = files.keep(run_dir / "results", adapter_name, files_meta) if adapter_name and "results" in names else None
+def _declared(run_dir, adapter_name, files_meta):
+    """results/<adapter>/files when the run put the project's files the profile names there (the report's meta.files
+    counts some and names that place) and it is a directory, else None. The place is compared by its last parts (the
+    run, results, the adapter, files), not as the whole path the report wrote: the same cache can be reached by
+    another spelling of its path (a link). Files placed beside the results (files.ASIDE: the run wrote that directory
+    itself) are no such place."""
+    if not adapter_name or not files_meta or not files_meta.get("total") or not isinstance(files_meta.get("dir"), str):
+        return None
+    target = run_dir / "results" / adapter_name / files.DIR
+    if Path(files_meta["dir"]).parts[-4:] != target.parts[-4:]:
+        return None
+    try:
+        return target if stat.S_ISDIR(os.lstat(target).st_mode) else None
+    except OSError:
+        return None
+
+
+def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False):
+    """(paths, blocked): the paths a raw cleanup of `names` removes, each that is there, but for the project's files
+    (_declared: then the rest of results/ around them); `blocked` when results/ stays because files moved aside
+    cannot be put back (_aside_blocked): the cleanup of the run is then not complete. `restored`: files aside were
+    just put back (they stay whatever the report says)."""
+    blocked = "results" in names and _aside_blocked(run_dir, adapter_name)
+    if blocked:
+        names = tuple(name for name in names if name != "results")
+    kept = _declared(run_dir, adapter_name, files_meta) if "results" in names else None
+    if kept is None and "results" in names and adapter_name and (restored or os.path.lexists(run_dir / KEPT_ASIDE)):
+        kept = run_dir / "results" / adapter_name / files.DIR  # where the files aside go back (_restore_aside)
     paths = []
     for name in names:
         if name == "results" and kept is not None:
@@ -267,18 +296,18 @@ def _raw_paths(run_dir, adapter_name, files_meta, names):
                 paths += [parent / entry for entry in _entries(parent) if entry != stays]
         elif os.path.lexists(run_dir / name):
             paths.append(run_dir / name)
-    return paths
+    return paths, blocked
 
 
 def remove_raw(run_dir, adapter_name, files_meta, names=RAW):
     """Remove `names` of a run's raw files; results/<adapter>/files, when the run put the project's files the profile
     names there (`files_meta`, the report's meta.files), stays in its place. Returns (bytes the removed paths held,
-    whether all of them are gone)."""
+    whether everything due is gone)."""
     run_dir = Path(run_dir)
-    if "results" in names and not _restore_aside(run_dir, adapter_name):
-        names = tuple(name for name in names if name != "results")
-    held, gone = 0, True
-    for path in _raw_paths(run_dir, adapter_name, files_meta, names):
+    restored = "results" in names and _restore_aside(run_dir, adapter_name)
+    paths, blocked = _raw_paths(run_dir, adapter_name, files_meta, names, restored)
+    held, gone = 0, not blocked
+    for path in paths:
         held += _usage(path)
         gone = _remove(path) and gone
     return held, gone
@@ -290,8 +319,10 @@ def _meta_files(run_dir):
     return meta.get("files") if isinstance(meta.get("files"), dict) else None
 
 
-def _raw_bytes(run_dir, adapter_name):
-    return sum(_usage(path) for path in _raw_paths(run_dir, adapter_name, _meta_files(run_dir), RAW))
+def _raw_dry(run_dir, adapter_name):
+    """(bytes, whether all of it would go) of a raw cleanup, removing nothing."""
+    paths, blocked = _raw_paths(run_dir, adapter_name, _meta_files(run_dir), RAW)
+    return sum(_usage(path) for path in paths), not blocked
 
 
 def due(found, now, keep_days, keep_results_days):
@@ -344,7 +375,11 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         if dry_run:
             gone = True
         elif not _evidence_kept(config, unit):
-            gone = False  # what accepted mutants' history reads of it could not be kept: it stays
+            # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
+            # that history does not read (and which may make the room the evidence needs)
+            result.failed += 1
+            raw.insert(0, unit)
+            continue
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
             # stays keeps its parts
@@ -369,7 +404,7 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             if out_of_time():
                 return result
             if dry_run:
-                held, gone = _raw_bytes(path, adapter), True
+                held, gone = _raw_dry(path, adapter)
             else:
                 held, gone = remove_raw(path, adapter, _meta_files(path))
             if not gone:

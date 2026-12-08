@@ -150,6 +150,18 @@ class TiersTest(RetentionCase):
         self.assertFalse(aside.exists())
         self.assertEqual(self.names(run_dir), sorted(COMPACT + ("results",)))
 
+    def test_the_project_files_stay_when_the_report_names_their_place_by_another_path(self):
+        run_dir = self.cache.run("kept-red", 3)
+        target = run_dir / "results" / "go" / "files"
+        target.mkdir()
+        (target / "coverage.out").write_text("mode: set\n")
+        report = model.read_report(run_dir / "report.json")
+        report["meta"]["files"] = {"total": 1, "dir": "/a/link/to/the/cache/runs/kept-red/results/go/files"}
+        model.write_report(run_dir / "report.json", report)
+        self.clean()
+        self.assertEqual((target / "coverage.out").read_text(), "mode: set\n")
+        self.assertFalse((run_dir / "results" / "go" / "stream.log").exists())
+
     def test_files_aside_that_cannot_be_put_back_stay_and_so_do_the_results(self):
         run_dir = self.cache.run("both", 3)
         target = self.declared(run_dir)
@@ -157,7 +169,10 @@ class TiersTest(RetentionCase):
         aside = run_dir / retention.KEPT_ASIDE
         aside.mkdir()
         (aside / "coverage.out").write_text("mode: set\n")
-        self.clean()
+        dry = self.clean(dry_run=True)
+        result = self.clean()
+        self.assertEqual((dry.raw, dry.failed), (result.raw, result.failed))
+        self.assertEqual((result.raw, result.failed), (0, 1))  # not counted as cleaned: results/ is still there
         self.assertEqual((aside / "coverage.out").read_text(), "mode: set\n")
         self.assertTrue((run_dir / "results" / "go" / "stream.log").is_file())
         self.assertFalse((run_dir / "server").exists())
@@ -181,8 +196,17 @@ class TiersTest(RetentionCase):
         with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
             result = self.clean()
         keep.assert_called_once_with(self.config, "run", old)
-        self.assertEqual((result.runs, result.failed), (0, 1))
-        self.assertTrue((old / "plan.json").is_file())
+        self.assertEqual((result.runs, result.failed, result.raw), (0, 1, 1))
+        self.assertEqual(self.names(old), sorted(COMPACT))  # its raw files go all the same: the history reads none
+
+    def test_a_cleanup_that_cannot_read_a_report_of_the_history_goes_on(self):
+        old = self.cache.run("old", 30)
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        with mock.patch("progon.acceptance.keep_evidence", side_effect=ValueError("not of its form")):
+            result = self.clean()
+        self.assertEqual((result.failed, result.raw), (1, 1))
+        self.assertTrue((old / "report.json").is_file())
 
     def test_the_newest_five_of_each_project_and_kind_stay_whatever_their_age(self):
         for n in range(7):
