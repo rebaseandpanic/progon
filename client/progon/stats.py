@@ -5,6 +5,7 @@ The window is `[start, the moment of the query)`: its start in UTC, each VM plac
 
 import calendar
 import datetime
+import json
 import math
 import numbers
 import re
@@ -417,3 +418,259 @@ def _you_line(total, base):
     if others > 0:
         shares.append("others %s%s" % (approximate, percent(others, confirmed)))
     return line + "; top projects (of %d confirmed): %s" % (confirmed, ", ".join(shares))
+
+
+
+# ---- --json and --full (US-2): the polls, the aggregates of the pool and of each VM, the grants ----------------
+
+LABELS = {"infra": "INFRA", "timeout": "TIMEOUT", "cancelled": "CANCELLED", "green": "GREEN", "failed": "FAILED",
+          "configuration": "CONFIGURATION ERROR", "not_green": "NOT GREEN", "baseline_not_confirmed":
+          "BASELINE NOT CONFIRMED", "other": "other"}
+# Why the requested sum held at a moment can exceed the static capacity, per resource: what admission holds instead.
+CAPACITY_NOTES = (
+    ("cpu", "cpu", "", "admission counts the measured load and, after a grant's start window, holds only its "
+                       "cpu_floor"),
+    ("memory_mib", "memory", " MiB", "after a grant's start window admission holds its measured memory, not what it "
+                                     "requested"),
+    ("disk_mib", "disk", " MiB", "admission holds only the part of a grant's request not yet used"),
+)
+
+
+def share(numerator, denominator):
+    return {"numerator": numerator, "denominator": denominator}
+
+
+def _measure(distribution):
+    return {"n": distribution["n"], "max": distribution["max"], "p50": percentile(distribution, 0.5),
+            "p95": percentile(distribution, 0.95)}
+
+
+def _add_cells(target, cells):
+    for side in ("started", "not_started"):
+        cell = cells.get(side) or {}
+        into = target.setdefault(side, {"verdicts": {name: 0 for name in BUCKETS}, "other_labels": {},
+                                        "no_outcome": 0})
+        for name, count in (cell.get("verdicts") or {}).items():
+            into["verdicts"][name] = into["verdicts"].get(name, 0) + count
+        for label, count in (cell.get("other_labels") or {}).items():
+            into["other_labels"][label] = into["other_labels"].get(label, 0) + count
+        into["no_outcome"] += cell.get("no_outcome", 0)
+
+
+def _keyed(rows, name):
+    """Rows by their `name` (None last), each a dict with that key first."""
+    return [dict({name: key}, **value) for key, value in sorted(rows.items(), key=lambda item: (
+        item[0] is None, "" if item[0] is None else str(item[0])))]
+
+
+def aggregates(valid):
+    """The aggregates of the valid answers `valid` (one VM's, or the pool's): counts, shares as numerator and
+    denominator, distributions, yours, and, from the full documents, the aggregates by name."""
+    total = pool(valid)
+    ended, with_outcome = total["ended"], total["with_outcome"]
+    mine = total["mine"]
+    days, by_project, by_kind, expired_project, expired_kind = {}, {}, {}, {}, {}
+    by_base, use_project, use_kind = {}, {}, {}
+    broker = {"count": 0, "incomplete": False}
+    for result in valid:
+        document = result.document
+        for row in document.get("days") or ():
+            days[row["day"]] = days.get(row["day"], 0) + row["grants"]
+        for rows, table, key in ((document.get("verdicts_by_project"), by_project, "project"),
+                                 (document.get("verdicts_by_kind"), by_kind, "run_kind")):
+            for row in rows or ():
+                _add_cells(table.setdefault(row.get(key), {}), row)
+        for rows, table, key in ((document.get("expired_by_project"), expired_project, "project"),
+                                 (document.get("expired_by_kind"), expired_kind, "run_kind")):
+            for row in rows or ():
+                counts = table.setdefault(row.get(key), {"activation": 0, "lease": 0})
+                for reason in counts:
+                    counts[reason] += row.get(reason, 0)
+        usage = document.get("usage") or {}
+        for rows, table, key in ((usage.get("by_base"), by_base, ("base", "belonging")),
+                                 (usage.get("by_project"), use_project, ("project",)),
+                                 (usage.get("by_kind"), use_kind, ("run_kind",))):
+            for row in rows or ():
+                name = tuple(row.get(part) for part in key)
+                held = table.setdefault(name if len(name) > 1 else name[0], {"cpu_hours": 0, "gib_hours": 0})
+                held["cpu_hours"] = round(held["cpu_hours"] + row.get("cpu_hours", 0), 6)
+                held["gib_hours"] = round(held["gib_hours"] + row.get("gib_hours", 0), 6)
+        refused = document.get("broker_refusals") or {}
+        broker["count"] += refused.get("count", 0)
+        broker["incomplete"] = broker["incomplete"] or bool(refused.get("incomplete"))
+    ranked = sorted(total["projects"]["counts"].items(), key=lambda item: (-item[1], item[0]))
+    return {
+        "ended": ended, "live": total["live"], "with_outcome": with_outcome,
+        "vms": [{"label": label, "ended": share(total["ended_by_vm"][label], ended)} for label in total["vms"]],
+        "verdicts": {name: share(total["verdicts"][name], with_outcome) for name in BUCKETS},
+        "no_verdict": share(ended - with_outcome, ended),
+        "oom": share(total["oom"], ended),
+        "expired": {reason: share(total["expired"][reason], ended) for reason in ("activation", "lease")},
+        "wait": _measure(total["wait"]), "preparation": _measure(total["preparation"]), "run": _measure(total["run"]),
+        "mine": {"confirmed": mine["confirmed"], "inferred": mine["inferred"], "cpu_hours": mine["cpu_hours"],
+                 "runs": share(mine["confirmed"] + mine["inferred"], ended),
+                 "projects": [{"project": name, "grants": share(count, mine["confirmed"])} for name, count in ranked],
+                 "projects_rest": share(total["projects"]["rest"], mine["confirmed"]),
+                 "projects_approximate": total["projects"]["truncated"]},
+        "days": [{"day": day, "grants": days[day]} for day in sorted(days)],
+        "verdicts_by_project": _keyed(by_project, "project"),
+        "verdicts_by_kind": _keyed(by_kind, "run_kind"),
+        "expired_by_project": _keyed(expired_project, "project"),
+        "expired_by_kind": _keyed(expired_kind, "run_kind"),
+        "usage": {
+            "by_base": [{"base": base, "belonging": kind, **value} for (base, kind), value in sorted(
+                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or ""), str(item[0][1])))],
+            "by_project": _keyed(use_project, "project"),
+            "by_kind": _keyed(use_kind, "run_kind"),
+        },
+        "refusals": {"by_vm": [{"label": label, "refusals": [{"refusal": kind, "count": count}
+                                                             for kind, count in sorted(kinds.items())]}
+                               for label, kinds in total["refusals"]["by_vm"].items()],
+                     "total": [{"refusal": kind, "count": count}
+                               for kind, count in sorted(total["refusals"]["total"].items())]},
+        "broker_refusals": broker,
+    }
+
+
+def _vm_entry(result):
+    document = result.document or {}
+    return {"label": result.label, "outcome": result.status, "code": result.code,
+            "window": document.get("window"), "capacity": document.get("capacity"),
+            "coverage": document.get("coverage"), "peaks": document.get("peaks"),
+            "ended": document.get("ended"), "live": document.get("live")}
+
+
+def grants_in_end_order(valid):
+    """Every grant of the window, each with the label of its VM, in the order of their end."""
+    records = [dict(record, vm=result.label) for result in valid for record in result.document.get("grants") or ()]
+    return sorted(records, key=lambda record: (str(record.get("ended_at") or ""), record["vm"],
+                                               str(record.get("grant_id"))))
+
+
+def json_document(polls, options, base):
+    """The object of `--json` (format 1): the poll of every VM; with a valid answer, the aggregates of the pool and
+    of each VM and the grants. Units: seconds, CPU, MiB, CPU·h, GiB·h; null for what is not known."""
+    document = {"format": FORMAT, "window": {"period": options.period, "since": server.utc_moment(options.since)},
+                "base": base, "vms": [_vm_entry(result) for result in polls]}
+    valid = [result for result in polls if result.status == VALID]
+    if valid:
+        document["pool"] = aggregates(valid)
+        document["by_vm"] = [dict({"label": result.label}, **aggregates([result])) for result in valid]
+        document["grants"] = grants_in_end_order(valid)
+    return document
+
+
+def _count_text(value):
+    return NO_VALUE if value is None else str(value)
+
+
+def _cell_text(cell):
+    parts = ["%s %d" % (LABELS[name], count) for name, count in cell["verdicts"].items()
+             if count and name != "other"]
+    parts += ["%s %d" % (label, count) for label, count in sorted(cell["other_labels"].items())]
+    if cell["no_outcome"]:
+        parts.append("no verdict %d" % cell["no_outcome"])
+    return ", ".join(parts) or NO_VALUE
+
+
+def _name(value):
+    return NO_VALUE if value is None else str(value)
+
+
+def full_lines(polls, options, base):
+    """`--full`: the poll of every VM with its capacity and peaks, the aggregates of the pool by name, then one line
+    per grant in the order of their end."""
+    lines = ["progon stats %s (since %s), base %s" % (options.period, server.utc_moment(options.since), base)]
+    for result in polls:
+        if result.status != VALID:
+            lines.append(next(mark for mark in marks([result])))
+            continue
+        document = result.document
+        capacity, peak = document["capacity"], document["peaks"]
+        lines.append("%s: answered, %d ended, %d live; peak %d grants at once" % (
+            result.label, document["ended"], document["live"], peak["grants"]))
+        for key, name, unit, note in CAPACITY_NOTES:
+            lines.append("  %s: capacity %s%s, peak requested %s%s (%s)" % (
+                name, _number_text(capacity[key]), unit, _number_text(peak[key]), unit, note))
+        lines += ["  " + mark for mark in marks([result])]
+    valid = [result for result in polls if result.status == VALID]
+    _, summary = short_lines(valid, options.period, base)
+    lines += summary
+    total = aggregates(valid)
+    wait = total["wait"]
+    lines.append("wait for quota: %d measured, p50 %s, p95 %s, max %s" % (
+        wait["n"], duration(wait["p50"]), duration(wait["p95"]), duration(wait["max"])))
+    lines.append("grants a day: " + (", ".join("%s %d" % (row["day"], row["grants"]) for row in total["days"])
+                                     or NO_VALUE))
+    for title, rows, key in (("verdicts by project", total["verdicts_by_project"], "project"),
+                             ("verdicts by kind", total["verdicts_by_kind"], "run_kind")):
+        lines.append(title + ":" + ("" if rows else " " + NO_VALUE))
+        for row in rows:
+            lines.append("  %s: started: %s; not started: %s" % (
+                _name(row[key]), _cell_text(row["started"]), _cell_text(row["not_started"])))
+    for title, rows, key in (("expired by project", total["expired_by_project"], "project"),
+                             ("expired by kind", total["expired_by_kind"], "run_kind")):
+        lines.append("%s: %s" % (title, ", ".join("%s activation %d lease %d" % (
+            _name(row[key]), row["activation"], row["lease"]) for row in rows) or NO_VALUE))
+    lines.append("OOM: %d" % total["oom"]["numerator"])
+    usage = total["usage"]
+    lines.append("usage by base: " + (", ".join("%s (%s) %s cpu·h %s GiB·h" % (
+        _name(row["base"]), row["belonging"], hours(row["cpu_hours"]), hours(row["gib_hours"]))
+        for row in usage["by_base"]) or NO_VALUE))
+    for title, rows, key in (("usage by project", usage["by_project"], "project"),
+                             ("usage by kind", usage["by_kind"], "run_kind")):
+        lines.append("%s: %s" % (title, ", ".join("%s %s cpu·h %s GiB·h" % (
+            _name(row[key]), hours(row["cpu_hours"]), hours(row["gib_hours"])) for row in rows) or NO_VALUE))
+    lines.append("refusals: " + ("; ".join("%s %s" % (entry["label"], ", ".join(
+        "%s %d" % (item["refusal"], item["count"]) for item in entry["refusals"]) or "0")
+        for entry in total["refusals"]["by_vm"]) or NO_VALUE))
+    broker = total["broker_refusals"]
+    lines.append("broker refusals: %d%s" % (broker["count"], " (incomplete)" if broker["incomplete"] else ""))
+    records = grants_in_end_order(valid)
+    lines.append("grants (%d):" % len(records))
+    lines += [grant_line(record) for record in records]
+    return lines
+
+
+def _number_text(value):
+    if value is None:
+        return NO_VALUE
+    return "%d" % value if float(value).is_integer() else str(round(value, 3))
+
+
+def _flag(value):
+    return NO_VALUE if value is None else ("yes" if value else "no")
+
+
+def grant_line(record):
+    """One grant: its VM, id, owner and base, what it requested, its moments, its end and the client's outcome."""
+    outcome = record.get("outcome") or {}
+    tests = NO_VALUE
+    if any(outcome.get(name) is not None for name in ("passed", "failed", "skipped", "other")):
+        tests = "/".join(_count_text(outcome.get(name)) for name in ("passed", "failed", "skipped", "other"))
+    waited = outcome.get("waited_seconds")
+    return ("%s %s %s owner %s base %s (%s) project %s kind %s cpu %s memory %s MiB disk %s MiB acquired %s started %s "
+            "container ended %s ended %s end %s exit %s oom %s cleanup pending %s verdict %s waited %s tests %s") % (
+        _name(record.get("ended_at")), record["vm"], _name(record.get("grant_id")), _name(record.get("owner")),
+        _name(record.get("base")), _name(record.get("belonging")), _name(record.get("project")),
+        _name(record.get("run_kind")), _number_text(record.get("cpu")), _number_text(record.get("memory_mib")),
+        _number_text(record.get("disk_mib")), _name(record.get("acquired_at")), _name(record.get("started_at")),
+        _name(record.get("finished_at")), _name(record.get("ended_at")), _name(record.get("end") or "unknown"),
+        _name(record.get("exit_code")), _flag(record.get("oom")), _flag(record.get("cleanup_pending")),
+        _name(outcome.get("verdict")), NO_VALUE if waited is None else duration(waited), tests)
+
+
+def output(polls, options, base):
+    """(exit code, stdout lines, stderr lines) of `progon stats` in the mode `options` gives. With no valid answer the
+    marks of every VM go to stderr, exit EXIT_NO_ANSWER; `--json` still prints its object, the polls only."""
+    valid = any(result.status == VALID for result in polls)
+    error = [] if valid else ["progon stats: no VM answered: " + "; ".join(marks(polls))]
+    if options.json:
+        document = json_document(polls, options, base)
+        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=False, sort_keys=True)], error
+    if not valid:
+        return EXIT_NO_ANSWER, [], error
+    if options.full:
+        return 0, full_lines(polls, options, base), []
+    code, lines = short_lines(polls, options.period, base)
+    return code, lines, []
