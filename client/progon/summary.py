@@ -319,7 +319,7 @@ def summary_lines(report):
         kind = _failure_kind(stage)
         text = "%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown"))
         if stage.get("log"):
-            text += " log=%s" % stage["log"]
+            text += " log=%s" % on_disk(stage["log"])  # a summary built again later: the raw results may be gone
         lines.append(text)
         lines += ["  | " + line for line in stage_tail(stage, SUMMARY_TAIL_LINES)]
     if failed_stages:

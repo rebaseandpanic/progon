@@ -762,7 +762,17 @@ class SummaryTest(unittest.TestCase):
         stages = [model.new_stage("fixture", "fail", "exit 1: pg not ready", "/runs/x/fixture.log")]
         lines, code = summary_lines(report(stages=stages))
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=/runs/x/fixture.log", lines)
+        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=/runs/x/fixture.log "
+                      "(not on disk)", lines)
+
+    def test_infrastructure_line_names_a_log_that_is_there_as_it_is(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        log = root / "fixture.log"
+        log.write_text("pg\n")
+        stages = [model.new_stage("fixture", "fail", "exit 1: pg not ready", str(log))]
+        lines, _ = summary_lines(report(stages=stages))
+        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=%s" % log, lines)
 
     def test_infrastructure_failure_is_self_contained(self):
         stage = model.new_stage("fixture", "fail", "exit 1: fixture pg is not running: exited, exit code 3",
@@ -775,7 +785,7 @@ class SummaryTest(unittest.TestCase):
                                   "dropped": False, "containers": []}
         lines, _ = summary_lines(data)
         start = lines.index("infrastructure failure: stage=fixture reason=exit 1: fixture pg is not running: exited, "
-                            "exit code 3 log=/runs/x/fixture.log")
+                            "exit code 3 log=/runs/x/fixture.log (not on disk)")
         self.assertEqual(lines[start + 1:], [
             "  | last lines of the pg log:", "  | FATAL: simulated startup failure", "  | a", "  | b", "  | c",
             "broker refused 3 request(s): docker_api_error 409 \u00d72, broker_error 503 \u00d71",
