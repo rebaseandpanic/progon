@@ -1107,6 +1107,16 @@ class KeptEvidenceTest(HistoryCase):
         store.write_json(self.evidence_file(), dict(kept, project="other"))
         self.assertFalse(self.keep("run", self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])))
 
+    def test_a_fingerprint_both_killed_and_timed_out_in_one_run_keeps_its_mark_when_the_run_goes(self):
+        accepted = dated(1, T0)
+        twice = self.finished_run("demo-k", T0 + 10, [numbered(1, "Timeout"),
+                                                      dict(numbered(1, "Killed"), id="99")])
+        before = self.marks(accepted)
+        self.assertEqual(before, {accepted["id"]: ("killed", "demo-k")})
+        self.assertTrue(self.keep("run", twice))
+        shutil.rmtree(twice)
+        self.assertEqual(self.marks(accepted), before)
+
     def test_a_dry_run_answers_as_the_keeping_would_and_writes_nothing(self):
         kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
         self.assertTrue(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))

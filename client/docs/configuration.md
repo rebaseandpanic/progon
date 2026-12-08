@@ -431,6 +431,8 @@ update.
   everything, and the lock that keeps two passes apart ("Run cache").
 - `<home>/evidence/<project>/<kind>.json` — what the history marks of accepted mutants read of the runs
   and groups the run cache removed ("Run cache").
+- `<home>/trash/` — a run or group the run cache removes is moved here whole first, then deleted, so a command
+  reading the cache never sees one half gone; what a cleanup cut off leaves here the next one deletes.
 
 ## Run cache
 

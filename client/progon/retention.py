@@ -22,6 +22,7 @@ import fcntl
 import os
 import shutil
 import stat
+import tempfile
 import time
 from collections import namedtuple
 from pathlib import Path
@@ -33,6 +34,7 @@ DAY = 86400
 KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
 RAW = ("results", "server", "run.json", "src")  # what the raw tier removes of a run
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
+TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)
 STAMP = "clean.stamp"  # its change time: when the last automatic pass went through everything
 LOCK = "clean.lock"
 LIVE_FILES = ("state.json", "progress.log", "live-state.json")  # what a run's supervisor writes while it runs
@@ -210,6 +212,28 @@ def _remove(path):
     return not os.path.lexists(path)
 
 
+def _retire(home, path):
+    """Remove a run or group directory whole: first moved out of the cache in one step (<home>/trash, the same file
+    system), so a reader sees all of it or nothing, never a directory half deleted; then deleted. Where it cannot be
+    moved it is deleted in place. True when nothing is left of it where it was."""
+    trash = Path(home) / TRASH
+    try:
+        trash.mkdir(exist_ok=True)
+        holder = Path(tempfile.mkdtemp(dir=trash))
+        os.rename(path, holder / Path(path).name)
+    except OSError:
+        return _remove(path)
+    _remove(holder)
+    return True
+
+
+def _empty_trash(home):
+    """Delete what a pass cut off between moving a run or group out of the cache and deleting it left in the trash."""
+    trash = Path(home) / TRASH
+    for entry in _entries(trash):
+        _remove(trash / entry)
+
+
 def _entries(directory):
     try:
         return sorted(os.listdir(directory))
@@ -343,12 +367,12 @@ def due(found, now, keep_days, keep_results_days):
     return whole, raw
 
 
-def _evidence_kept(config, unit, dry_run=False):
+def _evidence_kept(config, unit, dry_run=False, groups=None):
     """Keep what accepted mutants' history (acceptance.history) reads of a run or group about to be removed whole
     (`dry_run`: only whether it could be)."""
     from . import acceptance  # here: it brings the views (group, summary) the rest of the cleanup does not need
     try:
-        return acceptance.keep_evidence(config, unit.kind, unit.path, dry_run)
+        return acceptance.keep_evidence(config, unit.kind, unit.path, dry_run, groups)
     except (OSError, ValueError):
         return False
 
@@ -360,8 +384,11 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     now = time.time() if now is None else now
     keep_days = config.keep_days if keep_days is None else keep_days
     keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
+    if not dry_run:
+        _empty_trash(config.home)
     whole, raw = due(units(config), now, keep_days, keep_results_days)
     result = Result()
+    groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
 
     def out_of_time():
         if deadline is not None and clock() >= deadline:
@@ -373,7 +400,7 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         if out_of_time():
             return result
         held = _usage(unit.path) + (sum(_usage(p) for p in unit.paths) if unit.kind == "group" else 0)
-        if not _evidence_kept(config, unit, dry_run):
+        if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
             result.failed += 1
@@ -384,11 +411,11 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
             # stays keeps its parts
-            gone = _remove(unit.path)
+            gone = _retire(config.home, unit.path)
             for path in unit.paths if gone else ():
-                gone = _remove(path) and gone
+                gone = _retire(config.home, path) and gone
         else:
-            gone = _remove(unit.path)
+            gone = _retire(config.home, unit.path)
         if not gone:
             result.failed += 1
             continue
@@ -442,7 +469,7 @@ def clean(config, days=None, dry_run=False):
 def automatic(config, now=None, clock=time.monotonic, force=False):
     """The pass before a run starts: a Result, or None when it was not this process's turn (another pass holds the
     lock, or the last complete pass is less than an hour old). `force`: whatever the hour, and waiting for the lock."""
-    now = time.time() if now is None else now
+    asked, now = now, time.time() if now is None else now
     stamp = Path(config.home) / STAMP
     if not force:
         last = _mtime(stamp)
@@ -452,6 +479,7 @@ def automatic(config, now=None, clock=time.monotonic, force=False):
         if not held:
             return None
         if not force:  # another pass may have gone through everything while this one waited for its turn
+            now = time.time() if asked is None else now
             last = _mtime(stamp)
             if last is not None and 0 <= now - last < AUTO_INTERVAL_SECONDS:
                 return None

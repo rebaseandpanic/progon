@@ -182,7 +182,8 @@ class TiersTest(RetentionCase):
             self.cache.run("newer-%d" % n, 0.1, kind="mutation")
         self.cache.run("g1-p1", 30, group="g1", kind="mutation")
         group_dir = self.cache.group("g1", ["g1-p1"])
-        with mock.patch.object(store, "remove_tree", lambda path: None):
+        with mock.patch.object(store, "remove_tree", lambda path: None), \
+                mock.patch.object(retention.os, "rename", side_effect=OSError("cannot be moved")):
             result = self.clean()
         self.assertEqual((result.groups, result.failed), (0, 1))
         self.assertTrue((group_dir / "group.json").is_file())
@@ -195,7 +196,7 @@ class TiersTest(RetentionCase):
         old = self.cache.run("old", 30)
         with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
             result = self.clean()
-        keep.assert_called_once_with(self.config, "run", old, False)
+        keep.assert_called_once_with(self.config, "run", old, False, {})
         self.assertEqual((result.runs, result.failed, result.raw), (0, 1, 1))
         self.assertEqual(self.names(old), sorted(COMPACT))  # its raw files go all the same: the history reads none
 
@@ -205,7 +206,7 @@ class TiersTest(RetentionCase):
         old = self.cache.run("old", 30)
         with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
             dry = self.clean(dry_run=True)
-        keep.assert_called_once_with(self.config, "run", old, True)
+        keep.assert_called_once_with(self.config, "run", old, True, {})
         self.assertEqual((dry.runs, dry.failed), (0, 1))
         self.assertTrue((old / "results").exists())
 
@@ -326,6 +327,35 @@ class GroupsTest(RetentionCase):
         self.assertTrue(self.config.runs_dir.is_dir())
 
 
+class TrashTest(RetentionCase):
+    def test_a_run_leaves_the_cache_whole_before_its_files_are_deleted(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        old = self.cache.run("old", 30)
+        real = store.remove_tree
+
+        def deleted(path):
+            # what a reader of the cache sees while the files go: nothing of the run
+            self.assertFalse(old.exists())
+            self.assertNotEqual(Path(path).parent, self.config.runs_dir)
+            real(path)
+
+        with mock.patch.object(store, "remove_tree", side_effect=deleted) as remove:
+            result = self.clean()
+        self.assertTrue(remove.called)
+        self.assertEqual(result.runs, 1)
+        self.assertEqual(self.names(self.config.home / retention.TRASH), [])
+
+    def test_what_a_pass_cut_off_left_in_the_trash_is_deleted_by_the_next(self):
+        left = self.config.home / retention.TRASH / "tmp1" / "old"
+        left.mkdir(parents=True)
+        (left / "report.json").write_text("{}")
+        self.clean(dry_run=True)
+        self.assertTrue(left.is_dir())
+        self.clean()
+        self.assertEqual(self.names(self.config.home / retention.TRASH), [])
+
+
 class AutomaticTest(RetentionCase):
     def setUp(self):
         super().setUp()
@@ -361,6 +391,18 @@ class AutomaticTest(RetentionCase):
 
         with mock.patch.object(retention, "_locked", turn_after_another):
             self.assertIsNone(retention.automatic(self.config, now=NOW + 1))
+        self.assertEqual(len(self.names(self.config.runs_dir)), 6)
+
+    def test_a_pass_another_went_through_after_this_one_read_the_clock_is_not_repeated(self):
+        @contextlib.contextmanager
+        def turn_after_another(home, wait):
+            (Path(home) / retention.STAMP).touch()
+            os.utime(Path(home) / retention.STAMP, (NOW - 5, NOW - 5))
+            yield True
+
+        with mock.patch.object(retention, "_locked", turn_after_another), \
+                mock.patch.object(retention.time, "time", side_effect=[NOW - 10, NOW]):
+            self.assertIsNone(retention.automatic(self.config))
         self.assertEqual(len(self.names(self.config.runs_dir)), 6)
 
     def test_no_pass_while_another_holds_the_lock(self):

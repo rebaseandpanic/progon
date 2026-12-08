@@ -623,8 +623,11 @@ def evidence_path(home, project, kind):
 
 def _compact(evidence):
     """The record of one Evidence: what `history` reads of it."""
-    kills = sorted({(found, mutant["status"]) for mutant, found in evidence.measured
-                    if found is not None and mutant.get("status") in MEASURED_KILLS})
+    statuses = {}  # one per fingerprint, as `history` reads a run: Killed before Timeout
+    for mutant, found in evidence.measured:
+        if found is not None and mutant.get("status") in MEASURED_KILLS:
+            statuses[found] = min(statuses.get(found, mutant["status"]), mutant["status"])
+    kills = sorted(statuses.items())
     unknown = {mutant.get("file") for mutant, found in evidence.measured if found is None} | set(evidence.files)
     return {"id": evidence.id, "finished": evidence.finished, "kills": [list(kill) for kill in kills],
             "unknown": sorted(unknown, key=lambda file: (file is None, str(file))),
@@ -720,20 +723,23 @@ def kept_evidence(config, project, kind):
     return records
 
 
-def keep_evidence(config, unit_kind, path, dry_run=False):
+def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
     """Before the cleanup removes a run or a group (`unit_kind` "run" or "group") whole: add what `history` would read
     of it to the evidence file of its project and kind. True when it is kept or there is nothing to keep (not a run
     or group of the history, a project or kind no profile can have, or nothing a mark is made of); False when the file
     cannot be read (it is not written over, and the run or group is not removed whole). A report whose mutants are
     not of their form is an error of the read (ValueError), not a crash of the cleanup. `dry_run`: the same answer,
-    nothing written."""
+    nothing written. `groups`: a dict a pass keeps between calls, which then reads the groups' parts once."""
     from .profile import NAME_RE  # not at the top: profile reaches the command line, which imports this module
     path = Path(path)
     try:
         if unit_kind == "group":
             found = _group_evidence(path, Path(config.runs_dir))
         else:
-            found = _run_evidence(path, _parts_of_groups(Path(config.groups_dir)))
+            groups = {} if groups is None else groups
+            if "parts" not in groups:
+                groups["parts"] = _parts_of_groups(Path(config.groups_dir))
+            found = _run_evidence(path, groups["parts"])
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
     if found is None:
