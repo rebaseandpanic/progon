@@ -179,12 +179,19 @@ class RelativePathsTest(ConfigCase):
 
     def test_a_section_that_is_not_a_table_or_a_value_that_is_not_a_string_is_a_configuration_error(self):
         os.environ["PROGON_OWNER"] = "o"
-        for text in ('vm = "x"\n', '[run]\nhome = 3\n', '[run]\nowner = []\n', '[vm]\nenv_script = false\n'):
+        for text, fault in (('vm = "x"\n', "[vm] must be a table"),
+                            ('[run]\nhome = 3\n', "run.home must be a non-empty string"),
+                            ('[run]\nhome = ""\n', "run.home must be a non-empty string"),
+                            ('[run]\nowner = []\n', "run.owner must be a string"),
+                            ('[vm]\nenv_script = false\n', "vm.env_script must be a non-empty string"),
+                            ('[vm]\nenv_script = ""\n', "vm.env_script must be a non-empty string")):
             with self.subTest(text=text):
                 (self.workspace / ".progon" / "config.local.toml").write_text(text)
                 with self.assertRaises(ProgonError) as caught:
                     load_config()
                 self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+                self.assertEqual(caught.exception.reason,
+                                 "%s: %s" % (self.workspace / ".progon" / "config.local.toml", fault))
 
 
 class RecordingEnvironment(dict):
@@ -340,15 +347,21 @@ class OwnerBaseTest(OwnerCase):
                 self.assertIn("run.owner must be a string", caught.exception.reason)
 
     def test_an_unusable_source_is_the_owner_refusal(self):
-        for run, env, source in (('owner = "-team"\n', {}, "run.owner"), ("", {"PROGON_OWNER": "-x"}, "PROGON_OWNER")):
+        for run, env, user, source in (('owner = "-team"\n', {}, "me", "run.owner in "),
+                                       ("", {"PROGON_OWNER": "-x"}, "me", "PROGON_OWNER "),
+                                       ("", {}, "-me", "<user>@<hostname> ")):
             with self.subTest(source=source):
                 self.write_run(run)
-                with self.environment(env):
+                with self.environment(env, user):
                     config = load_config()
                     with self.assertRaises(ProgonError) as caught:
                         config.owner_base
+                    with self.assertRaises(ProgonError) as composed:
+                        config.owner
                 self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
-                self.assertIn(source, caught.exception.reason)
+                self.assertTrue(caught.exception.reason.startswith("the run owner from " + source),
+                                caught.exception.reason)
+                self.assertEqual(caught.exception.reason, composed.exception.reason)  # the owner's refusal, word for word
         with self.environment(user=KeyError("no user")):
             self.write_run("")
             config = load_config()
