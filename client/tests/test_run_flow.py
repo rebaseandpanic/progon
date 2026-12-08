@@ -2424,7 +2424,7 @@ class OutcomeDeliveryTest(OutcomeCase):
         class Unstartable(threading.Thread):  # the OS gives no thread: start raises, as when it hits its limit
             def start(self):
                 if self.name == "progon-report":
-                    raise RuntimeError("can't start new thread")
+                    raise RuntimeError("can't start new thread\n" + "x" * 300)
                 return super().start()
 
         with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=Unstartable)):
@@ -2432,7 +2432,7 @@ class OutcomeDeliveryTest(OutcomeCase):
         self.assertEqual((code, self.lines(events)), (control_code, self.lines(control)))
         self.assertEqual(self.reports(events), [])
         log = (run_dir / CALLS_LOG).read_text()
-        self.assertIn("report not sent: RuntimeError: can't start new thread", log)
+        self.assertIn(" report not sent: RuntimeError: %s\n" % ("can't start new thread " + "x" * 300)[:200], log)
 
     def test_a_vm_that_does_not_take_it_is_not_asked(self):
         RecordingThread.made = []
