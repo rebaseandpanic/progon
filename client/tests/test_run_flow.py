@@ -109,8 +109,12 @@ class FakeServer:
             room = {"h1": {"cpu": 8, "memory_mib": 16384, "disk_mib": 100000},
                     "h2": {"cpu": 8, "memory_mib": 8192, "disk_mib": 100000}}[host.split("@")[-1]]
             reply = self.replies.get("status", [ok(room=room, active_grants=0, own=[])])
-        else:
+        elif command in self.replies:
             reply = self.replies[command]
+        else:  # a command this server does not describe: refused as an older server refuses one it does not know
+            reply = [(2, json.dumps({"ok": False, "error": {"code": "invalid_arguments",
+                                                            "message": "invalid choice: %r" % command}}).encode(),
+                      b"")]
         code, out, err = reply.pop(0) if len(reply) > 1 else reply[0]
         if command == "wait":
             self.clock.now += int(argv[argv.index("--seconds") + 1])
@@ -136,6 +140,31 @@ def default_replies():
             "wait": [ok(state="running"), ok(state="exited", exit_code=0, oom_killed=False, finished_at="f")],
             "live": ok(state={}, files={}), "diagnostics": ok(events=[], refusal_digest={"groups": [], "dropped": 0}),
             "results": (0, GREEN_RESULTS, b""), "stop": ok(stopped=True), "release": ok(state="released")}
+
+
+def reporting_replies(**overrides):
+    """default_replies() of a server that takes `report` and answers `stats` (and reads the token from stdin)."""
+    replies = default_replies()
+    replies["acquire"] = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d",
+                            features=["export_paths", "token_stdin", "report", "stats"])
+    replies["report"] = ok(grant_id="g-1", at="2027-01-15T08:00:00Z", oseq=1, changed=True)
+    replies["stats"] = ok(format=1)
+    replies.update(overrides)
+    return replies
+
+
+class FakeServerTest(unittest.TestCase):
+    """The double of the server: by default an older one, without `report` and `stats`; `reporting_replies` has them."""
+
+    def test_a_command_it_does_not_describe_is_refused_and_the_reporting_mode_answers_it(self):
+        argv = ["python3", ROOT + "/progon-server.pyz", "report", "--protocol", "1"]
+        for command in ("report", "stats"):
+            with self.subTest(command=command):
+                code, out, _ = FakeServer(Clock(), default_replies()).run("u@h1", argv[:2] + [command] + argv[3:])
+                self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "invalid_arguments"))
+                code, out, _ = FakeServer(Clock(), reporting_replies()).run("u@h1", argv[:2] + [command] + argv[3:])
+                self.assertEqual((code, json.loads(out)["ok"]), (0, True))
+        self.assertNotIn("report", json.loads(default_replies()["acquire"][1]).get("features") or [])
 
 
 class RunFlowCase(unittest.TestCase):
