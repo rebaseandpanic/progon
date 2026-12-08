@@ -13,7 +13,7 @@ import unittest
 from progon_server import admission, config, history, stats, store
 from progon_server.errors import ProgonError
 
-from support import Site, failing_open
+from tests.support import Site, failing_open
 
 DAY = 86400
 GID = "%032x"
