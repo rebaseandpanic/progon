@@ -173,6 +173,17 @@ def compose_owner(explicit, run_owner, source, owner_env, base=user_at_host, env
     return owner[:OWNER_MAX - len(fingerprint)] + fingerprint, left_out
 
 
+def owner_base(explicit, run_owner, source, base=user_at_host):
+    """The owner's base (protocol §3 `report`, `stats`): PROGON_OWNER as it is; else run.owner from the config file
+    `source`; else `<user>@<hostname>`. Never a session suffix: the grants of every session of the base are the
+    caller's. The source taken must be usable as an owner, as for `compose_owner`."""
+    if explicit:
+        return _usable(explicit, "PROGON_OWNER")
+    if run_owner:
+        return _usable(run_owner, "run.owner in %s" % source)
+    return _usable(base(), "<user>@<hostname>")
+
+
 class Config:
     def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None, *,
                  run_owner=None, owner_env=()):
@@ -183,6 +194,7 @@ class Config:
         self._run_owner = run_owner
         self.owner_env = list(owner_env)
         self._composed = None
+        self._base = None
         self.home = home
         self.profile_path = profile_path
         self.notify_command = notify_command
@@ -199,6 +211,13 @@ class Config:
         """The grant owner (`compose_owner`), needed only by a run's request: worked out at the first use and kept
         for this process, so every part a command prepares gets the same one."""
         return self._compose()[0]
+
+    @property
+    def owner_base(self):
+        """The owner's base (`owner_base`): worked out at the first use and kept for this process."""
+        if self._base is None:
+            self._base = owner_base(self._explicit_owner, self._run_owner, self.source)
+        return self._base
 
     @property
     def owner_warnings(self):

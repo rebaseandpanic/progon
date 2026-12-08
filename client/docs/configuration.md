@@ -149,6 +149,15 @@ the 128-bit fingerprints collide). The owner is the string: two sources that giv
 the same string, for example `run.owner = "team/codex=x"` and the base `team`
 with `CODEX_THREAD_ID=x`, are the same owner.
 
+**The owner's base** is the owner without its session identity: `PROGON_OWNER` as it
+is, else `run.owner`, else `<user>@<hostname>` (an empty `run.owner` counts as unset).
+It is "you" of `progon stats`: the grants of every session of the base are yours. A run
+prepared by this client keeps it in its `run.json`, and after the summary sends it to the
+grant's VM with the run's verdict, counters and the seconds it waited for quota, when the
+VM takes it (`report`, server/docs/protocol.md §3). Sending it never changes the output,
+the exit code or the moment of the summary, holds the process at most 10 s after the
+summary, and a failure is written only to the run's `server/calls.log`.
+
 **`run.owner_env`** lists more variables with a session id: an agent CLI progon
 does not recognise, or a site's own session id. It is a list of environment
 variable names (`[A-Za-z_][A-Za-z0-9_]*`), possibly empty, and no name may be a

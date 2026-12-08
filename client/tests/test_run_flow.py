@@ -8,19 +8,22 @@ import shutil
 import signal
 import tarfile
 import tempfile
+import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, install, live, model, orchestrate, reach, store
+from progon import archive, cli, install, live, model, orchestrate, reach, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
-from progon.config import Config
+from progon.config import IDENTITY_VARIABLES, Config, load_config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
 from progon.summary import verdict
+from tests.test_mutation_modes import ModeCase, git
 
 ROOT = "/srv/progon"
 # The keys protocol §3 allows in the runner spec of `start`.
@@ -2153,6 +2156,286 @@ class FingerprintHookTest(RunFlowCase):
             self.assertEqual({k: v for k, v in hooked.items() if k != "fingerprint"}, unhooked)
         self.assertEqual(unknown, plain["mutation"]["mutants"][2])
         self.assertEqual(known["replacement"], "x - 100")
+
+
+# ---- the client's outcome after the summary (protocol §3 `report`) ---------------------------------------------
+
+FAILED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "done", "1", "5")],
+                             [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0},
+                              {"Action": "fail", "Package": "p", "Test": "TestB", "Elapsed": 0},
+                              {"Action": "skip", "Package": "p", "Test": "TestC", "Elapsed": 0}])
+FEATURES = ["export_paths", "token_stdin", "report", "stats"]
+WITHOUT_REPORT = ["export_paths", "token_stdin"]
+BASE_SPEC = dict(SPEC, owner_base="agent-base")
+
+
+class RecordingThread(threading.Thread):
+    """threading.Thread of progon.orchestrate, recording each thread and the timeouts its join is given."""
+
+    made = []
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.joins = []
+        RecordingThread.made.append(self)
+
+    def join(self, timeout=None):
+        self.joins.append(timeout)
+        return super().join(timeout)
+
+
+class OutcomeCase(unittest.TestCase):
+    """Runs each in a home of its own (a failed release leaves a debt the next run would settle)."""
+
+    def setUp(self):
+        self.previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+        self.release_blocked = threading.Event()
+        self.addCleanup(self.release_blocked.set)  # a report held by a test ends with it
+        self.reached = threading.Event()  # a report call reached the transport
+
+    def replies(self, features, report=None, **overrides):
+        replies = default_replies()
+        replies["acquire"] = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1",
+                                activation_deadline="d", features=list(features))
+        if report is not None:
+            replies["report"] = report
+        replies.update(overrides)
+        return replies
+
+    def run_case(self, replies, spec=BASE_SPEC, hang=False, on_line=None, fake=None, hosts=("u@h1", "u@h2")):
+        """(code, events, run_dir, clock): events in order, ("line", text) and ("report", host, argv, stdin, timeout)."""
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, True)
+        run_dir = home / "runs" / "demo-unit-1"
+        (run_dir / "src").mkdir(parents=True)
+        (run_dir / "src" / "a.go").write_text("package p\n")
+        store.write_json(run_dir / "plan.json", PLAN)
+        store.write_json(run_dir / "run.json", spec)
+        config = Config(list(hosts), ROOT, None, "agent", home, [], None, "environment")
+        clock = Clock()
+        fake = fake or FakeServer(clock, replies)
+        fake.clock = clock
+        events = []
+        real = fake.run
+
+        def run(host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+            if argv[2] == "report":
+                events.append(("report", host, list(argv), stdin, timeout))
+                self.reached.set()
+                if hang:
+                    self.release_blocked.wait(30)
+            return real(host, argv, stdin, stdout, timeout, interrupt)
+
+        fake.run = run
+
+        def emit(line, final=False):
+            events.append(("line", line))
+            if on_line is not None:
+                on_line(line, clock)
+
+        code = supervise(config, run_dir, emit, transport=fake, clock=clock)
+        for sig, handler in self.previous.items():
+            self.assertIs(signal.getsignal(sig), handler)
+        return code, events, run_dir, clock
+
+    @staticmethod
+    def lines(events):
+        return [event[1] for event in events if event[0] == "line"]
+
+    @staticmethod
+    def reports(events):
+        return [event for event in events if event[0] == "report"]
+
+    @staticmethod
+    def argument(argv, name):
+        return argv[argv.index(name) + 1]
+
+
+class OutcomeDeliveryTest(OutcomeCase):
+    """The outcome goes after the summary and changes nothing of the run (US-3, ИНВ-4, SC-009)."""
+
+    def test_the_summary_and_the_exit_code_are_those_of_a_run_without_it_whatever_happens_to_it(self):
+        behaviours = {"ok": ok(grant_id="g-1", at="t", oseq=1, changed=True),
+                      "refused": fail("report_unrecorded", 12), "ssh 255": SILENT, "hangs": None}
+        for release in ("released", "failed"):
+            release_reply = ok(state="released") if release == "released" else fail("internal_error", 12)
+            control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT, release=release_reply))
+            control_lines = self.lines(control)
+            self.assertEqual(self.reports(control), [])
+            last = control_lines[-1]
+
+            def to_the_end_of_the_budget(line, clock, last=last):
+                if line == last:
+                    clock.now += 9.9  # a hung report is waited for only to the budget's end
+
+            for name, reply in behaviours.items():
+                with self.subTest(release=release, report=name):
+                    self.reached.clear()
+                    hang = reply is None
+                    code, events, run_dir, _ = self.run_case(
+                        self.replies(FEATURES, reply or ok(), release=release_reply), hang=hang,
+                        on_line=to_the_end_of_the_budget if hang else None)
+                    self.assertTrue(self.reached.wait(5))
+                    self.assertEqual((code, self.lines(events)), (control_code, control_lines))
+                    [report] = self.reports(events)
+                    self.assertEqual(events[-1], report)  # after the last line of the summary, and no line after it
+                    if name in ("refused", "ssh 255"):
+                        log = (run_dir / CALLS_LOG).read_text()
+                        self.assertIn("report", log)
+                        self.assertNotIn("tok-SECRET-1", log)
+
+    def test_a_run_json_prepared_before_it_sends_nothing_and_runs_as_before(self):
+        control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT), spec=SPEC)
+        code, events, _, _ = self.run_case(self.replies(FEATURES, ok()), spec=SPEC)
+        self.assertEqual((code, self.lines(events)), (control_code, self.lines(control)))
+        self.assertEqual(self.reports(events), [])
+
+    def test_the_verdict_is_the_summary_label_and_the_counters_those_of_the_report(self):
+        cases = (("GREEN", {}), ("FAILED", {"results": (0, FAILED_RESULTS, b"")}),
+                 ("INFRASTRUCTURE FAILURE", {"image": fail("image_pull_failed", 12)}))
+        for label, overrides in cases:
+            with self.subTest(label=label):
+                code, events, run_dir, _ = self.run_case(self.replies(FEATURES, ok(), **overrides))
+                report = model.read_report(run_dir / "report.json")
+                [(_, host, argv, stdin, _)] = self.reports(events)
+                self.assertEqual(self.argument(argv, "--verdict"), label)
+                self.assertEqual(verdict(report)[1], label)
+                head = next(line for line in self.lines(events) if line.startswith("progon demo unit: "))
+                self.assertEqual(head.split(": ", 1)[1].split(" (")[0], label)  # the first line of the summary
+                _, overall = model.totals(report["results"]["tests"])
+                for name in ("passed", "failed", "skipped", "other"):
+                    self.assertEqual(int(self.argument(argv, "--" + name)), overall[name], name)
+                self.assertEqual((host, self.argument(argv, "--grant"), self.argument(argv, "--base"), stdin),
+                                 ("u@h1", "g-1", "agent-base", b"tok-SECRET-1\n"))
+                self.assertNotIn("--token", argv)
+        self.assertEqual(overall["passed"], 0)  # the image failed: no test, every counter 0
+
+    def test_the_wait_counts_every_attempt_and_the_outcome_goes_to_the_grant_of_the_run_with_its_latest_token(self):
+        busy = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "retryable": True})
+        replies = self.replies(FEATURES, ok())
+        replies["acquire"] = [busy, busy, SILENT, ok(grant_id="g-1", token="tok-latest", workdir=ROOT + "/runs/g-1",
+                                                     activation_deadline="d", features=FEATURES, replayed=True)]
+        clock_marks = {}
+
+        class Timed(PerHostServer):
+            def run(fake, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+                command = argv[2]
+                if command == "status":
+                    clock_marks.setdefault("first", fake.clock.now)
+                if command == "acquire":
+                    fake.clock.now += 7  # each attempt takes time
+                result = PerHostServer.run(fake, host, argv, stdin, stdout, timeout, interrupt)
+                if command == "acquire" and host == "u@h2" and result[0] == 0:
+                    clock_marks["granted"] = fake.clock.now
+                return result
+
+        fake = Timed(Clock(), replies, "u@h1", {
+            "acquire": [busy, busy, SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", features=FEATURES,
+                                                        replayed=True)],
+            "release": ok(state="released")})
+        code, events, run_dir, _ = self.run_case(None, spec=dict(BASE_SPEC, quota_wait_seconds=600), fake=fake)
+        self.assertEqual(code, EXIT_GREEN)
+        [(_, host, argv, stdin, _)] = self.reports(events)
+        self.assertEqual((host, self.argument(argv, "--grant"), stdin), ("u@h2", "g-1", b"tok-latest\n"))
+        waited = clock_marks["granted"] - clock_marks["first"]
+        self.assertGreaterEqual(waited, 2 * 10 + 8 * 7)  # two rounds of quota wait, eight attempts
+        self.assertEqual(int(self.argument(argv, "--waited-seconds")), int(round(waited)))
+        self.assertIn(("u@h1", "release"), fake.calls)  # the reclaimed grant: released, no outcome
+
+    def test_the_whole_delivery_fits_the_10_s_after_the_summary_in_a_daemon_thread(self):
+        _, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
+        last = self.lines(control)[-1]
+        moved = []
+
+        def nearly_at_the_end(line, clock):
+            if line == last:
+                clock.now += 9.9
+                moved.append(clock.now)
+
+        RecordingThread.made = []
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
+            # supervise sets signal handlers, so it runs on the main thread; the held report is let go at cleanup
+            code, events, _, clock = self.run_case(self.replies(FEATURES, ok()), hang=True, on_line=nearly_at_the_end)
+        self.assertEqual(len(moved), 1)
+        self.assertTrue(self.reached.wait(5))
+        [(_, _, _, _, limit)] = self.reports(events)
+        self.assertLessEqual(limit, 0.1 + 1e-9)
+        [sender] = [thread for thread in RecordingThread.made if thread.name == "progon-report"]
+        self.assertTrue(sender.daemon)
+        self.assertEqual(len(sender.joins), 1)
+        self.assertIsNotNone(sender.joins[0])
+        self.assertLessEqual(sender.joins[0], 0.1 + 1e-9)
+        self.assertLessEqual(orchestrate.REPORT_BUDGET_SECONDS, 10)
+
+    def test_a_vm_that_does_not_take_it_is_not_asked(self):
+        code, events, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
+        self.assertEqual((code, self.reports(events)), (EXIT_GREEN, []))
+
+
+class PreparedBaseTest(ModeCase):
+    """`prepare` keeps `Config.owner_base` in every run.json it writes, a split run's parts included, and each part
+    sends its own outcome to its own grant (US-3, decision 14)."""
+
+    HOST = "tester@vm.invalid"
+
+    def setUp(self):
+        super().setUp()
+        for name in (cli.AUTO_UPDATED, cli.OWNER_WARNED, "PROGON_ENV_SCRIPT", "PROGON_OWNER") + \
+                tuple(name for _, name in IDENTITY_VARIABLES):
+            os.environ.pop(name, None)
+        self.sample("gomutants")
+        (self.repo / "shape").mkdir()
+        (self.repo / "shape" / "shape.go").write_text("package shape\n\nfunc Area(w, h int) int {\n\treturn w * h\n}\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "a second package")
+        Path(os.environ["PROGON_CONFIG"]).write_text('[run]\nowner = "team"\nowner_env = ["MY_SESSION"]\n')
+        os.environ["MY_SESSION"] = "s1"
+
+    def prepared(self, *args):
+        started = []
+        with mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=object()), \
+                mock.patch("progon.orchestrate.start_background",
+                           side_effect=lambda config, run_dir: started.append(run_dir)):
+            code, out, err = self.run_("--background", *args)
+        self.assertEqual(code, 0, out + err)
+        return started
+
+    def finish(self, run_dir, host, grant_id, token, results):
+        """Take a prepared part to its end through supervise against one VM: its report calls."""
+        plan = store.read_json(run_dir / "plan.json")
+        plan.update(adapter="go", kind="unit", selection={}, selection_text="", state={}, keep=True)
+        store.write_json(run_dir / "plan.json", plan)  # its results are those of a go test run
+        clock = Clock()
+        replies = default_replies()
+        replies.update(acquire=ok(grant_id=grant_id, token=token, workdir=ROOT + "/runs/" + grant_id,
+                                  activation_deadline="d", features=FEATURES),
+                       report=ok(grant_id=grant_id, at="t", oseq=1, changed=True), results=(0, results, b""))
+        fake = FakeServer(clock, replies)
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, True)
+        config = Config([host], ROOT, None, None, home, [], None, "environment")
+        supervise(config, run_dir, lambda line, final=False: None, transport=fake, clock=clock)
+        return [(record[0], record[2][record[2].index("--grant") + 1], record[3], record[2][
+            record[2].index("--verdict") + 1], record[2][record[2].index("--base") + 1])
+                for record in fake.records if record[1] == "report"]
+
+    def test_a_split_run_carries_the_base_into_each_part_and_each_part_reports_to_its_own_grant(self):
+        parts = self.prepared("--split", "2", "./calc", "./shape")
+        self.assertEqual(len(parts), 2)
+        for run_dir in parts:
+            spec = json.loads((run_dir / "run.json").read_text())
+            self.assertEqual((spec["owner_base"], spec["owner"]), ("team", "team/MY_SESSION=s1"))
+        sent = self.finish(parts[0], "u@h1", "g-a", "tok-a", GREEN_RESULTS)
+        sent += self.finish(parts[1], "u@h2", "g-b", "tok-b", FAILED_RESULTS)
+        self.assertEqual(sent, [("u@h1", "g-a", b"tok-a\n", "GREEN", "team"),
+                                ("u@h2", "g-b", b"tok-b\n", "FAILED", "team")])
+
+    def test_a_prepared_run_sends_the_base_of_its_config_not_its_owner(self):
+        [run_dir] = self.prepared()
+        self.assertEqual(json.loads((run_dir / "run.json").read_text())["owner_base"], load_config().owner_base)
+        self.assertEqual(self.finish(run_dir, "u@h1", "g-1", "tok-1", GREEN_RESULTS),
+                         [("u@h1", "g-1", b"tok-1\n", "GREEN", "team")])
 
 
 if __name__ == "__main__":
