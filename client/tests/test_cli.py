@@ -889,9 +889,11 @@ class StatsCommandTest(unittest.TestCase):
         from tests.test_stats import Transport
         transport = Transport(replies)
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch("progon.server.local_transport", return_value=transport), \
+        with mock.patch("progon.server.local_transport", return_value=transport) as local, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(argv)
+        for call in local.call_args_list:  # the transport of the configured VMs
+            self.assertEqual(call.args[0].hosts, ["u@h1", "u@h2"])
         return code, out.getvalue(), err.getvalue(), transport.calls
 
     def test_exit_0_while_a_vm_answers_2_when_none_does_and_64_for_a_wrong_since(self):
