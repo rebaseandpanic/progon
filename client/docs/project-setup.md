@@ -490,8 +490,8 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   never on failures no test of the main run answers for;
 - keeps the run cache small by itself: a run's raw results go 2 days after it ended (`run.keep_results_days`), the
   run 14 days after (`run.keep_days`), never one still going nor the 5 newest of a project and kind; `progon clean
-  [--dry-run] [--days N]` does it now; a disk too full for the run refuses it before a grant is requested (`progon help
-  configuration`, "Run cache");
+  [--dry-run] [--days N]` does it now (`clean` is a command, so a profile cannot be named `clean.toml`); a disk too
+  full for the run refuses it before a grant is requested (`progon help configuration`, "Run cache");
 - `progon stats [--full] [--json] [--since P]`: what the pool of VMs did in a window (`<N>h`, `<N>d`, `<N>w` or
   `YYYY-MM-DD`, default `7d`), at most 6 lines; `stats` is a command, so a profile cannot be named
   `stats.toml` (rename it);
