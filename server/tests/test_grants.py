@@ -2,10 +2,37 @@
 
 import contextlib
 import json
+import os
+import threading
 import unittest
+from unittest import mock
 
-from progon_server import store
-from tests.support import START, Site, host_sample, make_tar
+from progon_server import history, store
+from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, held_history_lock, host_sample,
+                           make_tar)
+
+REFUSAL_KEYS = {"v", "kind", "at", "owner", "project", "cpu", "memory_mib", "disk_mib", "refusal", "resources"}
+
+
+def refusal_lines(root):
+    lines = []
+    directory = history.history_dir(root)
+    if directory.is_dir():
+        for path in sorted(directory.glob("*" + history.SUFFIX)):
+            lines.extend(line for line in history.read_file(path)[0] if line.get("kind") == "refusal")
+    return lines
+
+
+def with_sampler(site, sampler):
+    """Every context of `site` samples the host with `sampler` (the seam between acquire's two looks at the drain)."""
+    make = site.context
+
+    def context(root, config):
+        ctx = make(root, config)
+        ctx.sampler = sampler
+        return ctx
+
+    site.context = context
 
 
 class AcquireTest(unittest.TestCase):
@@ -423,6 +450,148 @@ class ReconcileTest(unittest.TestCase):
         code, _, _ = site.start(grant, cpu=2)
         self.assertEqual(code, 0)
         self.assertEqual(len(site.stored(grant)["containers"]), 1)
+
+
+class RefusalLineTest(unittest.TestCase):
+    """The `refusal` line of an acquire refused for a new grant (protocol §2, §3 `acquire`)."""
+
+    def site(self):
+        site = Site(self)
+        site.spawned = []  # acquire's detached gc pass is recorded, not run: only acquire itself is looked at
+        site.sample = host_sample(cpu_total=16)  # static capacity: 14 CPUs
+        return site
+
+    def refused(self, site, key="new", owner="alice", cpu="1", memory="512", disk="1024"):
+        code, document = site.acquire(key=key, owner=owner, cpu=cpu, memory=memory, disk=disk)
+        self.assertEqual(code, 10, document)
+        return document["error"]
+
+    def test_each_refused_call_for_a_new_grant_is_one_line_with_its_kind_and_resources(self):
+        site = self.site()
+        site.grant(key="holder", cpu="10")
+        expected = []
+        for _ in range(3):  # three identical calls, three lines
+            error = self.refused(site, cpu="8")
+            self.assertEqual((error["details"]["kind"], error["details"]["resources"]), ("transient_shortage", ["cpu"]))
+            expected.append(("transient_shortage", ["cpu"], 8.0))
+        self.assertEqual(self.refused(site, cpu="15")["details"]["kind"], "exceeds_static_cap")
+        expected.append(("exceeds_static_cap", ["cpu"], 15.0))
+        self.assertEqual(self.refused(site, cpu="14")["details"]["kind"], "measurement_boundary")
+        expected.append(("measurement_boundary", ["cpu"], 14.0))
+        site.sample = host_sample(cpu_total=16, inodes_free=10)
+        self.assertEqual(self.refused(site)["details"]["resources"], ["inodes"])
+        expected.append(("transient_shortage", ["inodes"], 1.0))
+        site.sample = host_sample(cpu_total=16)
+        site.ok(site.call("drain", "--reason", "kernel"))
+        self.assertEqual(self.refused(site)["code"], "draining")  # the first look at the drain
+        expected.append(("draining", [], 1.0))
+        site.ok(site.call("undrain"))
+        sample = site.sample
+
+        def sampler(ctx, grants):  # between the two looks: the operator drains now
+            site.ok(site.call("drain", "--reason", "kernel"))
+            return sample
+
+        with_sampler(site, sampler)
+        self.assertEqual(self.refused(site)["code"], "draining")  # the second look
+        expected.append(("draining", [], 1.0))
+        lines = refusal_lines(site.root)
+        self.assertEqual([(line["refusal"], line["resources"], line["cpu"]) for line in lines], expected)
+        for line in lines:
+            self.assertEqual(set(line), REFUSAL_KEYS)
+            self.assertEqual((line["owner"], line["project"], line["memory_mib"], line["disk_mib"], line["at"]),
+                             ("alice", "demo", 512, 1024, store.iso(site.clock())))
+
+    def test_refusals_of_a_replay_of_the_arguments_and_status_write_no_line(self):
+        site = self.site()
+        late = site.grant(key="late")
+        conflicting = site.grant(key="conflicting")
+        closing = site.grant(key="closing")
+        os.unlink(store.open_path(site.root, closing["grant_id"]))  # a cleanup began, its record could not say so
+        self.assertEqual(site.acquire(key="conflicting", cpu="3")[1]["error"]["code"], "idempotency_conflict")
+        self.assertEqual(site.acquire(key="closing")[1]["error"]["code"], "cleanup_pending")
+        self.assertEqual(site.acquire(cpu="0")[1]["error"]["code"], "invalid_arguments")
+        site.clock.advance(901)
+        self.assertEqual(site.acquire(key="late")[1]["error"]["code"], "grant_expired")
+        site.ok(site.call("status", "--owner", "alice"))
+        self.assertEqual(refusal_lines(site.root), [])
+        self.assertTrue(late and conflicting)
+
+    def history_held(self, site):
+        return held_history_lock(site.root)
+
+    def history_full(self, site):
+        return failing_open(lambda path: path.endswith(history.SUFFIX))
+
+    def history_disabled(self, site):
+        os.unlink(history.meta_path(site.root))
+        return failing_open(lambda path: path.startswith(str(history.meta_path(site.root)) + ".tmp-"))
+
+    def test_a_held_full_or_disabled_history_leaves_the_refusal_byte_for_byte_as_it_is(self):
+        arguments = ("--owner", "alice", "--request-key", "new", "--project", "demo", "--task", "unit", "--cpu", "15",
+                     "--memory-mib", "512", "--disk-mib", "1024")
+        control = self.site()
+        control.ok(control.call("status", "--owner", "alice"))
+        code, _, raw = control.call("acquire", *arguments)
+        expected = (code, raw)
+        self.assertEqual(len(refusal_lines(control.root)), 1)
+        for state in (self.history_held, self.history_full, self.history_disabled):
+            with self.subTest(history=state.__name__):
+                site = self.site()
+                site.ok(site.call("status", "--owner", "alice"))
+                guard = HistoryLockGuard(site.root)
+                with state(site), guard.watching():
+                    code, _, raw = site.call("acquire", *arguments)
+                self.assertEqual(guard.violations, [])
+                self.assertLessEqual(guard.attempts, 1)
+                self.assertEqual((code, raw), expected)
+                self.assertEqual(refusal_lines(site.root), [])
+
+    def test_a_refusal_line_fits_2_kib_with_ascii_text_and_is_whole_with_wide_text_or_huge_numbers(self):
+        site = self.site()
+        doubled = '"\\' * 64  # 128 characters JSON writes as two each
+        self.refused(site, owner=doubled, cpu="15")
+        wide = "\U0001F600" * 128
+        self.refused(site, owner=wide, cpu="15")
+        huge = "9" * 2500
+        error = self.refused(site, memory=huge)
+        self.assertEqual((error["code"], error["details"]["kind"]), ("insufficient_capacity", "exceeds_static_cap"))
+        raw = b"".join(path.read_bytes() for path in sorted(history.history_dir(site.root).glob("*.jsonl")))
+        narrow_line, wide_line, huge_line = [line + b"\n" for line in raw.split(b"\n") if b'"refusal"' in line]
+        self.assertLessEqual(len(narrow_line), 2048)
+        self.assertIn(wide.encode("utf-8"), wide_line)
+        self.assertIn(huge.encode(), huge_line)
+        lines = refusal_lines(site.root)
+        self.assertEqual([(line["owner"], line["memory_mib"]) for line in lines],
+                         [(doubled, 512), (wide, 512), ("alice", int(huge))])
+
+    def test_the_line_is_written_outside_the_global_lock(self):
+        site = self.site()
+        real_write = os.write
+        paused, go = threading.Event(), threading.Event()
+
+        def write(fd, data):
+            if (fd_path(fd) or "").endswith(history.SUFFIX) and b'"refusal"' in bytes(data):
+                paused.set()
+                go.wait(60)
+            return real_write(fd, data)
+
+        results = {}
+        with mock.patch("os.write", write):
+            refused = threading.Thread(target=lambda: results.update(refused=site.acquire(key="big", cpu="15")),
+                                       daemon=True)
+            refused.start()
+            self.assertTrue(paused.wait(30))  # the refused acquire is writing its line, held there
+            fitting = threading.Thread(target=lambda: results.update(fitting=site.acquire(key="small")), daemon=True)
+            fitting.start()
+            fitting.join(20)
+            self.assertFalse(fitting.is_alive(), "a refusal line was written under the global lock")
+            go.set()
+            refused.join(30)
+        self.assertEqual(results["fitting"][0], 0)
+        code, document = results["refused"]
+        self.assertEqual((code, document["error"]["details"]["kind"]), (10, "exceeds_static_cap"))
+        self.assertEqual([line["refusal"] for line in refusal_lines(site.root)], ["exceeds_static_cap"])
 
 
 if __name__ == "__main__":

@@ -122,11 +122,15 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     (ctx.spawn_gc or release.spawn_gc)(ctx)
 
     while True:
-        with store.global_lock(ctx.root):
-            grants = store.list_grants(ctx.root)
-            existing = _find_request(grants, owner, key_hash)
-            if existing is None:
-                drain.refuse_if_drained(ctx.root)
+        try:
+            with store.global_lock(ctx.root):
+                grants = store.list_grants(ctx.root)
+                existing = _find_request(grants, owner, key_hash)
+                if existing is None:
+                    drain.refuse_if_drained(ctx.root)
+        except ProgonError as exc:
+            _note_refusal(ctx, exc, owner, project, requested)  # outside the global lock, as it is unchanged
+            raise
         if existing is None:
             break
         # A replay waits for the grant's own lock (a cleanup holds it through its Docker calls) without the state
@@ -137,16 +141,42 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
     while True:
-        with store.global_lock(ctx.root):
-            grants = store.list_grants(ctx.root)
-            existing = _find_request(grants, owner, key_hash)
-            if existing is None:
-                drain.refuse_if_drained(ctx.root)
-                admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-                return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+        try:
+            with store.global_lock(ctx.root):
+                grants = store.list_grants(ctx.root)
+                existing = _find_request(grants, owner, key_hash)
+                if existing is None:
+                    drain.refuse_if_drained(ctx.root)
+                    admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
+                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+        except ProgonError as exc:
+            _note_refusal(ctx, exc, owner, project, requested)
+            raise
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+
+
+def _note_refusal(ctx, exc, owner, project, requested):
+    """A `refusal` line for an acquire refused for a new grant (`insufficient_capacity` of any kind, `draining`),
+    each call its own. Written after the global lock is let go, trying the history lock once: when it is held, the
+    history is not enabled or the write fails, the line is lost and nothing says so (protocol §2); the refusal itself
+    never changes."""
+    if exc.code == "insufficient_capacity":
+        kind, resources = (exc.details or {}).get("kind"), list((exc.details or {}).get("resources") or [])
+    elif exc.code == "draining":
+        kind, resources = "draining", []
+    else:
+        return
+    moment = ctx.now()
+    line = {"v": history.VERSION, "kind": "refusal", "at": store.iso(moment), "owner": owner, "project": project,
+            "cpu": requested["cpu"], "memory_mib": requested["memory_mib"], "disk_mib": requested["disk_mib"],
+            "refusal": kind, "resources": resources}
+    try:
+        with history.writer(ctx.root, wait=False) as writer:
+            writer.append(line, moment)
+    except (history.HistoryUnavailable, OSError, ValueError):
+        pass
 
 
 def _find_request(grants, owner, key_hash):
