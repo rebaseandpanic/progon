@@ -881,31 +881,43 @@ class ReportTest(unittest.TestCase):
         store.write_grant(site.root, stored)
         return grant
 
+    def ended_with_room_for_events(self, site):
+        grant = site.grant()
+        site.ok(site.call("release", *site.cred(grant)))
+        self.assertFalse(site.stored(grant)["events_dropped"])
+        return grant
+
+    def observed(self, site, grant, call):
+        code, document, _ = call()
+        stored = site.stored(grant)
+        return (code, normalized(document)), normalized((stored["state"], stored["events"], stored["events_dropped"]))
+
     def test_report_on_an_ended_grant_never_waits_for_the_history_and_its_outcome_reaches_it_by_gc(self):
-        control = Site(self)
-        grant = self.ended_with_full_events(control)
-        expected = normalized(control.ok(self.report(grant, *OUTCOME, site=control)))
-        stored = control.stored(grant)
-        expected_record = normalized((stored["state"], stored["events"], stored["events_dropped"]))
-        self.assertEqual(len(lines_of(control.root, grant["grant_id"], "outcome")), 1)
-        for state in (self.history_held, self.history_full, self.history_disabled):
-            with self.subTest(history=state.__name__):
-                site = Site(self)
-                grant = self.ended_with_full_events(site)
-                guard = HistoryLockGuard(site.root)
-                with state(site), guard.watching():
-                    answer = site.ok(self.report(grant, *OUTCOME, site=site))
-                self.assertEqual(guard.violations, [])
-                self.assertLessEqual(guard.attempts, 1)
-                self.assertEqual(normalized(answer), expected)
-                stored = site.stored(grant)
-                self.assertEqual(stored["client_outcome"]["verdict"], "GREEN")
-                self.assertEqual(normalized((stored["state"], stored["events"], stored["events_dropped"])),
-                                 expected_record)
-                self.assertEqual(lines_of(site.root, grant["grant_id"], "outcome"), [])
-                site.ok(site.call("gc"))
-                self.assertEqual([line["verdict"] for line in lines_of(site.root, grant["grant_id"], "outcome")],
-                                 ["GREEN"])
+        calls = {"report": lambda site, grant: lambda: self.report(grant, *OUTCOME, site=site),
+                 "release": lambda site, grant: lambda: site.call("release", *site.cred(grant))}
+        for ended in (self.ended_with_full_events, self.ended_with_room_for_events):
+            for name, call in calls.items():
+                control = Site(self)
+                control_grant = ended(control)
+                expected = self.observed(control, control_grant, call(control, control_grant))
+                for state in (self.history_held, self.history_full, self.history_disabled):
+                    with self.subTest(events=ended.__name__, call=name, history=state.__name__):
+                        site = Site(self)
+                        grant = ended(site)
+                        guard = HistoryLockGuard(site.root)
+                        with state(site), guard.watching():
+                            self.assertEqual(self.observed(site, grant, call(site, grant)), expected)
+                        self.assertEqual(guard.violations, [])
+                        self.assertLessEqual(guard.attempts, 1)
+                        if name != "report":
+                            continue
+                        self.assertEqual(site.stored(grant)["client_outcome"]["verdict"], "GREEN")
+                        self.assertEqual(lines_of(site.root, grant["grant_id"], "outcome"), [])
+                        site.ok(site.call("gc"))
+                        self.assertEqual([line["verdict"]
+                                          for line in lines_of(site.root, grant["grant_id"], "outcome")], ["GREEN"])
+                if name == "report":
+                    self.assertEqual(len(lines_of(control.root, control_grant["grant_id"], "outcome")), 1)
 
     # ---- an outcome while gc moves the grant into the history --------------------
 
