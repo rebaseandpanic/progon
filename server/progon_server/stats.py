@@ -18,9 +18,12 @@ import datetime
 import math
 import re
 
-from . import admission, history, preparation, store
+from . import admission, grants as grants_module, history, preparation, store
+from .errors import ProgonError
 
 SECONDS_PER_DAY = 86400
+DEFAULT_DAYS = 7
+SINCE_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 # A session suffix the client appends to the owner's base: `/label=value(,label=value)*` (protocol §3 `stats`).
 _NAME = r"[A-Za-z0-9_.:-]{1,64}"
 SESSION_SUFFIX = re.compile(r"/%s=%s(?:,%s=%s)*\Z" % (_NAME, _NAME, _NAME, _NAME))
@@ -503,3 +506,26 @@ def build(ctx, since, caller_base, full):
     collected = collect(ctx, since, caller_base)
     capacity = admission.static_capacity(collected["sample"], ctx.config.reserve)
     return document(collected, capacity, full)
+
+
+def parse_since(text, now):
+    """The start of the window: `YYYY-MM-DDTHH:MM:SSZ`, a moment in UTC whatever the zone of the process; without
+    one, DEFAULT_DAYS before `now`."""
+    if text is None:
+        return now - DEFAULT_DAYS * SECONDS_PER_DAY
+    if not isinstance(text, str) or not SINCE_FORMAT.match(text):
+        raise ProgonError("invalid_arguments", "--since must be a moment in UTC: YYYY-MM-DDTHH:MM:SSZ",
+                          {"field": "since"})
+    try:
+        moment = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        raise ProgonError("invalid_arguments", "--since is not a moment", {"field": "since"}) from None
+    return moment.timestamp()
+
+
+def command(ctx, since_text, base, full):
+    """`stats` (protocol §3): the document of this VM for `[since, now)`; `base` the caller's, for «you». Takes no
+    lock: not the state lock, a cleanup lock or a grant's."""
+    if base is not None:
+        grants_module.validate_text("base", base)
+    return build(ctx, parse_since(since_text, ctx.now()), base, full)

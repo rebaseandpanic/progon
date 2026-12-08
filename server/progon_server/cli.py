@@ -15,7 +15,7 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from . import PROTOCOL, config, drain, grants, history, release, runs, server_version, store
+from . import PROTOCOL, config, drain, grants, history, release, runs, server_version, stats, store
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
@@ -91,6 +91,11 @@ def build_parser():
     report.add_argument("--base", required=True)
     for name in grants.COUNTERS:
         report.add_argument("--" + name)
+    stats_command = commands.add_parser("stats", parents=[common], allow_abbrev=False,
+                                        help="what this VM did in a window (unknown arguments are ignored)")
+    stats_command.add_argument("--since", help="the window's start, YYYY-MM-DDTHH:MM:SSZ (default: 7 days ago)")
+    stats_command.add_argument("--base", help="the caller's base, for the grants that are yours")
+    stats_command.add_argument("--full", action="store_true", help="add the grants and the aggregates by name")
     release_command = commands.add_parser("release", parents=[common],
                                           help="release a grant: with its --token, or as the operator --force --reason")
     release_command.add_argument("--grant", required=True)
@@ -192,6 +197,8 @@ def dispatch(ctx, args, stdin, stdout):
         return ctx.preparation.clear(ctx.root, args.job)
     if command == "status":
         return grants.status(ctx, args.owner)
+    if command == "stats":
+        return stats.command(ctx, args.since, args.base, args.full)
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib)

@@ -268,6 +268,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Added: `gc` writes the history lines a finished grant still lacks, deletes a record past `retention_days` only once its facts are in the history and fsynced (otherwise it stays, named in the new `history.errors` of the gc answer), and removes the history's months past `history_months` (`history.removed_months`); `pending` and `drain --status` are unchanged (server/docs/protocol.md §3) (progon-136)
 - Added: every `acquire` refused for a new grant (`insufficient_capacity` of any kind, `draining`) writes a `refusal` line to the run history, after the global lock and without waiting for the history lock; its answer is unchanged, and a line the history cannot take is lost silently (server/docs/protocol.md §2, §3) (progon-136)
 - Added: the command `report` (feature `report`): a client's outcome of a grant's run (verdict, seconds waited for quota, the owner's base, optional test counters) into the grant's record and its run history lines; `report` and `stats` take and ignore arguments they do not know (server/docs/protocol.md §2, §3) (progon-136)
+- Added: the command `stats` (feature `stats`): what a root did in a window from its grant records and run history, read without a lock; the short document holds aggregates of the pool and yours, `--full` the grants and aggregates by name; an unreadable grant record is `state_corrupt` (server/docs/protocol.md §3, SECURITY.md) (progon-136)
 
 ### 0.11.2 - 2026-12-07
 

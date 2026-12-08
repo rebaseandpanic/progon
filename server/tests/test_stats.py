@@ -3,8 +3,10 @@ the window and the day of a grant by its end."""
 
 import datetime
 import errno
+import fcntl
 import json
 import os
+import threading
 import time
 import unittest
 
@@ -723,6 +725,94 @@ class FullDocumentTest(unittest.TestCase):
         self.assertEqual(full["broker_refusals"], {"count": 4, "incomplete": True})
         self.assertEqual((full["wait"]["n"], full["wait"]["max"]), (19, 4321))
         self.assertEqual((full["expired"], full["ended"]), ({"activation": 1, "lease": 2}, 33))
+
+
+# ---- the command (T009) ---------------------------------------------------------------
+
+class CommandTest(unittest.TestCase):
+    """`stats` through the command line: `state_corrupt`, no lock held, the full answer after gc (protocol §3)."""
+
+    def test_an_unreadable_record_is_state_corrupt_and_status_and_acquire_answer_as_before(self):
+        site = StatsSite(self)
+        grant = site.grant()
+        store.grant_path(site.root, grant["grant_id"]).write_text("{broken")
+        code, document, _ = site.call("stats")
+        self.assertEqual((code, document["error"]["code"]), (12, "state_corrupt"))
+        self.assertEqual(document["error"]["details"]["grant_id"], grant["grant_id"])
+        code, document, _ = site.call("status", "--owner", "alice")
+        self.assertEqual((code, document["error"]["code"]), (12, "state_corrupt"))
+        code, document = site.acquire(key="another")
+        self.assertEqual((code, document["error"]["code"]), (12, "state_corrupt"))
+
+    def test_stats_takes_no_state_cleanup_or_grant_lock(self):
+        site = StatsSite(self)
+        site.spawned = []
+        grant = site.grant()
+        gid = grant["grant_id"]
+        held = []
+        for path in (store.state_dir(site.root) / "lock", store.grants_dir(site.root) / (gid + ".cleanup"),
+                     store.grants_dir(site.root) / (gid + ".lock")):
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+            self.addCleanup(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            held.append(fd)
+        results = {}
+        worker = threading.Thread(target=lambda: results.update(stats=site.call("stats", "--full")), daemon=True)
+        worker.start()
+        worker.join(30)
+        self.assertFalse(worker.is_alive(), "stats waits for a lock")
+        self.assertEqual(site.ok(results["stats"])["live"], 1)
+        for fd in held:  # let go: an acquire beside stats must find every lock free of stats
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        ctx = site.ctx()
+
+        def sampler(ctx, records):  # stats is between its records and its history: an acquire beside it
+            neighbour = threading.Thread(target=lambda: results.update(acquire=site.acquire(key="beside")),
+                                         daemon=True)
+            neighbour.start()
+            neighbour.join(30)
+            self.assertFalse(neighbour.is_alive(), "acquire waits for stats")
+            return site.sample
+
+        ctx.sampler = sampler
+        stats.build(ctx, ctx.now() - DAY, None, False)
+        code, document = results["acquire"]
+        self.assertEqual(code, 0, document)
+
+    def test_the_full_answer_after_the_record_is_gone_shows_the_latest_cleanup_oom_and_verdict(self):
+        site = StatsSite(self)
+        site.spawned = []
+        grant = site.grant()
+        gid = grant["grant_id"]
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(gid) + "fixture",
+                                            {"progon.grant": gid, "progon.owner": "alice"}, status="exited")
+        real_remove, left = site.docker.remove_container, [1]
+
+        def remove(ref):
+            if ref == fixture and left[0]:
+                left[0] -= 1
+                return
+            real_remove(ref)
+
+        site.docker.remove_container = remove
+        site.clock.advance(10_000)  # past the lease: expired, its cleanup left pending
+        site.call("wait", *site.cred(grant), "--seconds", "0")
+        self.assertTrue(site.stored(grant)["cleanup_pending"])
+        site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        site.ok(site.call("gc"))  # the cleanup again: done, and the OOM found
+        site.ok(site.call("report", *site.cred(grant), "--verdict", "TIMEOUT", "--waited-seconds", "42",
+                          "--base", "alice"))
+        site.clock.advance(8 * DAY)  # past retention_days
+        swept = site.ok(site.call("gc"))
+        self.assertIn({"grant_id": gid, "action": "deleted"}, swept["removed"])
+        self.assertIsNone(site.stored(grant))
+        full = site.ok(site.call("stats", "--since", "2027-01-01T00:00:00Z", "--base", "alice", "--full"))
+        [record] = full["grants"]
+        self.assertEqual((record["grant_id"], record["cleanup_pending"], record["oom"], record["end"]),
+                         (gid, False, True, "expired:lease"))
+        self.assertEqual((record["outcome"]["verdict"], record["outcome"]["waited_seconds"]), ("TIMEOUT", 42))
+        self.assertEqual((full["verdicts"]["timeout"], full["expired"]["lease"], full["oom"]), (1, 1, 1))
 
 
 if __name__ == "__main__":

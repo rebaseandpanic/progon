@@ -42,6 +42,11 @@ A client tells the server how its run ended with `report` (verdict, seconds it w
 test counters), with the grant's credential, before or after the grant's end; the record keeps it and the run
 history gets it with the grant's facts. A server that takes it names `report` in `features` (protocol §3).
 
+`stats [--since T] [--base B] [--full]` answers what the root did in a window (default 7 days): grants that ended,
+verdict buckets, OOM and expiries, your grants and projects, distributions of wait, preparation and run, capacity
+and peaks; `--full` adds the grants and the aggregates by name. It reads the grant records and the run history
+without a lock, and a server that has it names `stats` in `features` (protocol §3).
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

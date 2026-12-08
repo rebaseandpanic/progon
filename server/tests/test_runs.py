@@ -779,11 +779,11 @@ class ExportSpecTest(unittest.TestCase):
         self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
 
     def test_acquire_and_its_replay_name_the_export_feature(self):
-        self.assertEqual(self.grant["features"], ["export_paths", "token_stdin", "report"])
+        self.assertEqual(self.grant["features"], ["export_paths", "token_stdin", "report", "stats"])
         self.assertFalse(self.grant["replayed"])
         replay = self.site.grant()
         self.assertTrue(replay["replayed"])
-        self.assertEqual(replay["features"], ["export_paths", "token_stdin", "report"])
+        self.assertEqual(replay["features"], ["export_paths", "token_stdin", "report", "stats"])
 
 
 class ExportResultsTest(unittest.TestCase):

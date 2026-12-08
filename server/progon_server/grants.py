@@ -26,7 +26,7 @@ WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
-FEATURES = ("export_paths", "token_stdin", "report")
+FEATURES = ("export_paths", "token_stdin", "report", "stats")
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
