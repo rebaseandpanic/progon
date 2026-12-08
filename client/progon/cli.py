@@ -917,9 +917,27 @@ def _run_summary_text(config, run_dir):
     from .summary import summary_lines
     tail = acceptance.tail_or_warning(config, run_dir.name)
     if tail is None:
-        return (run_dir / "summary.txt").read_text().rstrip("\n")
+        return _logs_on_disk(run_dir, (run_dir / "summary.txt").read_text().rstrip("\n"))
     lines, _ = summary_lines(model.read_report(run_dir / "report.json"))
     return "\n".join(lines + tail)
+
+
+def _logs_on_disk(run_dir, text):
+    """A summary.txt written when the run ended, with each failed stage's ` log=<path>` the run directory no longer
+    holds marked (summary.on_disk): the raw results go before the run (retention). As written when the report cannot
+    be read."""
+    from .summary import on_disk
+    try:
+        stages = model.read_report(run_dir / "report.json")["stages"]
+    except (OSError, ValueError, KeyError):
+        return text
+    for stage in stages:
+        log = stage.get("log") if stage.get("status") == "fail" else None
+        if log and not os.path.lexists(log):
+            text = text.replace(" log=%s\n" % log, " log=%s\n" % on_disk(log))
+            if text.endswith(" log=%s" % log):
+                text = text[:-len(log)] + on_disk(log)
+    return text
 
 
 def _infra_object(report):
@@ -1137,6 +1155,8 @@ def _wait_group(config, group_dir, stop=None):
     the parts running; with `stop` (_run_split's, set by its signal handlers), a stop requested cancels every part
     once and the wait goes on until they end."""
     from . import group
+    if not _still_cached("group", group_dir):
+        raise ProgonError("collection", "group %s is no longer in the run cache" % group_dir.name)
     info = group.load(group_dir)
     reported = set()
     stop = stop if stop is not None else {"requested": False, "done": False}
@@ -1247,10 +1267,18 @@ def cmd_wait(config, args):
         return _wait_group(config, run_dir) if kind == "group" else _wait_run(config, run_dir)
     codes = {}
     unfollowed = []
+    removed = []
     pending = list(targets)
     _emit("waiting for %d: %s" % (len(pending), " ".join(path.name for _, path in pending)))
     while pending:
         for kind, path in list(pending):
+            if not _still_cached(kind, path):
+                # the run cache's cleanup removed it after its id was resolved: no result to read, counted as exit 2
+                pending.remove((kind, path))
+                removed.append(path.name)
+                _emit("")
+                _emit("%s %s is no longer in the run cache" % (kind, path.name))
+                continue
             unknown = _unknown_lines(config, kind, path)
             if unknown:
                 # Never followed, never a verdict: said once, counted as exit 2.
@@ -1281,13 +1309,21 @@ def cmd_wait(config, args):
             time.sleep(2)
     _emit("")
     ended = ", ".join("%s exit=%d" % item for item in codes.items())
-    if unfollowed:
-        # Not ended as far as progon knows: they are not counted as such, and the wait is exit 2 for them.
-        _emit("%d ended%s; not followed (supervisor not identified): %s"
-              % (len(codes), ": " + ended if ended else "", " ".join(unfollowed)))
+    if unfollowed or removed:
+        # Not ended as far as progon knows (not followed), or removed by the run cache's cleanup while waited for (no
+        # result to read): they are not counted as ended, and the wait is exit 2 for them.
+        notes = (["not followed (supervisor not identified): " + " ".join(unfollowed)] if unfollowed else []) \
+            + (["no longer in the run cache: " + " ".join(removed)] if removed else [])
+        _emit("%d ended%s; %s" % (len(codes), ": " + ended if ended else "", "; ".join(notes)))
         return worst(list(codes.values()) + [EXIT_INFRASTRUCTURE])
     _emit("all %d ended: %s" % (len(codes), ended))
     return worst(list(codes.values()))
+
+
+def _still_cached(kind, path):
+    """Whether a run or group resolved earlier is still in the run cache (the cleanup may remove an ended one)."""
+    from . import group
+    return (path / group.GROUP_FILE).is_file() if kind == "group" else path.is_dir()
 
 
 def _unknown_lines(config, kind, path):
@@ -1329,7 +1365,10 @@ def _running_targets(config):
     if config.groups_dir.is_dir():
         for path in sorted(config.groups_dir.iterdir()):
             if (path / group.GROUP_FILE).is_file():
-                info = group.load(path)
+                try:
+                    info = group.load(path)
+                except FileNotFoundError:
+                    continue  # removed meanwhile by the run cache's cleanup: it had ended
                 in_groups |= {p["run_id"] for p in info["parts"]}
                 if _ended(config, "group", path) is None:
                     targets.append(("group", path))

@@ -92,6 +92,7 @@ class ShowSkippedTest(unittest.TestCase):
 
 class Config:
     def __init__(self, root):
+        self.home = root  # the run cache's kept evidence (acceptance.history)
         self.runs_dir = root / "runs"
         self.groups_dir = root / "groups"
         self.runs_dir.mkdir()
@@ -159,6 +160,38 @@ class ListAndWaitTest(unittest.TestCase):
 
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
+    def test_wait_for_several_says_which_the_run_cache_cleanup_removed_meanwhile(self):
+        from progon import cli
+        real = cli._resolve_ref
+
+        def resolved_then_removed(config, ref):
+            found = real(config, ref)
+            if ref == "demo-integ-2":
+                shutil.rmtree(found[1])
+            return found
+
+        with mock.patch.object(cli, "_resolve_ref", side_effect=resolved_then_removed), \
+                mock.patch("time.sleep", side_effect=AssertionError("waited for a run that is gone")):
+            code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("run demo-integ-2 is no longer in the run cache", lines)
+        self.assertEqual(lines[-1], "1 ended: demo-unit-1 exit=0; no longer in the run cache: demo-integ-2")
+
+    def test_a_summary_written_at_the_end_marks_a_log_the_raw_cleanup_removed(self):
+        from progon import cli
+        run_dir = self.config.runs_dir / "demo-integ-2"
+        log = run_dir / "results" / "fixture.log"
+        report = model.read_report(run_dir / "report.json")
+        report["stages"].append(model.new_stage("fixture", "fail", "exit 1", str(log)))
+        model.write_report(run_dir / "report.json", report)
+        (run_dir / "summary.txt").write_text("infrastructure failure: stage=fixture reason=exit 1 log=%s\n" % log)
+        self.assertEqual(cli._run_summary_text(self.config, run_dir),
+                         "infrastructure failure: stage=fixture reason=exit 1 log=%s (not on disk)" % log)
+        log.parent.mkdir()
+        log.write_text("pg\n")
+        self.assertEqual(cli._run_summary_text(self.config, run_dir),
+                         "infrastructure failure: stage=fixture reason=exit 1 log=%s" % log)
 
     def test_wait_for_a_run_the_run_cache_cleanup_removed_meanwhile_ends(self):
         from progon import cli

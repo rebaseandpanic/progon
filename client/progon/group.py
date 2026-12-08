@@ -17,7 +17,7 @@ from pathlib import Path
 from . import diagnostics, model, store
 from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
 from .live import status_text
-from .summary import SUMMARY_TAIL_LINES, mutation_line, none_ran, stage_tail, unmeasured_reason, verdict
+from .summary import SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, stage_tail, unmeasured_reason, verdict
 
 GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
@@ -237,7 +237,7 @@ def summary_lines(group, parts):
                     else "infrastructure failure")
             text = "%s: part=%d stage=%s reason=%s" % (kind, part.number, stage["name"], stage.get("reason", "unknown"))
             if stage.get("log"):
-                text += " log=%s" % stage["log"]
+                text += " log=%s" % on_disk(stage["log"])  # the raw results of a part may be gone (retention)
             lines.append(text)
             lines += ["  | " + line for line in stage_tail(stage, SUMMARY_TAIL_LINES)]
         if stages:
