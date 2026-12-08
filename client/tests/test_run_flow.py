@@ -505,9 +505,12 @@ class RunFlowTest(RunFlowCase):
         # a part of a group stopped before it was started (cli._run_split): no VM, no debt sweep, a cancelled report
         fake = FakeServer(self.clock, default_replies())
         self.config.hosts = []  # not even configured: none is asked
-        with mock.patch("progon.debts.settle") as settled:
+        RecordingThread.made = []
+        with mock.patch("progon.debts.settle") as settled, \
+                mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
             code = supervise(self.config, self.run_dir, lambda line, final=False: self.lines.append(line),
                              transport=fake, clock=self.clock, cancelled=True)
+        self.assertNotIn("progon-report", [thread.name for thread in RecordingThread.made])  # no grant: no sender
         report = model.read_report(self.run_dir / "report.json")
         self.assertEqual((code, verdict(report)), (EXIT_INFRASTRUCTURE, (EXIT_INFRASTRUCTURE, "CANCELLED")))
         self.assertEqual((fake.calls, settled.call_count), ([], 0))
@@ -2256,8 +2259,13 @@ class OutcomeDeliveryTest(OutcomeCase):
     """The outcome goes after the summary and changes nothing of the run (US-3, ИНВ-4, SC-009)."""
 
     def test_the_summary_and_the_exit_code_are_those_of_a_run_without_it_whatever_happens_to_it(self):
+        long = (12, json.dumps({"ok": False, "error": {"code": "report_unrecorded", "message": "not\n\trecorded " + "x" * 300,
+                                                       "details": {}}}).encode(), b"")
         behaviours = {"ok": ok(grant_id="g-1", at="t", oseq=1, changed=True),
-                      "refused": fail("report_unrecorded", 12), "ssh 255": SILENT, "hangs": None}
+                      "refused": fail("report_unrecorded", 12), "refused at length": long, "ssh 255": SILENT,
+                      "hangs": None}
+        logged = {"refused": "m", "refused at length": ("not recorded " + "x" * 300)[:200],
+                  "ssh 255": "client_loop: send disconnect: Broken pipe"}
         for release in ("released", "failed"):
             release_reply = ok(state="released") if release == "released" else fail("internal_error", 12)
             control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT, release=release_reply))
@@ -2282,16 +2290,19 @@ class OutcomeDeliveryTest(OutcomeCase):
                     self.assertEqual((code, self.lines(events)), (control_code, control_lines))
                     [report] = self.reports(events)
                     self.assertEqual(events[-1], report)  # after the last line of the summary, and no line after it
-                    if name in ("refused", "ssh 255"):
+                    if name in logged:
                         log = (run_dir / CALLS_LOG).read_text()
-                        self.assertIn("report", log)
+                        self.assertIn(" report not sent: ServerError: %s\n" % logged[name], log)
                         self.assertNotIn("tok-SECRET-1", log)
 
     def test_a_run_json_prepared_before_it_sends_nothing_and_runs_as_before(self):
         control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT), spec=SPEC)
-        code, events, _, _ = self.run_case(self.replies(REPORT_FEATURES, ok()), spec=SPEC)
+        RecordingThread.made = []
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
+            code, events, _, _ = self.run_case(self.replies(REPORT_FEATURES, ok()), spec=SPEC)
         self.assertEqual((code, self.lines(events)), (control_code, self.lines(control)))
         self.assertEqual(self.reports(events), [])
+        self.assertNotIn("progon-report", [thread.name for thread in RecordingThread.made])  # no sender at all
 
     def test_the_verdict_is_the_summary_label_and_the_counters_those_of_the_report(self):
         cases = (("GREEN", {}), ("FAILED", {"results": (0, FAILED_RESULTS, b"")}),
@@ -2302,6 +2313,7 @@ class OutcomeDeliveryTest(OutcomeCase):
                 report = model.read_report(run_dir / "report.json")
                 [(_, host, argv, stdin, _)] = self.reports(events)
                 self.assertEqual(self.argument(argv, "--verdict"), label)
+                self.assertEqual(self.argument(argv, "--waited-seconds"), "0")  # the first VM gave its grant at once
                 self.assertEqual(verdict(report)[1], label)
                 head = next(line for line in self.lines(events) if line.startswith("progon demo unit: "))
                 self.assertEqual(head.split(": ", 1)[1].split(" (")[0], label)  # the first line of the summary
@@ -2389,6 +2401,23 @@ class OutcomeDeliveryTest(OutcomeCase):
         self.assertAlmostEqual(sender.joins[0], 0.1, places=6)
         self.assertEqual(orchestrate.REPORT_BUDGET_SECONDS, 9.5)
 
+        def budget_spent(*args):  # all 9.5 s after the last line pass before the sender looks
+            clocks[0].now += 9.5
+            cleaned.set()
+            return real_cleanup(*args)
+
+        cleaned.clear()
+        RecordingThread.made = []
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=Held)), \
+                mock.patch.object(orchestrate, "_cleanup", budget_spent):
+            _, events, run_dir, _ = self.run_case(self.replies(REPORT_FEATURES, ok()), on_line=printing_takes_time)
+        [sender] = [thread for thread in RecordingThread.made if thread.name == "progon-report"]
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertEqual(self.reports(events), [])
+        self.assertIn(" report not sent: ServerError: no time left of the 9.5 s after the summary\n",
+                      (run_dir / CALLS_LOG).read_text())
+
     def test_a_report_thread_that_cannot_start_changes_neither_the_output_nor_the_exit(self):
         control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
 
@@ -2406,8 +2435,11 @@ class OutcomeDeliveryTest(OutcomeCase):
         self.assertIn("report not sent: RuntimeError: can't start new thread", log)
 
     def test_a_vm_that_does_not_take_it_is_not_asked(self):
-        code, events, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
+        RecordingThread.made = []
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
+            code, events, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
         self.assertEqual((code, self.reports(events)), (EXIT_GREEN, []))
+        self.assertNotIn("progon-report", [thread.name for thread in RecordingThread.made])
 
 
 class PreparedBaseTest(ModeCase):
