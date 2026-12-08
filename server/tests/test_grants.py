@@ -909,6 +909,29 @@ class ReportTest(unittest.TestCase):
 
     # ---- an outcome while gc moves the grant into the history --------------------
 
+    def watch_deletion(self, site, gid):
+        """Patch store.delete_grant to record, at the moment the record goes: whether the grant's lock is held (a
+        take without waiting on a descriptor of its own fails) and the outcome lines the history holds then."""
+        seen = []
+        real_delete, real_flock = store.delete_grant, fcntl.flock
+        lock_path = store.grants_dir(site.root) / (gid + ".lock")
+
+        def delete_grant(root, name):
+            if name == gid:
+                fd = os.open(lock_path, os.O_RDWR | os.O_CLOEXEC)
+                try:
+                    real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    held = False
+                except BlockingIOError:
+                    held = True
+                finally:
+                    os.close(fd)
+                seen.append({"lock_held": held, "outcomes": [(line["verdict"], line["at"], line["oseq"])
+                                                             for line in lines_of(root, gid, "outcome")]})
+            return real_delete(root, name)
+
+        return seen, mock.patch.object(store, "delete_grant", delete_grant)
+
     def test_an_outcome_taken_during_the_pass_is_in_the_history_before_the_record_goes(self):
         site = self.site
         grant = site.grant()
@@ -929,9 +952,15 @@ class ReportTest(unittest.TestCase):
             return real(key)
 
         site.docker.labelled_grants = labelled_grants
-        swept = site.ok(site.call("gc"))
+        seen, watching = self.watch_deletion(site, gid)
+        with watching:
+            swept = site.ok(site.call("gc"))
         answer = site.ok(answers[0])
         self.assertIn({"grant_id": gid, "action": "deleted"}, swept["removed"])
+        # at the moment the record goes, under its lock, the accepted outcome is already a line of the history
+        [moment] = seen
+        self.assertTrue(moment["lock_held"])
+        self.assertEqual(moment["outcomes"][-1:], [("FAILED", answer["at"], answer["oseq"])])
         outcomes = lines_of(site.root, gid, "outcome")
         self.assertEqual([(line["verdict"], line["at"], line["oseq"]) for line in outcomes][-1:],
                          [("FAILED", answer["at"], answer["oseq"])])
@@ -941,6 +970,7 @@ class ReportTest(unittest.TestCase):
         grant = site.grant()
         gid = grant["grant_id"]
         site.ok(site.call("release", *site.cred(grant)))
+        accepted = site.ok(self.report(grant, *OUTCOME))  # the outcome accepted before the pass
         site.clock.advance(8 * DAY)
         in_fsync, let_go, entered = threading.Event(), threading.Event(), threading.Event()
         record_after = []
@@ -965,7 +995,8 @@ class ReportTest(unittest.TestCase):
             return result
 
         results = {}
-        with mock.patch("os.fsync", fsync), mock.patch("fcntl.flock", flock):
+        seen, watching = self.watch_deletion(site, gid)
+        with watching, mock.patch("os.fsync", fsync), mock.patch("fcntl.flock", flock):
             sweeper = threading.Thread(target=lambda: results.update(gc=site.call("gc")), daemon=True)
             gc_thread.append(sweeper)
             sweeper.start()
@@ -978,6 +1009,11 @@ class ReportTest(unittest.TestCase):
             sweeper.join(30)
             reporter.join(30)
         self.assertIn({"grant_id": gid, "action": "deleted"}, site.ok(results["gc"])["removed"])
+        # the deletion itself: the grant lock still held (the report still waits) and the accepted outcome in the
+        # history
+        [moment] = seen
+        self.assertTrue(moment["lock_held"])
+        self.assertEqual(moment["outcomes"], [("GREEN", accepted["at"], accepted["oseq"])])
         code, document, _ = results["report"]
         self.assertEqual((code, document["error"]["code"]), (3, "unknown_grant"))
         self.assertEqual(record_after, [False])
