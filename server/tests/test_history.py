@@ -311,6 +311,10 @@ class LayoutTest(unittest.TestCase):
 
 
 LINE_KEYS = {"v", "kind", "grant_id", "at", "fseq"}
+# The facts of a `grant` line, as protocol §2 lists them.
+PROTOCOL_FACTS = {"owner", "project", "run_kind", "cpu", "memory_mib", "disk_mib", "acquired_at", "started_at",
+                  "finished_at", "ended_at", "started", "end", "exit_code", "oom", "oom_total", "cleanup_pending",
+                  "broker_refusals", "broker_refusals_incomplete", "preparation_seconds"}
 
 
 def terminal_record(text, kind_text):
@@ -391,9 +395,9 @@ class MetadataOnlyTest(unittest.TestCase):
                 if line["grant_id"] == gid:
                     lines.setdefault(line["kind"], []).append(line)
         self.assertEqual(sorted(lines), ["grant", "update"])
-        self.assertEqual(set(lines["grant"][0]), set(history.FACT_KEYS) | LINE_KEYS)
+        self.assertEqual(set(lines["grant"][0]), PROTOCOL_FACTS | LINE_KEYS)
         self.assertEqual(set(lines["update"][0]), {"oom"} | LINE_KEYS)
-        self.assertTrue(set(lines["update"][0]) <= set(history.FACT_KEYS) | LINE_KEYS)
+        self.assertTrue(set(lines["update"][0]) <= PROTOCOL_FACTS | LINE_KEYS)
 
 
 if __name__ == "__main__":
