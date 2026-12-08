@@ -1117,6 +1117,21 @@ class KeptEvidenceTest(HistoryCase):
         shutil.rmtree(twice)
         self.assertEqual(self.marks(accepted), before)
 
+    def test_a_report_field_of_another_type_neither_stops_the_cleanup_nor_spoils_the_kept_evidence(self):
+        accepted = dated(1, T0)
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertTrue(self.keep("run", kill))
+        shutil.rmtree(kill)
+        kept = self.evidence_file().read_text()
+        for n, file in enumerate((["calc", "core.py"], 7)):
+            odd = self.finished_run("demo-x%d" % n, T0 + 20, [dict(numbered(2, "Survived"), file=file,
+                                                                    fingerprint=None)])
+            with self.assertRaises(ValueError):
+                self.keep("run", odd)
+            shutil.rmtree(odd)
+        self.assertEqual(self.evidence_file().read_text(), kept)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
     def test_a_dry_run_answers_as_the_keeping_would_and_writes_nothing(self):
         kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
         self.assertTrue(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))

@@ -214,24 +214,35 @@ def _remove(path):
 
 def _retire(home, path):
     """Remove a run or group directory whole: first moved out of the cache in one step (<home>/trash, the same file
-    system), so a reader sees all of it or nothing, never a directory half deleted; then deleted. Where it cannot be
-    moved it is deleted in place. True when nothing is left of it where it was."""
+    system), so a reader sees all of it or nothing, never a directory half deleted; then deleted. One that cannot be
+    moved stays as it is. (gone from the cache, bytes of it the deletion left in the trash: the next pass deletes
+    them)."""
     trash = Path(home) / TRASH
     try:
         trash.mkdir(exist_ok=True)
         holder = Path(tempfile.mkdtemp(dir=trash))
-        os.rename(path, holder / Path(path).name)
     except OSError:
-        return _remove(path)
-    _remove(holder)
-    return True
+        return False, 0
+    try:
+        os.rename(path, holder / Path(path).name)
+    except FileNotFoundError:
+        _remove(holder)
+        return not os.path.lexists(path), 0  # nothing there to remove (a part already gone)
+    except OSError:
+        _remove(holder)
+        return False, 0
+    return True, 0 if _remove(holder) else _usage(holder)
 
 
 def _empty_trash(home):
-    """Delete what a pass cut off between moving a run or group out of the cache and deleting it left in the trash."""
+    """Delete what an earlier pass left in the trash (cut off between moving a run or group out of the cache and
+    deleting it, or a deletion that failed): the bytes this freed."""
     trash = Path(home) / TRASH
+    freed = 0
     for entry in _entries(trash):
-        _remove(trash / entry)
+        held = _usage(trash / entry)
+        freed += held if _remove(trash / entry) else held - _usage(trash / entry)
+    return freed
 
 
 def _entries(directory):
@@ -384,10 +395,10 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     now = time.time() if now is None else now
     keep_days = config.keep_days if keep_days is None else keep_days
     keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
-    if not dry_run:
-        _empty_trash(config.home)
     whole, raw = due(units(config), now, keep_days, keep_results_days)
     result = Result()
+    if not dry_run:
+        result.bytes += _empty_trash(config.home)
     groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
 
     def out_of_time():
@@ -406,20 +417,22 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             result.failed += 1
             raw.insert(0, unit)
             continue
-        elif dry_run:
+        left = 0  # bytes of it its deletion left in the trash: not freed yet
+        if dry_run:
             gone = True
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
             # stays keeps its parts
-            gone = _retire(config.home, unit.path)
+            gone, left = _retire(config.home, unit.path)
             for path in unit.paths if gone else ():
-                gone = _retire(config.home, path) and gone
+                part_gone, part_left = _retire(config.home, path)
+                gone, left = gone and part_gone, left + part_left
         else:
-            gone = _retire(config.home, unit.path)
+            gone, left = _retire(config.home, unit.path)
         if not gone:
             result.failed += 1
             continue
-        result.bytes += held
+        result.bytes += max(held - left, 0)
         if unit.kind == "group":
             result.groups += 1
         else:

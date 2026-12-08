@@ -346,6 +346,29 @@ class TrashTest(RetentionCase):
         self.assertEqual(result.runs, 1)
         self.assertEqual(self.names(self.config.home / retention.TRASH), [])
 
+    def test_a_run_that_cannot_be_moved_out_stays_whole(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        old = self.cache.run("old", 30)
+        before = self.names(old)
+        with mock.patch.object(retention.os, "rename", side_effect=OSError("another file system")):
+            result = self.clean()
+        self.assertEqual((result.runs, result.failed), (0, 1))
+        self.assertEqual(self.names(old), before)
+
+    def test_bytes_a_deletion_left_in_the_trash_count_when_they_go(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        old = self.cache.run("old", 30)
+        held = retention._usage(old)
+        with mock.patch.object(store, "remove_tree", lambda path: None):
+            first = self.clean()
+        self.assertEqual((first.runs, first.bytes), (1, 0))  # gone from the cache, not yet from the disk
+        self.assertFalse(old.exists())
+        second = self.clean()
+        self.assertGreaterEqual(second.bytes, held)
+        self.assertEqual(self.names(self.config.home / retention.TRASH), [])
+
     def test_what_a_pass_cut_off_left_in_the_trash_is_deleted_by_the_next(self):
         left = self.config.home / retention.TRASH / "tmp1" / "old"
         left.mkdir(parents=True)

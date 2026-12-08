@@ -747,15 +747,23 @@ def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
     project, kind, evidence = found
     if not NAME_RE.match(project) or not NAME_RE.match(kind):
         return True
-    record = _compact(evidence)
+    try:
+        record = _compact(evidence)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
     if not (record["kills"] or record["unknown"] or record["unreadable"]):
         return True
     target = evidence_path(config.home, project, kind)
     evidence_store, readable = _load_store(target, project, kind)
-    if not readable or dry_run:
-        return readable
-    target.parent.mkdir(parents=True, exist_ok=True)
-    store.write_json(target, _add(evidence_store, record))
+    if not readable:
+        return False
+    merged = _add(evidence_store, record)
+    if _store_of(merged, project, kind) is None:
+        # what it would write is not of the store's form (a report's field of another type): the store stays readable
+        raise ValueError("%s: a report not of its form: its evidence is not of the evidence file's" % path)
+    if not dry_run:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        store.write_json(target, merged)
     return True
 
 

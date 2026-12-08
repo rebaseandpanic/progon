@@ -394,7 +394,8 @@ docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mo
 ```
 
 `/work/results` comes back to `<home>/runs/<run>/results/`; a green run removes it unless it ran with `--keep`
-(`progon <project> image --keep`).
+(`progon <project> image --keep`), and the run cache removes it 2 days after the run by default (`run.keep_results_days`,
+[configuration.md](configuration.md#run-cache)): copy the image out before.
 
 - Works: exporters that write a file (`--output type=oci|docker|tar|local,dest=...`), `--provenance`,
   `--attest type=sbom` (the OCI archive holds a real image index with the attestation manifests), multi-stage
@@ -491,7 +492,8 @@ written and the profile's default filter does not appear; a shell glob is not ex
 them (an argument it refuses ends the run before it starts), and a narrowing argument with a line break, or
 not valid UTF-8, is refused (exit 64) by `progon` and `progon check`. The file is `progon/narrowing.txt` of the run's
 results: it comes back with them and stays in `<home>/runs/<run>/results/` of a run that is not green or ran with
-`--keep`, as does `progon/preparation.log` when a step prints it. Never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
+`--keep` until the run cache removes them (`run.keep_results_days`, [configuration.md](configuration.md#run-cache)),
+as does `progon/preparation.log` when a step prints it. Never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
 adapters").
 
 ```sh
