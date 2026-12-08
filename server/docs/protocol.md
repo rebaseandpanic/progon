@@ -51,6 +51,12 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/image-checks/<sha256>.json  the last registry check of a floating image tag (§5)
   state/uploads/<gid>/       0700: where `upload` unpacks the sources before publishing them as repo/, and the
                              replaced tree before it is removed; never mounted into a container; removed at cleanup
+  state/history/             0700: the run history of the root (below), only the server's user reads it
+    meta.json                0600, {enabled_at, months} (atomic write): when the history was enabled on this root,
+                             and every month (`YYYY-MM`) a line was ever written to, recorded before its first line
+    lock                     0600, flock of every write of the history; last in the lock order global, cleanup,
+                             grant, history
+    YYYY-MM.jsonl            0600, the lines of one UTC month, appended
   runs/<gid>/                workdir, mounted at /work in the run container
     .owner                   {grant_id, owner}; read without blocking and only as a regular file ≤ 4 KiB (the run
                              can write /work), else the workdir is not the grant's: `ownership_mismatch`
@@ -74,8 +80,9 @@ disk and Docker daemon without seeing each other's grants.
 `reclaim_image` (non-empty string), `runner_uid`, `runner_gid` (integers ≥ 0),
 `logs_max_bytes` (≥ 4096), `image_check_seconds` (≥ 0, default 3600: how often a floating image tag is checked
 with its registry, §5; 0 on every `image`), `cpu_floor` (number from 0 to 1, default 0.5: the share of its granted
-CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses). The
-five defaults are the only ones; any other missing or
+CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses),
+`history_months` (integer ≥ 1, default 6: how many whole months the run history keeps a month after its last moment,
+below). The six defaults are the only ones; any other missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -90,6 +97,30 @@ grant made with IPv6 tells the run IPv6 only while the host still has the route 
 records `network_ipv6_unavailable`. A run container an earlier start already made (its create got no answer) is
 started as it was made: the grant says what it was told, and the event says so when the route is gone. The protocol check comes before the config is read, and
 `hello` does not read it.
+
+### Run history
+
+The history keeps the facts of grants after `retention_days` has removed their records. It is enabled once per root
+by the first command that reads `server.toml` (every command but `hello`): that command creates `state/history/` and
+`meta.json` with `enabled_at`, the moment of that command by the VM's clock, before it does its own work. It does not
+wait for the history lock and never fails or changes the command: while the lock is held or the file cannot be made
+(a full disk), nothing is done and the next command tries again. A `meta.json` that exists is never rewritten. On a new
+root the first such command is the closing `status` of `install.sh`; on an updated root it is the same `status`.
+
+A line is one compact JSON object (UTF-8, non-ASCII characters as they are) ending in `\n`, with `v: 1` and `kind`.
+Within version 1 fields are only added. A line is never cut: with text fields of ASCII within the limits of the
+protocol it is at most 2 KiB, longer with multibyte characters or with the very large numbers `acquire` takes. The
+file of a line is the UTC month of its moment.
+
+Writers append under the history flock with `O_APPEND`: a file that does not end in `\n` (a write cut short by a full
+disk or a crash) gets one first, so a torn line never joins the next; a line goes out in one `write`, repeated for
+what a short write left. The month is recorded in `meta.months` before its first line; when that fails no line is
+written. Readers take only lines that end in `\n` (a line still being written is not seen) and bound no line's
+length; they skip and count exactly three kinds of line: a torn one, one whose `v` they do not know, and one that is
+not a JSON object. A line with a field they do not know is read.
+
+gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
+passed for the last moment of M.
 
 ## 3. Protocol
 

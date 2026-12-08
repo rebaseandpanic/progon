@@ -15,7 +15,7 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from . import PROTOCOL, config, drain, grants, release, runs, server_version, store
+from . import PROTOCOL, config, drain, grants, history, release, runs, server_version, store
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
@@ -250,6 +250,8 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
                       "client_version": client_version(root), "client_path": str(root / CLIENT_PATH)}
         else:
             ctx = make_context(root, config.load(root))
+            # The first command that reads the config enables the run history of the root (never failing it).
+            history.enable(ctx.root, ctx.now())
             result = dispatch(ctx, args, stdin, stdout)
         if result is not None:
             _emit(stdout, {"ok": True, **result})

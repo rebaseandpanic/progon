@@ -18,6 +18,8 @@ DEFAULTS = {
     "image_check_seconds": 3600,
     # the share of its granted CPU a live grant past its startup window keeps in admission's room (protocol §4)
     "cpu_floor": 0.5,
+    # how many whole months the run history keeps a month after its last moment (protocol §2, `state/history/`)
+    "history_months": 6,
 }
 
 
@@ -40,6 +42,7 @@ class Config:
     logs_max_bytes: int
     image_check_seconds: int = 3600
     cpu_floor: float = 0.5
+    history_months: int = 6
     # Optional: the image of the per-grant BuildKit daemon (protocol §6). Absent: runner specs with `buildkit` are refused.
     buildkit_image: str | None = None
     # Optional: grant networks with IPv6 (a ULA subnet of the daemon's, NAT66 egress) on a host with an IPv6 default
@@ -96,6 +99,7 @@ def parse(document, path="server.toml"):
         logs_max_bytes=_integer(document, "logs_max_bytes", path, minimum=4096),
         image_check_seconds=_integer(document, "image_check_seconds", path, minimum=0),
         cpu_floor=_number(document, "cpu_floor", path, minimum=0, maximum=1),
+        history_months=_integer(document, "history_months", path, minimum=1),
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
         run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
         raw=document,

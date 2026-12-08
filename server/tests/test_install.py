@@ -93,6 +93,22 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.root / "server.toml").stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.leftovers(), [])
 
+    def test_the_closing_status_enables_the_history_once_on_a_new_and_on_an_updated_root(self):
+        meta = self.root / "state" / "history" / "meta.json"
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIsInstance(json.loads(meta.read_bytes())["enabled_at"], str)
+        # an older server's root: grant records, no history yet
+        force_remove(self.root / "state" / "history")
+        (self.root / "state" / "grants").mkdir(mode=0o700, exist_ok=True)
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        written = meta.read_bytes()
+        self.assertIsInstance(json.loads(written)["enabled_at"], str)
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(meta.read_bytes(), written)
+
     def test_a_server_toml_the_server_refuses_changes_nothing_on_the_vm(self):
         for case, text in (("no [reserve]", self.toml.read_text().split("[reserve]")[0]),
                            ("runner_uid as a string", self.toml.read_text().replace(

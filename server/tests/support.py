@@ -5,6 +5,8 @@
 """
 
 import contextlib
+import errno
+import fcntl
 import io
 import json
 import os
@@ -16,7 +18,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from progon_server import cli, store
+from progon_server import cli, history, store
 from progon_server.admission import HostSample
 from progon_server.context import Context
 from progon_server.docker import AccountFile
@@ -420,6 +422,71 @@ def foreign_directory(docker, path):
         return os.stat_result(fields)
 
     with mock.patch("os.lstat", lstat):
+        yield
+
+
+def fd_path(fd):
+    """The path of an open descriptor of this process (Linux: /proc/self/fd)."""
+    try:
+        return os.readlink("/proc/self/fd/%d" % fd)
+    except OSError:
+        return None
+
+
+class HistoryLockGuard:
+    """The `fcntl.flock` of the history lock (`state/history/lock`) watched at the OS boundary: a take without LOCK_NB,
+    or a second take since the last `reset`, is a violation (recorded, and the call fails with AssertionError). Every
+    other flock, and every release, goes to the real one."""
+
+    def __init__(self, root):
+        self.target = str(history.lock_path(root))
+        self.attempts = 0
+        self.violations = []
+        self._real = fcntl.flock
+
+    def reset(self):
+        self.attempts = 0
+
+    def flock(self, fd, operation):
+        if not operation & fcntl.LOCK_UN and fd_path(fd) == self.target:
+            self.attempts += 1
+            if not operation & fcntl.LOCK_NB:
+                self.violations.append("a take without LOCK_NB")
+                raise AssertionError("the history lock is taken waiting")
+            if self.attempts > 1:
+                self.violations.append("a second take")
+                raise AssertionError("the history lock is taken a second time")
+        return self._real(fd, operation)
+
+    @contextlib.contextmanager
+    def watching(self):
+        with mock.patch("fcntl.flock", self.flock):
+            yield self
+
+
+@contextlib.contextmanager
+def held_history_lock(root):
+    """Hold the history lock of the root from outside (another holder): `state/history/` is made when absent."""
+    history.history_dir(root).mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(history.lock_path(root), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def failing_open(predicate, error=errno.ENOSPC):
+    """`os.open` fails with `error` for every path `predicate` accepts (a full disk at the OS boundary)."""
+    real = os.open
+
+    def fake(path, flags, *args, **kwargs):
+        if predicate(os.fspath(path)):
+            raise OSError(error, os.strerror(error), os.fspath(path))
+        return real(path, flags, *args, **kwargs)
+
+    with mock.patch("os.open", fake):
         yield
 
 

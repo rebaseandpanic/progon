@@ -113,6 +113,10 @@ image_check_seconds = 3600
 # Default 0.5.
 cpu_floor = 0.5
 
+# Whole months (>= 1) the run history (state/history/) keeps a month after its last
+# moment: the facts of grants after retention_days removed their records. Default 6.
+history_months = 6
+
 # Optional: the rootless BuildKit image for runs with `buildkit = true`. Without it
 # such a run is refused with buildkit_unavailable. Pulled when absent. Pin a tag.
 # buildkit_image = "moby/buildkit:v0.35.1-rootless"
@@ -210,6 +214,10 @@ The end of `install.sh` prints two JSON lines:
   (free now), `active_grants`, `own` (`[]` for the install's owner) and `draining`:
   `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7).
   A `config_invalid` error names the file and, when one is at fault, the key.
+
+`status`, the first command of the root that reads `server.toml`, also enables the run
+history: `ROOT/state/history/meta.json` then exists and records when (protocol §2, "Run
+history"). An updated root gets it from the same `status`; one that has it keeps it.
 
 `status` reads `/proc` and the root's filesystem; on an empty root it does not call
 Docker. Docker access, the image pull and the run container are proven by the first

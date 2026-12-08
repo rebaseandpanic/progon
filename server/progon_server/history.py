@@ -1,0 +1,301 @@
+"""The run history of a root: monthly JSON Lines files that outlive the grant records (protocol §2).
+
+Layout:
+  state/history/                0700
+  state/history/meta.json       {enabled_at, months}: when the history was enabled on this root, and every month a line
+                                was ever written to (atomic write, `store.write_json`)
+  state/history/lock            flock of every write of the history: the last lock of the order global, cleanup,
+                                grant, history
+  state/history/YYYY-MM.jsonl   the lines of one UTC month, 0600
+
+A line is one compact JSON object ending in a newline, never cut (its text fields may be long). A writer appends under
+the lock with O_APPEND; when the file does not end in a newline (a write cut short by a full disk or a crash), it adds
+one first, so a torn line never joins the next. A line goes out in one `os.write`, repeated for what a short write
+left. The month is registered in `meta.months` before its first line, so a month the history wrote and whose file is
+gone later is known to be missing rather than quiet.
+
+A reader takes only lines that end in a newline: a line still being written is not seen. It does not bound the length
+of a line. It skips and counts exactly three kinds of line: a torn one (followed by a newline another writer added),
+one of a version it does not know, and one that is not a JSON object.
+
+Durability (`make_durable`): the month files named and the history directory are fsynced; gc does it before it deletes
+a grant record whose facts the lines carry. Every other write of the history may be lost with the machine: the grant
+record still holds the facts then.
+
+The history is enabled by the first command that reads the config (`enable`, from `cli.main`); until `meta.json`
+exists nothing is written, and gc keeps every grant record (`history_disabled`).
+"""
+
+import contextlib
+import datetime
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+
+from . import store
+
+VERSION = 1
+META_NAME = "meta.json"
+LOCK_NAME = "lock"
+SUFFIX = ".jsonl"
+READ_CHUNK = 1 << 20
+
+
+class HistoryUnavailable(Exception):
+    """A write of the history that did not happen. `code`: `history_disabled` (no `meta.json`), `history_busy` (the
+    lock is held and the caller does not wait), `history_write_failed` (an I/O error), `history_fsync_failed` (a
+    durability point failed)."""
+
+    def __init__(self, code, cause=None):
+        super().__init__(code if cause is None else "%s: %s" % (code, cause))
+        self.code = code
+
+
+# ---- paths ----------------------------------------------------------------
+
+def history_dir(root):
+    return store.state_dir(root) / "history"
+
+
+def meta_path(root):
+    return history_dir(root) / META_NAME
+
+
+def lock_path(root):
+    return history_dir(root) / LOCK_NAME
+
+
+def month_path(root, month):
+    return history_dir(root) / (month + SUFFIX)
+
+
+def month_of(moment):
+    """`YYYY-MM` of epoch seconds, in UTC."""
+    return datetime.datetime.fromtimestamp(moment, tz=datetime.timezone.utc).strftime("%Y-%m")
+
+
+def _month_number(month):
+    year, number = month.split("-")
+    return int(year) * 12 + int(number) - 1
+
+
+def month_start(index):
+    """Epoch seconds of the first moment of month `index` (year * 12 + month - 1), UTC."""
+    year, month = divmod(index, 12)
+    return datetime.datetime(year, month + 1, 1, tzinfo=datetime.timezone.utc).timestamp()
+
+
+def month_expired(month, now, months):
+    """Whether month `month` (`YYYY-MM`) is past its retention at `now`: `months` months have passed since its last
+    moment, so it goes from the first moment of month M + months + 1 (UTC)."""
+    return now >= month_start(_month_number(month) + months + 1)
+
+
+def is_month_name(name):
+    """Whether `name` is the file of a month: `YYYY-MM.jsonl`."""
+    if not name.endswith(SUFFIX):
+        return False
+    stem = name[:-len(SUFFIX)]
+    if len(stem) != 7 or stem[4] != "-" or not (stem[:4].isdigit() and stem[5:].isdigit()):
+        return False
+    return 1 <= int(stem[5:]) <= 12
+
+
+# ---- lines ----------------------------------------------------------------
+
+def encode(document):
+    """One line: compact JSON, non-ASCII characters as they are (a line is never cut), and the newline."""
+    return (json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            + "\n").encode("utf-8")
+
+
+def _decode(raw):
+    """The line as a dict, or None for a line the reader skips: torn, unreadable JSON, or of another version."""
+    try:
+        document = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(document, dict) or document.get("v") != VERSION or isinstance(document.get("v"), bool):
+        return None
+    return document
+
+
+def read_file(path):
+    """(lines, skipped) of one month file: every line that ends in a newline and is of this version, in file order,
+    and the number of lines skipped. A tail without its newline is being written: neither read nor counted. An I/O
+    error (a missing or unreadable file) is the caller's."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(fd, READ_CHUNK)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    complete = data[:data.rfind(b"\n") + 1]
+    lines, skipped = [], 0
+    for raw in complete.split(b"\n")[:-1]:
+        document = _decode(raw)
+        if document is None:
+            skipped += 1
+        else:
+            lines.append(document)
+    return lines, skipped
+
+
+# ---- meta -----------------------------------------------------------------
+
+def read_meta(root):
+    """`meta.json` as {enabled_at, months}, or None while the history is not enabled. An unreadable file is an
+    OSError or ValueError of the caller."""
+    try:
+        with open(meta_path(root), "rb") as handle:
+            document = json.loads(handle.read())
+    except FileNotFoundError:
+        return None
+    if not isinstance(document, dict) or not isinstance(document.get("enabled_at"), str) \
+            or not isinstance(document.get("months"), list) \
+            or not all(isinstance(month, str) for month in document["months"]):
+        raise ValueError("meta.json is not a history meta document")
+    return document
+
+
+def _make_dir(root):
+    for directory in (store.state_dir(root), history_dir(root)):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if directory.is_symlink():
+            raise OSError(errno.ELOOP, "a symlink in place of a state directory", str(directory))
+
+
+def enable(root, now):
+    """Enable the history of the root at `now`, once: create `state/history/` and `meta.json` with `enabled_at`.
+
+    Called by every command that reads the config, before it runs. It never waits for the history lock and never
+    fails the command: while the lock is held or the file cannot be made (a full disk), nothing is done and the next
+    command tries again. A `meta.json` that exists is never rewritten."""
+    if os.path.lexists(meta_path(root)):
+        return
+    try:
+        _make_dir(root)
+        with _locked(root, wait=False) as held:
+            if held and not os.path.lexists(meta_path(root)):
+                store.write_json(meta_path(root), {"enabled_at": store.iso(now), "months": []})
+    except OSError:
+        pass
+
+
+# ---- lock -----------------------------------------------------------------
+
+@contextlib.contextmanager
+def _locked(root, wait):
+    """Hold the history flock; yields False when it is held elsewhere and `wait` is false (tried once, LOCK_NB)."""
+    fd = os.open(lock_path(root), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def writer(root, wait):
+    """A Writer under the history lock. Raises HistoryUnavailable: `history_disabled` before `meta.json` exists,
+    `history_busy` when the lock is held and `wait` is false, `history_write_failed` on an I/O error."""
+    if not os.path.lexists(meta_path(root)):
+        raise HistoryUnavailable("history_disabled")
+    stack = contextlib.ExitStack()
+    try:
+        held = stack.enter_context(_locked(root, wait))
+    except OSError as exc:
+        raise HistoryUnavailable("history_write_failed", exc) from None
+    with stack:
+        if not held:
+            raise HistoryUnavailable("history_busy")
+        try:
+            meta = read_meta(root)
+        except (OSError, ValueError) as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        if meta is None:
+            raise HistoryUnavailable("history_disabled")
+        yield Writer(root, meta)
+
+
+class Writer:
+    """Appends lines while its `writer` holds the history lock."""
+
+    def __init__(self, root, meta):
+        self.root = Path(root)
+        self.meta = meta
+
+    def register(self, month):
+        """Record `month` in `meta.months` (once): the month is then one the history wrote to."""
+        if month in self.meta["months"]:
+            return
+        meta = dict(self.meta, months=sorted(self.meta["months"] + [month]))
+        try:
+            store.write_json(meta_path(self.root), meta)
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        self.meta = meta
+
+    def append(self, document, moment):
+        """Append `document` as one line to the file of the month of `moment`; returns that month. The month is
+        registered first: a failure there writes no line."""
+        month = month_of(moment)
+        self.register(month)
+        try:
+            _append(month_path(self.root, month), encode(document))
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        return month
+
+
+def _append(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            _write_all(fd, b"\n")  # a torn line ends here, so it never joins this one
+        _write_all(fd, data)
+    finally:
+        os.close(fd)
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+# ---- durability -------------------------------------------------------------
+
+def make_durable(root, months):
+    """fsync the files of `months` and the history directory: the lines written to them survive a crash from now
+    on. Raises HistoryUnavailable(`history_fsync_failed`) when any of it fails. A month file that is gone (pruned) has
+    nothing left to keep."""
+    try:
+        for month in sorted(set(months)):
+            try:
+                fd = os.open(month_path(root, month), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except FileNotFoundError:
+                continue
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        store.sync_directory(history_dir(root))
+    except OSError as exc:
+        raise HistoryUnavailable("history_fsync_failed", exc) from None

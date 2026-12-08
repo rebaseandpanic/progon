@@ -1,0 +1,300 @@
+"""The run history (protocol §2, "Run history"): appending, healing a torn line, the reader, the lock, durability,
+retention of months, enabling the history, and the layout's modes."""
+
+import errno
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import progon_server
+from progon_server import history, store
+from tests.support import (HistoryLockGuard, Site, failing_open, fd_path, force_remove, held_history_lock)
+
+MOMENT = store.epoch("2026-12-08T10:00:00Z")
+MONTH = "2026-12"
+PACKAGE_PARENT = str(Path(progon_server.__file__).resolve().parent.parent)
+
+
+def line(number, **fields):
+    return dict({"v": 1, "kind": "grant", "grant_id": "%032x" % number}, **fields)
+
+
+class HistoryRoot:
+    """A root whose history is enabled, without a site around it."""
+
+    def __init__(self, testcase):
+        self.root = Path(tempfile.mkdtemp(prefix="progon-history-test-")).resolve()
+        testcase.addCleanup(force_remove, self.root)
+        history.enable(self.root, MOMENT)
+
+    def append(self, document, moment=MOMENT):
+        with history.writer(self.root, wait=True) as writer:
+            return writer.append(document, moment)
+
+    def read(self, month=MONTH):
+        return history.read_file(history.month_path(self.root, month))
+
+    def month_file(self, month=MONTH):
+        return history.month_path(self.root, month)
+
+
+def writes_to_months(real_write, on_month_write):
+    """An `os.write` double: writes to a month file go through `on_month_write(real_write, fd, data)`."""
+
+    def write(fd, data):
+        path = fd_path(fd) or ""
+        if path.endswith(history.SUFFIX):
+            return on_month_write(real_write, fd, data)
+        return real_write(fd, data)
+
+    return write
+
+
+class AppendTest(unittest.TestCase):
+    def test_short_writes_are_finished_and_a_torn_line_never_joins_the_next(self):
+        site = HistoryRoot(self)
+        real_write = os.write
+        first, second, torn, fourth = line(1), line(2, owner="b" * 200), line(3, owner="c" * 200), line(4)
+        site.append(first)
+
+        # a short write: half of the bytes go out, the rest must follow
+        def short(real, fd, data):
+            data = bytes(data)
+            return real(fd, data[:max(1, len(data) // 2)])
+
+        with mock.patch("os.write", writes_to_months(real_write, short)):
+            site.append(second)
+
+        # a full disk in the middle of a line: part of it is on disk, the write fails
+        def enospc(real, fd, data):
+            data = bytes(data)
+            real(fd, data[:len(data) // 3])
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        with mock.patch("os.write", writes_to_months(real_write, enospc)):
+            with self.assertRaises(history.HistoryUnavailable) as caught:
+                site.append(torn)
+        self.assertEqual(caught.exception.code, "history_write_failed")
+        site.append(fourth)
+
+        lines, skipped = site.read()
+        self.assertEqual(lines, [first, second, fourth])
+        self.assertEqual(skipped, 1)
+
+
+class ReaderTest(unittest.TestCase):
+    def test_a_tail_without_its_newline_is_neither_read_nor_counted_until_a_line_follows_it(self):
+        site = HistoryRoot(self)
+        first, second = line(1), line(2)
+        site.append(first)
+        with open(site.month_file(), "ab") as handle:
+            handle.write(b'{"v":1,"kind":"gra')
+        self.assertEqual(site.read(), ([first], 0))
+        with open(site.month_file(), "ab") as handle:
+            handle.write(b"\n" + history.encode(second))
+        self.assertEqual(site.read(), ([first, second], 1))
+
+    def test_exactly_three_kinds_of_line_are_skipped_and_an_unknown_field_is_read(self):
+        site = HistoryRoot(self)
+        first, extra = line(1), line(2, future_field={"x": 1})
+        with open(site.month_file(), "wb") as handle:
+            handle.write(history.encode(first))
+            handle.write(b'{"v":1,"kind":"grant","grant_id":"00\n')  # torn in the middle of the file
+            handle.write(history.encode(line(3, v=2)))  # a version this reader does not know
+            handle.write(b"not json at all\n")  # unreadable JSON
+            handle.write(history.encode(extra))
+        lines, skipped = site.read()
+        self.assertEqual(lines, [first, extra])
+        self.assertEqual(skipped, 3)
+
+
+class ParallelWritersTest(unittest.TestCase):
+    def run_writer(self, root, program, *arguments):
+        return subprocess.Popen([sys.executable, "-c", textwrap.dedent(program), str(root), *arguments],
+                                cwd=PACKAGE_PARENT, env=dict(os.environ, PYTHONPATH=PACKAGE_PARENT),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    WRITER = """
+        import sys
+        from progon_server import history, store
+        root, name, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
+        moment = store.epoch("2026-12-08T10:00:00Z")
+        for index in range(count):
+            document = {"v": 1, "kind": "grant", "grant_id": "%s-%d" % (name, index), "pad": name * 70000}
+            with history.writer(root, wait=True) as writer:
+                writer.append(document, moment)
+        """
+
+    def test_writers_in_separate_processes_neither_mix_nor_tear_their_lines(self):
+        site = HistoryRoot(self)
+        processes = [self.run_writer(site.root, self.WRITER, name, "4") for name in "abc"]
+        for process in processes:
+            _, err = process.communicate(timeout=120)
+            self.assertEqual(process.returncode, 0, err.decode()[-2000:])
+        lines, skipped = site.read()
+        self.assertEqual(skipped, 0)
+        expected = {("%s-%d" % (name, index), name * 70000) for name in "abc" for index in range(4)}
+        self.assertEqual(len(lines), 12)
+        self.assertEqual({(found["grant_id"], found["pad"]) for found in lines}, expected)
+
+    def test_a_writer_that_dies_in_the_middle_of_a_line_leaves_the_next_writer_a_whole_line(self):
+        site = HistoryRoot(self)
+        dying = """
+            import os, sys
+            from progon_server import history, store
+            real = os.write
+            def write(fd, data):
+                if os.readlink("/proc/self/fd/%d" % fd).endswith(".jsonl"):
+                    data = bytes(data)
+                    real(fd, data[:len(data) // 2])
+                    os._exit(0)
+                return real(fd, data)
+            os.write = write
+            with history.writer(sys.argv[1], wait=True) as writer:
+                writer.append({"v": 1, "kind": "grant", "grant_id": "a", "pad": "a" * 1000},
+                              store.epoch("2026-12-08T10:00:00Z"))
+            """
+        process = self.run_writer(site.root, dying)
+        _, err = process.communicate(timeout=120)
+        self.assertEqual(process.returncode, 0, err.decode()[-2000:])
+        process = self.run_writer(site.root, self.WRITER, "b", "1")
+        _, err = process.communicate(timeout=120)
+        self.assertEqual(process.returncode, 0, err.decode()[-2000:])
+        lines, skipped = site.read()
+        self.assertEqual([(found["grant_id"], found["pad"]) for found in lines], [("b-0", "b" * 70000)])
+        self.assertEqual(skipped, 1)
+
+
+class LineSizeTest(unittest.TestCase):
+    def test_ascii_fields_at_the_protocol_limits_fit_2_kib_and_multibyte_ones_are_written_whole(self):
+        doubled = '"\\' * 64  # 128 characters JSON writes as two each
+        ascii_line = line(1, owner=doubled, project=doubled, base=doubled, verdict=doubled[:64])
+        self.assertLessEqual(len(history.encode(ascii_line)), 2048)
+
+        site = HistoryRoot(self)
+        wide = "\U0001F600" * 128
+        wide_line = line(2, owner=wide, project=wide, base=wide, verdict=wide[:64])
+        site.append(wide_line)
+        raw = site.month_file().read_bytes()
+        self.assertGreater(len(raw), 2048)
+        self.assertIn(wide.encode("utf-8"), raw)  # as UTF-8, not as \\u escapes
+        self.assertEqual(site.read(), ([wide_line], 0))
+
+
+class EnableTest(unittest.TestCase):
+    def test_the_first_command_that_reads_the_config_enables_the_history_and_none_rewrites_it(self):
+        site = Site(self)
+        Site.ok(site.call("hello"))
+        self.assertFalse(history.meta_path(site.root).exists())
+        Site.ok(site.call("status", "--owner", "alice"))
+        written = history.meta_path(site.root).read_bytes()
+        self.assertEqual(json.loads(written), {"enabled_at": store.iso(site.clock()), "months": []})
+        site.clock.advance(3600)
+        Site.ok(site.call("status", "--owner", "alice"))
+        site.grant()
+        self.assertEqual(history.meta_path(site.root).read_bytes(), written)
+
+    def test_a_meta_file_that_cannot_be_made_changes_no_answer_and_the_next_command_makes_it(self):
+        control = Site(self)
+        expected = control.call("status", "--owner", "alice")
+        site = Site(self)
+        with failing_open(lambda path: path.startswith(str(history.meta_path(site.root)) + ".tmp-")):
+            answer = site.call("status", "--owner", "alice")
+        self.assertEqual(answer, expected)
+        self.assertFalse(history.meta_path(site.root).exists())
+        Site.ok(site.call("status", "--owner", "alice"))
+        self.assertEqual(json.loads(history.meta_path(site.root).read_bytes())["enabled_at"], store.iso(site.clock()))
+
+    def test_a_held_history_lock_is_not_waited_for_and_changes_no_answer(self):
+        control = Site(self)
+        expected = control.call("status", "--owner", "alice")
+        site = Site(self)
+        guard = HistoryLockGuard(site.root)
+        with held_history_lock(site.root):
+            with guard.watching():
+                answer = site.call("status", "--owner", "alice")
+        self.assertEqual(guard.violations, [])
+        self.assertEqual(guard.attempts, 1)
+        self.assertEqual(answer, expected)
+        self.assertFalse(history.meta_path(site.root).exists())
+        Site.ok(site.call("status", "--owner", "alice"))
+        self.assertTrue(history.meta_path(site.root).exists())
+
+
+class RetentionTest(unittest.TestCase):
+    def test_a_month_goes_when_the_retention_has_passed_for_its_last_moment(self):
+        cases = [("2026-06", 6, "2026-12-31T23:59:59Z", False), ("2026-06", 6, "2027-01-01T00:00:00Z", True),
+                 ("2026-08", 6, "2027-02-28T23:59:59Z", False), ("2026-08", 6, "2027-03-01T00:00:00Z", True),
+                 ("2026-06", 2, "2026-08-31T23:59:59Z", False), ("2026-06", 2, "2026-09-01T00:00:00Z", True)]
+        for month, months, moment, expired in cases:
+            with self.subTest(month=month, months=months, moment=moment):
+                self.assertEqual(history.month_expired(month, store.epoch(moment), months), expired)
+
+
+class DurabilityTest(unittest.TestCase):
+    def fsync_failing_on(self, target):
+        real = os.fsync
+
+        def fsync(fd):
+            if fd_path(fd) == str(target):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(fd)
+
+        return mock.patch("os.fsync", fsync)
+
+    def test_a_failed_fsync_of_a_month_file_or_of_the_directory_is_an_error(self):
+        site = HistoryRoot(self)
+        site.append(line(1))
+        for target in (site.month_file(), history.history_dir(site.root)):
+            with self.subTest(target=target.name):
+                with self.fsync_failing_on(target):
+                    with self.assertRaises(history.HistoryUnavailable) as caught:
+                        history.make_durable(site.root, [MONTH])
+                self.assertEqual(caught.exception.code, "history_fsync_failed")
+        history.make_durable(site.root, [MONTH])
+
+
+class RegistrationTest(unittest.TestCase):
+    def test_a_month_is_registered_before_its_first_line_and_a_failed_registration_writes_none(self):
+        site = HistoryRoot(self)
+        meta = history.meta_path(site.root)
+        with failing_open(lambda path: path.startswith(str(meta) + ".tmp-")):
+            with self.assertRaises(history.HistoryUnavailable) as caught:
+                site.append(line(1))
+        self.assertEqual(caught.exception.code, "history_write_failed")
+        self.assertFalse(site.month_file().exists())
+        self.assertEqual(json.loads(meta.read_bytes())["months"], [])
+
+        months_at_write = []
+        real_write = os.write
+
+        def watching(real, fd, data):
+            months_at_write.append(json.loads(meta.read_bytes())["months"])
+            return real(fd, data)
+
+        with mock.patch("os.write", writes_to_months(real_write, watching)):
+            site.append(line(2))
+        self.assertTrue(months_at_write)
+        self.assertTrue(all(MONTH in months for months in months_at_write))
+        self.assertEqual(site.read(), ([line(2)], 0))
+
+
+class LayoutTest(unittest.TestCase):
+    def test_the_history_is_the_server_users_only(self):
+        site = HistoryRoot(self)
+        site.append(line(1))
+        mode = lambda path: path.stat().st_mode & 0o777
+        self.assertEqual(mode(history.history_dir(site.root)), 0o700)
+        for path in (site.month_file(), history.meta_path(site.root), history.lock_path(site.root)):
+            with self.subTest(path=path.name):
+                self.assertEqual(mode(path), 0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()
