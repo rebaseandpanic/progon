@@ -280,6 +280,7 @@ way: all or none, under the same lock, each entry named once. Handles and the ru
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given; they are never printed by default.
+`show` marks a log or an attachment the run directory no longer holds with `(not on disk)`.
 
 ## Exit codes
 

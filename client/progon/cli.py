@@ -782,7 +782,7 @@ def _resolve_ref(config, ref):
 
 
 def cmd_show(config, args):
-    from .summary import find_tests, survivor_lines, test_detail_lines
+    from .summary import find_tests, on_disk, survivor_lines, test_detail_lines
     head = args[:args.index("--")] if "--" in args else args
     as_json = "--json" in head
     if "--json" in head:
@@ -823,7 +823,7 @@ def cmd_show(config, args):
             return 0
         for stage in stages:
             _emit("stage %s failed: %s%s" % (stage["name"], stage.get("reason", ""),
-                                             " (log %s)" % stage["log"] if stage.get("log") else ""))
+                                             " (log %s)" % on_disk(stage["log"]) if stage.get("log") else ""))
         for test in tests:
             for line in test_detail_lines(test, run_dir / "results"):
                 _emit(line)
@@ -884,7 +884,7 @@ def _infra_object(report):
 
 def _show_group(config, group_dir, selector, as_json):
     from . import group
-    from .summary import live_survivor_line, survivor_line, test_detail_lines
+    from .summary import live_survivor_line, on_disk, survivor_line, test_detail_lines
     info = group.load(group_dir)
     parts = group.parts_of(config, info)
     running = [p for p in parts if not p.done]
@@ -1007,7 +1007,7 @@ def _show_group(config, group_dir, selector, as_json):
             _emit("part %d %s is still running" % (part.number, part.run_id))
         for stage in stages:
             _emit("part %d: stage %s failed: %s%s" % (stage["part"], stage["name"], stage.get("reason", ""),
-                                                     " (log %s)" % stage["log"] if stage.get("log") else ""))
+                                                     " (log %s)" % on_disk(stage["log"]) if stage.get("log") else ""))
         for test in tests:
             if test.get("running"):
                 _emit("part %d: FAIL %s %s" % (test["part"], test["suite"], test["test"]))

@@ -146,6 +146,34 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
 
 
+class ShowPathsNotOnDiskTest(unittest.TestCase):
+    """`show` names where a stage's log and a test's attachments are; one the run directory no longer holds (removed
+    with the raw results) is marked so, not given as if it could be opened."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+        test = model.new_test("TestA", model.FAILED, ["p"])
+        test["extra"] = {"attachments": ["go/trace.zip", "go/shot.png"]}
+        self.run_dir = finished_run(self.config, "demo-unit-1", "unit", 1, [test], 10, "vm1")
+        self.results = self.run_dir / "results"
+        (self.results / "go").mkdir(parents=True)
+        (self.results / "go" / "trace.zip").write_text("zip")
+        report = model.read_report(self.run_dir / "report.json")
+        report["stages"] = [model.new_stage("test", "fail", "exit 1", self.results / "go" / "stream.log")]
+        model.write_report(self.run_dir / "report.json", report)
+
+    def test_failed_marks_what_is_not_on_disk_and_only_that(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cmd_show(self.config, ["demo-unit-1", "--failed"]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "stage test failed: exit 1 (log %s (not on disk))" % (self.results / "go" / "stream.log"))
+        self.assertIn("  %s" % (self.results / "go" / "trace.zip"), lines)
+        self.assertIn("  %s (not on disk)" % (self.results / "go" / "shot.png"), lines)
+
+
 class LastOfASplitRunTest(unittest.TestCase):
     """`last` after a run split into parts (by `--split` or by its estimate): the group, not its last part."""
 

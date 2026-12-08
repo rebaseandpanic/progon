@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon show` marks a stage's log or a test's attachment that is no longer in the run directory with `(not on disk)` (`--failed`, `--infra`, `<test>`, and the same of a group), instead of naming it as if it could be opened: a green run without `--keep` drops its raw results (progon-151)
+
 ### 0.20.3 - 2026-12-07
 
 - Fixed: the `--split` estimate of a run of named targets of gomutants, Stryker.NET and StrykerJS weighs each target by the source lines of what it takes, not 1 per target, so one large target's speed no longer multiplies every later run by its number of targets: a gomutants package pattern the lines of the non-test `.go` files of its packages (with `--since`, their changed lines, which no longer mix 1 per pattern into the `since` history), a Stryker.NET glob those of the product's `.cs`/`.fs` files it takes (not obj/, bin/, the test projects, the `!` exclusions) and a `{a..b}` span the lines it overlaps, a StrykerJS pattern those of the source files under workdir it takes less the `!` exclusions and `file:first-last` its lines; a run weighs each package or file once; a target whose weight cannot be counted (a gomutants import path, a glob taking no such file) counts as 1 and keeps its run out of the history; such runs have the basis `package-lines` (gomutants) or `file-lines` (Stryker.NET, StrykerJS), and earlier ones recorded as `explicit` are not used for them (progon-133)
