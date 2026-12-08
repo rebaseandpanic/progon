@@ -2368,6 +2368,22 @@ class OutcomeDeliveryTest(OutcomeCase):
         self.assertLessEqual(sender.joins[0], 0.1 + 1e-9)
         self.assertLessEqual(orchestrate.REPORT_BUDGET_SECONDS, 10)
 
+    def test_a_report_thread_that_cannot_start_changes_neither_the_output_nor_the_exit(self):
+        control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
+
+        class Unstartable(threading.Thread):  # the OS gives no thread: start raises, as when it hits its limit
+            def start(self):
+                if self.name == "progon-report":
+                    raise RuntimeError("can't start new thread")
+                return super().start()
+
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=Unstartable)):
+            code, events, run_dir, _ = self.run_case(self.replies(REPORT_FEATURES, ok()))
+        self.assertEqual((code, self.lines(events)), (control_code, self.lines(control)))
+        self.assertEqual(self.reports(events), [])
+        log = (run_dir / CALLS_LOG).read_text()
+        self.assertIn("report not sent: RuntimeError: can't start new thread", log)
+
     def test_a_vm_that_does_not_take_it_is_not_asked(self):
         code, events, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
         self.assertEqual((code, self.reports(events)), (EXIT_GREEN, []))

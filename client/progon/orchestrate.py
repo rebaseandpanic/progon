@@ -367,7 +367,11 @@ def _send_outcome(delivery, report, deadline, clock):
             delivery["log"]("report not sent: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
 
     thread = threading.Thread(target=send, name="progon-report", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except Exception as exc:  # noqa: BLE001 - e.g. no thread can be made: the outcome is not delivered, nothing else
+        delivery["log"]("report not sent: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
+        return None
     return thread
 
 
