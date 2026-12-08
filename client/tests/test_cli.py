@@ -25,7 +25,7 @@ from unittest import mock
 
 from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
-from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError, UsageError
 from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, runner_in, seen_in_prepare
 from tests.test_auto_update import assert_warned, assert_warned_once
 
@@ -177,6 +177,42 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         self.assertIn("run demo-integ-2 is no longer in the run cache", lines)
         self.assertEqual(lines[-1], "1 ended: demo-unit-1 exit=0; no longer in the run cache: demo-integ-2")
+
+    def test_wait_for_several_does_not_take_a_run_removed_while_it_was_read_for_ended(self):
+        from progon import cli
+        real = cli._ended
+
+        def read_then_removed(config, kind, path):
+            code = real(config, kind, path)
+            if path.name == "demo-integ-2":
+                shutil.rmtree(path)
+            return code
+
+        with mock.patch.object(cli, "_ended", side_effect=read_then_removed):
+            code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("run demo-integ-2 is no longer in the run cache", lines)
+        self.assertNotIn("progon demo integ: summary of demo-integ-2", lines)
+
+    def test_wait_for_a_group_removed_while_its_parts_are_read_gives_no_verdict(self):
+        from progon import cli, group
+        group_dir = self.config.groups_dir / "demo-g"
+        group_dir.mkdir()
+        (group_dir / group.GROUP_FILE).write_text("{}")
+
+        def read_then_removed(config, info):
+            shutil.rmtree(group_dir)
+            return []
+
+        with mock.patch.object(group, "load", return_value={"group_id": "demo-g", "parts": []}), \
+                mock.patch.object(group, "parts_of", side_effect=read_then_removed):
+            with self.assertRaisesRegex(ProgonError, "group demo-g is no longer in the run cache"):
+                cli._wait_group(self.config, group_dir)
+
+    def test_last_is_the_newest_run_whatever_else_is_in_the_runs_directory(self):
+        (self.config.runs_dir / "not-a-run").mkdir()
+        (self.config.runs_dir / "stray.txt").write_text("")
+        self.assertEqual(store.resolve_run(self.config.runs_dir, "last").name, "demo-unit-3")
 
     def test_a_summary_written_at_the_end_marks_a_log_the_raw_cleanup_removed(self):
         from progon import cli

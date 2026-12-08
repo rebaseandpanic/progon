@@ -168,8 +168,13 @@ def resolve_run(runs_dir, ref):
     runs_dir = Path(runs_dir)
     if not runs_dir.is_dir():
         raise UsageError("no runs yet in %s" % runs_dir)
-    runs = sorted((p for p in runs_dir.iterdir() if (p / "plan.json").is_file()),
-                  key=lambda p: (p / "plan.json").stat().st_mtime)
+    dated = []
+    for path in runs_dir.iterdir():
+        try:
+            dated.append(((path / "plan.json").stat().st_mtime, path))
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # not a run, or one the run cache's cleanup removed meanwhile
+    runs = [path for _, path in sorted(dated)]
     if ref == "last":
         if not runs:
             raise UsageError("no runs yet in %s" % runs_dir)

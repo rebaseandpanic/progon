@@ -1155,9 +1155,11 @@ def _wait_group(config, group_dir, stop=None):
     the parts running; with `stop` (_run_split's, set by its signal handlers), a stop requested cancels every part
     once and the wait goes on until they end."""
     from . import group
-    if not _still_cached("group", group_dir):
-        raise ProgonError("collection", "group %s is no longer in the run cache" % group_dir.name)
-    info = group.load(group_dir)
+    gone = ProgonError("collection", "group %s is no longer in the run cache" % group_dir.name)
+    try:
+        info = group.load(group_dir)
+    except FileNotFoundError:
+        raise gone from None
     reported = set()
     stop = stop if stop is not None else {"requested": False, "done": False}
     try:
@@ -1167,6 +1169,10 @@ def _wait_group(config, group_dir, stop=None):
                 _emit("stopping: every part is cancelled")
                 _cancel_parts(config, info)
             parts = group.parts_of(config, info)
+            if not _still_cached("group", group_dir):
+                # removed by the run cache's cleanup (it had ended) while its parts were read: what was read of them
+                # is not theirs, a part read gone is not a part that died
+                raise gone
             unknown = [p for p in parts if p.status == "unknown"]
             if unknown:
                 # As `wait` of one run: no verdict for a group with a part progon cannot follow.
@@ -1272,38 +1278,22 @@ def cmd_wait(config, args):
     _emit("waiting for %d: %s" % (len(pending), " ".join(path.name for _, path in pending)))
     while pending:
         for kind, path in list(pending):
-            if not _still_cached(kind, path):
-                # the run cache's cleanup removed it after its id was resolved: no result to read, counted as exit 2
-                pending.remove((kind, path))
-                removed.append(path.name)
-                _emit("")
-                _emit("%s %s is no longer in the run cache" % (kind, path.name))
-                continue
-            unknown = _unknown_lines(config, kind, path)
-            if unknown:
-                # Never followed, never a verdict: said once, counted as exit 2.
-                pending.remove((kind, path))
-                unfollowed.append(path.name)
-                _emit("")
-                for line in unknown:
-                    _emit(line)
-                continue
-            code = _ended(config, kind, path)
-            if code is None:
+            outcome = _wait_outcome(config, kind, path)
+            if outcome is None:
                 continue
             pending.remove((kind, path))
-            codes[path.name] = code
             _emit("")
-            if kind == "group":
-                from . import group
-                info = group.load(path)
-                lines, _ = group.summary_with_tail(config, info, group.parts_of(config, info))
-            elif (path / "summary.txt").is_file():
-                lines = _run_summary_text(config, path).splitlines()
+            if outcome[0] == "removed":
+                # the run cache's cleanup removed it after its id was resolved: no result to read, counted as exit 2
+                removed.append(path.name)
+                _emit("%s %s is no longer in the run cache" % (kind, path.name))
+                continue
+            if outcome[0] == "unfollowed":
+                # Never followed, never a verdict: said once, counted as exit 2.
+                unfollowed.append(path.name)
             else:
-                lines = ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(store.read_state(path))
-                         else "run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
-            for line in lines:
+                codes[path.name] = outcome[1]
+            for line in outcome[-1]:
                 _emit(line)
         if pending:
             time.sleep(2)
@@ -1318,6 +1308,38 @@ def cmd_wait(config, args):
         return worst(list(codes.values()) + [EXIT_INFRASTRUCTURE])
     _emit("all %d ended: %s" % (len(codes), ended))
     return worst(list(codes.values()))
+
+
+def _wait_outcome(config, kind, path):
+    """What `wait` of several sees of one target: ("removed",), ("unfollowed", lines), ("ended", exit code, lines), or
+    None while it goes on. What was read of a target the run cache's cleanup removed meanwhile is not used (the cleanup
+    takes it out of the cache whole, but a read that began before may have lost some of its files): one gone after
+    the read is removed."""
+    if not _still_cached(kind, path):
+        return ("removed",)
+    try:
+        unknown = _unknown_lines(config, kind, path)
+        code = None if unknown else _ended(config, kind, path)
+        lines = _ended_lines(config, kind, path) if code is not None else None
+    except FileNotFoundError:
+        return ("removed",)
+    if not _still_cached(kind, path):
+        return ("removed",)
+    if unknown:
+        return ("unfollowed", unknown)
+    return None if code is None else ("ended", code, lines)
+
+
+def _ended_lines(config, kind, path):
+    """The summary lines of a run or group that has ended."""
+    if kind == "group":
+        from . import group
+        info = group.load(path)
+        return group.summary_with_tail(config, info, group.parts_of(config, info))[0]
+    if (path / "summary.txt").is_file():
+        return _run_summary_text(config, path).splitlines()
+    return ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(store.read_state(path))
+            else "run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
 
 
 def _still_cached(kind, path):
@@ -1385,7 +1407,13 @@ def _wait_run(config, run_dir):
             raise ProgonError("collection", "run %s is no longer in the run cache" % run_dir.name)
         state = store.settled_state(run_dir)
         if state.get("status") == "finished":
-            _emit(_run_summary_text(config, run_dir))
+            try:
+                text = _run_summary_text(config, run_dir)
+            except FileNotFoundError:
+                if run_dir.is_dir():
+                    raise
+                continue  # removed while it was read: said at the top of the loop
+            _emit(text)
             return int(state.get("exit", EXIT_INFRASTRUCTURE))
         if state.get("status") in ("running", "starting") and not store.run_alive(state):
             if store.unidentified(state):
