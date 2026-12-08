@@ -7,7 +7,9 @@ Two tiers (client/docs/configuration.md, "Run cache"):
   ago, but for the KEEP_NEWEST newest ended runs or groups of each project and kind, which stay whatever their age:
   `show --new` and the time estimate read them.
 
-A group and its parts are one unit: it ended when its last part did, and nothing of it is removed before. Nothing is
+A group and its parts are one unit: it ended when its last part did, and nothing of it is removed before. What the
+history marks of accepted mutants read of a run or group (acceptance.history) is kept before it is removed whole
+(acceptance.keep_evidence, <home>/state/evidence/); one whose evidence cannot be kept stays. Nothing is
 removed while it may still be going: a run whose supervisor is alive, or whose pid runs a process that cannot be told
 apart from it. A run directory still being made (no plan.json yet) counts from its own last change.
 
@@ -310,6 +312,15 @@ def due(found, now, keep_days, keep_results_days):
     return whole, raw
 
 
+def _evidence_kept(config, unit):
+    """Keep what accepted mutants' history (acceptance.history) reads of a run or group about to be removed whole."""
+    from . import acceptance  # here: it brings the views (group, summary) the rest of the cleanup does not need
+    try:
+        return acceptance.keep_evidence(config, unit.kind, unit.path)
+    except (OSError, ValueError):
+        return False
+
+
 def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
     """Remove what is due (dry: only count it): a Result. `deadline` (on `clock`) stops the removals once passed.
     Only what is gone is counted; a run or group that could not be removed (all or part of it) is `failed`: the next
@@ -332,6 +343,8 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         held = _usage(unit.path) + (sum(_usage(p) for p in unit.paths) if unit.kind == "group" else 0)
         if dry_run:
             gone = True
+        elif not _evidence_kept(config, unit):
+            gone = False  # what accepted mutants' history reads of it could not be kept: it stays
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
             # stays keeps its parts

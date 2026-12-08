@@ -419,6 +419,8 @@ update.
   `summary.txt` and the `notified` marker.
 - `<home>/clean.stamp`, `<home>/clean.lock` — when the run cache's last automatic pass went through
   everything, and the lock that keeps two passes apart ("Run cache").
+- `<home>/state/evidence/<project>-<kind>.json` — what the history marks of accepted mutants read of the runs
+  and groups the run cache removed ("Run cache").
 
 ## Run cache
 
@@ -436,7 +438,10 @@ in one container, for example), and progon removes what is old there itself, in 
   their age: `show --new` compares with the previous one, and `--split auto` takes the speed from the last
   runs.
 
-A group and its parts are one: it ended when its last part did. Nothing is removed while it may still be
+A group and its parts are one: it ended when its last part did. Before a run or group is removed whole,
+what the history marks of accepted mutants (`killed <run>`, `history unverifiable`: [model.md](model.md)) read of
+it is kept in `<home>/state/evidence/<project>-<kind>.json`, so a mark stays when its run goes; one whose evidence
+cannot be kept (that file cannot be read: it is never written over) stays too. Nothing is removed while it may still be
 going: a run whose supervisor is alive, or whose pid runs a process progon cannot tell apart from it, and a
 group with such a part. A run directory still being made counts from its own last change.
 

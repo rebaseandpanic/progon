@@ -174,6 +174,16 @@ class TiersTest(RetentionCase):
         self.assertTrue((self.config.runs_dir / "g1-p1" / "plan.json").is_file())
         self.assertEqual(result.text(), "nothing; 1 could not be removed")
 
+    def test_a_run_whose_evidence_for_accepted_mutants_cannot_be_kept_stays(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        old = self.cache.run("old", 30)
+        with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
+            result = self.clean()
+        keep.assert_called_once_with(self.config, "run", old)
+        self.assertEqual((result.runs, result.failed), (0, 1))
+        self.assertTrue((old / "plan.json").is_file())
+
     def test_the_newest_five_of_each_project_and_kind_stay_whatever_their_age(self):
         for n in range(7):
             self.cache.run("unit-%d" % n, 20 + n)
