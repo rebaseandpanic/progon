@@ -632,12 +632,27 @@ def _survived_args(selector):
             "--all" in selector.views)
 
 
+def _observed_group(config, group_dir):
+    """(manifest, parts) of a group, read as one observation: a group the run cache's cleanup removed before or while
+    they were read is no longer in the cache (ProgonError), never one whose parts died (a part read gone is lost)."""
+    from . import group
+    gone = ProgonError("collection", "group %s is no longer in the run cache" % Path(group_dir).name)
+    try:
+        info = group.load(group_dir)
+        parts = group.parts_of(config, info)
+    except FileNotFoundError:
+        raise gone from None
+    if not _still_cached("group", Path(group_dir)):
+        raise gone
+    return info, parts
+
+
 def _group_view(config, decision, parts=None):
     """acceptance.survivors_view of the group of `decision` from one observation of its parts: `parts` (group.Part)
     the caller shows, else read now."""
     from . import acceptance, group
     if parts is None:
-        parts = group.parts_of(config, group.load(decision.directory))
+        parts = _observed_group(config, decision.directory)[1]
     return acceptance.survivors_view(config, decision, acceptance.observed_parts(parts))
 
 
@@ -957,8 +972,7 @@ def _infra_object(report):
 def _show_group(config, group_dir, selector, as_json):
     from . import group
     from .summary import live_survivor_line, on_disk, survivor_line, test_detail_lines
-    info = group.load(group_dir)
-    parts = group.parts_of(config, info)
+    info, parts = _observed_group(config, group_dir)
     running = [p for p in parts if not p.done]
     if "--survived" in selector.views:
         from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
@@ -1111,8 +1125,7 @@ def _show_group(config, group_dir, selector, as_json):
 
 def _group_status(config, group_dir, as_json):
     from . import group
-    info = group.load(group_dir)
-    parts = group.parts_of(config, info)
+    info, parts = _observed_group(config, group_dir)
     finished = all(p.done for p in parts)
     if as_json:
         rows = group.part_rows(parts)  # shared with `show --json`, which shows no owner
@@ -1321,7 +1334,9 @@ def _wait_outcome(config, kind, path):
         unknown = _unknown_lines(config, kind, path)
         code = None if unknown else _ended(config, kind, path)
         lines = _ended_lines(config, kind, path) if code is not None else None
-    except FileNotFoundError:
+    except (FileNotFoundError, ProgonError):
+        if _still_cached(kind, path):
+            raise
         return ("removed",)
     if not _still_cached(kind, path):
         return ("removed",)
@@ -1368,7 +1383,7 @@ def _ended(config, kind, path):
     """The exit code of a run or group that has ended, else None (also for one progon cannot follow)."""
     if kind == "group":
         from . import group
-        parts = group.parts_of(config, group.load(path))
+        parts = _observed_group(config, path)[1]
         return group.result(parts)[0] if all(p.done for p in parts) else None
     state = store.settled_state(path)
     if state.get("status") == "finished":
@@ -1392,11 +1407,13 @@ def _running_targets(config):
                 except FileNotFoundError:
                     continue  # removed meanwhile by the run cache's cleanup: it had ended
                 in_groups |= {p["run_id"] for p in info["parts"]}
-                if _ended(config, "group", path) is None:
-                    targets.append(("group", path))
+                with contextlib.suppress(ProgonError):  # removed meanwhile: it had ended
+                    if _ended(config, "group", path) is None:
+                        targets.append(("group", path))
     if config.runs_dir.is_dir():
         for path in sorted(config.runs_dir.iterdir()):
-            if (path / "plan.json").is_file() and path.name not in in_groups and _ended(config, "run", path) is None:
+            if (path / "plan.json").is_file() and path.name not in in_groups and _ended(config, "run", path) is None \
+                    and path.is_dir():  # a run removed meanwhile reads as no state: it had ended
                 targets.append(("run", path))
     return targets
 
@@ -1776,7 +1793,10 @@ def cmd_list(config, args):
             with contextlib.suppress(FileNotFoundError):
                 _emit(_run_line(path))
             continue
-        parts = group.parts_of(config, infos[path])
+        try:
+            parts = _observed_group(config, path)[1]
+        except ProgonError:
+            continue  # removed meanwhile by the run cache's cleanup
         done = sum(1 for p in parts if p.done)
         status = ("finished exit=%d" % group.result(parts)[0] if done == len(parts)
                   else "running, %d of %d parts finished" % (done, len(parts)))

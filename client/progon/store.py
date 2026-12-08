@@ -159,8 +159,11 @@ def advance_state(run_dir, status, **fields):
 
 
 def read_state(run_dir):
-    path = Path(run_dir) / "state.json"
-    return read_json(path) if path.is_file() else {}
+    """The run's state, {} when it has none (yet, or no longer: the run cache's cleanup may remove the run meanwhile)."""
+    try:
+        return read_json(Path(run_dir) / "state.json")
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
 
 
 def resolve_run(runs_dir, ref):

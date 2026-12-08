@@ -209,6 +209,37 @@ class ListAndWaitTest(unittest.TestCase):
             with self.assertRaisesRegex(ProgonError, "group demo-g is no longer in the run cache"):
                 cli._wait_group(self.config, group_dir)
 
+    def removed_while_parts_are_read(self):
+        from progon import group
+        group_dir = self.config.groups_dir / "demo-g"
+        group_dir.mkdir()
+        (group_dir / group.GROUP_FILE).write_text("{}")
+
+        def read_then_removed(config, info):
+            shutil.rmtree(group_dir)
+            return []
+
+        return group_dir, mock.patch.object(group, "load", return_value={"group_id": "demo-g", "parts": []}), \
+            mock.patch.object(group, "parts_of", side_effect=read_then_removed)
+
+    def test_status_and_show_of_a_group_removed_while_its_parts_are_read_give_no_verdict(self):
+        from progon import cli
+        for command in (cli._group_status, lambda config, path, as_json: cli._show_group(
+                config, path, cli._Selector.parse([]), as_json)):
+            group_dir, load, parts = self.removed_while_parts_are_read()
+            with load, parts, self.assertRaisesRegex(ProgonError, "group demo-g is no longer in the run cache"):
+                command(self.config, group_dir, False)
+
+    def test_list_leaves_out_a_group_removed_while_its_parts_are_read(self):
+        _, load, parts = self.removed_while_parts_are_read()
+        with load, parts:
+            code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        self.assertFalse([line for line in lines if line.startswith("demo-g")])
+
+    def test_the_state_of_a_run_removed_meanwhile_is_none(self):
+        self.assertEqual(store.read_state(self.config.runs_dir / "gone"), {})
+
     def test_last_is_the_newest_run_whatever_else_is_in_the_runs_directory(self):
         (self.config.runs_dir / "not-a-run").mkdir()
         (self.config.runs_dir / "stray.txt").write_text("")
