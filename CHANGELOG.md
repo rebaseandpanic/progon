@@ -283,6 +283,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### 0.12.1 - 2026-12-08
+
+- Fixed: the server's test suite runs again with `python3 -m unittest discover -s tests -t .` from `server/`, as CI runs it: the stats tests imported their helpers by a path only progon's own runner resolved. The server itself is the same as 0.12.0, which was tagged but not released because its CI failed on this (progon-136)
+
 ### 0.12.0 - 2026-12-08
 
 - Added: a run history of the root, `state/history/` (monthly JSON Lines files and `meta.json`, enabled by the first command that reads `server.toml`, the closing `status` of `install.sh` on a new or updated root), and the `server.toml` key `history_months` (default 6) for how long its months are kept (server/docs/protocol.md §2) (progon-136)
