@@ -254,8 +254,32 @@ class PollTest(unittest.TestCase):
         self.assertEqual([(r.label, r.status, r.code) for r in results[0]],
                          [("vm1", stats.FAILED, "internal_error"), ("vm2", stats.FAILED, "invalid_arguments"),
                           ("vm3", stats.FAILED, "call_timeout")])
-        self.assertTrue(all(timeout == stats.POLL_SECONDS for _, command, _, timeout in transport.calls
-                            if command == "stats"))
+        self.assertTrue(all(timeout == 15 for _, command, _, timeout in transport.calls if command == "stats"))
+
+    def test_all_three_requests_are_in_before_any_answer(self):
+        clock = GateClock()
+        entered, release = set(), threading.Event()
+
+        def held(host):
+            def answer(argv, timeout):
+                entered.add(host)
+                release.wait(10)  # no VM answers until every one has been asked
+                return ok(**vm_document())
+            return answer
+
+        transport = Transport({("u@h%d" % n, "stats"): held("u@h%d" % n) for n in (1, 2, 3)})
+        results = []
+        worker = threading.Thread(target=lambda: results.append(stats.poll(vms(transport, 3), NOW, "team", False,
+                                                                           clock)), daemon=True)
+        worker.start()
+        self.wait_for(lambda: entered == {"u@h1", "u@h2", "u@h3"}, "all three asked with no answer yet")
+        self.assertEqual(results, [])
+        release.set()
+        worker.join(10)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual([(r.label, r.status) for r in results[0]],
+                         [("vm1", stats.VALID), ("vm2", stats.VALID), ("vm3", stats.VALID)])
+        self.assertEqual([timeout for _, command, _, timeout in transport.calls if command == "stats"], [15] * 3)
 
     def test_every_call_carries_the_base_of_the_config_not_the_owner_with_its_session(self):
         home = Path(tempfile.mkdtemp())
