@@ -6,12 +6,17 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.21.0 - 2026-12-08
 
 - Added: `progon stats [--full] [--json] [--since P]` asks every VM at once (each within 15 s, with this machine's base) what the pool did in a window (`<N>h`, `<N>d`, `<N>w` or `YYYY-MM-DD`, default `7d`): at most 6 lines of runs and each VM's share, waits, verdict shares and yours, with the marks of VMs that gave no answer; `--full` and `--json` add the aggregates by project, kind and base and the grants; exit 0 with any VM's answer, 2 with none, 64 for a wrong argument (progon-136)
 - Changed: `stats` is now a command: a profile named `stats.toml` cannot be run (`progon check stats <kind>` and `--profile stats.toml` say to rename it) and `progon stats <kind>` is the command's usage error with that reminder; rename such a profile before updating (progon-136)
 - Added: after the summary a run tells its VM how it ended (`report`: the verdict label, test counters, the seconds it waited for quota and the owner's base) when the VM takes it, in the background within 10 s (the call gets at most 9.5 s from the summary's last line); output, exit code and the moment of the summary do not change, a failure goes only to `server/calls.log`; a run prepared before this client sends nothing (client/docs/configuration.md) (progon-136)
 - Changed: an empty `run.owner` in the config file counts as unset (`<user>@<hostname>`) instead of refusing to load; another type is still refused (client/docs/configuration.md) (progon-136)
+
+#### Upgrade notes
+
+- `stats` is now a command: rename a profile named `.progon/stats.toml` before updating the client (progon-136)
+- `progon stats` needs progon-server 0.12.0 on a VM; a VM with an older server is named as too old for stats and the other VMs still answer (progon-136)
 
 ### 0.20.3 - 2026-12-07
 
@@ -268,7 +273,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.12.0 - 2026-12-08
 
 - Added: a run history of the root, `state/history/` (monthly JSON Lines files and `meta.json`, enabled by the first command that reads `server.toml`, the closing `status` of `install.sh` on a new or updated root), and the `server.toml` key `history_months` (default 6) for how long its months are kept (server/docs/protocol.md §2) (progon-136)
 - Added: the end of a grant writes its facts to the run history (`grant` and `update` lines: owner, project, run kind, request, its moments, how it ended, exit code, OOM, pending cleanup, broker refusals, image preparation seconds); release, cleanup and `diagnostics` try the history lock once and never wait for it or fail through it, and an expired grant records whether it outlived its activation window or its lease (server/docs/protocol.md §2) (progon-136)
