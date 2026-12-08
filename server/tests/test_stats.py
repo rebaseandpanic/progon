@@ -117,6 +117,8 @@ class SourcesTest(unittest.TestCase):
             site.clock.advance(8 * DAY)  # past retention_days: gc deletes the record
             site.ok(site.call("report", *site.cred(grant), "--verdict", "FAILED", "--waited-seconds", "3",
                               "--base", "alice"))
+            swept = site.ok(site.call("gc"))  # the pending cleanup finishes in one pass, the record goes in the next
+            self.assertIn({"grant_id": gid, "action": "cleaned"}, swept["removed"])
             swept = site.ok(site.call("gc"))
             self.assertIn({"grant_id": gid, "action": "deleted"}, swept["removed"])
             self.assertIsNone(site.stored(grant))
@@ -146,7 +148,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_a_line_longer_than_2_kib_with_wide_characters_is_counted_whole(self):
         site = StatsSite(self)
-        owner, project = "\U0001F600" * 128, "\U0001F601" * 128
+        owner, project = "\U0001F600" * 300, "\U0001F601" * 300  # the history keeps a line whole, any length
         line = grant_line(GID % 1, owner=owner, project=project)
         site.meta("2027-01-01T00:00:00Z", ["2027-01"])
         site.write_month("2027-01", [line])

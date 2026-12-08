@@ -201,7 +201,7 @@ class CliTest(unittest.TestCase):
 
     def test_stats_answers_on_a_drained_vm(self):
         self.site.ok(self.site.call("drain", "--reason", "maintenance"))
-        code, document, _ = self.site.acquire()
+        code, document = self.site.acquire()
         self.assertEqual(code, 10, document)
         self.assertEqual(self.site.ok(self.site.call("stats"))["ended"], 0)
 

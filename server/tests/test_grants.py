@@ -830,8 +830,9 @@ class ReportTest(unittest.TestCase):
                 arguments += ["--" + name, "1000000000"]
             return arguments
 
+        wide_verdict = "\U0001F602\U0001F603" * 32  # reversed it reads otherwise: the second report is another outcome
         for owner, base, verdict, limited in (('"\\' * 64, '\\"' * 64, '"\\' * 32, True),
-                                              ("\U0001F600" * 128, "\U0001F601" * 128, "\U0001F602" * 64, False)):
+                                              ("\U0001F600" * 128, "\U0001F601" * 128, wide_verdict, False)):
             with self.subTest(limited=limited):
                 site = Site(self)
                 site.spawned = []

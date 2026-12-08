@@ -178,7 +178,7 @@ class LineSizeTest(unittest.TestCase):
         self.assertLessEqual(len(history.encode(ascii_line)), 2048)
 
         site = HistoryRoot(self)
-        wide = "\U0001F600" * 128
+        wide = "\U0001F600" * 300  # beyond the protocol's limits: the history writes any line whole
         wide_line = line(2, owner=wide, project=wide, base=wide, verdict=wide[:64])
         site.append(wide_line)
         raw = site.month_file().read_bytes()
@@ -197,8 +197,9 @@ class EnableTest(unittest.TestCase):
         self.assertEqual(json.loads(written), {"enabled_at": store.iso(site.clock()), "months": []})
         site.clock.advance(3600)
         Site.ok(site.call("status", "--owner", "alice"))
-        site.grant()
-        self.assertEqual(history.meta_path(site.root).read_bytes(), written)
+        site.grant()  # its gc pass registers the current month (decision 1), the time of enabling stays
+        self.assertEqual(json.loads(history.meta_path(site.root).read_bytes())["enabled_at"],
+                         json.loads(written)["enabled_at"])
 
     def test_a_meta_file_that_cannot_be_made_changes_no_answer_and_the_next_command_makes_it(self):
         control = Site(self)
