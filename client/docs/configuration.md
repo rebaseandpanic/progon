@@ -80,7 +80,7 @@ tests does.
    clients gave for the same config and environment.
 
 Loading the config comes first and does not depend on `PROGON_OWNER`: `run.owner`,
-when the file has it, must be a non-empty string, and `run.owner_env` must be a
+when the file has it, must be a string (an empty one counts as unset), and `run.owner_env` must be a
 valid list (below), else the config does not load (exit 64). What a source not
 taken escapes is only the usability check below, and the identity values are
 read only when the owner is built from a base.

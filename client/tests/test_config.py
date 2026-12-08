@@ -294,11 +294,9 @@ class OwnerSourceTest(OwnerCase):
         self.assertEqual(self.owner('owner = "team"\n', {"PROGON_OWNER": ""}), ("team", []))
         self.assertEqual(self.owner("", {"PROGON_OWNER": ""}), ("me@box", []))
 
-    def test_an_empty_run_owner_does_not_load_even_with_an_explicit_owner(self):
-        self.write_run('owner = ""\n')
-        with self.environment({"PROGON_OWNER": "explicit"}), self.assertRaises(ProgonError) as caught:
-            load_config()
-        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+    def test_an_empty_run_owner_is_unset_with_or_without_an_explicit_owner(self):
+        self.assertEqual(self.owner('owner = ""\n', {"PROGON_OWNER": "explicit"}), ("explicit", []))
+        self.assertEqual(self.owner('owner = ""\n'), ("me@box", []))
 
     def test_no_user_and_no_run_owner_is_the_earlier_error_whatever_identity_there_is(self):
         for error in (KeyError("getpwuid(): uid not found: 1000"), OSError("No username set in the environment")):
@@ -326,6 +324,20 @@ class OwnerBaseTest(OwnerCase):
                              "me@box")
             self.assertEqual(Config([], "/r", None, None, Path("/h"), [], None, "f.toml", run_owner="team").owner,
                              "team/claude=idvalqgood,codex=t1")
+
+    def test_an_empty_run_owner_in_the_file_is_unset(self):
+        session = {"CLAUDE_CODE_SESSION_ID": "idvalqgood"}
+        self.assertEqual(self.base('owner = ""\n', session), "me@box")
+        self.assertEqual(self.base('owner = ""\n', dict(session, PROGON_OWNER="x")), "x")
+        self.write_run('owner = ""\n')
+        with self.environment(session, "me", "box"):
+            self.assertEqual(load_config().owner, "me@box/claude=idvalqgood")
+        for run in ("owner = 1\n", "owner = []\n"):
+            with self.subTest(run=run):
+                self.write_run(run)
+                with self.environment({}), self.assertRaises(ProgonError) as caught:
+                    load_config()
+                self.assertIn("run.owner must be a string", caught.exception.reason)
 
     def test_an_unusable_source_is_the_owner_refusal(self):
         for run, env, source in (('owner = "-team"\n', {}, "run.owner"), ("", {"PROGON_OWNER": "-x"}, "PROGON_OWNER")):

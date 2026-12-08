@@ -329,10 +329,12 @@ def load_config(path=None):
     for name, section in (("vm", vm), ("run", run)):
         if not isinstance(section, dict):
             raise ProgonError("config", "%s: [%s] must be a table" % (source, name))
-    for name, section, keys in (("vm", vm, ("env_script",)), ("run", run, ("owner", "home"))):
+    for name, section, keys in (("vm", vm, ("env_script",)), ("run", run, ("home",))):
         for key in keys:
             if key in section and (not isinstance(section[key], str) or not section[key]):
                 raise ProgonError("config", "%s: %s.%s must be a non-empty string" % (source, name, key))
+    if "owner" in run and not isinstance(run["owner"], str):  # an empty string is no owner: the default is taken
+        raise ProgonError("config", "%s: run.owner must be a string" % source)
     for section, allowed in ((vm, {"hosts", "root", "env_script"}),
                              (run, {"owner", "owner_env", "home", "profile_path", "notify_command", "netrc_file"})):
         extra = set(section) - allowed
@@ -369,4 +371,4 @@ def load_config(path=None):
     if netrc_file:
         netrc_file = str(_absolute(netrc_file).resolve())
     return Config(hosts, root, env_script, explicit_owner, home, profile_path, notify, source, netrc_file,
-                  run_owner=run.get("owner"), owner_env=owner_env)
+                  run_owner=run.get("owner") or None, owner_env=owner_env)
