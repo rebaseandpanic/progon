@@ -197,9 +197,22 @@ class EnableTest(unittest.TestCase):
         self.assertEqual(json.loads(written), {"enabled_at": store.iso(site.clock()), "months": []})
         site.clock.advance(3600)
         Site.ok(site.call("status", "--owner", "alice"))
-        site.grant()  # its gc pass registers the current month (decision 1), the time of enabling stays
-        self.assertEqual(json.loads(history.meta_path(site.root).read_bytes())["enabled_at"],
-                         json.loads(written)["enabled_at"])
+        self.assertEqual(history.meta_path(site.root).read_bytes(), written)
+        Site.ok(site.call("gc"))  # registers the current month (decision 1)
+        registered = history.meta_path(site.root).read_bytes()
+        site.clock.advance(3600)
+        Site.ok(site.call("status", "--owner", "alice"))  # a root with a registered month: nothing is rewritten
+        self.assertEqual(history.meta_path(site.root).read_bytes(), registered)
+
+    def test_gc_registers_the_current_month_and_keeps_the_time_of_enabling(self):
+        site = Site(self)
+        Site.ok(site.call("status", "--owner", "alice"))
+        enabled_at = json.loads(history.meta_path(site.root).read_bytes())["enabled_at"]
+        site.clock.advance(3600)
+        Site.ok(site.call("gc"))
+        self.assertEqual(json.loads(history.meta_path(site.root).read_bytes()),
+                         {"enabled_at": enabled_at, "months": [history.month_of(site.clock())]})
+        self.assertTrue(history.month_path(site.root, history.month_of(site.clock())).is_file())
 
     def test_a_meta_file_that_cannot_be_made_changes_no_answer_and_the_next_command_makes_it(self):
         control = Site(self)
