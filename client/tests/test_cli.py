@@ -870,7 +870,7 @@ TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
 
 
 class StatsCommandTest(unittest.TestCase):
-    """`progon stats` through the command line (ИНВ-5, US-6, ФТ-009): 0 with an answer, 2 with none, 64 before any VM
+    """`progon stats` through the command line (INV-5, US-6, FR-009): 0 with an answer, 2 with none, 64 before any VM
     for a wrong argument; a profile named `stats` leaves the command as it is."""
 
     def setUp(self):

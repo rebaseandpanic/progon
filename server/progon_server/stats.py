@@ -526,7 +526,7 @@ def parse_since(text, now):
 
 
 def command(ctx, since_text, base, full):
-    """`stats` (protocol §3): the document of this VM for `[since, now)`; `base` the caller's, for «you». Takes no
+    """`stats` (protocol §3): the document of this VM for `[since, now)`; `base` the caller's, for "you". Takes no
     lock: not the state lock, a cleanup lock or a grant's."""
     if base is not None:
         grants_module.validate_text("base", base)

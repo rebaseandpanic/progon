@@ -239,7 +239,7 @@ class MergeTest(unittest.TestCase):
 
 
 class CoverageTest(unittest.TestCase):
-    """What the history and the records cover of the window (ФТ-006, SC-011, SC-024). The clock: 2027-01-15T08:00Z;
+    """What the history and the records cover of the window (FR-006, SC-011, SC-024). The clock: 2027-01-15T08:00Z;
     retention_days 7, history_months 6."""
 
     def setUp(self):
@@ -337,7 +337,7 @@ class CoverageTest(unittest.TestCase):
 
 
 class BelongingTest(unittest.TestCase):
-    """«You»: the grants of the caller's base, confirmed by a client outcome or inferred from the owner (Р-6, ИНВ-3,
+    """"You": the grants of the caller's base, confirmed by a client outcome or inferred from the owner (INV-3,
     SC-002, SC-003)."""
 
     def test_every_form_of_owner_and_outcome_belongs_as_the_convention_says(self):
@@ -415,7 +415,7 @@ class WindowTest(unittest.TestCase):
         self.assertEqual(inside, [GID % 1])
 
 
-# ---- the document of one VM (T008) ----------------------------------------------------
+# ---- the document of one VM -----------------------------------------------------------
 
 LABELS = {  # every label of client/docs/model.md "Verdict" -> its bucket
     "INFRASTRUCTURE FAILURE": "infra", "TIMEOUT": "timeout", "CANCELLED": "cancelled", "GREEN": "green",
@@ -451,7 +451,7 @@ def cells(table, name):
 
 
 class SkeletonTest(unittest.TestCase):
-    """An empty window still has every part of the document: zeros, `n = 0` and `null` (ФТ-007, SC-007)."""
+    """An empty window still has every part of the document: zeros, `n = 0` and `null` (FR-007, SC-007)."""
 
     def test_a_window_without_grants_has_the_whole_skeleton(self):
         site = StatsSite(self)
@@ -627,7 +627,7 @@ class PreparationTest(unittest.TestCase):
 
 
 class HistogramTest(unittest.TestCase):
-    """Exact seconds up to 20 s, geometric buckets of α = 0.05 above; nearest-rank percentiles (НФ-2, SC-015)."""
+    """Exact seconds up to 20 s, geometric buckets of α = 0.05 above; nearest-rank percentiles (NFR-2, SC-015)."""
 
     def close(self, value, exact):
         self.assertLessEqual(abs(value - exact), max(0.05 * exact, 1), (value, exact))
@@ -659,8 +659,8 @@ class HistogramTest(unittest.TestCase):
 
 
 class YouTest(unittest.TestCase):
-    """«You» in the short document: your confirmed projects, at most 100 of a VM, and no name of anyone else (ФТ-011,
-    ИНВ-2, НФ-1)."""
+    """"You" in the short document: your confirmed projects, at most 100 of a VM, and no name of anyone else (FR-011,
+    INV-2, NFR-1)."""
 
     def test_a_101st_project_goes_into_the_rest_and_an_inferred_grant_names_none(self):
         site = StatsSite(self)
@@ -709,7 +709,7 @@ class YouTest(unittest.TestCase):
 
 
 class FullDocumentTest(unittest.TestCase):
-    """One VM's full document keeps every counter apart (ФТ-007, ФТ-005, ФТ-008)."""
+    """One VM's full document keeps every counter apart (FR-007, FR-005, FR-008)."""
 
     def test_each_counter_of_the_full_document_is_its_own(self):
         site = StatsSite(self)
@@ -758,7 +758,7 @@ class FullDocumentTest(unittest.TestCase):
         self.assertEqual((full["expired"], full["ended"]), ({"activation": 1, "lease": 2}, 33))
 
 
-# ---- the command (T009) ---------------------------------------------------------------
+# ---- the command ----------------------------------------------------------------------
 
 class CommandTest(unittest.TestCase):
     """`stats` through the command line: `state_corrupt`, no lock held, the full answer after gc (protocol §3)."""

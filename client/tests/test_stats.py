@@ -22,7 +22,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "stats"
 
 
 class ArgumentsTest(unittest.TestCase):
-    """`--since`, `--full`, `--json` (ФТ-009, SC-005)."""
+    """`--since`, `--full`, `--json` (FR-009, SC-005)."""
 
     def test_every_form_of_since_gives_its_start_in_utc_and_its_own_label(self):
         cases = {"12h": NOW - 12 * 3600, "3d": NOW - 3 * 86400, "2w": NOW - 14 * 86400, "1d": NOW - 86400,
@@ -62,7 +62,7 @@ class ArgumentsTest(unittest.TestCase):
         self.assertEqual((both.full, both.json, both.period), (False, True, "3d"))
 
 
-# ---- the poll (T013) -------------------------------------------------------------------------
+# ---- the poll --------------------------------------------------------------------------------
 
 ROOT = "/srv/progon"
 
@@ -137,7 +137,7 @@ def vms(transport, count):
 
 
 class ClassifyTest(unittest.TestCase):
-    """Each VM ends in exactly one class (US-4, US-5, ФТ-010, ФТ-012, SC-006, SC-007)."""
+    """Each VM ends in exactly one class (US-4, US-5, FR-010, FR-012, SC-006, SC-007)."""
 
     def classify(self, stats_reply, hello_reply=None):
         transport = Transport({("u@h1", "stats"): stats_reply, ("u@h1", "hello"): hello_reply or SILENT})
@@ -223,7 +223,7 @@ class GateClock:
 
 
 class PollTest(unittest.TestCase):
-    """VMs are polled at once, each within its own 15 s from its own start (decision 15, ОСТ-4-7)."""
+    """VMs are polled at once, each within its own 15 s from its own start (decision 15)."""
 
     def wait_for(self, condition, what):
         for _ in range(1000):
@@ -341,7 +341,7 @@ class PollTest(unittest.TestCase):
         self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, files)
 
 
-# ---- the pool and the short output (T014) ---------------------------------------------------------------------
+# ---- the pool and the short output ----------------------------------------------------------------------------
 
 def answer(label, **fields):
     return stats.Poll(label, stats.VALID, document=vm_document(**fields))
@@ -376,7 +376,7 @@ TWO_VMS = [
 
 
 class ShortOutputTest(unittest.TestCase):
-    """The short output: at most 6 lines, the pool over the valid answers (US-1, US-6, ИНВ-1, ИНВ-5, ИНВ-9)."""
+    """The short output: at most 6 lines, the pool over the valid answers (US-1, US-6, INV-1, INV-5, INV-9)."""
 
     def test_the_pool_line_and_the_rest_read_as_the_mock_up(self):
         polls = TWO_VMS + [stats.Poll("vm3", stats.UNREACHABLE)]
@@ -608,7 +608,7 @@ class ShortOutputTest(unittest.TestCase):
             [{"refusal": "exceeds_static_cap", "count": 4}, {"refusal": "measurement_boundary", "count": 3}]])
 
 
-# ---- --json and --full (T015) ------------------------------------------------------------------------------
+# ---- --json and --full -------------------------------------------------------------------------------------
 
 def cell(no_outcome=0, other_labels=None, **counts):
     return {"verdicts": verdicts(**counts), "other_labels": other_labels or {}, "no_outcome": no_outcome}
@@ -736,7 +736,7 @@ RICH_POLLS = [stats.Poll("vm0", stats.UNREACHABLE), stats.Poll("vm1", stats.VALI
 
 
 class FullAndJsonTest(unittest.TestCase):
-    """`--json` and `--full` (US-2, US-6, ФТ-001, ФТ-007, SC-004, SC-008, SC-010, SC-011, SC-019)."""
+    """`--json` and `--full` (US-2, US-6, FR-001, FR-007, SC-004, SC-008, SC-010, SC-011, SC-019)."""
 
     POLLS = [stats.Poll("vm1", stats.VALID, document=VM1_FULL), stats.Poll("vm2", stats.VALID, document=VM2_FULL),
              stats.Poll("vm3", stats.UNREACHABLE)]
@@ -755,7 +755,7 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual((vm1["capacity"], vm1["peaks"]["grants"]), (VM1_FULL["capacity"], 5))
                 self.assertIsNone(document["vms"][2]["capacity"])
                 self.assertEqual(vm1["coverage"], VM1_FULL["coverage"])
-                # the grants of every VM in the order of their end, with all of ФТ-001
+                # the grants of every VM in the order of their end, with all of FR-001
                 self.assertEqual([(g["vm"], g["grant_id"]) for g in document["grants"]],
                                  [("vm2", "g-old"), ("vm1", "g-late"), ("vm1", "g-help")])
                 for key in ("owner", "base", "belonging", "project", "run_kind", "cpu", "memory_mib", "disk_mib",

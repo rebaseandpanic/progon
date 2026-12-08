@@ -2256,7 +2256,7 @@ class OutcomeCase(unittest.TestCase):
 
 
 class OutcomeDeliveryTest(OutcomeCase):
-    """The outcome goes after the summary and changes nothing of the run (US-3, ИНВ-4, SC-009)."""
+    """The outcome goes after the summary and changes nothing of the run (US-3, INV-4, SC-009)."""
 
     def test_the_summary_and_the_exit_code_are_those_of_a_run_without_it_whatever_happens_to_it(self):
         long = (12, json.dumps({"ok": False, "error": {"code": "report_unrecorded", "message": "not\n\trecorded " + "x" * 300,
