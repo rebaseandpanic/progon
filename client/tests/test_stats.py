@@ -547,7 +547,7 @@ class ShortOutputTest(unittest.TestCase):
                                                       "measurement_boundary": 3, "draining": 1})
         # the same two answers through --json: the output object holds the pool's and each VM's exact numbers
         code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
-        document = json.loads(out)
+        document = json.loads("\n".join(out))
         self.assertEqual(code, 0)
         self.assertEqual((document["pool"]["ended"], document["pool"]["wait"]["n"], document["pool"]["wait"]["max"]),
                          (8, 8, 125))
