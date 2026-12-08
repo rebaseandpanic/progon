@@ -540,6 +540,27 @@ class ShortOutputTest(unittest.TestCase):
                                                       "vm2": {"exceeds_static_cap": 4, "measurement_boundary": 3}})
         self.assertEqual(total["refusals"]["total"], {"transient_shortage": 2, "exceeds_static_cap": 4,
                                                       "measurement_boundary": 3, "draining": 1})
+        # the same two answers through --json: the output object holds the pool's and each VM's exact numbers
+        code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+        document = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual((document["pool"]["ended"], document["pool"]["wait"]["n"], document["pool"]["wait"]["max"]),
+                         (8, 8, 125))
+        self.assertEqual(document["pool"]["vms"], [
+            {"label": "vm1", "ended": {"numerator": 3, "denominator": 8}},
+            {"label": "vm2", "ended": {"numerator": 5, "denominator": 8}}])
+        self.assertEqual(document["pool"]["refusals"], {
+            "by_vm": [{"label": "vm1", "refusals": [{"refusal": "draining", "count": 1},
+                                                    {"refusal": "transient_shortage", "count": 2}]},
+                      {"label": "vm2", "refusals": [{"refusal": "exceeds_static_cap", "count": 4},
+                                                    {"refusal": "measurement_boundary", "count": 3}]}],
+            "total": [{"refusal": "draining", "count": 1}, {"refusal": "exceeds_static_cap", "count": 4},
+                      {"refusal": "measurement_boundary", "count": 3}, {"refusal": "transient_shortage", "count": 2}]})
+        self.assertEqual([(entry["label"], entry["ended"], entry["wait"]["n"], entry["wait"]["max"])
+                          for entry in document["by_vm"]], [("vm1", 3, 3, 40), ("vm2", 5, 5, 125)])
+        self.assertEqual([entry["refusals"]["total"] for entry in document["by_vm"]], [
+            [{"refusal": "draining", "count": 1}, {"refusal": "transient_shortage", "count": 2}],
+            [{"refusal": "exceeds_static_cap", "count": 4}, {"refusal": "measurement_boundary", "count": 3}]])
 
 
 # ---- --json and --full (T015) ------------------------------------------------------------------------------
