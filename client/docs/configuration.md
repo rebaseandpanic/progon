@@ -422,7 +422,8 @@ update.
   `report.json` and `summary.txt`, plus `progress.log` for a background run or a
   split part; other runs, or runs with `--keep`, also keep
   `results/` (raw reports and logs, `runner.log`) and `server/` (`calls.log`: one line per
-  server call, never the grant token; `live-errors.txt`; `diagnostics.json`).
+  server call, never the grant token; `live-errors.txt`; `diagnostics.json`) until the
+  run cache removes them (`run.keep_results_days`, see [Run cache](#run-cache)).
 - `<home>/groups/<group-id>/` — a split run: `group.json` with its parts, which
   are runs named `<group-id>-p<n>`; with `notify_command`, also the combined
   `summary.txt` and the `notified` marker.

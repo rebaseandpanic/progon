@@ -1107,6 +1107,15 @@ class KeptEvidenceTest(HistoryCase):
         store.write_json(self.evidence_file(), dict(kept, project="other"))
         self.assertFalse(self.keep("run", self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])))
 
+    def test_a_dry_run_answers_as_the_keeping_would_and_writes_nothing(self):
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertTrue(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))
+        self.assertFalse(self.evidence_file().exists())
+        self.evidence_file().parent.mkdir(parents=True)
+        self.evidence_file().write_text("not json")
+        self.assertFalse(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))
+        self.assertEqual(self.evidence_file().read_text(), "not json")
+
     def test_a_report_whose_mutants_are_not_of_their_form_is_an_error_of_the_read(self):
         broken = self.finished_run("demo-x", T0 + 10, [numbered(1, "Killed")])
         report = model.read_report(broken / "report.json")

@@ -720,12 +720,13 @@ def kept_evidence(config, project, kind):
     return records
 
 
-def keep_evidence(config, unit_kind, path):
+def keep_evidence(config, unit_kind, path, dry_run=False):
     """Before the cleanup removes a run or a group (`unit_kind` "run" or "group") whole: add what `history` would read
     of it to the evidence file of its project and kind. True when it is kept or there is nothing to keep (not a run
     or group of the history, a project or kind no profile can have, or nothing a mark is made of); False when the file
     cannot be read (it is not written over, and the run or group is not removed whole). A report whose mutants are
-    not of their form is an error of the read (ValueError), not a crash of the cleanup."""
+    not of their form is an error of the read (ValueError), not a crash of the cleanup. `dry_run`: the same answer,
+    nothing written."""
     from .profile import NAME_RE  # not at the top: profile reaches the command line, which imports this module
     path = Path(path)
     try:
@@ -745,8 +746,8 @@ def keep_evidence(config, unit_kind, path):
         return True
     target = evidence_path(config.home, project, kind)
     evidence_store, readable = _load_store(target, project, kind)
-    if not readable:
-        return False
+    if not readable or dry_run:
+        return readable
     target.parent.mkdir(parents=True, exist_ok=True)
     store.write_json(target, _add(evidence_store, record))
     return True

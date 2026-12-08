@@ -195,9 +195,19 @@ class TiersTest(RetentionCase):
         old = self.cache.run("old", 30)
         with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
             result = self.clean()
-        keep.assert_called_once_with(self.config, "run", old)
+        keep.assert_called_once_with(self.config, "run", old, False)
         self.assertEqual((result.runs, result.failed, result.raw), (0, 1, 1))
         self.assertEqual(self.names(old), sorted(COMPACT))  # its raw files go all the same: the history reads none
+
+    def test_a_dry_run_counts_a_run_whose_evidence_cannot_be_kept_as_the_cleanup_does(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        old = self.cache.run("old", 30)
+        with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
+            dry = self.clean(dry_run=True)
+        keep.assert_called_once_with(self.config, "run", old, True)
+        self.assertEqual((dry.runs, dry.failed), (0, 1))
+        self.assertTrue((old / "results").exists())
 
     def test_a_cleanup_that_cannot_read_a_report_of_the_history_goes_on(self):
         old = self.cache.run("old", 30)

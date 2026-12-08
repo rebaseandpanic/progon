@@ -343,11 +343,12 @@ def due(found, now, keep_days, keep_results_days):
     return whole, raw
 
 
-def _evidence_kept(config, unit):
-    """Keep what accepted mutants' history (acceptance.history) reads of a run or group about to be removed whole."""
+def _evidence_kept(config, unit, dry_run=False):
+    """Keep what accepted mutants' history (acceptance.history) reads of a run or group about to be removed whole
+    (`dry_run`: only whether it could be)."""
     from . import acceptance  # here: it brings the views (group, summary) the rest of the cleanup does not need
     try:
-        return acceptance.keep_evidence(config, unit.kind, unit.path)
+        return acceptance.keep_evidence(config, unit.kind, unit.path, dry_run)
     except (OSError, ValueError):
         return False
 
@@ -372,14 +373,14 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         if out_of_time():
             return result
         held = _usage(unit.path) + (sum(_usage(p) for p in unit.paths) if unit.kind == "group" else 0)
-        if dry_run:
-            gone = True
-        elif not _evidence_kept(config, unit):
+        if not _evidence_kept(config, unit, dry_run):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
             result.failed += 1
             raw.insert(0, unit)
             continue
+        elif dry_run:
+            gone = True
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
             # stays keeps its parts

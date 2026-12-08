@@ -281,7 +281,8 @@ way: all or none, under the same lock, each entry named once. Handles and the ru
 [docs/project-setup.md](docs/project-setup.md#accepting-survivors).
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
-when a run is not green or `--keep` is given; they are never printed by default.
+when a run is not green or `--keep` is given, until the run cache removes them (after 2 days by default:
+[docs/configuration.md](docs/configuration.md#run-cache)); they are never printed by default.
 `show` marks a log or an attachment the run directory no longer holds with `(not on disk)`.
 
 **Run cache.** progon removes old runs itself: the raw results of a run that ended more than 2 days ago
