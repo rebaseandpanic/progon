@@ -2267,7 +2267,7 @@ class OutcomeDeliveryTest(OutcomeCase):
             real_cleanup = orchestrate._cleanup
 
             def to_the_end_of_the_budget(*args):  # a hung report is waited for only to the budget's end
-                clocks[-1].now += 9.9
+                clocks[-1].now += 9.4
                 return real_cleanup(*args)
 
             for name, reply in behaviours.items():
@@ -2361,8 +2361,8 @@ class OutcomeDeliveryTest(OutcomeCase):
 
         real_cleanup = orchestrate._cleanup
 
-        def cleanup(*args):  # 9.9 s after the last line pass in the main thread, before the sender looks
-            clocks[0].now += 9.9
+        def cleanup(*args):  # 9.4 s after the last line pass in the main thread, before the sender looks
+            clocks[0].now += 9.4
             cleaned.set()
             return real_cleanup(*args)
 
@@ -2380,14 +2380,14 @@ class OutcomeDeliveryTest(OutcomeCase):
         self.assertEqual(len(anchor), 1)
         self.assertGreaterEqual(anchor[0], len(summary))  # the summary took managed time
         self.assertTrue(self.reached.wait(5))
-        # from the last line on: 10 s, of which 9.9 have passed; the summary's own seconds count for nothing
+        # from the last line on: 9.5 s, of which 9.4 have passed; the summary's own seconds count for nothing
         [(_, _, _, _, limit)] = self.reports(events)
-        self.assertAlmostEqual(limit, anchor[0] + 10 - (anchor[0] + 9.9), places=6)
+        self.assertAlmostEqual(limit, anchor[0] + 9.5 - (anchor[0] + 9.4), places=6)
         [sender] = [thread for thread in RecordingThread.made if thread.name == "progon-report"]
         self.assertTrue(sender.daemon)
         self.assertEqual(len(sender.joins), 1)
         self.assertAlmostEqual(sender.joins[0], 0.1, places=6)
-        self.assertEqual(orchestrate.REPORT_BUDGET_SECONDS, 10)
+        self.assertEqual(orchestrate.REPORT_BUDGET_SECONDS, 9.5)
 
     def test_a_report_thread_that_cannot_start_changes_neither_the_output_nor_the_exit(self):
         control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))

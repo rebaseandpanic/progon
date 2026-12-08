@@ -341,8 +341,9 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     return code
 
 
-# How long after the summary the client's outcome may hold the process (its `report` call included).
-REPORT_BUDGET_SECONDS = server.REPORT_MAX_SECONDS
+# How long after the summary's last line the client's outcome may hold the process (its `report` call included):
+# below the 10 s the run promises, so that the end of the interpreter after it still fits in them.
+REPORT_BUDGET_SECONDS = 9.5
 
 
 def _send_outcome(delivery, report, deadline, clock):
@@ -361,7 +362,7 @@ def _send_outcome(delivery, report, deadline, clock):
         try:
             if left <= 0:
                 raise server.ServerError(delivery["grant"].server.label, "report", server.CALL_TIMEOUT,
-                                         "no time left of the %d s after the summary" % REPORT_BUDGET_SECONDS)
+                                         "no time left of the %g s after the summary" % REPORT_BUDGET_SECONDS)
             delivery["grant"].report(label, delivery["waited"], delivery["base"], counts, timeout=left)
         except Exception as exc:  # noqa: BLE001 - the outcome is a record for `stats`; the run is over and shown
             delivery["log"]("report not sent: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))

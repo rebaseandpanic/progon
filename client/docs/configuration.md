@@ -156,7 +156,7 @@ prepared by this client keeps it in its `run.json`, and after the summary sends 
 grant's VM with the run's verdict, counters and the seconds it waited for quota, when the
 VM takes it (`report`, server/docs/protocol.md §3). Sending it never changes the output,
 the exit code or the moment of the summary, holds the process at most 10 s after the
-summary, and a failure is written only to the run's `server/calls.log`.
+summary (the call gets at most 9.5 s from its last line, the rest is left for the process to end), and a failure is written only to the run's `server/calls.log`.
 
 **`run.owner_env`** lists more variables with a session id: an agent CLI progon
 does not recognise, or a site's own session id. It is a list of environment
