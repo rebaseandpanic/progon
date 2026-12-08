@@ -2160,11 +2160,11 @@ class FingerprintHookTest(RunFlowCase):
 
 # ---- the client's outcome after the summary (protocol §3 `report`) ---------------------------------------------
 
-FAILED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "done", "1", "5")],
+FAILED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "done", "0", "5")],
                              [{"Action": "pass", "Package": "p", "Test": "TestA", "Elapsed": 0},
                               {"Action": "fail", "Package": "p", "Test": "TestB", "Elapsed": 0},
                               {"Action": "skip", "Package": "p", "Test": "TestC", "Elapsed": 0}])
-FEATURES = ["export_paths", "token_stdin", "report", "stats"]
+REPORT_FEATURES = ["export_paths", "token_stdin", "report", "stats"]
 WITHOUT_REPORT = ["export_paths", "token_stdin"]
 BASE_SPEC = dict(SPEC, owner_base="agent-base")
 
@@ -2229,6 +2229,7 @@ class OutcomeCase(unittest.TestCase):
         fake.run = run
 
         def emit(line, final=False):
+            line = line.replace(str(home), "<home>")  # each run has a home of its own: its paths compare as one
             events.append(("line", line))
             if on_line is not None:
                 on_line(line, clock)
@@ -2273,7 +2274,7 @@ class OutcomeDeliveryTest(OutcomeCase):
                     self.reached.clear()
                     hang = reply is None
                     code, events, run_dir, _ = self.run_case(
-                        self.replies(FEATURES, reply or ok(), release=release_reply), hang=hang,
+                        self.replies(REPORT_FEATURES, reply or ok(), release=release_reply), hang=hang,
                         on_line=to_the_end_of_the_budget if hang else None)
                     self.assertTrue(self.reached.wait(5))
                     self.assertEqual((code, self.lines(events)), (control_code, control_lines))
@@ -2286,7 +2287,7 @@ class OutcomeDeliveryTest(OutcomeCase):
 
     def test_a_run_json_prepared_before_it_sends_nothing_and_runs_as_before(self):
         control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT), spec=SPEC)
-        code, events, _, _ = self.run_case(self.replies(FEATURES, ok()), spec=SPEC)
+        code, events, _, _ = self.run_case(self.replies(REPORT_FEATURES, ok()), spec=SPEC)
         self.assertEqual((code, self.lines(events)), (control_code, self.lines(control)))
         self.assertEqual(self.reports(events), [])
 
@@ -2295,7 +2296,7 @@ class OutcomeDeliveryTest(OutcomeCase):
                  ("INFRASTRUCTURE FAILURE", {"image": fail("image_pull_failed", 12)}))
         for label, overrides in cases:
             with self.subTest(label=label):
-                code, events, run_dir, _ = self.run_case(self.replies(FEATURES, ok(), **overrides))
+                code, events, run_dir, _ = self.run_case(self.replies(REPORT_FEATURES, ok(), **overrides))
                 report = model.read_report(run_dir / "report.json")
                 [(_, host, argv, stdin, _)] = self.reports(events)
                 self.assertEqual(self.argument(argv, "--verdict"), label)
@@ -2312,9 +2313,9 @@ class OutcomeDeliveryTest(OutcomeCase):
 
     def test_the_wait_counts_every_attempt_and_the_outcome_goes_to_the_grant_of_the_run_with_its_latest_token(self):
         busy = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "retryable": True})
-        replies = self.replies(FEATURES, ok())
+        replies = self.replies(REPORT_FEATURES, ok())
         replies["acquire"] = [busy, busy, SILENT, ok(grant_id="g-1", token="tok-latest", workdir=ROOT + "/runs/g-1",
-                                                     activation_deadline="d", features=FEATURES, replayed=True)]
+                                                     activation_deadline="d", features=REPORT_FEATURES, replayed=True)]
         clock_marks = {}
 
         class Timed(PerHostServer):
@@ -2330,7 +2331,7 @@ class OutcomeDeliveryTest(OutcomeCase):
                 return result
 
         fake = Timed(Clock(), replies, "u@h1", {
-            "acquire": [busy, busy, SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", features=FEATURES,
+            "acquire": [busy, busy, SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", features=REPORT_FEATURES,
                                                         replayed=True)],
             "release": ok(state="released")})
         code, events, run_dir, _ = self.run_case(None, spec=dict(BASE_SPEC, quota_wait_seconds=600), fake=fake)
@@ -2355,7 +2356,7 @@ class OutcomeDeliveryTest(OutcomeCase):
         RecordingThread.made = []
         with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
             # supervise sets signal handlers, so it runs on the main thread; the held report is let go at cleanup
-            code, events, _, clock = self.run_case(self.replies(FEATURES, ok()), hang=True, on_line=nearly_at_the_end)
+            code, events, _, clock = self.run_case(self.replies(REPORT_FEATURES, ok()), hang=True, on_line=nearly_at_the_end)
         self.assertEqual(len(moved), 1)
         self.assertTrue(self.reached.wait(5))
         [(_, _, _, _, limit)] = self.reports(events)
@@ -2409,7 +2410,7 @@ class PreparedBaseTest(ModeCase):
         clock = Clock()
         replies = default_replies()
         replies.update(acquire=ok(grant_id=grant_id, token=token, workdir=ROOT + "/runs/" + grant_id,
-                                  activation_deadline="d", features=FEATURES),
+                                  activation_deadline="d", features=REPORT_FEATURES),
                        report=ok(grant_id=grant_id, at="t", oseq=1, changed=True), results=(0, results, b""))
         fake = FakeServer(clock, replies)
         home = Path(tempfile.mkdtemp())
@@ -2432,7 +2433,7 @@ class PreparedBaseTest(ModeCase):
                                 ("u@h2", "g-b", b"tok-b\n", "FAILED", "team")])
 
     def test_a_prepared_run_sends_the_base_of_its_config_not_its_owner(self):
-        [run_dir] = self.prepared()
+        [run_dir] = self.prepared("./calc")
         self.assertEqual(json.loads((run_dir / "run.json").read_text())["owner_base"], load_config().owner_base)
         self.assertEqual(self.finish(run_dir, "u@h1", "g-1", "tok-1", GREEN_RESULTS),
                          [("u@h1", "g-1", b"tok-1\n", "GREEN", "team")])
