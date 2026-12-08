@@ -3,6 +3,8 @@
 import calendar
 import copy
 import json
+import math
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +18,7 @@ from progon.config import Config
 from progon.errors import UsageError
 
 NOW = float(calendar.timegm((2026, 12, 8, 13, 30, 15)))
+FIXTURES = Path(__file__).parent / "fixtures" / "stats"
 
 
 class ArgumentsTest(unittest.TestCase):
@@ -75,11 +78,19 @@ SILENT = (255, b"", b"ssh: connect to host h port 22: Connection refused\n")
 
 
 def distribution(values=()):
-    exact = {}
+    """A distribution of format 1 (protocol §3), written out from its definition: whole seconds up to 20, above that
+    the least k with value <= 20 * 1.05^k."""
+    exact, geometric = {}, {}
     for value in values:
-        exact[value] = exact.get(value, 0) + 1
+        if value <= 20:
+            exact[value] = exact.get(value, 0) + 1
+        else:
+            k = 1
+            while 20 * 1.05 ** k < value:
+                k += 1
+            geometric[k] = geometric.get(k, 0) + 1
     return {"n": len(values), "max": max(values) if values else None, "exact": [[k, exact[k]] for k in sorted(exact)],
-            "geometric": [], "exact_limit": 20, "alpha": 0.05}
+            "geometric": [[k, geometric[k]] for k in sorted(geometric)], "exact_limit": 20, "alpha": 0.05}
 
 
 def vm_document(**overrides):
@@ -275,6 +286,236 @@ class PollTest(unittest.TestCase):
         self.assertEqual([(r.label, r.status) for r in results], [("vm1", stats.UNREACHABLE), ("vm2", stats.VALID)])
         self.assertIn("u@h1", [host for host, _, _, _ in transport.calls])
         self.assertEqual({path: path.read_bytes() for path in home.rglob("*") if path.is_file()}, files)
+
+
+# ---- the pool and the short output (T014) ---------------------------------------------------------------------
+
+def answer(label, **fields):
+    return stats.Poll(label, stats.VALID, document=vm_document(**fields))
+
+
+def mine(confirmed=0, inferred=0, cpu_hours=0):
+    return {"confirmed": confirmed, "inferred": inferred, "cpu_hours": cpu_hours}
+
+
+def projects(items=(), rest=0, truncated=False):
+    return {"items": [{"project": name, "grants": count} for name, count in items], "rest": rest,
+            "truncated": truncated}
+
+
+def verdicts(**counts):
+    return dict({name: 0 for name in stats.BUCKETS}, **counts)
+
+
+def exact_percentile(values, fraction):
+    ordered = sorted(values)
+    return ordered[max(1, math.ceil(fraction * len(ordered))) - 1]
+
+
+TWO_VMS = [
+    answer("vm1", ended=41, live=4, with_outcome=40, verdicts=verdicts(infra=2, timeout=1, green=37), oom=1,
+           expired={"activation": 1, "lease": 0}, mine=mine(3, 1, 2.5), projects=projects([("progon", 2), ("calc", 1)]),
+           wait=distribution([0] * 30), preparation=distribution([18] * 10), run=distribution([100] * 41)),
+    answer("vm2", ended=59, live=5, with_outcome=57, verdicts=verdicts(cancelled=1, green=56), oom=0,
+           expired={"activation": 0, "lease": 1}, mine=mine(2, 0, 1.0), projects=projects([("progon", 2)]),
+           wait=distribution([252] * 3), run=distribution([100] * 59)),
+]
+
+
+class ShortOutputTest(unittest.TestCase):
+    """The short output: at most 6 lines, the pool over the valid answers (US-1, US-6, ИНВ-1, ИНВ-5, ИНВ-9)."""
+
+    def test_the_pool_line_and_the_rest_read_as_the_mock_up(self):
+        polls = TWO_VMS + [stats.Poll("vm3", stats.UNREACHABLE)]
+        code, lines = stats.short_lines(polls, "7d", "team")
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, [
+            "pool 7d: 100 runs  vm1 41% vm2 59%  now: 9 running",
+            "wait: p50 0s p95 4m12s | prep p50 18s | run p50 1m40s",
+            "verdicts: INFRA 2.1% TIMEOUT 1% CANCELLED 1% OOM 1% expired 2% (no verdict: 3%)",
+            "you (team): 6 runs 6%, 3.5 cpu·h; top projects (of 5 confirmed): progon 80%, calc 20%",
+            "vm3 unreachable",
+        ])
+
+    def test_at_most_six_lines_for_any_number_of_vms_and_any_mix_and_the_order_changes_only_the_labels(self):
+        kinds = [lambda label: stats.Poll(label, stats.VALID, document=TWO_VMS[0].document),
+                 lambda label: stats.Poll(label, stats.VALID, document=TWO_VMS[1].document),
+                 lambda label: stats.Poll(label, stats.UNREACHABLE),
+                 lambda label: stats.Poll(label, stats.TOO_OLD),
+                 lambda label: stats.Poll(label, stats.FAILED, "bad_reply"),
+                 lambda label: stats.Poll(label, stats.CORRUPT),
+                 lambda label: answer(label, coverage=dict(vm_document()["coverage"], data_since="2026-12-03T00:00:00Z",
+                                                           incomplete=[{"month": "2026-11", "source": "history",
+                                                                        "reason": "missing"}]))]
+        for count in (1, 3, 12):
+            for shift in range(len(kinds)):
+                with self.subTest(vms=count, shift=shift):
+                    makers = [kinds[(shift + index) % len(kinds)] for index in range(count)]
+                    polls = [make("vm%d" % index) for index, make in enumerate(makers, 1)]
+                    code, lines = stats.short_lines(polls, "7d", "team")
+                    self.assertLessEqual(len(lines), 6)
+                    self.assertEqual(len([line for line in lines if re.search(r"\bvm\d+\b.*;", line)]),
+                                     1 if len(stats.marks(polls)) > 1 else 0)
+                    reversed_polls = [make("vm%d" % index) for index, make in enumerate(reversed(makers), 1)]
+                    other_code, other = stats.short_lines(reversed_polls, "7d", "team")
+                    self.assertEqual(other_code, code)
+                    if code == 0:
+                        self.assertEqual(other[1:4], lines[1:4])  # nothing of the pool depends on the order
+                        self.assertEqual(lines[0].split("  ")[0], other[0].split("  ")[0])
+                        self.assertEqual(sorted(re.findall(r"vm\d+ (\S+%)", lines[0])),
+                                         sorted(re.findall(r"vm\d+ (\S+%)", other[0])))
+                    unlabelled = sorted(re.sub(r"vm\d+", "vmN", mark) for mark in stats.marks(polls))
+                    self.assertEqual(unlabelled, sorted(re.sub(r"vm\d+", "vmN", mark)
+                                                        for mark in stats.marks(reversed_polls)))
+
+    def test_the_pool_adds_the_valid_answers_only(self):
+        polls = TWO_VMS + [stats.Poll("vm3", stats.FAILED, "bad_reply"), stats.Poll("vm4", stats.TOO_OLD)]
+        total = stats.pool(polls)
+        self.assertEqual((total["ended"], total["live"], total["vms"]), (100, 9, ["vm1", "vm2"]))
+        _, lines = stats.short_lines(polls, "3d", "team")
+        self.assertEqual(lines[0], "pool 3d: 100 runs  vm1 41% vm2 59%  now: 9 running")
+
+    def test_verdict_shares_count_from_the_grants_with_an_outcome_and_oom_and_expired_from_all(self):
+        line = stats.short_lines([answer("vm1", ended=10, with_outcome=1, verdicts=verdicts(timeout=1), oom=1)],
+                                 "7d", "team")[1][2]
+        self.assertEqual(line, "verdicts: INFRA 0% TIMEOUT 100% CANCELLED 0% OOM 10% expired 0% (no verdict: 90%)")
+        line = stats.short_lines([answer("vm1", ended=4, with_outcome=4, verdicts=verdicts(green=4))], "7d", "team")[1][2]
+        self.assertEqual(line, "verdicts: INFRA 0% TIMEOUT 0% CANCELLED 0% OOM 0% expired 0%")
+        line = stats.short_lines([answer("vm1", ended=100000, with_outcome=100000,
+                                         verdicts=verdicts(infra=1, green=99999))], "7d", "team")[1][2]
+        self.assertTrue(line.startswith("verdicts: INFRA <0.1% "), line)
+        line = stats.short_lines([answer("vm1", ended=3, with_outcome=0)], "7d", "team")[1][2]
+        self.assertEqual(line, "verdicts: INFRA - TIMEOUT - CANCELLED - OOM 0% expired 0% (no verdict: 100%)")
+
+    def test_pool_percentiles_come_from_the_merged_distributions(self):
+        first, second = [1, 2, 3], [100, 100, 100, 100, 130]
+        merged = stats.merge_distributions([distribution(first), distribution(second)])
+        self.assertEqual((merged["n"], merged["max"]), (8, 130))
+        for fraction, exact in ((0.5, 100), (0.95, 130)):  # nearest rank over 1 2 3 100 100 100 100 130
+            self.assertEqual(exact_percentile(first + second, fraction), exact)
+            self.assertLessEqual(abs(stats.percentile(merged, fraction) - exact), max(0.05 * exact, 1))
+        # the mean of each VM's p50 (2 and 100) would be 51
+        line = stats.short_lines([answer("vm1", ended=3, wait=distribution(first)),
+                                  answer("vm2", ended=5, wait=distribution(second))], "7d", "team")[1][1]
+        self.assertTrue(line.startswith("wait: p50 1m40s p95 2m10s |"), line)
+        line = stats.short_lines([answer("vm1", ended=2)], "7d", "team")[1][1]
+        self.assertEqual(line, "wait: p50 - p95 - | prep p50 - | run p50 -")
+        self.assertEqual([stats.duration(value) for value in (0, 252, 100, 7500, None)],
+                         ["0s", "4m12s", "1m40s", "2h05m", "-"])
+
+    def test_your_projects_are_summed_over_the_vms_before_the_top_two(self):
+        polls = [answer("vm1", ended=12, mine=mine(12), projects=projects([("beta", 5), ("gamma", 4), ("alpha", 3)])),
+                 answer("vm2", ended=12, mine=mine(12), projects=projects([("delta", 5), ("eps", 4), ("alpha", 3)]))]
+        you = stats.short_lines(polls, "7d", "team")[1][3]
+        self.assertEqual(you, "you (team): 24 runs 100%, 0 cpu·h; top projects (of 24 confirmed): alpha 25%, beta 21%, "
+                              "others 54%")
+
+    def test_a_vm_that_cut_its_projects_makes_the_shares_approximate_and_its_rest_goes_to_others(self):
+        polls = [answer("vm1", ended=3, mine=mine(3), projects=projects([("a", 3)])),
+                 answer("vm2", ended=100, mine=mine(100), projects=projects([("a", 40)], rest=60, truncated=True))]
+        you = stats.short_lines(polls, "7d", "team")[1][3]
+        self.assertTrue(you.endswith("; top projects (of 103 confirmed): a ~42%, others ~58%"), you)
+
+    def test_without_a_confirmed_grant_there_is_no_tail_and_an_inferred_project_is_never_named(self):
+        you = stats.short_lines([answer("vm1", ended=10, mine=mine(0, 5, 0.3))], "7d", "team")[1][3]
+        self.assertEqual(you, "you (team): 5 runs 50%, 0.3 cpu·h")
+        you = stats.short_lines([answer("vm1", ended=10, mine=mine(2, 8, 12.4), projects=projects([("mine", 2)]))],
+                                "7d", "team")[1][3]
+        self.assertEqual(you, "you (team): 10 runs 100%, 12 cpu·h; top projects (of 2 confirmed): mine 100%")
+
+    def test_your_line_counts_only_the_answers_for_the_base_of_this_machine(self):
+        by_base = {"team": vm_document(ended=10, mine=mine(2, 0, 1), projects=projects([("ours", 2)])),
+                   "team/codex=x": vm_document(ended=10, mine=mine(7, 0, 9), projects=projects([("theirs", 7)]))}
+
+        def reply(argv, timeout):
+            return ok(**by_base[argv[argv.index("--base") + 1]])
+
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        config = Config(["u@h1"], ROOT, None, None, home, [], None, "f.toml", run_owner="team")
+        transport = Transport({("u@h1", "stats"): reply})
+        polls = stats.ask_pool(config, transport, stats.parse_args([], NOW))
+        you = stats.short_lines(polls, "7d", config.owner_base)[1][3]
+        self.assertEqual(you, "you (team): 2 runs 20%, 1 cpu·h; top projects (of 2 confirmed): ours 100%")
+
+    def test_the_line_shows_the_base_never_an_owner_with_its_session_nor_another_owner(self):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        config = Config(["u@h1"], ROOT, None, None, home, [], None, "f.toml", run_owner="team")
+        transport = Transport({("u@h1", "stats"): ok(**vm_document(ended=4, mine=mine(1), projects=projects([("p", 1)])))})
+        with mock.patch.dict("os.environ", {"CLAUDE_CODE_SESSION_ID": "s1"}):
+            self.assertNotEqual(config.owner, config.owner_base)
+            _, lines = stats.short_lines(stats.ask_pool(config, transport, stats.parse_args([], NOW)), "7d",
+                                         config.owner_base)
+        text = "\n".join(lines)
+        self.assertIn("you (team): 1 runs", text)
+        self.assertNotIn(config.owner, text)
+        self.assertNotIn("claude=", text)
+
+    def test_exit_codes_and_marks(self):
+        empty = answer("vm1")
+        self.assertEqual(stats.short_lines([empty], "7d", "team"),
+                         (0, ["pool 7d: 0 runs", "wait: -", "verdicts: -", "you (team): -"]))
+        code, lines = stats.short_lines([answer("vm1", live=3)], "7d", "team")
+        self.assertEqual((code, lines[0]), (0, "pool 7d: 0 runs  now: 3 running"))
+        for other, mark in ((stats.Poll("vm2", stats.UNREACHABLE), "vm2 unreachable"),
+                            (stats.Poll("vm2", stats.FAILED, "internal_error"), "vm2: stats failed (internal_error)"),
+                            (stats.Poll("vm2", stats.CORRUPT), "vm2: state corrupt, admission closed")):
+            with self.subTest(mark=mark):
+                code, lines = stats.short_lines([TWO_VMS[0], other], "7d", "team")
+                self.assertEqual((code, lines[-1]), (0, mark))
+        self.assertEqual(stats.short_lines([empty, stats.Poll("vm2", stats.TOO_OLD), stats.Poll("vm3", stats.TOO_OLD)],
+                                           "7d", "team"),
+                         (0, ["pool 7d: 0 runs", "wait: -", "verdicts: -", "you (team): -",
+                              "vm2: server too old for stats, update it; vm3: server too old for stats, update it"]))
+        nothing = {
+            "three old": [stats.Poll("vm%d" % i, stats.TOO_OLD) for i in (1, 2, 3)],
+            "three failed": [stats.Poll("vm%d" % i, stats.FAILED, "internal_error") for i in (1, 2, 3)],
+            "three unreachable": [stats.Poll("vm%d" % i, stats.UNREACHABLE) for i in (1, 2, 3)],
+            "one corrupt": [stats.Poll("vm1", stats.CORRUPT)],
+            "a mix": [stats.Poll("vm1", stats.UNREACHABLE), stats.Poll("vm2", stats.TOO_OLD),
+                      stats.Poll("vm3", stats.FAILED, "bad_reply"), stats.Poll("vm4", stats.CORRUPT)],
+        }
+        for name, polls in nothing.items():
+            with self.subTest(case=name):
+                code, lines = stats.short_lines(polls, "7d", "team")
+                self.assertEqual((code, len(lines)), (2, 1))
+                self.assertTrue(lines[0].endswith("; ".join(stats.marks(polls))), lines)
+                for result in polls:
+                    self.assertIn(result.label, lines[0])
+
+    def test_marks_of_a_valid_answer_whose_coverage_is_short(self):
+        coverage = vm_document()["coverage"]
+        cases = (({"incomplete": [{"month": "2026-11", "source": "history", "reason": "unreadable"}]},
+                  "vm1: history incomplete"),
+                 ({"data_since": "2026-12-03T10:00:00Z"}, "vm1: data since 2026-12-03"))
+        for change, mark in cases:
+            with self.subTest(mark=mark):
+                _, lines = stats.short_lines([answer("vm1", coverage=dict(coverage, **change))], "7d", "team")
+                self.assertEqual(lines[-1], mark)
+        _, lines = stats.short_lines([answer("vm1")], "7d", "team")
+        self.assertEqual(len(lines), 4)  # a covered window without grants: no mark
+
+    def test_a_document_the_server_wrote_after_an_infrastructure_failure_prints_a_nonzero_infra(self):
+        raw = (FIXTURES / "infra-vm.json").read_bytes()
+        transport = Transport({("u@h1", "stats"): (0, raw, b"")})
+        [result] = stats.poll(vms(transport, 1), NOW, "alice", False)
+        self.assertEqual(result.status, stats.VALID)
+        _, lines = stats.short_lines([result], "7d", "alice")
+        self.assertTrue(lines[2].startswith("verdicts: INFRA 100% "), lines)
+
+    def test_two_different_answers_keep_n_max_and_each_vms_refusals(self):
+        polls = [answer("vm1", ended=3, wait=distribution([1, 5, 40]),
+                        refusals=[{"refusal": "transient_shortage", "count": 2}, {"refusal": "draining", "count": 1}]),
+                 answer("vm2", ended=5, wait=distribution([2, 3, 30, 90, 125]),
+                        refusals=[{"refusal": "exceeds_static_cap", "count": 4},
+                                  {"refusal": "measurement_boundary", "count": 3}])]
+        total = stats.pool(polls)
+        self.assertEqual((total["wait"]["n"], total["wait"]["max"]), (8, 125))
+        self.assertEqual(total["refusals"]["by_vm"], {"vm1": {"transient_shortage": 2, "draining": 1},
+                                                      "vm2": {"exceeds_static_cap": 4, "measurement_boundary": 3}})
+        self.assertEqual(total["refusals"]["total"], {"transient_shortage": 2, "exceeds_static_cap": 4,
+                                                      "measurement_boundary": 3, "draining": 1})
 
 
 if __name__ == "__main__":

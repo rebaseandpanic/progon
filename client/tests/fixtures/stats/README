@@ -1,0 +1,12 @@
+infra-vm.json is the raw stdout of progon-server `stats`, unedited: the document a VM answers after a grant whose
+image pull failed and whose client reported INFRASTRUCTURE FAILURE. The client's tests read it to check that the
+bucket the server counts that verdict in is the one the client prints as INFRA.
+
+How it was taken, from a checkout with server/ on sys.path, through the server's test site (server/tests/support.py,
+`Site`: the real command line, `cli.main`, with Docker and image preparation replaced by doubles):
+
+1. `acquire` for the owner `alice`, then `image` with a `FakePreparation.pull` that fails (`pull_failed`, exit 12);
+2. `release`, then `report --verdict "INFRASTRUCTURE FAILURE" --waited-seconds 0 --base alice`;
+3. the clock moved 5 s, then `stats --base alice`; its stdout saved as it is.
+
+Take it again the same way when the format of the `stats` document changes.

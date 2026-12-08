@@ -5,6 +5,7 @@ The window is `[start, the moment of the query)`: its start in UTC, each VM plac
 
 import calendar
 import datetime
+import math
 import numbers
 import re
 import threading
@@ -213,3 +214,206 @@ def ask_pool(config, transport, options, clock=time):
     """Poll the configured VMs with the caller's base (`Config.owner_base`, never the owner with its session)."""
     servers = server.servers_from(config, transport)
     return poll(servers, options.since, config.owner_base, options.full or options.json, clock)
+
+
+# ---- the pool: the valid answers brought together (protocol §3 `stats`) -------------------------------------
+
+# The distributions of format 1: whole seconds up to `exact_limit` exactly, above it geometric buckets
+# (limit * (1 + alpha)^(k-1), limit * (1 + alpha)^k]; `n` and `max` exact.
+EXACT_LIMIT = 20
+ALPHA = 0.05
+EXIT_NO_ANSWER = 2
+# The buckets the verdict line shows, under the labels of the client's summary (decision 9).
+SHOWN_VERDICTS = (("infra", "INFRA"), ("timeout", "TIMEOUT"), ("cancelled", "CANCELLED"))
+NO_VALUE = "-"
+
+
+def merge_distributions(distributions):
+    """One distribution of the values of all: counts added per second and per bucket, `n` summed and `max` the
+    largest, both exact."""
+    exact, geometric, total, largest = {}, {}, 0, None
+    limit, alpha = EXACT_LIMIT, ALPHA
+    for distribution in distributions:
+        limit, alpha = distribution.get("exact_limit", limit), distribution.get("alpha", alpha)
+        total += distribution["n"]
+        if distribution["max"] is not None:
+            largest = distribution["max"] if largest is None else max(largest, distribution["max"])
+        for table, cells in ((exact, distribution["exact"]), (geometric, distribution["geometric"])):
+            for key, count in cells:
+                table[key] = table.get(key, 0) + count
+    return {"n": total, "max": largest, "exact": [[key, exact[key]] for key in sorted(exact)],
+            "geometric": [[key, geometric[key]] for key in sorted(geometric)], "exact_limit": limit, "alpha": alpha}
+
+
+def percentile(distribution, fraction):
+    """The nearest-rank percentile, as the server defines it: the value of rank ceil(fraction * n) (at least 1); a
+    geometric bucket stands for its upper bound, never above `max`. None without a value."""
+    total = distribution["n"]
+    if not total:
+        return None
+    rank = max(1, math.ceil(fraction * total))
+    seen = 0
+    for second, count in distribution["exact"]:
+        seen += count
+        if seen >= rank:
+            return second
+    growth = 1 + distribution.get("alpha", ALPHA)
+    for index, count in distribution["geometric"]:
+        seen += count
+        if seen >= rank:
+            return min(round(distribution.get("exact_limit", EXACT_LIMIT) * growth ** index, 3), distribution["max"])
+    return distribution["max"]
+
+
+def pool(polls):
+    """The valid answers of `polls` brought together: exact sums, merged distributions, your projects summed over the
+    VMs, the refusals of each VM kept under its label and summed by kind. Nothing of an invalid answer is taken."""
+    valid = [result for result in polls if result.status == VALID]
+    documents = [result.document for result in valid]
+    projects, refusals_by_vm, refusals = {}, {}, {}
+    for result in valid:
+        for item in result.document["projects"]["items"]:
+            projects[item["project"]] = projects.get(item["project"], 0) + item["grants"]
+        kinds = {}
+        for entry in result.document.get("refusals") or ():
+            kinds[entry["refusal"]] = kinds.get(entry["refusal"], 0) + entry["count"]
+            refusals[entry["refusal"]] = refusals.get(entry["refusal"], 0) + entry["count"]
+        refusals_by_vm[result.label] = kinds
+
+    def total(key):
+        return sum(document[key] for document in documents)
+
+    def field_total(part, key):
+        return sum(document[part][key] for document in documents)
+
+    return {
+        "vms": [result.label for result in valid],
+        "ended_by_vm": {result.label: result.document["ended"] for result in valid},
+        "ended": total("ended"), "live": total("live"), "with_outcome": total("with_outcome"), "oom": total("oom"),
+        "verdicts": {name: field_total("verdicts", name) for name in BUCKETS},
+        "expired": {name: field_total("expired", name) for name in ("activation", "lease")},
+        "mine": {"confirmed": field_total("mine", "confirmed"), "inferred": field_total("mine", "inferred"),
+                 "cpu_hours": round(sum(document["mine"]["cpu_hours"] for document in documents), 6)},
+        "projects": {"counts": projects, "rest": sum(document["projects"]["rest"] for document in documents),
+                     "truncated": any(document["projects"]["truncated"] for document in documents)},
+        "wait": merge_distributions(document["wait"] for document in documents),
+        "preparation": merge_distributions(document["preparation"] for document in documents),
+        "run": merge_distributions(document["run"] for document in documents),
+        "refusals": {"by_vm": refusals_by_vm, "total": refusals},
+    }
+
+
+# ---- the short output (US-1): at most 6 lines -------------------------------------------------------
+
+def percent(part, whole):
+    """`41%`, `1.8%`, `<0.1%` for a share that is not zero but would print as one; `-` without a whole."""
+    if not whole:
+        return NO_VALUE
+    value = 100.0 * part / whole
+    if value >= 10:
+        text = "%d" % round(value)
+    elif part and value < 0.05:
+        return "<0.1%"
+    else:
+        text = ("%.1f" % value).rstrip("0").rstrip(".")
+    return text + "%"
+
+
+def duration(seconds):
+    """`0s`, `4m12s`, `2h05m`; `-` without a measure."""
+    if seconds is None:
+        return NO_VALUE
+    whole = int(round(seconds))
+    if whole < 60:
+        return "%ds" % whole
+    if whole < 3600:
+        return "%dm%02ds" % divmod(whole, 60)
+    hours, rest = divmod(whole, 3600)
+    return "%dh%02dm" % (hours, rest // 60)
+
+
+def hours(value):
+    return "%d" % round(value) if value >= 10 else ("%.1f" % value).rstrip("0").rstrip(".")
+
+
+def marks(polls):
+    """Every VM's mark, in label order: the failures of the poll, and of a valid answer its incomplete history and a
+    coverage that starts later than the window."""
+    entries = []
+    for result in polls:
+        if result.status == UNREACHABLE:
+            entries.append("%s unreachable" % result.label)
+        elif result.status == TOO_OLD:
+            entries.append("%s: server too old for stats, update it" % result.label)
+        elif result.status == FAILED:
+            entries.append("%s: stats failed (%s)" % (result.label, result.code))
+        elif result.status == CORRUPT:
+            entries.append("%s: state corrupt, admission closed" % result.label)
+        else:
+            coverage = result.document["coverage"]
+            if coverage["incomplete"]:
+                entries.append("%s: history incomplete" % result.label)
+            if coverage["data_since"]:
+                entries.append("%s: data since %s" % (result.label, coverage["data_since"][:10]))
+    return entries
+
+
+def short_lines(polls, period, base):
+    """(exit code, lines) of `progon stats`: the pool over the valid answers and one line of marks; with no valid
+    answer, the marks of every VM and EXIT_NO_ANSWER."""
+    noted = marks(polls)
+    if not any(result.status == VALID for result in polls):
+        return EXIT_NO_ANSWER, ["progon stats: no VM answered: " + "; ".join(noted)]
+    total = pool(polls)
+    lines = [_pool_line(total, period)]
+    if total["ended"] == 0 and total["live"] == 0:
+        lines += ["wait: " + NO_VALUE, "verdicts: " + NO_VALUE, "you (%s): %s" % (base, NO_VALUE)]
+    else:
+        lines += [_wait_line(total), _verdict_line(total), _you_line(total, base)]
+    if noted:
+        lines.append("; ".join(noted))
+    return 0, lines
+
+
+def _pool_line(total, period):
+    line = "pool %s: %d runs" % (period, total["ended"])
+    if total["ended"]:
+        line += "  " + " ".join("%s %s" % (label, percent(total["ended_by_vm"][label], total["ended"]))
+                                for label in total["vms"])
+    if total["ended"] or total["live"]:
+        line += "  now: %d running" % total["live"]
+    return line
+
+
+def _wait_line(total):
+    return "wait: p50 %s p95 %s | prep p50 %s | run p50 %s" % (
+        duration(percentile(total["wait"], 0.5)), duration(percentile(total["wait"], 0.95)),
+        duration(percentile(total["preparation"], 0.5)), duration(percentile(total["run"], 0.5)))
+
+
+def _verdict_line(total):
+    parts = ["%s %s" % (label, percent(total["verdicts"][name], total["with_outcome"]))
+             for name, label in SHOWN_VERDICTS]
+    parts.append("OOM %s" % percent(total["oom"], total["ended"]))
+    parts.append("expired %s" % percent(sum(total["expired"].values()), total["ended"]))
+    line = "verdicts: " + " ".join(parts)
+    missing = total["ended"] - total["with_outcome"]
+    if missing > 0:
+        line += " (no verdict: %s)" % percent(missing, total["ended"])
+    return line
+
+
+def _you_line(total, base):
+    mine = total["mine"]
+    runs = mine["confirmed"] + mine["inferred"]
+    line = "you (%s): %d runs %s, %s cpu·h" % (base, runs, percent(runs, total["ended"]), hours(mine["cpu_hours"]))
+    confirmed = mine["confirmed"]
+    if not confirmed:
+        return line
+    approximate = "~" if total["projects"]["truncated"] else ""
+    ranked = sorted(total["projects"]["counts"].items(), key=lambda item: (-item[1], item[0]))[:2]
+    shares = ["%s %s%s" % (name, approximate, percent(count, confirmed)) for name, count in ranked]
+    others = confirmed - sum(count for _, count in ranked)
+    if others > 0:
+        shares.append("others %s%s" % (approximate, percent(others, confirmed)))
+    return line + "; top projects (of %d confirmed): %s" % (confirmed, ", ".join(shares))
