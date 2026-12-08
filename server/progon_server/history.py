@@ -93,6 +93,36 @@ def month_start(index):
     return datetime.datetime(year, month + 1, 1, tzinfo=datetime.timezone.utc).timestamp()
 
 
+def month_name(index):
+    """`YYYY-MM` of month `index` (year * 12 + month - 1)."""
+    year, month = divmod(index, 12)
+    return "%04d-%02d" % (year, month + 1)
+
+
+def retention_start(now, months):
+    """The first moment the history still keeps at `now`: the start of the oldest month gc has not removed."""
+    return month_start(_month_number(month_of(now)) - months)
+
+
+def read_months(root, first, last):
+    """The lines of the months `first`..`last` (`YYYY-MM`): (lines, skipped, missing, unreadable), the last two the
+    months whose file is not there and those whose file cannot be read. A file removed while it is read is missing."""
+    lines, skipped, missing, unreadable = [], 0, [], []
+    for index in range(_month_number(first), _month_number(last) + 1):
+        month = month_name(index)
+        try:
+            found, dropped = read_file(month_path(root, month))
+        except FileNotFoundError:
+            missing.append(month)
+            continue
+        except OSError:
+            unreadable.append(month)
+            continue
+        lines.extend(found)
+        skipped += dropped
+    return lines, skipped, missing, unreadable
+
+
 def month_expired(month, now, months):
     """Whether month `month` (`YYYY-MM`) is past its retention at `now`: `months` months have passed since its last
     moment, so it goes from the first moment of month M + months + 1 (UTC)."""
@@ -352,10 +382,11 @@ def end(grant):
     return None
 
 
-def preparation_seconds(root, gid):
-    """Seconds the grant's finished image preparations took, by kind (`pull`, `build`, `commit`, `load`)."""
+def preparation_seconds(root, gid, jobs=None):
+    """Seconds the grant's finished image preparations took, by kind (`pull`, `build`, `commit`, `load`). `jobs`: the
+    jobs of the root by grant id, read once by a caller that needs them for many grants."""
     totals = {}
-    for job in preparation.grant_jobs(root, gid):
+    for job in (preparation.grant_jobs(root, gid) if jobs is None else jobs.get(gid, [])):
         begun, ended = store.epoch(job.get("started_at")), store.epoch(job.get("finished_at"))
         if begun is None or ended is None or not isinstance(job.get("kind"), str):
             continue
@@ -363,9 +394,9 @@ def preparation_seconds(root, gid):
     return totals
 
 
-def facts(root, grant):
+def facts(root, grant, jobs=None):
     """The server's facts of a grant (protocol §2, FACT_KEYS): metadata only, never its spec, environment, secret,
-    events, paths or output."""
+    events, paths or output. `jobs`: as for `preparation_seconds`."""
     oom_total = store.oom_counters(grant)[1]
     return {
         "owner": grant.get("owner"),
@@ -386,7 +417,7 @@ def facts(root, grant):
         "cleanup_pending": bool(grant.get("cleanup_pending")),
         "broker_refusals": sum(1 for event in grant.get("events") or [] if store.counted_refusal(event)),
         "broker_refusals_incomplete": bool(grant.get("events_dropped")),
-        "preparation_seconds": preparation_seconds(root, grant["grant_id"]),
+        "preparation_seconds": preparation_seconds(root, grant["grant_id"], jobs),
     }
 
 
