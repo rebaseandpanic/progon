@@ -131,7 +131,8 @@ def merge(root, records, lines):
         best = {}  # fact -> (rank, line wins a tie, value)
 
         def offer(key, rank, from_line, value):
-            if key not in best or (rank, from_line) > best[key][:2]:
+            # lines come in the order they were written: of two lines of one rank, the later one wins
+            if key not in best or (rank, from_line) > best[key][:2] or (from_line and (rank, 1) == best[key][:2]):
                 best[key] = (rank, from_line, value)
 
         outcomes = []

@@ -181,6 +181,11 @@ class MergeTest(unittest.TestCase):
         return dict(self.facts, **overrides, v=history.VERSION, kind="grant", grant_id=self.gid, fseq=fseq,
                     written_at=self.facts["ended_at"])
 
+    def test_of_two_lines_of_one_rank_the_later_one_wins(self):
+        merged = self.merged(None, [self.line(1, cleanup_pending=True, oom=False),
+                                    self.line(1, cleanup_pending=False, oom=True)])
+        self.assertEqual((merged["cleanup_pending"], merged["oom"]), (False, True))
+
     def test_a_later_update_line_wins_over_a_record_that_equals_its_mark(self):
         pending = dict(self.facts, cleanup_pending=True)
         record = self.with_mark(1, pending, cleanup_pending=True)

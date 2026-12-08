@@ -1046,6 +1046,39 @@ class HistoryLinesTest(unittest.TestCase):
         line = history_lines(site.root, grant["grant_id"], "grant")[0]
         self.assertEqual((line["started"], line["started_at"]), (True, None))
 
+    def test_a_mark_that_could_not_be_stored_is_continued_from_the_lines_already_written(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        gid = grant["grant_id"]
+        site.ok(site.start(grant))
+        fixture = site.docker.add_container(store.name_prefix(gid) + "fixture",
+                                            {"progon.grant": gid, "progon.owner": "alice"}, status="exited")
+        self.keep_once(site, fixture)
+        real_write, failed = store.write_grant, []
+
+        def write_grant(root, record):  # the record with the first mark cannot be stored (a full disk)
+            if record.get("history_mark") and not failed:
+                failed.append(record["history_mark"]["fseq"])
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(root, record)
+
+        site.clock.advance(10_000)  # past the lease deadline: the cleanup stays pending
+        with mock.patch.object(store, "write_grant", write_grant):
+            site.call("wait", *site.cred(grant), "--seconds", "0")
+        self.assertEqual(failed, [1])  # the grant line of fseq 1 is written, the record does not say so
+        site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        site.ok(site.call("gc"))  # the cleanup ends, an OOM is learnt: the facts changed
+        lines = history_lines(site.root, gid)
+        fseqs = [line["fseq"] for line in lines]
+        self.assertEqual([line["kind"] for line in lines], ["grant"] + ["update"] * (len(lines) - 1))
+        self.assertEqual(fseqs, list(range(1, len(lines) + 1)))  # never a second line of one fseq
+        self.assertGreaterEqual(len(lines), 2)
+        self.assertEqual((lines[-1]["cleanup_pending"], lines[-1]["oom"]), (False, True))
+        self.assertEqual(site.stored(grant)["history_mark"]["fseq"], fseqs[-1])
+        from progon_server import stats
+        [merged] = stats.merge(site.root, [], lines)  # asked once the record is gone
+        self.assertEqual((merged["cleanup_pending"], merged["oom"]), (False, True))
+
     # ---- later facts: one `update` -------------------------------------------
 
     def test_an_oom_a_later_cleanup_counts_and_its_end_make_one_update_line(self):

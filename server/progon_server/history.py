@@ -482,6 +482,18 @@ def sync(ctx, gid, wait):
         moved = False
         try:
             with writer(ctx.root, wait) as history:
+                # A line written by an earlier sync whose record could not be stored with its mark is not in the
+                # mark: go on from the lines that are there, never write a second line of the same fseq.
+                written_fseq, has_grant, written_oseq = written(ctx.root, gid, _first_month(grant), month_of(moment))
+                if written_fseq > mark["fseq"]:
+                    mark["fseq"] = written_fseq
+                if has_grant and mark["facts"] is None:
+                    mark["facts"] = {}  # its facts are not known here: the update carries every fact
+                    need_facts = True
+                if need_outcome and written_oseq is not None and written_oseq >= outcome.get("oseq"):
+                    mark["outcome_oseq"] = written_oseq
+                    need_outcome = False
+                    moved = True
                 if need_facts:
                     fseq = mark["fseq"] + 1
                     embedded = None
@@ -514,6 +526,49 @@ def sync(ctx, gid, wait):
                 raise HistoryUnavailable("history_write_failed", exc) from None
         if failure is not None:
             raise failure
+
+
+def _first_month(grant):
+    """The first month a line of the grant can be in: that of its creation (its lines come at its end, or later)."""
+    created = grant.get("created_at")
+    try:
+        return month_of(store.epoch(created))
+    except (TypeError, ValueError):
+        return month_of(0)
+
+
+def written(root, gid, first, last):
+    """(highest fseq, whether a `grant` line is there, highest outcome oseq or None) of the lines of `gid` in the
+    months `first`..`last`. Only the lines that name the grant are decoded; a month without its file holds none.
+    Raises HistoryUnavailable when a file cannot be read: what is written is then not known."""
+    needle = gid.encode()
+    fseq, has_grant, oseq = 0, False, None
+    for index in range(_month_number(first), _month_number(last) + 1):
+        try:
+            with open(month_path(root, month_name(index)), "rb") as handle:
+                data = handle.read()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        for raw in data[:data.rfind(b"\n") + 1].split(b"\n"):
+            if needle not in raw:
+                continue
+            line = _decode(raw)
+            if line is None or line.get("grant_id") != gid:
+                continue
+            if line.get("kind") in ("grant", "update") and _whole(line.get("fseq")):
+                fseq = max(fseq, line["fseq"])
+                has_grant = has_grant or line["kind"] == "grant"
+            outcome = line.get("outcome") if line.get("kind") == "grant" else line if line.get("kind") == "outcome" \
+                else None
+            if isinstance(outcome, dict) and _whole(outcome.get("oseq")):
+                oseq = outcome["oseq"] if oseq is None else max(oseq, outcome["oseq"])
+    return fseq, has_grant, oseq
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def sync_quietly(ctx, gid):
