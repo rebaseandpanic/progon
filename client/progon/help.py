@@ -8,7 +8,9 @@ package directory.
 from importlib import resources
 from pathlib import Path
 
+from .config import KEEP_DAYS, KEEP_RESULTS_DAYS
 from .errors import UsageError
+from .retention import KEEP_NEWEST
 
 # topic: (file under docs/, one line)
 TOPICS = {
@@ -89,6 +91,19 @@ Nothing is written when any argument is refused; each refused one is named with 
 progon list [--limit N]
 
 The runs and groups of this machine, newest first (default 10): id, kind, verdict or state, seconds, VM.""",
+    "clean": """\
+progon clean [--dry-run] [--days N]
+
+Remove old runs from this machine's run cache (<home>/runs, <home>/groups), as a run does by itself at most once an
+hour: a run or group that ended more than keep_days ago (default %(days)d), but the %(newest)d newest of each project
+and kind; the raw results (results/, server/) of one that ended more than keep_results_days ago (default
+%(results)d). A run still going, or a group with a part still going, is never removed. One line: what was removed
+and the space it took.
+  --dry-run   only say what would be removed
+  --days N    keep runs N days this time (0: only the %(newest)d newest of each project and kind), raw results at
+              most N
+The defaults are run.keep_days and run.keep_results_days: progon help configuration.""" % {
+        "days": KEEP_DAYS, "results": KEEP_RESULTS_DAYS, "newest": KEEP_NEWEST},
     "check": """\
 progon check <project> <kind> [options] [narrowing...]
 
@@ -112,6 +127,7 @@ COMMANDS = """\
   progon show <run> [<test> | --failed | --infra | --skipped | --survived [--all] | --accepted [--all]] [--json]
                                                      details of a run; --accepted: its accepted survivors' reasons
   progon status <run>    progon wait <run>... | --all    progon cancel <run>    progon list
+  progon clean [--dry-run] [--days N]                remove old runs from this machine's run cache
   progon update          progon version
   progon <command> --help, progon help <command>     one command's arguments (e.g. progon help wait)"""
 

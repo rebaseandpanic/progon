@@ -21,6 +21,7 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   generated runner script), `server` (protocol client: transport, VM choice,
   grant calls), `orchestrate` (the run flow), `live`, `model` (normalized
   results), `summary`, `store` (run directories), `baseline`, `since`,
+  `retention` (the run cache: what of old runs is removed, `progon clean`, the free-space check),
   `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),

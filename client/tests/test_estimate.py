@@ -267,6 +267,7 @@ class PlanTest(unittest.TestCase):
             with self.subTest(args=args):
                 with mock.patch.object(cli, "_resolve", side_effect=resolve), \
                         mock.patch.object(cli, "auto_update"), \
+                        mock.patch.object(cli, "_clean_cache"), \
                         mock.patch("progon.server.local_transport"), \
                         mock.patch.object(cli, "_run_split", return_value=0) as parts, \
                         mock.patch("progon.orchestrate.prepare", return_value=self.root / "run-1") as prepared, \

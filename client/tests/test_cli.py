@@ -291,6 +291,7 @@ class StopOfASplitRunTest(unittest.TestCase):
         with mock.patch.object(cli, "_resolve", return_value=(profile, adapter, {"targets": []}, None)), \
                 mock.patch.object(cli, "_plan", return_value=plan), \
                 mock.patch.object(cli, "auto_update"), \
+                mock.patch.object(cli, "_clean_cache"), \
                 mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
                 mock.patch("progon.orchestrate.start_background", side_effect=start_background), \

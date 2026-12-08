@@ -25,6 +25,7 @@ progon status <run|group>     progon wait <run|group>... | --all     progon canc
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
+progon clean [--dry-run] [--days N]                # remove old runs from this machine's run cache now
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
 progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
 progon version
@@ -281,6 +282,15 @@ way: all or none, under the same lock, each entry named once. Handles and the ru
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given; they are never printed by default.
 `show` marks a log or an attachment the run directory no longer holds with `(not on disk)`.
+
+**Run cache.** progon removes old runs itself: the raw results of a run that ended more than 2 days ago
+(`run.keep_results_days`), the whole run or group that ended more than 14 days ago (`run.keep_days`), never one
+still going nor the 5 newest of each project and kind. A run makes that pass before it starts, at most once an
+hour and within about 10 s, and says on stderr what it removed (`progon: run cache: removed 3 runs and the raw
+results of 56 runs: 5.6 GiB (...)`). `progon clean` makes it at once and prints one line (`removed ...`,
+`would remove ...` with `--dry-run`, or `nothing to remove: ...`); `--days N` keeps runs N days this time. A run
+whose disk has less free than its snapshots and 1 GiB is refused, after a pass, with exit 2 (stage `snapshot`).
+[docs/configuration.md](docs/configuration.md#run-cache) ("Run cache").
 
 ## Exit codes
 

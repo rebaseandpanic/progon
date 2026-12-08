@@ -36,6 +36,8 @@ home = "~/.cache/progon"                  # runs, kept tool state
 profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
 netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds with netrc = true
+keep_days = 14                            # optional: how long a run stays in the run cache
+keep_results_days = 2                     # optional: how long its raw results (results/, server/) stay
 ```
 
 `vm.hosts` are SSH destinations as ssh takes them: an IPv6 address bare, without
@@ -52,6 +54,8 @@ brackets (progon adds the brackets scp needs).
 | `run.profile_path` | `PROGON_PROFILE_PATH` (`:`-separated) | empty; `./.progon/` is always searched last |
 | `run.notify_command` | — | none |
 | `run.netrc_file` | `PROGON_NETRC_FILE` | none: a kind with `netrc = true` is refused without it |
+| `run.keep_days` | `PROGON_KEEP_DAYS` | 14: a run or group is removed from the run cache once it ended more than this many days ago ([Run cache](#run-cache)) |
+| `run.keep_results_days` | `PROGON_KEEP_RESULTS_DAYS` | 2: the raw results of a run are removed once it ended more than this many days ago ([Run cache](#run-cache)) |
 
 `vm.root` is the directory that holds `bin/progon-server.pyz` and
 `dist/progon.pyz` on each VM. Every server call is
@@ -178,9 +182,9 @@ session ids, not credentials:
 | the image preparation job record on the VM | until the preparation's upkeep removes it, after the grant record is gone |
 | the `.owner` marker of the grant's workdir | until the grant is cleaned up; the run's code sees it too when the server and the runner have the same UID |
 | the Docker label `progon.owner` | on containers, networks and volumes, until the grant is cleaned up; on an image, as long as the image lives: the cleanup removes the grant's tags and its untagged images without force, so an image another tag or digest holds, or one whose removal the daemon refuses, keeps the label after the cleanup; with the broker enabled the run's code sees the label in the broker's answers on its grant's objects that carry their labels (list, inspect, the answer that creates a volume) and in the Docker events on those objects |
-| the local `run.json` | until the cleanup of a green run without `--keep` removes it (the run directory with its summary stays); after a failure or with `--keep`, with the directory, as long as the user keeps it |
+| the local `run.json` | until the cleanup of a green run without `--keep` removes it (the run directory with its summary stays); after a failure or with `--keep`, until the run cache's retention removes the run's raw results (`run.keep_results_days`, ["Run cache"](#run-cache)) |
 | the local debt record | until the grant is released, or the VM confirms it is already released, expired or unknown; it may outlive the grant's expiry until the VM confirms its end |
-| the local state of the run (`state.json`, shown by `progon status --json`) | as long as the user keeps the run directory; the run directory is made with mode `0700` and `state.json` is written through a private temporary file, so whoever can enter the run directory reads it (its owner and root) |
+| the local state of the run (`state.json`, shown by `progon status --json`) | until the run cache's retention removes the run directory (`run.keep_days`); the run directory is made with mode `0700` and `state.json` is written through a private temporary file, so whoever can enter the run directory reads it (its owner and root) |
 
 The identity values reach neither the run container's environment nor the
 diagnostics.
@@ -413,3 +417,46 @@ update.
 - `<home>/groups/<group-id>/` — a split run: `group.json` with its parts, which
   are runs named `<group-id>-p<n>`; with `notify_command`, also the combined
   `summary.txt` and the `notified` marker.
+- `<home>/clean.stamp`, `<home>/clean.lock` — when the run cache's last automatic pass went through
+  everything, and the lock that keeps two passes apart ("Run cache").
+
+## Run cache
+
+`<home>/runs/` and `<home>/groups/` are shared by every progon of the user on the machine (several agents
+in one container, for example), and progon removes what is old there itself, in two tiers:
+
+- the raw results of a run — `results/`, `server/`, `run.json`, and a `src/` a run left behind — once it
+  ended more than `run.keep_results_days` ago (default 2). What stays is what `progon show`, `show --new`,
+  `accept` and the time estimate read: `plan.json`, `state.json`, `report.json`, `summary.txt`,
+  `progress.log`, `snapshot-files.json`; the project's files the profile names (`results/<adapter>/files`)
+  stay too, as after a green run. `show` then names a log or an attachment that was under `results/` with
+  `(not on disk)`;
+- the whole directory of a run, or of a split run's group with all its parts, once it ended more than
+  `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever
+  their age: `show --new` compares with the previous one, and `--split auto` takes the speed from the last
+  runs.
+
+A group and its parts are one: it ended when its last part did. Nothing is removed while it may still be
+going: a run whose supervisor is alive, or whose pid runs a process progon cannot tell apart from it, and a
+group with such a part. A run directory still being made counts from its own last change.
+
+**When.** `progon <project> <kind>` makes a pass before it prepares the run, at most once an hour
+(`<home>/clean.stamp`); a pass another progon is making is not waited for (`<home>/clean.lock`). A pass
+spends at most about 10 s; what it did not reach is left to the next run. When it removed something it says
+so on stderr: `progon: run cache: removed 3 runs, 1 group and the raw results of 56 runs: 5.6 GiB
+(keep_days, keep_results_days: progon help configuration)`; a pass that fails (a directory it cannot
+remove, for example) is one line `progon: run cache: the cleanup failed: <reason>` and the run goes on.
+`status`, `wait`, `show`, `list` and `cancel` never remove anything.
+
+**`progon clean [--dry-run] [--days N]`** makes the pass at once, with no time limit, waiting for one
+another progon is making. `--dry-run` only counts; `--days N` keeps runs `N` days this time (`0`: only the
+5 newest of each project and kind) and their raw results at most `N`. One line: `removed <what>: <size>`,
+`would remove <what>: <size>`, or `nothing to remove: runs stay 14 days, their raw results 2, and the 5
+newest of each project and kind stay`.
+
+**Free space.** Before it prepares a run, progon checks the free space of the filesystem `<home>` is on: a
+run needs `max_snapshot_mib` for each of its snapshots (one per part of a split run) and 1 GiB for its
+results. With less, it makes a pass at once (whatever the hour), then checks again; still too little ends
+the command with exit 2 before any VM is asked: `infrastructure failure: stage=snapshot reason=only 600 MiB
+free in <home>; the run needs 1.5 GiB (512 MiB for its snapshots, 1.0 GiB for its results): free space, or
+remove older runs with progon clean --days N`.

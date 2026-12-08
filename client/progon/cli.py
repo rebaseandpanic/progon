@@ -12,6 +12,7 @@
     progon accept <run|group> <handle>... --reason TEXT   # accept survivors no test can or should kill
     progon accept <run|group> --drop <handle|entry id>...  # drop those decisions
     progon list [--limit N]
+    progon clean [--dry-run] [--days N]   # remove old runs from this machine's run cache
     progon check <project> <kind> [options] [narrowing...]
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
     progon version
@@ -40,7 +41,8 @@ from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingT
 
 SPLIT_QUOTA_WAIT = 900
 
-COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "check", "update", "version", "help", "_supervise")
+COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "clean", "check", "update", "version", "help",
+            "_supervise")
 
 RUN_OPTIONS = {
     # option: (destination, takes value, converter)
@@ -395,6 +397,7 @@ def cmd_run(config, project, kind, args):
     mode = _mode_line(since)
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
+    _clean_cache(config, profile, len(plan.selections))
     if plan.grouped:
         return _run_split(config, profile, adapter, plan.selections, plan.works, options, stop_cancels=plan.auto)
     selection = plan.selections[0]
@@ -407,6 +410,54 @@ def cmd_run(config, project, kind, args):
         return 0
     _emit("run %s: %s %s %s" % (run_id, project, kind, adapter.describe_selection(selection)))
     return orchestrate.supervise(config, run_dir, _emit, transport=transport)
+
+
+def _clean_cache(config, profile, snapshots):
+    """Before a run: the automatic pass over the run cache (at most hourly, progon.retention), then the room the run's
+    `snapshots` need on its disk. A pass that fails says so on stderr and the run goes on; too little room ends it."""
+    from . import retention
+
+    def warn(line):
+        sys.stderr.write(line + "\n")
+    try:
+        line = retention.removed_line(retention.automatic(config))
+    except OSError as exc:
+        line = "progon: run cache: the cleanup failed: %s" % " ".join(str(exc).split())[:300]
+    if line:
+        warn(line)
+    retention.ensure_room(config, snapshots * profile.max_snapshot_mib * 1024 * 1024, warn)
+
+
+def cmd_clean(config, args):
+    """`progon clean [--dry-run] [--days N]`: one line, what was removed (or would be)."""
+    from . import retention
+    dry_run, days = False, None
+    index = 0
+    while index < len(args):
+        name, _, inline = args[index].partition("=")
+        if args[index] == "--dry-run":
+            dry_run = True
+        elif name == "--days":
+            if not inline:
+                index += 1
+                if index >= len(args):
+                    raise UsageError("--days needs a value")
+                inline = args[index]
+            if not re.fullmatch(r"[0-9]{1,6}", inline):
+                raise UsageError("--days takes a whole number of days, not %r" % inline[:40])
+            days = int(inline)
+        else:
+            raise UsageError("clean takes only --dry-run and --days N, not %r" % args[index][:40])
+        index += 1
+    result = retention.clean(config, days=days, dry_run=dry_run)
+    if result:
+        _emit("%s %s" % ("would remove" if dry_run else "removed", result.text()))
+    else:
+        _emit("nothing to remove: runs stay %d days, their raw results %d, and the %d newest of each project and kind "
+              "stay" % (config.keep_days if days is None else days,
+                        config.keep_results_days if days is None else min(days, config.keep_results_days),
+                        retention.KEEP_NEWEST))
+    return 0
 
 
 def _warn_owner(config):
@@ -2099,6 +2150,8 @@ def _main(argv):
             return cmd_accept(config, rest)
         if command == "list":
             return cmd_list(config, rest)
+        if command == "clean":
+            return cmd_clean(config, rest)
         if command == "update":
             return cmd_update(config, rest)
         if command == "check":

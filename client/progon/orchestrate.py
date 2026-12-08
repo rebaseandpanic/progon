@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, memory, model, policy, reach,
-               script, server, state, store)
+               retention, script, server, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -38,7 +38,7 @@ CALLS_LOG = "server/calls.log"
 LIVE_ERRORS = "server/live-errors.txt"
 DIAGNOSTICS_FILE = "server/diagnostics.json"
 LIVE_STATE = "live-state.json"
-KEPT_FILES = "files.kept"  # where a green run's cleanup holds results/<adapter>/files while it removes the results
+KEPT_FILES = retention.KEPT_ASIDE  # where a cleanup holds results/<adapter>/files while it removes the results
 # The broker diagnostics are read at most this often: each read is one more SSH call.
 DIAGNOSTICS_INTERVAL = 30
 # Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.
@@ -1643,20 +1643,7 @@ def _cleanup(run_dir, plan, code, files_meta=None):
     directory's files/ is not under results), which stay with the run in any case."""
     store.remove_tree(run_dir / "src")
     if code == 0 and not plan.get("keep"):
-        kept = files.keep(run_dir / "results", plan["adapter"], files_meta)
-        aside = run_dir / KEPT_FILES
-        store.remove_tree(aside)
-        if kept is not None:
-            os.replace(kept, aside)
-        store.remove_tree(run_dir / "results")
-        if kept is not None:
-            kept.parent.mkdir(parents=True)
-            os.replace(aside, kept)
-        store.remove_tree(run_dir / SERVER_DIR)
-        for name in ("run.json",):
-            path = run_dir / name
-            if path.exists():
-                path.unlink()
+        retention.remove_raw(run_dir, plan["adapter"], files_meta, names=("results", SERVER_DIR, "run.json"))
 
 
 GROUP_NOTIFIED = "notified"

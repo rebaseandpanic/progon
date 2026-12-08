@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the client's run cache (`~/.cache/progon/runs`, `groups`) no longer grows without limit and fills the disk: the raw results of a run (`results/`, `server/`, `run.json`, a source snapshot left behind) are removed once it ended more than `run.keep_results_days` ago (`PROGON_KEEP_RESULTS_DAYS`, default 2), and a whole run, or a split run's group with its parts, once it ended more than `run.keep_days` ago (`PROGON_KEEP_DAYS`, default 14), keeping the 5 newest of each project and kind and never touching a run still going; a run makes that pass before it starts, at most once an hour, within about 10 s, and says on stderr what it removed; the new command `progon clean [--dry-run] [--days N]` makes it at once; a run whose disk has less free space than its snapshots and 1 GiB is refused with exit 2 (stage `snapshot`) after a pass, before any VM is asked, instead of failing with ENOSPC while it prepares (progon-151)
 - Fixed: `progon show` marks a stage's log or a test's attachment that is no longer in the run directory with `(not on disk)` (`--failed`, `--infra`, `<test>`, and the same of a group), instead of naming it as if it could be opened: a green run without `--keep` drops its raw results (progon-151)
 
 ### 0.20.3 - 2026-12-07

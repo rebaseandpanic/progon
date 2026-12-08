@@ -1,0 +1,362 @@
+"""The run cache's retention: what of `<home>/runs/` and `<home>/groups/` is removed, and when.
+
+Two tiers (client/docs/configuration.md, "Run cache"):
+- the raw files of an ended run (RAW: results/, server/, run.json, and a source snapshot a run left behind) go once it
+  ended more than `keep_results_days` ago; the project's files the profile names stay, as after a green run;
+- the whole directory of a run, or of a split run's group with every part, goes once it ended more than `keep_days`
+  ago, but for the KEEP_NEWEST newest ended runs or groups of each project and kind, which stay whatever their age:
+  `show --new` and the time estimate read them.
+
+A group and its parts are one unit: it ended when its last part did, and nothing of it is removed before. Nothing is
+removed while it may still be going: a run whose supervisor is alive, or whose pid runs a process that cannot be told
+apart from it. A run directory still being made (no plan.json yet) counts from its own last change.
+
+`automatic` runs before a run starts, at most once an hour (STAMP), never two at once (LOCK), and within
+AUTO_BUDGET_SECONDS; `clean` is `progon clean`; `ensure_room` refuses a run when the disk is too full for it.
+"""
+
+import contextlib
+import fcntl
+import os
+import shutil
+import stat
+import time
+from collections import namedtuple
+from pathlib import Path
+
+from . import files, store
+from .errors import ProgonError
+
+DAY = 86400
+KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
+RAW = ("results", "server", "run.json", "src")  # what the raw tier removes of a run
+KEPT_ASIDE = "files.kept"  # where the project's files wait while results/ is removed (orchestrate.KEPT_FILES)
+STAMP = "clean.stamp"  # its change time: when the last automatic pass went through everything
+LOCK = "clean.lock"
+AUTO_INTERVAL_SECONDS = 3600
+AUTO_BUDGET_SECONDS = 10
+ROOM_MARGIN_BYTES = 1024 ** 3  # what a run needs beyond its snapshot: its results, its state, its reports
+
+# A run or a group: `paths` are the run directories it holds (one for a run, every part for a group), `ended` the
+# time its last run ended (None while one may still be going), `key` its (project, kind) when known.
+Unit = namedtuple("Unit", "kind path paths ended key")
+
+
+class Result:
+    """What a pass removed (or, dry, would remove): counts and the bytes they held."""
+
+    def __init__(self):
+        self.runs = self.groups = self.raw = self.bytes = 0
+        self.complete = True  # False when the time budget ended the pass before everything due was removed
+
+    def __bool__(self):
+        return bool(self.runs or self.groups or self.raw)
+
+    def text(self):
+        """`3 runs, 1 group and the raw results of 56 runs: 5.6 GiB`."""
+        items = []
+        if self.runs:
+            items.append("%d run%s" % (self.runs, "" if self.runs == 1 else "s"))
+        if self.groups:
+            items.append("%d group%s" % (self.groups, "" if self.groups == 1 else "s"))
+        if self.raw:
+            items.append("the raw results of %d run%s" % (self.raw, "" if self.raw == 1 else "s"))
+        listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+        return "%s: %s" % (listed, size_text(self.bytes))
+
+
+def size_text(count):
+    """`5.6 GiB`, `312 MiB`, `40 KiB`."""
+    if count >= 1024 ** 3:
+        return "%.1f GiB" % (count / 1024 ** 3)
+    if count >= 1024 ** 2:
+        return "%d MiB" % (count // 1024 ** 2)
+    return "%d KiB" % (count // 1024)
+
+
+def _json_object(path):
+    try:
+        data = store.read_json(path)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _mtime(path):
+    try:
+        return os.lstat(path).st_mtime
+    except OSError:
+        return None
+
+
+def _directories(parent):
+    """The real directories right under `parent` (not a link, not a file), sorted."""
+    found = []
+    try:
+        entries = sorted(os.scandir(parent), key=lambda e: e.name)
+    except OSError:
+        return found
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                found.append(Path(entry.path))
+        except OSError:
+            continue
+    return found
+
+
+def run_ended(run_dir):
+    """When the run in `run_dir` ended, or None while it may still be going.
+
+    Finished: its `finished` time (the state file's change without one). Running or starting: None while its supervisor
+    is alive or its pid runs a process that cannot be told apart from it, else the state file's change (the
+    supervisor is gone). Prepared, or of no status: the plan's change (a run is started right after it is prepared).
+    No plan: the directory's own last change (a run still being made, or one whose making died)."""
+    if not (run_dir / "plan.json").is_file():
+        return _mtime(run_dir)
+    state = _json_object(run_dir / "state.json") or {}
+    status = state.get("status")
+    if status == "finished":
+        finished = state.get("finished")
+        if isinstance(finished, (int, float)) and not isinstance(finished, bool):
+            return finished
+        return _mtime(run_dir / "state.json") or _mtime(run_dir / "plan.json")
+    if status in ("running", "starting"):
+        if store.run_alive(state) or store.unidentified(state):
+            return None
+        return _mtime(run_dir / "state.json") or _mtime(run_dir / "plan.json")
+    return _mtime(run_dir / "plan.json")
+
+
+def _key(info):
+    project, kind = (info or {}).get("project"), (info or {}).get("kind")
+    return (project, kind) if isinstance(project, str) and isinstance(kind, str) else None
+
+
+def units(config):
+    """Every run and group of the cache as a Unit; a run that is a part of a group present is in the group's only.
+
+    A group's parts are those its group.json names and every run whose plan names the group (a group still being
+    made has parts and no group.json yet)."""
+    from .group import GROUP_FILE
+    runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
+    runs = _directories(runs_dir)
+    plans = {path.name: _json_object(path / "plan.json") for path in runs}
+    groups = _directories(groups_dir)
+    members = {path.name: set() for path in groups}
+    infos = {}
+    for path in groups:
+        info = _json_object(path / GROUP_FILE)
+        infos[path.name] = info
+        parts = (info or {}).get("parts")
+        for part in parts if isinstance(parts, list) else ():
+            # only a run directory that is there: a name the file holds is never made a path of its own
+            if isinstance(part, dict) and isinstance(part.get("run_id"), str) and part["run_id"] in plans:
+                members[path.name].add(part["run_id"])
+    for name, plan in plans.items():
+        group = (plan or {}).get("group")
+        if isinstance(group, dict) and isinstance(group.get("id"), str) and group["id"] in members:
+            members[group["id"]].add(name)
+    found = []
+    claimed = set()
+    for path in groups:
+        paths = [runs_dir / name for name in sorted(members[path.name])]
+        claimed.update(members[path.name])
+        times = [run_ended(p) for p in paths]
+        own = _mtime(path)
+        ended = None if None in times or own is None else max(times + [own])
+        found.append(Unit("group", path, paths, ended, _key(infos[path.name])))
+    for path in runs:
+        if path.name not in claimed:
+            found.append(Unit("run", path, [path], run_ended(path), _key(plans[path.name])))
+    return found
+
+
+def _usage(path):
+    """The bytes the files under `path` take on disk; links are not followed."""
+    total = 0
+    try:
+        top = os.lstat(path)
+    except OSError:
+        return 0
+    total += top.st_blocks * 512
+    if not stat.S_ISDIR(top.st_mode):
+        return total
+    for root, dirs, names in os.walk(path):
+        for name in dirs + names:
+            with contextlib.suppress(OSError):
+                total += os.lstat(os.path.join(root, name)).st_blocks * 512
+    return total
+
+
+def _remove(path):
+    """Remove a file or a directory tree; a link is removed, never followed."""
+    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+        return
+    store.remove_tree(path)
+
+
+def raw_present(run_dir):
+    return any(os.path.lexists(run_dir / name) for name in RAW)
+
+
+def remove_raw(run_dir, adapter_name, files_meta, names=RAW):
+    """Remove `names` of a run's raw files; results/<adapter>/files, when the run put the project's files the profile
+    names there (`files_meta`, the report's meta.files), is kept in its place."""
+    run_dir = Path(run_dir)
+    kept = files.keep(run_dir / "results", adapter_name, files_meta) if adapter_name and "results" in names else None
+    aside = run_dir / KEPT_ASIDE
+    if "results" in names:
+        _remove(aside)
+    if kept is not None:
+        os.replace(kept, aside)
+    for name in names:
+        _remove(run_dir / name)
+    if kept is not None:
+        kept.parent.mkdir(parents=True)
+        os.replace(aside, kept)
+
+
+def _remove_raw_of(run_dir):
+    plan = _json_object(run_dir / "plan.json") or {}
+    report = _json_object(run_dir / "report.json") or {}
+    adapter = plan.get("adapter") if isinstance(plan.get("adapter"), str) else None
+    meta = (report.get("meta") or {}) if isinstance(report.get("meta"), dict) else {}
+    files_meta = meta.get("files") if isinstance(meta.get("files"), dict) else None
+    remove_raw(run_dir, adapter, files_meta)
+
+
+def _raw_bytes(run_dir):
+    return sum(_usage(run_dir / name) for name in RAW)
+
+
+def due(found, now, keep_days, keep_results_days):
+    """(whole, raw): the units to remove whole, oldest first, and those of the rest whose raw files are due."""
+    ended = [u for u in found if u.ended is not None]
+    newest = set()
+    by_key = {}
+    for unit in ended:
+        if unit.key is not None:
+            by_key.setdefault(unit.key, []).append(unit)
+    for group in by_key.values():
+        newest.update(u.path for u in sorted(group, key=lambda u: u.ended, reverse=True)[:KEEP_NEWEST])
+    whole = sorted((u for u in ended if now - u.ended > keep_days * DAY and u.path not in newest),
+                   key=lambda u: u.ended)
+    gone = {u.path for u in whole}
+    raw = sorted((u for u in ended if u.path not in gone and now - u.ended > keep_results_days * DAY),
+                 key=lambda u: u.ended)
+    return whole, raw
+
+
+def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
+    """Remove what is due (dry: only count it): a Result. `deadline` (on `clock`) stops the removals once passed."""
+    now = time.time() if now is None else now
+    keep_days = config.keep_days if keep_days is None else keep_days
+    keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
+    whole, raw = due(units(config), now, keep_days, keep_results_days)
+    result = Result()
+    for unit in whole:
+        if deadline is not None and clock() >= deadline:
+            result.complete = False
+            return result
+        result.bytes += _usage(unit.path) + (sum(_usage(p) for p in unit.paths) if unit.kind == "group" else 0)
+        if unit.kind == "group":
+            result.groups += 1
+            if not dry_run:
+                # the group first: parts it leaves behind are runs of their own, removed by their own age
+                _remove(unit.path)
+                for path in unit.paths:
+                    _remove(path)
+        else:
+            result.runs += 1
+            if not dry_run:
+                _remove(unit.path)
+    for unit in raw:
+        for path in unit.paths:
+            if not raw_present(path):
+                continue
+            if deadline is not None and clock() >= deadline:
+                result.complete = False
+                return result
+            result.raw += 1
+            result.bytes += _raw_bytes(path)
+            if not dry_run:
+                _remove_raw_of(path)
+    return result
+
+
+@contextlib.contextmanager
+def _locked(home, wait):
+    """The cache's cleanup lock: yields True when held, False when another holds it and `wait` is false."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    handle = os.open(Path(home) / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        yield True
+    finally:
+        os.close(handle)
+
+
+def clean(config, days=None, dry_run=False):
+    """`progon clean`: everything due, `days` in place of keep_days (and of keep_results_days when shorter)."""
+    raw_days = config.keep_results_days if days is None else min(days, config.keep_results_days)
+    with _locked(config.home, wait=True):
+        return run(config, keep_days=days, keep_results_days=raw_days, dry_run=dry_run)
+
+
+def automatic(config, now=None, clock=time.monotonic, force=False):
+    """The pass before a run starts: a Result, or None when it was not this process's turn (another pass holds the
+    lock, or the last complete pass is less than an hour old). `force`: whatever the hour, and waiting for the lock."""
+    now = time.time() if now is None else now
+    stamp = Path(config.home) / STAMP
+    if not force:
+        last = _mtime(stamp)
+        if last is not None and 0 <= now - last < AUTO_INTERVAL_SECONDS:
+            return None
+    with _locked(config.home, wait=force) as held:
+        if not held:
+            return None
+        deadline = None if force else clock() + AUTO_BUDGET_SECONDS
+        result = run(config, now=now, deadline=deadline, clock=clock)
+        if result.complete:
+            stamp.touch()
+            os.utime(stamp, (now, now))
+        return result
+
+
+def removed_line(result):
+    """The stderr line of an automatic pass that removed something, or None."""
+    if not result:
+        return None
+    return "progon: run cache: removed %s (keep_days, keep_results_days: progon help configuration)" % result.text()
+
+
+def _free_bytes(path):
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return shutil.disk_usage(path).free
+
+
+def ensure_room(config, snapshot_bytes, emit, free=_free_bytes):
+    """Before a run: the filesystem of the cache must have `snapshot_bytes` (the snapshots the run makes, at most)
+    and ROOM_MARGIN_BYTES free. When it has not, everything due is removed at once; still too little is a refusal."""
+    need = snapshot_bytes + ROOM_MARGIN_BYTES
+    if free(config.home) >= need:
+        return
+    line = removed_line(automatic(config, force=True))
+    if line:
+        emit(line)
+    have = free(config.home)
+    if have >= need:
+        return
+    raise ProgonError("snapshot", "only %s free in %s; the run needs %s (%s for its snapshots, %s for its results): "
+                                  "free space, or remove older runs with progon clean --days N"
+                      % (size_text(have), config.home, size_text(need), size_text(snapshot_bytes),
+                         size_text(ROOM_MARGIN_BYTES)))

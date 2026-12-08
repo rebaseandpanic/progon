@@ -14,6 +14,8 @@ Each run lives in `<home>/runs/<run-id>/`:
 
 A split run (progon.group) is a group in `<home>/groups/<group-id>/group.json`
 whose parts are runs named `<group-id>-p<n>`.
+
+progon.retention removes the raw files of old runs, and old runs and groups whole.
 """
 
 import contextlib

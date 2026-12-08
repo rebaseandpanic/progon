@@ -173,9 +173,30 @@ def compose_owner(explicit, run_owner, source, owner_env, base=user_at_host, env
     return owner[:OWNER_MAX - len(fingerprint)] + fingerprint, left_out
 
 
+# The run cache's retention (progon.retention, client/docs/configuration.md "Run cache"): whole days, run.keep_days
+# and run.keep_results_days or PROGON_KEEP_DAYS and PROGON_KEEP_RESULTS_DAYS.
+KEEP_DAYS = 14
+KEEP_RESULTS_DAYS = 2
+
+
+def _days(env_name, section, key, default, source):
+    """A retention setting in whole days, at least 1: the environment variable wins over the file's key."""
+    text = os.environ.get(env_name)
+    if text:
+        if not text.isdigit() or not text.isascii() or int(text) < 1:
+            raise ProgonError("config", "%s must be a whole number of days, at least 1, not %r" % (env_name, text[:40]))
+        return int(text)
+    if key not in section:
+        return default
+    value = section[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ProgonError("config", "%s: run.%s must be a whole number of days, at least 1" % (source, key))
+    return value
+
+
 class Config:
     def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None, *,
-                 run_owner=None, owner_env=()):
+                 run_owner=None, owner_env=(), keep_days=KEEP_DAYS, keep_results_days=KEEP_RESULTS_DAYS):
         self.hosts = hosts
         self.root = root
         self.env_script = env_script
@@ -188,6 +209,8 @@ class Config:
         self.notify_command = notify_command
         self.source = source
         self.netrc_file = netrc_file
+        self.keep_days = keep_days  # how long a run's directory stays in the run cache (progon.retention)
+        self.keep_results_days = keep_results_days  # how long its raw results stay
 
     def _compose(self):
         if self._composed is None:
@@ -315,7 +338,8 @@ def load_config(path=None):
             if key in section and (not isinstance(section[key], str) or not section[key]):
                 raise ProgonError("config", "%s: %s.%s must be a non-empty string" % (source, name, key))
     for section, allowed in ((vm, {"hosts", "root", "env_script"}),
-                             (run, {"owner", "owner_env", "home", "profile_path", "notify_command", "netrc_file"})):
+                             (run, {"owner", "owner_env", "home", "profile_path", "notify_command", "netrc_file",
+                                    "keep_days", "keep_results_days"})):
         extra = set(section) - allowed
         if extra:
             raise ProgonError("config", "%s: unknown key(s): %s" % (source, ", ".join(sorted(extra))))
@@ -349,5 +373,8 @@ def load_config(path=None):
         raise ProgonError("config", "%s: run.netrc_file must be a path" % source)
     if netrc_file:
         netrc_file = str(_absolute(netrc_file).resolve())
+    keep_days = _days("PROGON_KEEP_DAYS", run, "keep_days", KEEP_DAYS, source)
+    keep_results_days = _days("PROGON_KEEP_RESULTS_DAYS", run, "keep_results_days", KEEP_RESULTS_DAYS, source)
     return Config(hosts, root, env_script, explicit_owner, home, profile_path, notify, source, netrc_file,
-                  run_owner=run.get("owner"), owner_env=owner_env)
+                  run_owner=run.get("owner"), owner_env=owner_env, keep_days=keep_days,
+                  keep_results_days=keep_results_days)
