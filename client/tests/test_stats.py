@@ -93,6 +93,11 @@ def distribution(values=()):
             "geometric": [[k, geometric[k]] for k in sorted(geometric)], "exact_limit": 20, "alpha": 0.05}
 
 
+# The verdict buckets of a `stats` document, as protocol §3 lists them.
+PROTOCOL_BUCKETS = ("infra", "timeout", "cancelled", "green", "failed", "configuration", "not_green",
+                    "baseline_not_confirmed", "other")
+
+
 def vm_document(**overrides):
     """A VM's short `stats` document of format 1 (protocol §3), every count zero unless given."""
     document = {
@@ -100,7 +105,7 @@ def vm_document(**overrides):
         "coverage": {"history": {"enabled_at": "2026-11-01T00:00:00Z", "since": "2026-11-01T00:00:00Z"},
                      "records": {"since": "2026-12-01T13:30:15Z"}, "data_since": None, "incomplete": [],
                      "skipped_lines": 0, "refusals": {"since": "2026-12-01T13:30:15Z", "incomplete_months": []}},
-        "ended": 0, "live": 0, "with_outcome": 0, "verdicts": {name: 0 for name in stats.BUCKETS}, "oom": 0,
+        "ended": 0, "live": 0, "with_outcome": 0, "verdicts": {name: 0 for name in PROTOCOL_BUCKETS}, "oom": 0,
         "expired": {"activation": 0, "lease": 0}, "mine": {"confirmed": 0, "inferred": 0, "cpu_hours": 0},
         "projects": {"items": [], "rest": 0, "truncated": False},
         "wait": distribution(), "preparation": distribution(), "run": distribution(),
@@ -328,7 +333,7 @@ def projects(items=(), rest=0, truncated=False):
 
 
 def verdicts(**counts):
-    return dict({name: 0 for name in stats.BUCKETS}, **counts)
+    return dict({name: 0 for name in PROTOCOL_BUCKETS}, **counts)
 
 
 def exact_percentile(values, fraction):
