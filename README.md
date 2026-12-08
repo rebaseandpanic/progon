@@ -102,7 +102,7 @@ per-grant Docker API proxy through which a run starts its own containers.
   grants and refuses image preparation below a floor.
 - **Locally** progon only reads git, packs the snapshot, talks ssh and parses
   the downloaded reports. Its run cache cleans itself: raw results go after 2
-  days, a run after 14, the newest of each kind stay; `progon clean` does it now
+  days, a run after 14, the 5 newest of each project and kind stay; `progon clean` does it now
   ([configuration](client/docs/configuration.md#run-cache)).
 
 ## Usage

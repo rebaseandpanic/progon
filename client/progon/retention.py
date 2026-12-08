@@ -52,11 +52,12 @@ class Result:
 
     def __init__(self):
         self.runs = self.groups = self.raw = self.bytes = 0
+        self.trash = 0  # bytes of what an earlier pass left in the trash that this one deleted (also in `bytes`)
         self.failed = 0  # runs or groups due that could not be removed (all or part of them)
         self.complete = True  # False when the time budget ended the pass before it went through everything due
 
     def __bool__(self):
-        return bool(self.runs or self.groups or self.raw or self.failed)
+        return bool(self.runs or self.groups or self.raw or self.trash or self.failed)
 
     def text(self):
         """`3 runs, 1 group and the raw results of 56 runs: 5.6 GiB`."""
@@ -67,6 +68,8 @@ class Result:
             items.append("%d group%s" % (self.groups, "" if self.groups == 1 else "s"))
         if self.raw:
             items.append("the raw results of %d run%s" % (self.raw, "" if self.raw == 1 else "s"))
+        if self.trash:
+            items.append("what an earlier cleanup left in its trash")
         text = "nothing"
         if items:
             listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
@@ -398,7 +401,8 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     whole, raw = due(units(config), now, keep_days, keep_results_days)
     result = Result()
     if not dry_run:
-        result.bytes += _empty_trash(config.home)
+        result.trash = _empty_trash(config.home)
+        result.bytes += result.trash
     groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
 
     def out_of_time():
@@ -417,16 +421,18 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             result.failed += 1
             raw.insert(0, unit)
             continue
-        left = 0  # bytes of it its deletion left in the trash: not freed yet
+        left = 0  # bytes of it not freed: its deletion left them in the trash, or a part of it stayed
         if dry_run:
             gone = True
         elif unit.kind == "group":
-            # the group first: parts it leaves behind are runs of their own, removed by their own age; a group that
-            # stays keeps its parts
+            # the group first: parts it leaves behind are runs of their own, removed by their own age (a part that
+            # stays counts apart); a group that stays keeps its parts
             gone, left = _retire(config.home, unit.path)
             for path in unit.paths if gone else ():
+                part_held = _usage(path)
                 part_gone, part_left = _retire(config.home, path)
-                gone, left = gone and part_gone, left + part_left
+                left += part_left if part_gone else part_held
+                result.failed += 0 if part_gone else 1
         else:
             gone, left = _retire(config.home, unit.path)
         if not gone:

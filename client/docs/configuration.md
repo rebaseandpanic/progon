@@ -37,7 +37,7 @@ profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
 netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds with netrc = true
 keep_days = 14                            # optional: how long a run stays in the run cache
-keep_results_days = 2                     # optional: how long its raw results (results/, server/, run.json) stay
+keep_results_days = 2                     # optional: how long its raw results (results/, server/, run.json, src/) stay
 ```
 
 `vm.hosts` are SSH destinations as ssh takes them: an IPv6 address bare, without

@@ -367,7 +367,29 @@ class TrashTest(RetentionCase):
         self.assertFalse(old.exists())
         second = self.clean()
         self.assertGreaterEqual(second.bytes, held)
+        self.assertTrue(second)
+        self.assertRegex(second.text(), r"^what an earlier cleanup left in its trash: \d+ KiB$")
         self.assertEqual(self.names(self.config.home / retention.TRASH), [])
+
+    def test_a_group_whose_part_cannot_be_moved_out_is_removed_and_the_part_stays_a_run_of_its_own(self):
+        for n in range(5):
+            self.cache.group("new-%d" % n, [])
+            os.utime(self.config.groups_dir / ("new-%d" % n), (NOW - 0.1 * DAY, NOW - 0.1 * DAY))
+        self.cache.run("g1-p1", 30, group="g1")
+        stuck = self.cache.run("g1-p2", 20, group="g1")
+        self.cache.group("g1", ["g1-p1", "g1-p2"])
+        real = os.rename
+
+        def part_stuck(source, target):
+            if Path(source) == stuck:
+                raise OSError("busy")
+            return real(source, target)
+
+        with mock.patch.object(retention.os, "rename", side_effect=part_stuck):
+            result = self.clean()
+        self.assertEqual((result.groups, result.failed), (1, 1))
+        self.assertFalse((self.config.groups_dir / "g1").exists())
+        self.assertEqual(self.names(self.config.runs_dir), ["g1-p2"])
 
     def test_what_a_pass_cut_off_left_in_the_trash_is_deleted_by_the_next(self):
         left = self.config.home / retention.TRASH / "tmp1" / "old"
