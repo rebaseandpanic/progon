@@ -264,7 +264,8 @@ added. Every part is present in every `ok` answer, an empty window included:
 - `projects{items[{project, grants}], rest, truncated}`: the projects of the caller's confirmed grants, the 100 with
   the most grants (ties by name), the others one sum in `rest`;
 - `wait`, `preparation`, `run`: distributions of the seconds waited for quota (the client outcomes), of the grant's
-  image preparations and of its run (`finished_at` − `started_at`), over `ended`: `{n, max, exact[[second, count]],
+  preparation (`started_at` − `acquired_at`: from the grant to its start, a grant without a start has none; the
+  image jobs stay apart in `preparation_seconds`) and of its run (`finished_at` − `started_at`), over `ended`: `{n, max, exact[[second, count]],
   geometric[[k, count]], exact_limit: 20, alpha: 0.05}`, whole seconds up to 20 kept exactly, above them bucket k
   holds (20·1.05^(k−1), 20·1.05^k]; `n` and `max` exact, `max` null when `n` is 0. A percentile is nearest-rank: the
   value of rank ⌈q·n⌉ (at least 1), a bucket standing for its upper bound, never above `max`; distributions of

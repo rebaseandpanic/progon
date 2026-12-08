@@ -377,10 +377,11 @@ def _measures(grants):
         outcome = grant["outcome"]
         if outcome is not None and isinstance(outcome.get("waited_seconds"), int):
             wait.append(outcome["waited_seconds"])
-        seconds = grant.get("preparation_seconds")
-        if isinstance(seconds, dict) and seconds:
-            prep.append(sum(value for value in seconds.values() if isinstance(value, (int, float))))
-        begun, finished = moment_of(grant.get("started_at")), moment_of(grant.get("finished_at"))
+        # preparation: from the grant to its start (spec, terms); a grant that never started has none
+        acquired, begun = moment_of(grant.get("acquired_at")), moment_of(grant.get("started_at"))
+        if acquired is not None and begun is not None:
+            prep.append(int(round(max(0, begun - acquired))))
+        finished = moment_of(grant.get("finished_at"))
         if begun is not None and finished is not None:
             run.append(int(round(max(0, finished - begun))))
     return histogram(wait), histogram(prep), histogram(run)

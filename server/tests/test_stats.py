@@ -602,6 +602,30 @@ class HoldingTest(unittest.TestCase):
         self.assertEqual(full["days"], [{"day": "2027-01-14", "grants": 3}])
 
 
+class PreparationTest(unittest.TestCase):
+    """The preparation of a grant is from the grant to its start (spec, terms): not the seconds of its image jobs."""
+
+    def test_the_preparation_is_from_the_grant_to_its_start(self):
+        site = StatsSite(self)
+        lines = [
+            # a cached image and a long upload: no image job, 150 s from the grant to the start
+            grant_line(GID % 1, acquired_at="2027-01-10T10:00:00Z", started_at="2027-01-10T10:02:30Z",
+                       preparation_seconds={}),
+            # a pull of 3 s, the start 30 s after the grant
+            grant_line(GID % 2, acquired_at="2027-01-10T10:00:00Z", started_at="2027-01-10T10:00:30Z",
+                       preparation_seconds={"pull": 3}),
+            # an image that failed to come: the grant never started, so it has no preparation
+            grant_line(GID % 3, started=False, started_at=None, finished_at=None, preparation_seconds={"pull": 400}),
+        ]
+        document = build(site, lines)
+        self.assertEqual(document["preparation"]["n"], 2)
+        self.assertEqual(document["preparation"]["max"], 150)
+        self.assertEqual(document["preparation"]["exact"], [])  # 30 and 150 are above 20: no 3 s, no 400 s
+        self.assertEqual(sum(count for _, count in document["preparation"]["geometric"]), 2)
+        self.assertEqual(stats.percentile(document["preparation"], 0.5), stats.percentile(
+            stats.histogram([30, 150]), 0.5))
+
+
 class HistogramTest(unittest.TestCase):
     """Exact seconds up to 20 s, geometric buckets of α = 0.05 above; nearest-rank percentiles (НФ-2, SC-015)."""
 
