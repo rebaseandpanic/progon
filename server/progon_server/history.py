@@ -460,3 +460,64 @@ def sync_quietly(ctx, gid):
         sync(ctx, gid, wait=False)
     except (HistoryUnavailable, OSError, ValueError):
         pass
+
+
+# ---- gc: moving records into the history, retention of months ----------------
+
+def require_enabled(root):
+    """Raise HistoryUnavailable(`history_disabled`) while `meta.json` does not exist."""
+    if not os.path.lexists(meta_path(root)):
+        raise HistoryUnavailable("history_disabled")
+
+
+def settled(root, grant):
+    """Whether the history holds every fact and the client outcome of the terminal record `grant`: its mark matches
+    what the record says now."""
+    mark = grant.get("history_mark") or {}
+    if mark.get("facts") != facts(root, grant):
+        return False
+    outcome = grant.get("client_outcome")
+    return not isinstance(outcome, dict) or outcome.get("oseq") == mark.get("outcome_oseq")
+
+
+def prepare_month(root, moment):
+    """Register the month of `moment` and create its file ahead of time, under the history lock, so a release in it
+    does not pay for the write of `meta.json`. Raises HistoryUnavailable."""
+    month = month_of(moment)
+    with writer(root, wait=True) as history:
+        history.register(month)
+        try:
+            os.close(os.open(month_path(root, month), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                             | os.O_CLOEXEC, 0o600))
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+
+
+def prune(root, now, months):
+    """Remove every month past its retention at `now` (`month_expired`): from `meta.months` first, then its file.
+    A month only in `meta.months` or only on disk goes as well; a file already gone is no error, so a repeated or a
+    parallel pass finds nothing to do. Returns the months removed. Raises HistoryUnavailable."""
+    with writer(root, wait=True) as history:
+        try:
+            on_disk = {name[:-len(SUFFIX)] for name in os.listdir(history_dir(root)) if is_month_name(name)}
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        listed = {month for month in history.meta["months"] if is_month_name(month + SUFFIX)}
+        expired = sorted(month for month in listed | on_disk if month_expired(month, now, months))
+        if not expired:
+            return []
+        kept = [month for month in history.meta["months"] if month not in expired]
+        if kept != history.meta["months"]:
+            meta = dict(history.meta, months=kept)
+            try:
+                store.write_json(meta_path(root), meta)
+            except OSError as exc:
+                raise HistoryUnavailable("history_write_failed", exc) from None
+            history.meta = meta
+        try:
+            for month in expired:
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(month_path(root, month))
+        except OSError as exc:
+            raise HistoryUnavailable("history_write_failed", exc) from None
+        return expired

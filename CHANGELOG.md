@@ -265,6 +265,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Added: a run history of the root, `state/history/` (monthly JSON Lines files and `meta.json`, enabled by the first command that reads `server.toml`, the closing `status` of `install.sh` on a new or updated root), and the `server.toml` key `history_months` (default 6) for how long its months are kept (server/docs/protocol.md §2) (progon-136)
 - Added: the end of a grant writes its facts to the run history (`grant` and `update` lines: owner, project, run kind, request, its moments, how it ended, exit code, OOM, pending cleanup, broker refusals, image preparation seconds); release, cleanup and `diagnostics` try the history lock once and never wait for it or fail through it, and an expired grant records whether it outlived its activation window or its lease (server/docs/protocol.md §2) (progon-136)
+- Added: `gc` writes the history lines a finished grant still lacks, deletes a record past `retention_days` only once its facts are in the history and fsynced (otherwise it stays, named in the new `history.errors` of the gc answer), and removes the history's months past `history_months` (`history.removed_months`); `pending` and `drain --status` are unchanged (server/docs/protocol.md §3) (progon-136)
 
 ### 0.11.2 - 2026-12-07
 
