@@ -2263,19 +2263,21 @@ class OutcomeDeliveryTest(OutcomeCase):
             control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT, release=release_reply))
             control_lines = self.lines(control)
             self.assertEqual(self.reports(control), [])
-            last = control_lines[-1]
+            clocks = []
+            real_cleanup = orchestrate._cleanup
 
-            def to_the_end_of_the_budget(line, clock, last=last):
-                if line == last:
-                    clock.now += 9.9  # a hung report is waited for only to the budget's end
+            def to_the_end_of_the_budget(*args):  # a hung report is waited for only to the budget's end
+                clocks[-1].now += 9.9
+                return real_cleanup(*args)
 
             for name, reply in behaviours.items():
                 with self.subTest(release=release, report=name):
                     self.reached.clear()
                     hang = reply is None
-                    code, events, run_dir, _ = self.run_case(
-                        self.replies(REPORT_FEATURES, reply or ok(), release=release_reply), hang=hang,
-                        on_line=to_the_end_of_the_budget if hang else None)
+                    with mock.patch.object(orchestrate, "_cleanup", to_the_end_of_the_budget if hang else real_cleanup):
+                        code, events, run_dir, _ = self.run_case(
+                            self.replies(REPORT_FEATURES, reply or ok(), release=release_reply), hang=hang,
+                            on_line=lambda line, clock: clocks.append(clock))
                     self.assertTrue(self.reached.wait(5))
                     self.assertEqual((code, self.lines(events)), (control_code, control_lines))
                     [report] = self.reports(events)
@@ -2345,28 +2347,47 @@ class OutcomeDeliveryTest(OutcomeCase):
 
     def test_the_whole_delivery_fits_the_10_s_after_the_summary_in_a_daemon_thread(self):
         _, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))
-        last = self.lines(control)[-1]
-        moved = []
+        summary = self.lines(control)[self.lines(control).index(next(
+            line for line in self.lines(control) if line.startswith("progon demo unit: "))):]
+        self.assertGreaterEqual(len(summary), 2)
+        clocks, anchor, cleaned = [], [], threading.Event()
 
-        def nearly_at_the_end(line, clock):
-            if line == last:
-                clock.now += 9.9
-                moved.append(clock.now)
+        def printing_takes_time(line, clock):
+            clocks[:] = [clock]
+            if line in summary:
+                clock.now += 1.0  # each line of the summary takes a second of its own to print
+                if line == summary[-1]:
+                    anchor[:] = [clock.now]
+
+        real_cleanup = orchestrate._cleanup
+
+        def cleanup(*args):  # 9.9 s after the last line pass in the main thread, before the sender looks
+            clocks[0].now += 9.9
+            cleaned.set()
+            return real_cleanup(*args)
+
+        class Held(RecordingThread):
+            def run(self):
+                cleaned.wait(30)
+                super().run()
 
         RecordingThread.made = []
-        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=RecordingThread)):
+        with mock.patch.object(orchestrate, "threading", SimpleNamespace(Thread=Held)), \
+                mock.patch.object(orchestrate, "_cleanup", cleanup):
             # supervise sets signal handlers, so it runs on the main thread; the held report is let go at cleanup
-            code, events, _, clock = self.run_case(self.replies(REPORT_FEATURES, ok()), hang=True, on_line=nearly_at_the_end)
-        self.assertEqual(len(moved), 1)
+            code, events, _, clock = self.run_case(self.replies(REPORT_FEATURES, ok()), hang=True,
+                                                   on_line=printing_takes_time)
+        self.assertEqual(len(anchor), 1)
+        self.assertGreaterEqual(anchor[0], len(summary))  # the summary took managed time
         self.assertTrue(self.reached.wait(5))
+        # from the last line on: 10 s, of which 9.9 have passed; the summary's own seconds count for nothing
         [(_, _, _, _, limit)] = self.reports(events)
-        self.assertLessEqual(limit, 0.1 + 1e-9)
+        self.assertAlmostEqual(limit, anchor[0] + 10 - (anchor[0] + 9.9), places=6)
         [sender] = [thread for thread in RecordingThread.made if thread.name == "progon-report"]
         self.assertTrue(sender.daemon)
         self.assertEqual(len(sender.joins), 1)
-        self.assertIsNotNone(sender.joins[0])
-        self.assertLessEqual(sender.joins[0], 0.1 + 1e-9)
-        self.assertLessEqual(orchestrate.REPORT_BUDGET_SECONDS, 10)
+        self.assertAlmostEqual(sender.joins[0], 0.1, places=6)
+        self.assertEqual(orchestrate.REPORT_BUDGET_SECONDS, 10)
 
     def test_a_report_thread_that_cannot_start_changes_neither_the_output_nor_the_exit(self):
         control_code, control, _, _ = self.run_case(self.replies(WITHOUT_REPORT))

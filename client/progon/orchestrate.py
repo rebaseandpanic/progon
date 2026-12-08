@@ -322,12 +322,12 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
     # The result is kept: the run is finished now, whatever printing it or tidying up after it meets.
     store.update_state(run_dir, status="finished", exit=code, finished=time.time())
-    printed = clock.monotonic()
     try:
         for line in lines:
             emit(line, final=True)
     except OSError:
         pass  # a background run's progress.log on a full disk: the summary is in summary.txt
+    printed = clock.monotonic()  # the budget counts from the summary's last line
     # Only now, the summary printed: the outcome goes to the VM beside the rest, within REPORT_BUDGET_SECONDS of it.
     sender = _send_outcome(delivery, report, printed + REPORT_BUDGET_SECONDS, clock)
     try:
