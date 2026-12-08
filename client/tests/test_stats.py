@@ -717,6 +717,25 @@ class FullAndJsonTest(unittest.TestCase):
         self.assertIn("end expired:lease", grants[2])
         self.assertIn("verdict - waited - tests -", grants[2])
 
+    def test_a_verdict_bucket_of_a_newer_server_is_summed_over_the_vms_and_printed_by_its_name(self):
+        def newer(count):
+            counts = dict(verdicts(green=1), future_bucket=count)
+            row = {"project": "beta", "started": dict(cell(), verdicts=counts), "not_started": cell()}
+            return full_document(ended=1 + count, with_outcome=1 + count, verdicts=counts, verdicts_by_project=[row])
+
+        polls = [stats.Poll("vm1", stats.VALID, document=newer(1)), stats.Poll("vm2", stats.VALID, document=newer(2))]
+        code, out, err = stats.output(polls, stats.parse_args(["--full", "--since", "7d"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        self.assertIn("  beta: started: GREEN 2, future_bucket 3; not started: -", out)
+        code, out, err = stats.output(polls, stats.parse_args(["--json", "--since", "7d"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        pool = json.loads(out[0])["pool"]
+        self.assertEqual(pool["verdicts_by_project"][0]["started"]["verdicts"], dict(verdicts(green=2), future_bucket=3))
+        self.assertEqual(sorted(pool["verdicts"]), sorted(PROTOCOL_BUCKETS))  # the shares: the known buckets only
+        code, out, err = stats.output(polls, stats.parse_args(["--since", "7d"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        self.assertIn("verdicts: INFRA 0% TIMEOUT 0% CANCELLED 0% OOM 0% expired 0%", out)
+
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]
         polls = [stats.Poll("vm1", stats.VALID, document=full_document()),

@@ -565,7 +565,8 @@ def _count_text(value):
 
 
 def _cell_text(cell):
-    parts = ["%s %d" % (LABELS[name], count) for name, count in cell["verdicts"].items()
+    # a bucket of a newer server is printed by its name in the document (format 1 only adds fields)
+    parts = ["%s %d" % (LABELS.get(name, name), count) for name, count in cell["verdicts"].items()
              if count and name != "other"]
     parts += ["%s %d" % (label, count) for label, count in sorted(cell["other_labels"].items())]
     if cell["no_outcome"]:
