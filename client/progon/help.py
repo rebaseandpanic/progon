@@ -96,12 +96,12 @@ progon clean [--dry-run] [--days N]
 
 Remove old runs from this machine's run cache (<home>/runs, <home>/groups), as a run does by itself at most once an
 hour: a run or group that ended more than keep_days ago (default %(days)d), but the %(newest)d newest of each project
-and kind; the raw results (results/, server/) of one that ended more than keep_results_days ago (default
+and kind; the raw results (results/, server/, run.json, a src/ left behind) of one that ended more than keep_results_days ago (default
 %(results)d). A run still going, or a group with a part still going, is never removed. One line: what was removed
 and the space it took.
   --dry-run   only say what would be removed
-  --days N    keep runs N days this time (0: only the %(newest)d newest of each project and kind), raw results at
-              most N
+  --days N    keep runs N days this time (1 or more; the %(newest)d newest of each project and kind stay), raw
+              results at most N
 The defaults are run.keep_days and run.keep_results_days: progon help configuration.""" % {
         "days": KEEP_DAYS, "results": KEEP_RESULTS_DAYS, "newest": KEEP_NEWEST},
     "check": """\

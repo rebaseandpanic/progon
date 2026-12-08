@@ -37,7 +37,7 @@ profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
 netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds with netrc = true
 keep_days = 14                            # optional: how long a run stays in the run cache
-keep_results_days = 2                     # optional: how long its raw results (results/, server/) stay
+keep_results_days = 2                     # optional: how long its raw results (results/, server/, run.json) stay
 ```
 
 `vm.hosts` are SSH destinations as ssh takes them: an IPv6 address bare, without
@@ -444,19 +444,22 @@ group with such a part. A run directory still being made counts from its own las
 (`<home>/clean.stamp`); a pass another progon is making is not waited for (`<home>/clean.lock`). A pass
 spends at most about 10 s; what it did not reach is left to the next run. When it removed something it says
 so on stderr: `progon: run cache: removed 3 runs, 1 group and the raw results of 56 runs: 5.6 GiB
-(keep_days, keep_results_days: progon help configuration)`; a pass that fails (a directory it cannot
-remove, for example) is one line `progon: run cache: the cleanup failed: <reason>` and the run goes on.
+(keep_days, keep_results_days: progon help configuration)`, with `; 2 could not be removed` when a run or
+group it is due to remove stays (its permissions, for example: the next pass tries again); a pass that fails
+(`<home>` cannot be written, for example) is one line `progon: run cache: the cleanup failed: <reason>` and the
+run goes on.
 `status`, `wait`, `show`, `list` and `cancel` never remove anything.
 
 **`progon clean [--dry-run] [--days N]`** makes the pass at once, with no time limit, waiting for one
-another progon is making. `--dry-run` only counts; `--days N` keeps runs `N` days this time (`0`: only the
-5 newest of each project and kind) and their raw results at most `N`. One line: `removed <what>: <size>`,
+another progon is making. `--dry-run` only counts; `--days N` keeps runs `N` days this time (`1` or more: a run
+still being prepared is never removed) and their raw results at most `N`; the 5 newest of each project and kind
+stay. One line: `removed <what>: <size>`,
 `would remove <what>: <size>`, or `nothing to remove: runs stay 14 days, their raw results 2, and the 5
 newest of each project and kind stay`.
 
 **Free space.** Before it prepares a run, progon checks the free space of the filesystem `<home>` is on: a
 run needs `max_snapshot_mib` for each of its snapshots (one per part of a split run) and 1 GiB for its
 results. With less, it makes a pass at once (whatever the hour), then checks again; still too little ends
-the command with exit 2 before any VM is asked: `infrastructure failure: stage=snapshot reason=only 600 MiB
+the command with exit 2 before a grant is requested: `infrastructure failure: stage=snapshot reason=only 600 MiB
 free in <home>; the run needs 1.5 GiB (512 MiB for its snapshots, 1.0 GiB for its results): free space, or
 remove older runs with progon clean --days N`.

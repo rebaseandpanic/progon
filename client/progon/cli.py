@@ -24,6 +24,7 @@
 Several runs: start each with --background, then `progon wait <run> <run>...` once; no polling loops.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -443,8 +444,9 @@ def cmd_clean(config, args):
                 if index >= len(args):
                     raise UsageError("--days needs a value")
                 inline = args[index]
-            if not re.fullmatch(r"[0-9]{1,6}", inline):
-                raise UsageError("--days takes a whole number of days, not %r" % inline[:40])
+            # 1 at least: a run still being prepared, or one that just ended, is never this old
+            if not re.fullmatch(r"0*[1-9][0-9]{0,5}", inline):
+                raise UsageError("--days takes a whole number of days, 1 or more, not %r" % inline[:40])
             days = int(inline)
         else:
             raise UsageError("clean takes only --dry-run and --days N, not %r" % args[index][:40])
@@ -1339,6 +1341,8 @@ def _running_targets(config):
 
 def _wait_run(config, run_dir):
     while True:
+        if not run_dir.is_dir():  # the run cache's cleanup removed it after its id was resolved (retention)
+            raise ProgonError("collection", "run %s is no longer in the run cache" % run_dir.name)
         state = store.settled_state(run_dir)
         if state.get("status") == "finished":
             _emit(_run_summary_text(config, run_dir))
@@ -1688,13 +1692,21 @@ def cmd_list(config, args):
     runs = [p for p in config.runs_dir.iterdir() if (p / "plan.json").is_file()] if config.runs_dir.is_dir() else []
     groups = ([p for p in config.groups_dir.iterdir() if (p / group.GROUP_FILE).is_file()]
               if config.groups_dir.is_dir() else [])
-    infos = {g: group.load(g) for g in groups}
+    # a run or group the run cache's cleanup removes meanwhile (retention) is left out, not an error
+    infos, entries = {}, []
+    for g in groups:
+        with contextlib.suppress(FileNotFoundError):
+            infos[g] = group.load(g)
+            entries.append(((g / group.GROUP_FILE).stat().st_mtime, "group", g))
     in_groups = {part["run_id"] for info in infos.values() for part in info["parts"]}
-    entries = [((g / group.GROUP_FILE).stat().st_mtime, "group", g) for g in groups]
-    entries += [((r / "plan.json").stat().st_mtime, "run", r) for r in runs if r.name not in in_groups]
+    for r in runs:
+        if r.name not in in_groups:
+            with contextlib.suppress(FileNotFoundError):
+                entries.append(((r / "plan.json").stat().st_mtime, "run", r))
     for _, kind, path in sorted(entries, reverse=True)[:limit]:
         if kind == "run":
-            _emit(_run_line(path))
+            with contextlib.suppress(FileNotFoundError):
+                _emit(_run_line(path))
             continue
         parts = group.parts_of(config, infos[path])
         done = sum(1 for p in parts if p.done)

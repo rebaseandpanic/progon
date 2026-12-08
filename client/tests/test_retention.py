@@ -121,6 +121,59 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.names(run_dir / "results" / "go"), ["files"])
         self.assertFalse((run_dir / "server").exists())
 
+    def declared(self, run_dir):
+        """results/go/files of `run_dir` named by its report as the project's files."""
+        target = run_dir / "results" / "go" / "files"
+        report = model.read_report(run_dir / "report.json")
+        report["meta"]["files"] = {"total": 1, "dir": str(target)}
+        model.write_report(run_dir / "report.json", report)
+        return target
+
+    def test_a_run_whose_kept_files_are_all_that_is_left_is_counted_once(self):
+        run_dir = self.cache.run("green", 3)
+        target = self.declared(run_dir)
+        target.mkdir()
+        (target / "coverage.out").write_text("mode: set\n")
+        self.assertEqual(self.clean().raw, 1)
+        again = self.clean()
+        self.assertFalse(again)
+        self.assertEqual((target / "coverage.out").read_text(), "mode: set\n")
+
+    def test_files_an_earlier_cleanup_left_aside_are_put_back_not_removed(self):
+        run_dir = self.cache.run("cut-off", 3)
+        target = self.declared(run_dir)
+        aside = run_dir / retention.KEPT_ASIDE
+        aside.mkdir()
+        (aside / "coverage.out").write_text("mode: set\n")
+        self.assertEqual(self.clean().raw, 1)
+        self.assertEqual((target / "coverage.out").read_text(), "mode: set\n")
+        self.assertFalse(aside.exists())
+        self.assertEqual(self.names(run_dir), sorted(COMPACT + ("results",)))
+
+    def test_files_aside_that_cannot_be_put_back_stay_and_so_do_the_results(self):
+        run_dir = self.cache.run("both", 3)
+        target = self.declared(run_dir)
+        target.mkdir()
+        aside = run_dir / retention.KEPT_ASIDE
+        aside.mkdir()
+        (aside / "coverage.out").write_text("mode: set\n")
+        self.clean()
+        self.assertEqual((aside / "coverage.out").read_text(), "mode: set\n")
+        self.assertTrue((run_dir / "results" / "go" / "stream.log").is_file())
+        self.assertFalse((run_dir / "server").exists())
+
+    def test_what_could_not_be_removed_is_counted_apart_and_a_group_that_stays_keeps_its_parts(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1, kind="mutation")
+        self.cache.run("g1-p1", 30, group="g1", kind="mutation")
+        group_dir = self.cache.group("g1", ["g1-p1"])
+        with mock.patch.object(store, "remove_tree", lambda path: None):
+            result = self.clean()
+        self.assertEqual((result.groups, result.failed), (0, 1))
+        self.assertTrue((group_dir / "group.json").is_file())
+        self.assertTrue((self.config.runs_dir / "g1-p1" / "plan.json").is_file())
+        self.assertEqual(result.text(), "nothing; 1 could not be removed")
+
     def test_the_newest_five_of_each_project_and_kind_stay_whatever_their_age(self):
         for n in range(7):
             self.cache.run("unit-%d" % n, 20 + n)
@@ -167,6 +220,16 @@ class LiveRunsTest(RetentionCase):
         self.assertEqual(self.names(alive), sorted(COMPACT + RAW))
         self.assertEqual(self.names(unidentified), sorted(COMPACT + RAW))
         self.assertFalse(lost.exists())
+
+    def test_a_run_whose_supervisor_died_lately_counts_from_its_last_progress_not_its_start(self):
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1)
+        lost = self.cache.run("lost", 30, state={"status": "running", "pid": dead_pid(), "pid_identity": "proc:x:1"})
+        os.utime(lost / "state.json", (NOW - 30 * DAY, NOW - 30 * DAY))
+        (lost / "progress.log").write_text("mutant 812 of 900\n")
+        os.utime(lost / "progress.log", (NOW - 600, NOW - 600))
+        self.clean()
+        self.assertEqual(self.names(lost), sorted(COMPACT + RAW + ("progress.log",)))
 
     def test_a_group_with_a_part_still_going_keeps_every_part(self):
         self.cache.run("g1-p1", 30, group="g1")
@@ -245,6 +308,17 @@ class AutomaticTest(RetentionCase):
         self.assertTrue(rest.complete)
         self.assertEqual(rest.raw, 5)
 
+    def test_no_second_pass_when_another_went_through_while_this_one_waited_for_the_lock(self):
+        @contextlib.contextmanager
+        def turn_after_another(home, wait):
+            (Path(home) / retention.STAMP).touch()
+            os.utime(Path(home) / retention.STAMP, (NOW, NOW))
+            yield True
+
+        with mock.patch.object(retention, "_locked", turn_after_another):
+            self.assertIsNone(retention.automatic(self.config, now=NOW + 1))
+        self.assertEqual(len(self.names(self.config.runs_dir)), 6)
+
     def test_no_pass_while_another_holds_the_lock(self):
         handle = os.open(self.config.home / retention.LOCK, os.O_CREAT | os.O_RDWR, 0o600)
         self.addCleanup(os.close, handle)
@@ -278,6 +352,13 @@ class RoomTest(RetentionCase):
         frees = iter([10, 2 * 1024 ** 3])
         retention.ensure_room(self.config, 512 * 1024 ** 2, [].append, free=lambda path: next(frees))
 
+    def test_a_forced_pass_that_fails_says_so_and_still_checks_again(self):
+        frees = iter([10, 2 * 1024 ** 3])
+        lines = []
+        with mock.patch.object(retention, "automatic", side_effect=OSError(28, "No space left on device")):
+            retention.ensure_room(self.config, 512 * 1024 ** 2, lines.append, free=lambda path: next(frees))
+        self.assertEqual(lines, ["progon: run cache: the cleanup failed: [Errno 28] No space left on device"])
+
     def test_enough_room_touches_nothing(self):
         self.cache.run("old", 30)
         retention.ensure_room(self.config, 0, [].append, free=lambda path: 2 * 1024 ** 3)
@@ -306,7 +387,8 @@ class CleanCommandTest(RetentionCase):
                               "project and kind stay"])
 
     def test_wrong_arguments(self):
-        for args in (["--days"], ["--days", "-1"], ["--days", "two"], ["--all"], ["last"]):
+        for args in (["--days"], ["--days", "-1"], ["--days", "0"], ["--days=00"], ["--days", "two"], ["--all"],
+                     ["last"]):
             with self.subTest(args=args), self.assertRaises(UsageError):
                 self.command(args)
 

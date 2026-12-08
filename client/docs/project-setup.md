@@ -490,7 +490,7 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   never on failures no test of the main run answers for;
 - keeps the run cache small by itself: a run's raw results go 2 days after it ended (`run.keep_results_days`), the
   run 14 days after (`run.keep_days`), never one still going nor the 5 newest of a project and kind; `progon clean
-  [--dry-run] [--days N]` does it now; a disk too full for the run refuses it before any VM (`progon help
+  [--dry-run] [--days N]` does it now; a disk too full for the run refuses it before a grant is requested (`progon help
   configuration`, "Run cache");
 - `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
   older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,

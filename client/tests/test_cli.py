@@ -135,6 +135,21 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
                                  "demo-integ-2  integ  exit=1 FAILED  11s  vm2"])
 
+    def test_list_leaves_out_a_run_the_run_cache_cleanup_removed_meanwhile(self):
+        from progon import cli
+        real = cli._run_line
+
+        def removed(run_dir):
+            if run_dir.name == "demo-integ-2":
+                shutil.rmtree(run_dir)
+            return real(run_dir)
+
+        with mock.patch.object(cli, "_run_line", side_effect=removed):
+            code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
+                                 "demo-unit-1  unit  exit=0 GREEN  10s  vm1"])
+
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
         self.assertEqual(code, 1)
@@ -144,6 +159,16 @@ class ListAndWaitTest(unittest.TestCase):
 
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
+    def test_wait_for_a_run_the_run_cache_cleanup_removed_meanwhile_ends(self):
+        from progon import cli
+        from progon.errors import ProgonError
+        run_dir = self.config.runs_dir / "demo-unit-1"
+        shutil.rmtree(run_dir)
+        with mock.patch("time.sleep", side_effect=AssertionError("waited for a run that is gone")):
+            with self.assertRaises(ProgonError) as caught:
+                cli._wait_run(self.config, run_dir)
+        self.assertEqual(caught.exception.reason, "run demo-unit-1 is no longer in the run cache")
 
 
 class ShowPathsNotOnDiskTest(unittest.TestCase):

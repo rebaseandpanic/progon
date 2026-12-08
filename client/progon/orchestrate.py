@@ -38,7 +38,7 @@ CALLS_LOG = "server/calls.log"
 LIVE_ERRORS = "server/live-errors.txt"
 DIAGNOSTICS_FILE = "server/diagnostics.json"
 LIVE_STATE = "live-state.json"
-KEPT_FILES = retention.KEPT_ASIDE  # where a cleanup holds results/<adapter>/files while it removes the results
+KEPT_FILES = retention.KEPT_ASIDE  # where an earlier client's cleanup held results/<adapter>/files (put back now)
 # The broker diagnostics are read at most this often: each read is one more SSH call.
 DIAGNOSTICS_INTERVAL = 30
 # Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.

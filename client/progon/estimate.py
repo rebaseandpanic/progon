@@ -93,6 +93,7 @@ def speed(runs_dir, project, kind, basis):
                     or not work.get("weight") or work.get("comparable") is False:
                 continue
             report = model.read_report(report_path)
+            ended = plan_path.stat().st_mtime  # in the try: the run cache's cleanup may have removed the run since
         except (OSError, ValueError, KeyError):
             continue
         seconds = report["meta"].get("seconds")
@@ -105,7 +106,7 @@ def speed(runs_dir, project, kind, basis):
                 or model.completeness(mutation) != model.COMPLETE \
                 or mutation.get("unbound_oom") or mutation.get("unbound_signal"):
             continue  # a run that did not measure anything says nothing about the speed
-        rows.append((plan_path.stat().st_mtime, seconds / work["weight"]))
+        rows.append((ended, seconds / work["weight"]))
     recent = sorted(rows, reverse=True)[:HISTORY]
     return (max(rate for _, rate in recent), len(recent)) if recent else (None, 0)
 
