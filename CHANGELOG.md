@@ -273,6 +273,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Added: the image store, the state of project images shared by every root on a Docker daemon: the `server.toml` keys `image_store` (an absolute path, default `$HOME/.local/state/progon-image-store` of the server user) and `context_keep_seconds` (default 604800); the store is bound to the daemon by its `anchor.json` and a labelled volume `progon-image-store`, and another daemon's store, a second store for one daemon, another format or owner, or a directory others may write make it unusable (`image_store_unusable`, `image_store_conflict`); a key image is ready only when its record reads and names the image under its tag (server/docs/protocol.md §2) (progon-164)
+
 ### 0.12.0 - 2026-12-08
 
 - Added: a run history of the root, `state/history/` (monthly JSON Lines files and `meta.json`, enabled by the first command that reads `server.toml`, the closing `status` of `install.sh` on a new or updated root), and the `server.toml` key `history_months` (default 6) for how long its months are kept (server/docs/protocol.md §2) (progon-136)

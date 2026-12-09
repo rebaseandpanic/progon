@@ -130,6 +130,21 @@ history_months = 6
 # answers network_ipv6: "unavailable"). Check below before you turn it on.
 # run_network_ipv6 = true
 
+# Optional: the image store, an absolute path. Project images built from a project's
+# Dockerfile belong to the Docker daemon, not to a root: every root of progon-server on
+# this daemon shares their records, locks and cached inputs through this directory, so
+# give every root on the daemon the same path (the default is the same for roots of one
+# user). All those roots run as one user, the directory's owner; others may not write it.
+# The first root to use it binds it to the daemon (an anchor.json there and a labelled
+# Docker volume `progon-image-store`); another daemon's directory, or a second directory
+# for one daemon, makes the VM unable to build project images (`image_store_conflict`).
+# Default: $HOME/.local/state/progon-image-store of the server user.
+# image_store = "/srv/progon-image-store"
+
+# Seconds (>= 0) the image store keeps a project image folder's content after its last
+# use; gc removes it afterwards. Default 604800 (7 days).
+context_keep_seconds = 604800
+
 # What admission keeps free for the host itself: room = measured free - reserve (all >= 0).
 [reserve]
 cpu = 2            # CPUs (a number)

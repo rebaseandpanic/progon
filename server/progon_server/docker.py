@@ -75,6 +75,19 @@ class Docker:
     def _ids(self, args):
         return [line for line in self.run(args).stdout.decode().split() if line]
 
+    # ---- the daemon -----------------------------------------------------------
+
+    def daemon_info(self):
+        """The daemon's `GET /info` document (`docker info`): its `ID`, `DockerRootDir` and the rest."""
+        completed = self.run(["info", "--format", "{{json .}}"])
+        try:
+            document = json.loads(completed.stdout)
+        except ValueError:
+            document = None
+        if not isinstance(document, dict):
+            raise ProgonError("docker_error", "docker info gave no document", {"command": "info"})
+        return document
+
     # ---- images -------------------------------------------------------------
 
     def image_inspect(self, ref):

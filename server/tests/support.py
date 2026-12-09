@@ -93,6 +93,10 @@ class FakeDocker:
         self.copies = []  # (cid, directory, {name: AccountFile}) of every `docker cp` into a container
         self.copy_timeouts = []  # ("read" or "write", path, timeout) of every `docker cp`
         self.copy_seconds = 0  # what each `docker cp` takes of the clock
+        self.info = {"ID": "daemon-" + "f" * 12, "DockerRootDir": "/var/lib/docker"}  # `GET /info` of the daemon
+
+    def daemon_info(self):
+        return json.loads(json.dumps(self.info))
 
     # images
     def image_inspect(self, ref):
@@ -506,6 +510,11 @@ class Site:
     def __init__(self, testcase, toml=SERVER_TOML):
         self.root = Path(tempfile.mkdtemp(prefix="progon-server-test-")).resolve()
         testcase.addCleanup(force_remove, self.root)
+        # the image store of the daemon, outside the root as on a VM; a test of two roots gives both the same one
+        self.image_store = Path(tempfile.mkdtemp(prefix="progon-image-store-test-")).resolve()
+        testcase.addCleanup(force_remove, self.image_store)
+        if "image_store" not in toml:
+            toml = "image_store = %s\n%s" % (json.dumps(str(self.image_store)), toml)
         (self.root / "server.toml").write_text(toml)
         self.clock = FakeClock()
         self.elapsed = self.clock  # Context.monotonic; a test may give it a clock of its own

@@ -1,0 +1,384 @@
+"""The image store: the state of project images kept per Docker daemon and shared by every root on it (protocol §2).
+
+A key image (`progon-image:<key>`) belongs to the daemon, not to a root: every root of progon on that daemon finds it,
+waits for its build and records its use through one directory, `image_store` of `server.toml` (default
+`$HOME/.local/state/progon-image-store` of the server's user). All those roots run as one uid.
+
+The directory is bound to one daemon, and the daemon to one directory:
+  format                 `1`: the layout below; another value is a store of another format, never read or changed
+  anchor.json            {daemon_id, path}: the daemon the directory serves and the directory's own path
+  Docker volume `progon-image-store`, labels `progon.image-store.path` and `progon.image-store.daemon`: the directory
+                         the daemon's roots share
+Both are written once, by the first root that binds, and checked by every later one. A directory of another daemon,
+a daemon whose roots use another directory, another format, owner or a directory others may write make the store
+unusable for building (`Unusable`); nothing there is changed then.
+
+Files of the store (every write: temporary file, fsync, rename, fsync of the directory):
+  keys/<key>.json        the record of a key image: it confirms the image (`ready_image`)
+  keys/<key>.lock        flock of the build of the key
+  keymeta/<key>.json     what the key's result is made of (config digest, ONBUILD triggers, inputs); outlives the image
+  ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
+
+Lock order: a key's lock, then evict.lock, then ledger.lock, then oci.lock. A store lock is taken after any lock of a
+root (protocol §2) and no root lock while one is held.
+"""
+
+import contextlib
+import fcntl
+import json
+import os
+import re
+import secrets
+import stat
+import time
+from pathlib import Path
+
+from . import store
+from .errors import ProgonError
+
+FORMAT = 1
+DEFAULT_PATH = (".local", "state", "progon-image-store")  # below the server user's home
+VOLUME = "progon-image-store"
+LABEL_PATH = "progon.image-store.path"
+LABEL_DAEMON = "progon.image-store.daemon"
+REPOSITORY = "progon-image"  # the repository of key images: `progon-image:<key>`
+KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
+IMAGE_ID_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+RECORD_LIMIT = 1024 * 1024  # bytes of a record or keymeta file read at most; a longer one is unreadable
+WAIT_INTERVAL = 1.0  # seconds between two tries of a held flock: a stop is seen within this
+
+# The reasons a store cannot serve (protocol §3 `status.image_build.reason`)
+UNUSABLE = "image_store_unusable"
+CONFLICT = "image_store_conflict"
+
+
+class Unusable(Exception):
+    """The store cannot serve this daemon: `reason` is UNUSABLE or CONFLICT, `details` names the path and the cause."""
+
+    def __init__(self, reason, message, details):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+        self.details = details
+
+
+class Stopped(Exception):
+    """A wait for a store lock ended because the caller's stop predicate gave `reason`."""
+
+    def __init__(self, reason):
+        super().__init__("waiting for a store lock stopped: %s" % reason)
+        self.reason = reason
+
+
+def never():
+    """The stop predicate of a wait nothing ends but the lock."""
+    return None
+
+
+def configured_path(config):
+    """The store directory of the configuration: `image_store`, else the default below the user's home."""
+    if config.image_store is not None:
+        return Path(config.image_store)
+    home = os.path.expanduser("~")  # $HOME, else the user's entry in the password database
+    if not os.path.isabs(home):
+        raise Unusable(UNUSABLE, "the home directory of the server user is unknown", {"cause": "no_home"})
+    return Path(home).joinpath(*DEFAULT_PATH)
+
+
+def valid_key(key):
+    return isinstance(key, str) and KEY_PATTERN.fullmatch(key) is not None
+
+
+def image_reference(key):
+    """The name of a key's image on the daemon."""
+    _require_key(key)
+    return "%s:%s" % (REPOSITORY, key)
+
+
+# ---- binding -------------------------------------------------------------------------------------------------------
+
+def bind(config, docker):
+    """The store of this daemon, bound on first use: its directory made and its format, anchor and volume written.
+
+    Unusable when the directory is not the server user's alone, has another format, or belongs to another daemon,
+    and when the daemon's roots already share another directory. Docker's own failures (`docker_unavailable`,
+    `docker_error`) are the caller's: they say nothing about the store.
+    """
+    path = Path(os.path.realpath(configured_path(config)))
+    _prepare_directory(path)
+    _check_format(path)
+    daemon_id = _daemon_id(docker)
+    _check_anchor(path, daemon_id)
+    _check_volume(docker, path, daemon_id)
+    return Store(path, daemon_id)
+
+
+def _prepare_directory(path):
+    try:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = os.lstat(path)
+    except OSError as exc:
+        raise _unusable(path, "unavailable", "the image store directory cannot be made: %s" % exc.strerror)
+    if not stat.S_ISDIR(info.st_mode):
+        raise _unusable(path, "not_directory", "the image store is not a directory")
+    if info.st_uid != os.getuid():
+        raise _unusable(path, "owner", "the image store directory belongs to another user",
+                        owner_uid=info.st_uid, server_uid=os.getuid())
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise _unusable(path, "mode", "others may write the image store directory",
+                        mode="%04o" % stat.S_IMODE(info.st_mode))
+
+
+def _check_format(path):
+    _write_once(path / "format", b"%d\n" % FORMAT, path)
+    data = _read_small(path / "format", 64)
+    if data is None or data.strip() != b"%d" % FORMAT:
+        raise _unusable(path, "format", "the image store has another format",
+                        format=(data or b"").decode(errors="replace").strip()[:20])
+
+
+def _daemon_id(docker):
+    info = docker.daemon_info()
+    daemon_id = info.get("ID") if isinstance(info, dict) else None
+    if not isinstance(daemon_id, str) or not daemon_id.strip():
+        raise ProgonError("docker_error", "the Docker daemon reports no ID", {"command": "info"})
+    return daemon_id
+
+
+def _check_anchor(path, daemon_id):
+    anchor = {"daemon_id": daemon_id, "path": str(path)}
+    _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
+    found = _read_json(path / "anchor.json")
+    if not isinstance(found, dict) or not isinstance(found.get("daemon_id"), str) \
+            or not isinstance(found.get("path"), str):
+        raise _unusable(path, "anchor_unreadable", "the anchor of the image store is unreadable")
+    if found["daemon_id"] != daemon_id:
+        raise _conflict(path, "anchor_daemon", "the image store belongs to another Docker daemon",
+                        anchor_daemon=found["daemon_id"][:200], daemon_id=daemon_id[:200])
+    if found["path"] != str(path):
+        raise _conflict(path, "anchor_path", "the image store was made at another path", anchor_path=found["path"][:500])
+
+
+def _check_volume(docker, path, daemon_id):
+    """The daemon's own mark of the directory its roots share: a labelled volume, made when absent."""
+    info = docker.inspect_volume(VOLUME)
+    if info is None:
+        docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
+        info = docker.inspect_volume(VOLUME)  # a concurrent first bind keeps its own labels: read what won
+    labels = (info or {}).get("Labels") or {}
+    if labels.get(LABEL_PATH) != str(path):
+        raise _conflict(path, "volume_path", "the roots of this Docker daemon share another image store",
+                        volume=VOLUME, volume_path=str(labels.get(LABEL_PATH))[:500])
+    if labels.get(LABEL_DAEMON) != daemon_id:
+        raise _conflict(path, "volume_daemon", "the image store volume names another Docker daemon",
+                        volume=VOLUME, volume_daemon=str(labels.get(LABEL_DAEMON))[:200], daemon_id=daemon_id[:200])
+
+
+def _write_once(target, data, directory):
+    """Create `target` with `data` unless it exists: written aside, then linked into place (an existing file wins)."""
+    if os.path.lexists(target):
+        return
+    temporary = target.with_name("%s.tmp-%s" % (target.name, secrets.token_hex(6)))
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.link(temporary, target)
+        except FileExistsError:
+            pass
+        store.sync_directory(directory)
+    except OSError as exc:
+        raise _unusable(directory, "unavailable", "the image store cannot be written: %s" % exc.strerror)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+
+
+def _unusable(path, cause, message, **details):
+    return Unusable(UNUSABLE, message, dict(details, path=str(path), cause=cause))
+
+
+def _conflict(path, cause, message, **details):
+    return Unusable(CONFLICT, message, dict(details, path=str(path), cause=cause))
+
+
+# ---- the store -------------------------------------------------------------------------------------------------------
+
+class Store:
+    """A bound store: its directory and the daemon it serves."""
+
+    def __init__(self, path, daemon_id):
+        self.path = Path(path)
+        self.daemon_id = daemon_id
+
+    def record_path(self, key):
+        _require_key(key)
+        return self.path / "keys" / (key + ".json")
+
+    def keymeta_path(self, key):
+        _require_key(key)
+        return self.path / "keymeta" / (key + ".json")
+
+    # records -------------------------------------------------------------------------------------------------------
+
+    def read_record(self, key):
+        """The record of `key`, or None when it is missing, unreadable, empty or not the record of this key."""
+        record = _read_json(self.record_path(key))
+        if not isinstance(record, dict) or record.get("key") != key or not _valid_image_id(record.get("image_id")):
+            return None
+        return record
+
+    def write_record(self, key, record):
+        """Replace the record of `key` atomically; the previous one stays whole when the write fails."""
+        if not isinstance(record, dict) or record.get("key") != key or not _valid_image_id(record.get("image_id")):
+            raise ValueError("a key record needs the key and the image id")
+        store.write_json(self.record_path(key), record)
+
+    def ready_image(self, key, docker):
+        """The id of the key's image when it is ready, else None.
+
+        Ready only when the record reads and its image id is the image under `progon-image:<key>`: an unreadable,
+        empty or diverging record, or a tag without a record, is no image, and the tag is never adopted.
+        """
+        record = self.read_record(key)
+        if record is None:
+            return None
+        info = docker.image_inspect(image_reference(key))
+        if not isinstance(info, dict) or info.get("Id") != record["image_id"]:
+            return None
+        return record["image_id"]
+
+    # keymeta ----------------------------------------------------------------------------------------------------------
+
+    def read_keymeta(self, key):
+        """What the key's result is made of, or None when it is missing or unreadable."""
+        document = _read_json(self.keymeta_path(key))
+        return document if _valid_keymeta(key, document) else None
+
+    def write_keymeta(self, key, document):
+        if not _valid_keymeta(key, document):
+            raise ValueError("keymeta needs the key, the config digest and the ONBUILD triggers")
+        store.write_json(self.keymeta_path(key), document)
+
+    # locks ------------------------------------------------------------------------------------------------------------
+
+    def key_lock(self, key, stop=never, sleep=time.sleep):
+        """Hold the build of `key` (exclusive), waiting until it is free or `stop` gives a reason (Stopped)."""
+        return hold(self._key_lock_path(key), shared=False, stop=stop, sleep=sleep)
+
+    def try_key_lock(self, key):
+        """Try the build of `key` once: yields whether it is held."""
+        return attempt(self._key_lock_path(key), shared=False)
+
+    def ledger_lock(self, stop=never, sleep=time.sleep):
+        return hold(self.path / "ledger.lock", shared=False, stop=stop, sleep=sleep)
+
+    def evict_lock(self, shared, stop=never, sleep=time.sleep):
+        """Shared: an image is handed out or protected; exclusive: something is evicted."""
+        return hold(self.path / "evict.lock", shared=shared, stop=stop, sleep=sleep)
+
+    def oci_lock(self, stop=never, sleep=time.sleep):
+        return hold(self.path / "oci.lock", shared=False, stop=stop, sleep=sleep)
+
+    def _key_lock_path(self, key):
+        _require_key(key)
+        return self.path / "keys" / (key + ".lock")
+
+
+@contextlib.contextmanager
+def hold(path, shared, stop=never, sleep=time.sleep):
+    """Hold the flock of `path` (shared or exclusive). A held lock is tried again every WAIT_INTERVAL seconds; before
+    each wait `stop()` is asked, and a reason it gives ends the wait with Stopped. The flock belongs to this open file:
+    another one, in this process or another, conflicts with it."""
+    fd = _open_lock(path)
+    try:
+        while not _try_flock(fd, shared):
+            reason = stop()
+            if reason:
+                raise Stopped(reason)
+            sleep(WAIT_INTERVAL)
+        yield
+    finally:
+        os.close(fd)  # closing the only descriptor releases the flock
+
+
+@contextlib.contextmanager
+def attempt(path, shared):
+    """Try the flock of `path` once, without waiting: yields True while held, False when another holds it."""
+    fd = _open_lock(path)
+    try:
+        yield _try_flock(fd, shared)
+    finally:
+        os.close(fd)
+
+
+def _open_lock(path):
+    path = Path(path)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+
+
+def _try_flock(fd, shared):
+    try:
+        fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    return True
+
+
+# ---- reading -------------------------------------------------------------------------------------------------------
+
+def _read_small(path, limit):
+    """The bytes of a regular file of at most `limit` bytes, or None (missing, a link, too long, unreadable)."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        chunks, size = [], 0
+        while True:
+            chunk = os.read(fd, limit + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > limit:
+                return None
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _read_json(path):
+    data = _read_small(path, RECORD_LIMIT)
+    if not data:
+        return None
+    try:
+        return json.loads(data)
+    except ValueError:
+        return None
+
+
+def _valid_image_id(value):
+    return isinstance(value, str) and IMAGE_ID_PATTERN.fullmatch(value) is not None
+
+
+def _valid_keymeta(key, document):
+    return (isinstance(document, dict) and document.get("key") == key
+            and _valid_image_id(document.get("config_digest"))
+            and isinstance(document.get("onbuild"), list)
+            and all(isinstance(trigger, str) for trigger in document["onbuild"]))
+
+
+def _require_key(key):
+    if not valid_key(key):
+        raise ValueError("a key is 64 lowercase hex digits")
+

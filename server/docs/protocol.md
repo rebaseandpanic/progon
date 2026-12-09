@@ -82,7 +82,8 @@ disk and Docker daemon without seeing each other's grants.
 with its registry, §5; 0 on every `image`), `cpu_floor` (number from 0 to 1, default 0.5: the share of its granted
 CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses),
 `history_months` (integer ≥ 1, default 6: how many whole months the run history keeps a month after its last moment,
-below). The six defaults are the only ones; any other missing or
+below), `context_keep_seconds` (integer ≥ 0, default 604800: how long the image store keeps a project image folder's
+content after its last use, below). The seven defaults are the only ones; any other missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -95,8 +96,56 @@ names no `network_ipv6` feature, a grant that creates its network records `netwo
 answers `network_ipv6: "unavailable"`. A `start` that finds the grant network an earlier start of the
 grant made with IPv6 tells the run IPv6 only while the host still has the route and the key is on; otherwise it
 records `network_ipv6_unavailable`. A run container an earlier start already made (its create got no answer) is
-started as it was made: the grant says what it was told, and the event says so when the route is gone. The protocol check comes before the config is read, and
-`hello` does not read it.
+started as it was made: the grant says what it was told, and the event says so when the route is gone. One optional
+string: `image_store`, an absolute path (another value → `config_invalid`), the image store below. The protocol check
+comes before the config is read, and `hello` does not read it.
+
+### Image store
+
+Images built from a project's Dockerfile (key images, `progon-image:<key>`, `<key>` 64 lowercase hex digits) belong
+to the Docker daemon, not to a root: every root on the daemon finds them, waits for their builds and records their use
+through one directory, the image store: `image_store` of `server.toml`, by default
+`$HOME/.local/state/progon-image-store` of the server's user. Every root on the daemon runs as one uid and names the
+same directory.
+
+```
+<image_store>/               owned by the server's uid, writable by nobody else (made 0700 when absent)
+  format                     `1`; another value is a store of another format: never read or changed
+  anchor.json                {daemon_id, path}: the daemon (`ID` of `GET /info`) the store serves and its own path
+  keys/<key>.json            the record of a key image: {key, image_id, ...}
+  keys/<key>.lock            flock held by the build of the key
+  keymeta/<key>.json         {key, config_digest, onbuild[], ...}: what the key's result is made of; kept when its
+                             image is evicted
+  ledger.lock                flock of the disk ledger
+  evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
+  oci.lock                   flock of the `oci/` index
+```
+
+Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
+`progon.image-store.path=<path>` and `progon.image-store.daemon=<daemon_id>`. The first root to use the store writes
+`format`, `anchor.json` and the volume, each only when absent (an existing one is kept); every root then checks them.
+The store cannot serve, and the root does not build project images, when:
+
+| Reason | Cause (`details.cause`) |
+|---|---|
+| `image_store_unusable` | the directory cannot be made or written (`unavailable`), is not a directory (`not_directory`), belongs to another uid (`owner`), may be written by its group or others (`mode`), has another `format` (`format`), its `anchor.json` is unreadable (`anchor_unreadable`), the server user has no home for the default (`no_home`) |
+| `image_store_conflict` | `anchor.json` names another daemon (`anchor_daemon`) or another path (`anchor_path`); the volume names another directory (`volume_path`, also a volume without the label) or another daemon (`volume_daemon`) |
+
+Nothing is changed in a store that cannot serve.
+
+Writes. Every file is written whole: a temporary file next to it, fsync, rename, fsync of the directory. A failed
+write (a full disk, a crash before the rename) leaves the previous file as it was; a temporary file left behind is
+never read.
+
+Records. A key's image is ready only when `keys/<key>.json` reads (a regular file, a JSON object whose `key` is the
+key and whose `image_id` is `sha256:` and 64 hex digits) and that id is the image under `progon-image:<key>`. A
+missing, unreadable, empty or diverging record, or the tag without a record, is no image: the key is built again, and
+an existing tag is never adopted.
+
+Locks. Store locks are flocks of their own open files: a holder in another root, process or thread conflicts alike.
+A wait tries a held lock again every second and stops within that second when what it waits for ends (a cancel, the
+grant closing, the session lost, the stage's limit). The order is a key's lock, then `evict.lock`, then `ledger.lock`,
+then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
 
 ### Run history
 
