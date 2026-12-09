@@ -130,8 +130,9 @@ class Builder(StageCase):
         return grant, answer
 
     def assert_nothing_under(self, key, failed=False):
-        """No image, record, keymeta, temporary name, attempt or attempt container is left of `key`; a failed attempt
-        keeps only its outcome and its log, which the stages that waited for it read."""
+        """No image, record, keymeta, temporary name, attempt or attempt container is left of `key`; of a failure
+        (`failed`) the failed attempt's directory is left, with its outcome and its log, which the stages that waited
+        for it read, and nothing else."""
         image_store = self.store()
         reference = imagestore.image_reference(key)
         self.assertIsNone(image_store.read_record(key))
@@ -143,10 +144,11 @@ class Builder(StageCase):
         left = sorted(attempts.iterdir()) if attempts.exists() else []
         if not failed:
             self.assertEqual(left, [])
-        for directory in left:
-            names = {item.name for item in directory.iterdir()}
-            self.assertIn("outcome.json", names)
-            self.assertLessEqual(names, {"outcome.json", "build.head", "build.tail", "build.dropped"})
+        else:
+            self.assertEqual(len(left), 1, left)  # the failed attempt's directory
+            names = {item.name for item in left[0].iterdir()}
+            self.assertLessEqual({"outcome.json", "build.head"}, names)  # its outcome and its log ...
+            self.assertLessEqual(names, {"outcome.json", "build.head", "build.tail", "build.dropped"})  # ... only
         self.assert_no_attempt_objects()
 
     def assert_no_attempt_objects(self):
