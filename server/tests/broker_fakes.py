@@ -1,5 +1,7 @@
 """Doubles for the broker tests: an in-memory Docker Engine API, a fake native preparation side, a grant root."""
 
+import hashlib
+import io
 import json
 import os
 import posixpath
@@ -9,6 +11,7 @@ import tempfile
 import urllib.parse
 from pathlib import Path
 
+from progon_server import dockerfile
 from progon_server.broker.docker_api import DockerClient
 
 GID = "0123456789abcdef0123456789abcdef"
@@ -101,6 +104,7 @@ class FakeDocker(DockerClient):
                      "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
                      "RegistryConfig": {"Mirrors": ["https://mirror.internal"]}, "HttpProxy": "http://proxy:3128"}
         self.api_version = "1.47"
+        self.config_blobs = {}  # image id -> its config blob, for an image whose id is that blob's digest
         self.add_image(RUNNER_IMAGE, "a")
         self._counter = 0
 
@@ -115,6 +119,22 @@ class FakeDocker(DockerClient):
                  "Config": {"User": "", "ExposedPorts": {}, "Volumes": None}}
         self.images[ref] = image
         return image
+
+    def add_config_image(self, ref, config):
+        """An image named by the digest of its config blob, as a daemon names an image: `config` its `Config`."""
+        blob = json.dumps({"architecture": "amd64", "os": "linux", "config": config,
+                           "rootfs": {"type": "layers", "diff_ids": []}}, sort_keys=True).encode()
+        iid = "sha256:" + hashlib.sha256(blob).hexdigest()
+        self.config_blobs[iid] = blob
+        image = {"Id": iid, "RepoTags": [ref], "Os": "linux", "Architecture": "amd64", "Config": config}
+        self.images[ref] = image
+        return image
+
+    def config_blob(self, image):
+        return self.config_blobs.get(image["Id"]) or json.dumps(
+            {"architecture": image.get("Architecture", "amd64"), "os": image.get("Os", "linux"),
+             "config": image.get("Config") or {},
+             "rootfs": {"type": "layers", "diff_ids": []}}, sort_keys=True).encode()
 
     def add_container(self, name, labels, state="running", cpu=1.0, memory=256 * MIB, image=RUNNER_IMAGE,
                       networks=None, ports=None):
@@ -361,6 +381,66 @@ class FakeDocker(DockerClient):
             return 200, dict(volume)
         return 404, {"message": "page not found"}
 
+    def open_stream(self, method, path, raw, content_type, timeout, opened=None):
+        """`GET /images/get` (`names`) and `GET /images/{name}/get` answered with an archive as `docker save` writes
+        one (`saved_archive`), 404 for a name the daemon does not have; recorded like a call. Any other stream is the
+        real client's, which finds no daemon here."""
+        parsed = urllib.parse.urlsplit(path)
+        route = urllib.parse.unquote(re.sub(r"^/v[0-9.]+", "", parsed.path))
+        match = re.fullmatch(r"/images/(?:(.+)/)?get", route)
+        if method != "GET" or match is None:
+            return super().open_stream(method, path, raw, content_type, timeout, opened)
+        self.requests.append((method, path, None))
+        names = [match.group(1)] if match.group(1) else urllib.parse.parse_qs(parsed.query).get("names", [])
+        found = []
+        for name in names:
+            image = self._image(name)
+            if image is None:
+                return FakeStreamConnection(), FakeStreamResponse(
+                    404, json.dumps({"message": f"No such image: {name}"}).encode())
+            found.append((name, image))
+        return FakeStreamConnection(), FakeStreamResponse(200, self.saved_archive(found))
+
+    def saved_archive(self, found):
+        """The tar of `docker save` of [(name, image)] as Docker 25+ writes it: blobs (each image's config and
+        manifest), `oci-layout`, `index.json` (an entry per name, annotated with the containerd name and its tag),
+        `manifest.json` and `repositories`. An image saved by a name is named by it; one saved by its id is named by
+        every tag the image has, the most a daemon could name in an archive."""
+        members = [("blobs/", "dir", b""), ("blobs/sha256/", "dir", b"")]
+        entries, manifest, repositories, blobs = [], [], {}, set()
+        for name, image in found:
+            config = self.config_blob(image)
+            config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
+            blob = json.dumps({"schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "config": {"mediaType": "application/vnd.oci.image.config.v1+json",
+                                          "digest": config_digest, "size": len(config)},
+                               "layers": []}).encode()
+            digest = "sha256:" + hashlib.sha256(blob).hexdigest()
+            for data, data_digest in ((config, config_digest), (blob, digest)):
+                if data_digest not in blobs:
+                    blobs.add(data_digest)
+                    members.append(("blobs/sha256/" + data_digest[7:], "file", data))
+            tags = self._tags(image["Id"])
+            tags = [name] if name in tags else tags
+            descriptor = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": digest,
+                          "size": len(blob)}
+            for tag in tags:
+                repository, _, version = tag.rpartition(":") if ":" in tag.rsplit("/", 1)[-1] else (tag, "", "latest")
+                entries.append(dict(descriptor, annotations={
+                    "io.containerd.image.name": dockerfile.normalize_reference(tag),
+                    "org.opencontainers.image.ref.name": version}))
+                repositories.setdefault(repository, {})[version] = image["Id"][7:]
+            if not tags:
+                entries.append(descriptor)
+            manifest.append({"Config": "blobs/sha256/" + config_digest[7:], "RepoTags": tags, "Layers": []})
+        index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": entries}
+        members += [("oci-layout", "file", b'{"imageLayoutVersion":"1.0.0"}'),
+                    ("index.json", "file", json.dumps(index).encode()),
+                    ("manifest.json", "file", json.dumps(manifest).encode())]
+        if repositories:
+            members.append(("repositories", "file", json.dumps(repositories).encode()))
+        return tar_bytes(members)
+
     @staticmethod
     def _stored_host_config(host):
         """HostConfig as inspect gives it back, as Go encodes it: `Mounts` (`[]mount.Mount`, `omitempty`) is left out
@@ -423,6 +503,26 @@ class FakeDocker(DockerClient):
         paths = [path for method, path, _ in self.requests
                  if method == "POST" and urllib.parse.urlsplit(path).path.endswith("/containers/create")]
         return urllib.parse.parse_qs(urllib.parse.urlsplit(paths[-1]).query)["name"][0]
+
+
+class FakeStreamConnection:
+    """The connection of a stream FakeDocker answered: no socket; `closed` once closed."""
+
+    sock = None
+
+    def __init__(self):
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeStreamResponse(io.BytesIO):
+    """The answer of a stream FakeDocker answered: its status and its body, read like an HTTPResponse."""
+
+    def __init__(self, status, body):
+        super().__init__(body)
+        self.status = status
 
 
 class FakeProcess:

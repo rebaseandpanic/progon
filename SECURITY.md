@@ -52,6 +52,21 @@ trusted users, not a determined attacker with a shell on the VM.
   (`server/progon_server/broker/policy.py`). The broker's socket is mode 0660,
   of the server's uid and primary group, so other users of the VM cannot
   drive a grant's broker (`server/progon_server/broker/serve.py`).
+- **Project images through the broker.** The images an image stage builds are
+  named `progon-image:<key>` on the daemon and shared by every project's runs
+  that build the same folder. Through the broker, that repository does not
+  exist in any spelling Docker reads as it: inspect, create, save and history
+  find nothing (`not_found`), and a pull, build, commit, load, removal, tag or
+  push under it is refused (`reserved_name`), so a run can neither see another
+  project's image by its name nor replace, rename or remove a key image. A
+  grant reaches its own run image by its id only, and no list, inspect or saved
+  archive names the repository; the image's config carries only the label
+  `progon.image.format=1` of progon, never the key, folder or project. Limits:
+  another project's key image is hidden by name and id, but its content is not
+  secret from a run on the same VM: a broker build's `FROM` reads the daemon's
+  local images, as it does the VM's cache; a run of an older server on the same
+  daemon, or after a rollback, sees these images as ordinary local images
+  (`server/progon_server/broker/policy.py`, `server/docs/protocol.md` §6).
 - **Run environment.** The run container is created through the Engine API
   on the daemon's socket, not with `docker create --env K=V`, so the run's
   environment, which may hold secrets, is on no command line

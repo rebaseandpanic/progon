@@ -10,6 +10,7 @@ reservations) must stay within the grant.
 
 import base64
 import copy
+import http.client
 import ipaddress
 import json
 import logging
@@ -18,14 +19,16 @@ import os
 import posixpath
 import re
 import secrets
+import socket
 import stat
 import subprocess
+import tarfile
 import threading
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from progon_server import imageid, imageload, preparation, store
+from progon_server import imageid, imageload, imagestore, preparation, store
 from progon_server.broker import fence, gateway
 from progon_server.admission import directory_bytes
 from progon_server.broker.context import (
@@ -47,7 +50,7 @@ from progon_server.broker.context import (
     tools_dir,
     workdir,
 )
-from progon_server.broker.docker_api import DockerError, quote, with_query
+from progon_server.broker.docker_api import DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
     EXIT_INFRASTRUCTURE,
@@ -87,6 +90,7 @@ SUBPATH_API = (1, 45)
 SAVE_PLATFORM_API = (1, 48)
 # The only platform of the VM's images (pulls and builds are linux/amd64), as the CLI encodes it: an OCI platform in JSON.
 SAVE_PLATFORM = {"os": "linux", "architecture": "amd64"}
+SAVE_CHECK_SECONDS = 5  # how often a save that is being sent checks that its grant is still active
 OCI_PLATFORM_KEYS = {"os", "architecture", "variant", "os.version", "os.features"}
 COUNTED_STATES = ("created", "running", "paused", "restarting")
 BINDABLE_SUBDIRS = ("repo", "results")
@@ -191,9 +195,14 @@ class Forward:
 
 @dataclass
 class Stream:
-    """A 200 response of JSON lines written by `produce(write)` (pull and build progress)."""
+    """A 200 response written by `produce(write)`: JSON lines (pull and build progress), or a body of `content_type`
+    sent `chunked`, so that one cut short is an error to the client and not its end (an image archive). `close`, when
+    set, releases what the stream holds if it is never produced."""
 
     produce: object
+    content_type: str = "application/json"
+    chunked: bool = False
+    close: object = None
 
 
 # ---------------------------------------------------------------- host checks
@@ -309,6 +318,8 @@ _CONTAINER_ENDPOINTS = {
     ("POST", "/rename"), ("DELETE", ""),
 }
 _COMPILED_ROUTES = tuple((methods, re.compile(pattern), handler) for methods, pattern, handler in _ROUTES)
+# Image endpoints the allow-list leaves out, which still answer a reserved name as every image channel does
+_IMAGE_ACTION = re.compile(r"/images/(?P<ref>.+)/(?P<action>history|tag|push)")
 _CLOSES_HANDLERS = {"container_create", "image_pull", "image_build", "image_commit", "image_load", "network_create",
                     "volume_create"}
 _CLOSES_CONTAINER_TAILS = {"/start", "/restart", "/exec"}
@@ -369,6 +380,15 @@ class _Session:
                 arguments = {k: urllib.parse.unquote(v) if isinstance(v, str) else v
                              for k, v in match.groupdict().items()}
                 return getattr(self, handler)(**arguments)
+        match = _IMAGE_ACTION.fullmatch(request.route)
+        if match:
+            # Outside the allow-list, but never a way to the key images: under a reserved name the image is absent to
+            # a read and refused to a change, as on every other channel.
+            ref, action = urllib.parse.unquote(match.group("ref")), match.group("action")
+            if action == "history" and request.method == "GET" and imagestore.is_reserved(ref):
+                raise BrokerError("not_found", f"No such image: {ref}", EXIT_STATE, http_status=404)
+            if action in ("tag", "push") and request.method == "POST":
+                _refuse_reserved([ref] + (request.query.get("repo", []) if action == "tag" else []))
         raise _refuse("unsupported_endpoint", f"Docker endpoint denied: {request.method} {request.route}",
                       EXIT_STATE, http_status=403)
 
@@ -565,6 +585,10 @@ class _Session:
         the grant pulled is the image its pull answered (a container's image), not where the tag points now."""
         if not isinstance(ref, str) or not ref or ref.startswith("-") or len(ref) > 512:
             raise _refuse("invalid_image", "Image reference required")
+        if imagestore.is_reserved(ref):
+            # The repository of key images, in any spelling: absent to the run, though the image is the run image
+            # of its grant (that one is reached by its id) or has the id of an image the run sees by another name.
+            raise BrokerError("not_found", f"No such image: {ref}", EXIT_STATE, http_status=404)
         if _other_grants_ref(ref, self.grant.gid):
             # Another grant's namespace is that grant's alone, though its image is one this grant sees (same content).
             raise BrokerError("not_found", f"No such image: {ref}", EXIT_STATE, http_status=404)
@@ -595,7 +619,8 @@ class _Session:
         for tag in tags:
             if tag.removeprefix("docker.io/").startswith(own):
                 shown.extend(requested for requested, actual in aliases.items() if actual == tag)
-            elif not _other_grants_ref(tag, self.grant.gid):  # another grant's tag of the same image is its alone
+            elif not _other_grants_ref(tag, self.grant.gid) and not imagestore.is_reserved(tag):
+                # another grant's tag of the same image is its alone; a key image's name is the server's
                 shown.append(tag)
         image["RepoTags"] = shown
         # The digest references alike: one of the grant's own repository is the run's under the names it gave the
@@ -609,7 +634,7 @@ class _Session:
                 for requested, actual in aliases.items():
                     if actual in tags and _repository(actual) == repo.removeprefix("docker.io/"):
                         digests.append(f"{_repository(requested)}@{digest}")
-            elif not _other_grants_ref(reference, self.grant.gid):
+            elif not _other_grants_ref(reference, self.grant.gid) and not imagestore.is_reserved(reference):
                 digests.append(reference)
         if "RepoDigests" in image:
             image["RepoDigests"] = list(dict.fromkeys(digests))
@@ -1011,8 +1036,10 @@ class _Session:
                           details={"option": extra[0][:64]})
 
     def save(self, names):
-        """Forward the save of `names` as the grant's references, with the `platform` asked for (the VM's only
-        platform, linux/amd64), at API v1.48 when the caller's version is older."""
+        """The daemon's archive of `names`, saved as the grant's references with the `platform` asked for (the VM's
+        only platform, linux/amd64), at API v1.48 when the caller's version is older. The archive goes on with no name
+        of a key image and none of another grant's namespace in `manifest.json`, `index.json` and `repositories`
+        (`_filtered_archive`); every blob, the image's config among them, is passed on as the daemon wrote it."""
         platforms = self.request.query.get("platform") or []
         if len(platforms) > 1:
             raise _refuse("unsupported_image_platform", "Save one platform: linux/amd64", EXIT_USAGE)
@@ -1029,7 +1056,36 @@ class _Session:
             query["platform"] = platforms
             if _api_older(version, SAVE_PLATFORM_API):
                 version = "/v%d.%d" % SAVE_PLATFORM_API  # the daemon ignores or refuses the option at an older version
-        return Forward("GET", version + "/images/get?" + urllib.parse.urlencode(query, doseq=True), long_lived=True)
+        path = version + "/images/get?" + urllib.parse.urlencode(query, doseq=True)
+        # No read timeout, as for any long-lived answer: a daemon may write its first byte only once it has gathered
+        # the image; the grant's end stops the read instead (`_GrantWatch`).
+        connection, response = self.docker.open_stream("GET", path, None, "application/json", None)
+        if response.status != 200:
+            try:
+                raw = response.read(imageload.MAX_JSON_BYTES)
+            finally:
+                connection.close()
+            try:
+                value = json.loads(raw)
+            except ValueError:
+                value = raw.decode("utf-8", errors="replace")
+            raise DockerError(response.status, error_message(value, response.status))
+        broker, gid = self.broker, self.grant.gid
+
+        def produce(write):
+            with _GrantWatch(broker, connection) as watch:
+                try:
+                    _filtered_archive(_DaemonArchive(response), write, lambda name: _hidden_name(name, gid))
+                except (_ArchiveBroken, tarfile.TarError) as error:
+                    if watch.ended.is_set():
+                        raise _refuse("grant_closed", "The grant ended while its image archive was sent",
+                                      EXIT_STATE) from None
+                    raise _refuse("broker_error", f"The daemon's image archive could not be passed on: {error}",
+                                  EXIT_INFRASTRUCTURE, details={"side": "daemon"}) from None
+                finally:
+                    connection.close()
+
+        return Stream(produce, content_type="application/x-tar", chunked=True, close=connection.close)
 
     def image_load(self):
         """`docker load` and `docker buildx build --load`: the archive's images become the grant's (imageload.py).
@@ -1059,6 +1115,15 @@ class _Session:
                 raise preparation.short_of_disk(free, required)
 
         archive = imageload.receive(root, grant.gid, body, budget_left, room)
+        try:
+            # A name of the repository of key images, in any spelling the archive gives it, loads nothing.
+            _refuse_reserved([name for image in archive.images for name in image.requested]
+                             + [(image.descriptor.get("annotations") or {}).get(key) for image in archive.images
+                                for key in (imageload.NAME_ANNOTATION, imageload.REF_ANNOTATION)]
+                             + [tag for entry in archive.manifest or () for tag in entry.get("RepoTags") or ()])
+        except BrokerError:
+            archive.discard()
+            raise
         # An archive `docker save` wrote names the images by the grant's own tags: load them under the names the
         # run gave those tags (also names it has untagged since).
         names = preparation.tag_names(root, grant.gid)
@@ -1087,6 +1152,7 @@ class _Session:
         return Stream(produce)
 
     def image_pull(self):
+        _refuse_reserved(self.request.query.get("fromImage", []))
         _check_registry_auth(self.request.headers, ("x-registry-auth",))
         if self.request.headers.get("x-registry-config"):
             raise _refuse("registry_auth_refused", "Registry credentials are provider-managed", EXIT_OWNERSHIP)
@@ -1122,6 +1188,7 @@ class _Session:
         return Stream(produce)
 
     def image_build(self):
+        _refuse_reserved(self.request.query.get("t", []))
         _check_registry_auth(self.request.headers, ("x-registry-auth", "x-registry-config"))
         options = preparation.parse_build_query(self.request.query)
         context = self.request.body
@@ -1160,6 +1227,7 @@ class _Session:
             raise _refuse("unsupported_commit", "Unsupported commit option")
         if any(value for value in query.get("changes", [])) or self.request.body.strip() not in (b"", b"null", b"{}"):
             raise _refuse("unsupported_commit", "Commit changes and configuration are refused")
+        _refuse_reserved(query.get("repo", []))
         container = self.owned_container(self.request.one("container"))
         repo, tag = self.request.one("repo"), self.request.one("tag")
         if repo and not re.fullmatch(r"[a-z0-9][a-z0-9._/:-]{0,199}", repo):
@@ -1176,6 +1244,7 @@ class _Session:
         return Reply(201, {"Id": result["image_id"]})
 
     def image_delete(self, ref):
+        _refuse_reserved([ref])
         if self.request.one("force", "0").lower() not in ("0", "false"):
             raise _refuse("unsafe_image_delete", "Forced image removal is refused", EXIT_OWNERSHIP)
         # One removal of the grant at a time: each reads the names, asks the daemon, then drops the bindings it read.
@@ -1508,6 +1577,175 @@ def _other_grants_ref(ref, gid):
     """Whether `ref` (a name, a tag, `repo@digest`) is in the image namespace of a grant other than `gid`."""
     name = ref.removeprefix("docker.io/")
     return bool(_GRANT_TAG.match(name)) and not name.startswith(image_namespace(gid) + "/")
+
+
+def _refuse_reserved(names):
+    """Refuse a change under a name of the repository of key images (`progon-image`), in any spelling Docker reads
+    as it: such an image is the server's, never the run's to name, replace or remove."""
+    for name in names:
+        if isinstance(name, str) and imagestore.is_reserved(name):
+            raise _refuse("reserved_name", f"{imagestore.REPOSITORY} is the server's repository of project images",
+                          EXIT_OWNERSHIP, details={"name": name[:256]})
+
+
+def _hidden_name(name, gid):
+    """Whether an image archive the grant saves must not carry the name `name`: a key image's, another grant's, or
+    no name at all."""
+    return not isinstance(name, str) or imagestore.is_reserved(name) or _other_grants_ref(name, gid)
+
+
+class _ArchiveBroken(Exception):
+    """The daemon's image archive could not be read to its end, or one of its index files is not what Docker writes."""
+
+
+class _DaemonArchive:
+    """The daemon's answer as a tar source: a failed read is the archive broken, never the client's write."""
+
+    def __init__(self, response):
+        self.response = response
+
+    def read(self, size=-1):
+        try:
+            return self.response.read(size)
+        except (OSError, http.client.HTTPException) as error:
+            raise _ArchiveBroken(f"reading the daemon's answer failed ({type(error).__name__})") from error
+
+
+class _GrantWatch:
+    """While a stream is read from the daemon, every SAVE_CHECK_SECONDS: once the grant is no longer active the
+    daemon's connection is shut, so the read ends (`ended` set) instead of outliving the grant."""
+
+    def __init__(self, broker, connection):
+        self.broker = broker
+        self.connection = connection
+        self.ended = threading.Event()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="progon-broker-save-watch", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._done.set()
+        self._thread.join()
+        return False
+
+    def _watch(self):
+        while not self._done.wait(SAVE_CHECK_SECONDS):
+            try:
+                active = self.broker.grant().active
+            except BrokerError:
+                active = False
+            if not active:
+                self.ended.set()
+                sock = getattr(self.connection, "sock", None)
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                return
+
+
+ARCHIVE_INDEX_FILES = ("manifest.json", "index.json", "repositories")
+_DROP = object()
+
+
+def _filtered_archive(source, write, hidden):
+    """Pass the tar of `docker save` from `source` to `write`, member by member in its order, with the names `hidden`
+    holds out of its index files: `manifest.json` (an image's `RepoTags`), `index.json` (an image's name annotations,
+    both dropped when either is hidden) and `repositories` (left out once it names nothing). Every other member, and
+    an index file with nothing to hide, goes on byte for byte. The end of the archive is written only once the
+    daemon's archive has ended: a broken one never reaches the client as a whole archive."""
+    with tarfile.open(fileobj=source, mode="r|") as archive:
+        for member in archive:
+            name = posixpath.normpath(member.name)
+            data = None
+            if member.isreg() and name in ARCHIVE_INDEX_FILES:
+                if member.size > imageload.MAX_JSON_BYTES:
+                    raise _ArchiveBroken(f"{name} is larger than {imageload.MAX_JSON_BYTES} bytes")
+                data = _filtered_index_file(name, archive.extractfile(member).read(), hidden)
+                if data is _DROP:
+                    continue
+            info = copy.copy(member)
+            if data is not None:
+                info.size = len(data)
+                info.pax_headers = {key: value for key, value in member.pax_headers.items() if key != "size"}
+            write(info.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape"))
+            if not info.isreg():
+                continue
+            if data is not None:
+                write(data)
+            else:
+                stream = archive.extractfile(member)
+                left = member.size
+                while left:
+                    chunk = stream.read(min(imageload.CHUNK, left))
+                    if not chunk:
+                        raise _ArchiveBroken(f"{name} ends before its size")
+                    write(chunk)
+                    left -= len(chunk)
+            if info.size % tarfile.BLOCKSIZE:
+                write(b"\0" * (tarfile.BLOCKSIZE - info.size % tarfile.BLOCKSIZE))
+    write(b"\0" * (2 * tarfile.BLOCKSIZE))
+
+
+def _filtered_index_file(name, raw, hidden):
+    """The index file `name` of a saved archive without the names `hidden` holds: its new bytes, None when nothing
+    was hidden (it goes on as it is), or _DROP for a `repositories` left with no name."""
+    try:
+        document = json.loads(raw)
+    except ValueError:
+        raise _ArchiveBroken(f"{name} is not JSON") from None
+    changed = False
+    if name == "manifest.json":
+        if not isinstance(document, list) or not all(isinstance(entry, dict) for entry in document):
+            raise _ArchiveBroken("manifest.json is not a list of images")
+        for entry in document:
+            tags = entry.get("RepoTags")
+            if tags is None:
+                continue
+            if not isinstance(tags, list):
+                raise _ArchiveBroken("manifest.json has RepoTags that are not a list")
+            kept = [tag for tag in tags if not hidden(tag)]
+            if kept != tags:
+                entry["RepoTags"], changed = kept, True
+    elif name == "index.json":
+        manifests = document.get("manifests") if isinstance(document, dict) else None
+        if not isinstance(manifests, list) or not all(isinstance(entry, dict) for entry in manifests):
+            raise _ArchiveBroken("index.json has no list of manifests")
+        for entry in manifests:
+            annotations = entry.get("annotations")
+            if annotations is None:
+                continue
+            if not isinstance(annotations, dict):
+                raise _ArchiveBroken("index.json has annotations that are not an object")
+            # The containerd name is a reference; the OCI ref name is one too, or a bare tag beside the containerd name
+            # (as Docker writes it), which names no repository and goes with that name: a key image's tag is its key.
+            names = [annotations[imageload.NAME_ANNOTATION]] if imageload.NAME_ANNOTATION in annotations else []
+            ref = annotations.get(imageload.REF_ANNOTATION)
+            if imageload.REF_ANNOTATION in annotations and (not isinstance(ref, str) or any(c in ref for c in "/:@")):
+                names.append(ref)
+            if any(hidden(value) for value in names):
+                for key in (imageload.NAME_ANNOTATION, imageload.REF_ANNOTATION):
+                    annotations.pop(key, None)
+                if not annotations:
+                    del entry["annotations"]
+                changed = True
+    else:  # repositories: {repository: {tag: id}}
+        if not isinstance(document, dict) or not all(isinstance(tags, dict) for tags in document.values()):
+            raise _ArchiveBroken("repositories is not an object of repositories")
+        kept = {}
+        for repository, tags in document.items():
+            names = {tag: image for tag, image in tags.items() if not hidden(f"{repository}:{tag}")}
+            if names:
+                kept[repository] = names
+        if not kept:
+            return _DROP
+        if kept != document:
+            document, changed = kept, True
+    return json.dumps(document).encode() if changed else None
 
 
 def _repository(reference):

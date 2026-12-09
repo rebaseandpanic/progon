@@ -1,7 +1,10 @@
 """Broker policy (protocol §6): allow-list, create policy, Σ caps, ownership, leak fixes."""
 
+import hashlib
+import io
 import json
 import os
+import tarfile
 import threading
 import unittest
 import urllib.parse
@@ -57,6 +60,19 @@ class PolicyCase(unittest.TestCase):
     def create(self, body, name="db"):
         body = dict({"Image": RUNNER_IMAGE}, **body)
         return self.handle("POST", f"/v1.43/containers/create?name={name}", body)
+
+    def saved(self, target):
+        """What a save delivers to the run: the archive's members by name (a file's bytes, None for anything else)."""
+        stream = self.handle("GET", target)
+        chunks = []
+        stream.produce(chunks.append)
+        with tarfile.open(fileobj=io.BytesIO(b"".join(chunks))) as archive:
+            return {member.name: archive.extractfile(member).read() if member.isreg() else None for member in archive}
+
+    def save_requests(self, start=0):
+        """The paths of the saves that reached the daemon since its request number `start`."""
+        return [path for method, path, _ in self.docker.requests[start:]
+                if method == "GET" and urllib.parse.urlsplit(path).path.endswith("/get")]
 
 
 class CreatePolicyTest(PolicyCase):
@@ -953,18 +969,24 @@ class LeakFixTest(PolicyCase):
         preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
         for target in ("/v1.43/images/get?names=pulled/by-grant:1", "/v1.43/images/pulled/by-grant:1/get"):
             with self.subTest(target):
-                reply = self.handle("GET", target)
-                self.assertEqual((reply.method, reply.path, reply.long_lived),
-                                 ("GET", "/v1.43/images/get?names=pulled%2Fby-grant%3A1", True))
+                start = len(self.docker.requests)
+                members = self.saved(target)
+                self.assertEqual(self.save_requests(start), ["/v1.43/images/get?names=pulled%2Fby-grant%3A1"])
+                self.assertEqual([entry["RepoTags"] for entry in json.loads(members["manifest.json"])],
+                                 [["pulled/by-grant:1"]])
         for target in ("/images/get?names=foreign/secret:1", "/images/foreign/secret:1/get",
                        "/images/get?names=pulled/by-grant:1&names=foreign/secret:1"):
             with self.subTest(target):
+                start = len(self.docker.requests)
                 error = self.refused("GET", target)
                 self.assertEqual((error.code, error.http_status), ("not_found", 404))
+                self.assertEqual(self.save_requests(start), [])
         for target in ("/images/get", "/images/get?names=pulled/by-grant:1&compress=1",
                        "/images/pulled/by-grant:1/get?compress=1"):
             with self.subTest(target):
+                start = len(self.docker.requests)
                 self.assertIn(self.refused("GET", target).code, ("invalid_image", "unsupported_save_option"))
+                self.assertEqual(self.save_requests(start), [])
 
     def test_image_save_for_the_platform_of_the_vm_reaches_the_daemon_at_v1_48(self):
         # `docker image save --platform linux/amd64` sends the platform as a JSON-encoded OCI platform (API v1.48).
@@ -975,20 +997,26 @@ class LeakFixTest(PolicyCase):
         expected = "/images/get?names=pulled%2Fby-grant%3A1&platform=" + platform
         # Sent as the canonical JSON of what was checked, whatever the caller's text (spaces, empty fields).
         loose = urllib.parse.quote('{"os": "linux", "architecture": "amd64", "variant": ""}')
-        reply = self.handle("GET", "/v1.51/images/get?names=pulled/by-grant:1&platform=" + loose)
-        self.assertEqual(reply.path, "/v1.51/images/get?names=pulled%2Fby-grant%3A1&platform=" + platform)
+        start = len(self.docker.requests)
+        self.saved("/v1.51/images/get?names=pulled/by-grant:1&platform=" + loose)
+        self.assertEqual(self.save_requests(start),
+                         ["/v1.51/images/get?names=pulled%2Fby-grant%3A1&platform=" + platform])
         for target, version in (("/v1.47/images/get?names=pulled/by-grant:1&platform=" + platform, "/v1.48"),
                                 ("/v1.47/images/pulled/by-grant:1/get?platform=" + platform, "/v1.48"),
                                 ("/v1.51/images/get?names=pulled/by-grant:1&platform=" + platform, "/v1.51")):
             with self.subTest(target):
-                reply = self.handle("GET", target)
-                self.assertEqual((reply.method, reply.path, reply.long_lived), ("GET", version + expected, True))
+                start = len(self.docker.requests)
+                members = self.saved(target)
+                self.assertEqual(self.save_requests(start), [version + expected])
+                self.assertEqual([entry["RepoTags"] for entry in json.loads(members["manifest.json"])],
+                                 [["pulled/by-grant:1"]])
 
     def test_image_save_refuses_another_platform_and_a_daemon_without_the_option(self):
         self.docker.add_image("pulled/by-grant:1", "7")
         preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=self.native)
         self.docker.api_version = "1.51"
         target = "/images/get?names=pulled/by-grant:1&platform="
+        start = len(self.docker.requests)
         for platform, code in (('{"architecture":"arm64","os":"linux"}', "unsupported_image_platform"),
                                ('{"architecture":"amd64","os":"linux","variant":"v8"}', "unsupported_image_platform"),
                                ("linux/amd64", "invalid_platform"),
@@ -1003,6 +1031,7 @@ class LeakFixTest(PolicyCase):
         error = self.refused("GET", target + amd64)
         self.assertEqual((error.code, error.http_status, error.details),
                          ("docker_engine_too_old", 503, {"api_version": "1.47", "required": "1.48"}))
+        self.assertEqual(self.save_requests(start), [])  # a refused save never reaches the daemon
 
     def test_info_hides_host_details(self):
         self.docker.add_container(PREFIX + "svc", own_labels())
@@ -1021,6 +1050,137 @@ class LeakFixTest(PolicyCase):
                                             ["Backing Filesystem", "/var/lib/docker on ext4"]]
         self.assertEqual(self.handle("GET", "/info").body["DriverStatus"],
                          [["driver-type", "io.containerd.snapshotter.v1"]])
+
+
+KEY = "5e" * 32  # the key of the grant's own project image
+OTHER_KEY = "7f" * 32  # a key of another project on the same daemon
+MANIFEST = "sha256:" + "e" * 64  # the digest of the run image's manifest, as the containerd store reports it
+# The labels of the run image's config: progon's own one, one of the base image and one of the project's LABEL
+RUN_LABELS = {"progon.image.format": "1", "org.opencontainers.image.version": "24.04", "maintainer": "demo team"}
+
+
+class KeyImageVisibilityTest(PolicyCase):
+    """A key image (`progon-image:<key>`) that the grant's image stage made its run image, given to the broker by its
+    id (protocol §6 "Project images"): the grant's image by that id, never anything under the reserved name, in any
+    spelling Docker reads as it, on any channel; another project's key image not at all."""
+
+    def setUp(self):
+        super().setUp()
+        config = {"User": "", "ExposedPorts": {}, "Volumes": None, "Labels": dict(RUN_LABELS)}
+        self.run_image = self.docker.add_config_image("progon-image:" + KEY, config)
+        self.run_id = self.run_image["Id"]
+        # The daemon finds the image under every spelling of its name and its manifest digest.
+        for spelling in ("library/", "docker.io/library/", "index.docker.io/library/"):
+            self.docker.images[spelling + "progon-image:" + KEY] = self.run_image
+        self.run_image["RepoDigests"] = ["progon-image@" + MANIFEST, "docker.io/library/progon-image@" + MANIFEST]
+        self.broker.features["runner_image"] = self.run_id  # the stage's image, by its id
+        self.foreign = self.docker.add_config_image(
+            "progon-image:" + OTHER_KEY, dict(config, Labels={"progon.image.format": "1", "maintainer": "other"}))
+        self.cid = self.docker.add_container(PREFIX + "svc", own_labels())
+
+    @staticmethod
+    def forms(key):
+        """The reserved name of the key image `key` in each spelling Docker reads as the same repository."""
+        return ["progon-image:" + key, "library/progon-image:" + key, "docker.io/library/progon-image:" + key,
+                "index.docker.io/library/progon-image:" + key, "progon-image@" + MANIFEST,
+                "docker.io/library/progon-image@" + MANIFEST, f"progon-image:{key}@{MANIFEST}", "progon-image"]
+
+    def test_a_read_under_the_reserved_name_finds_no_image_in_any_spelling(self):
+        for form in self.forms(KEY):
+            for channel, method, target, body in (
+                    ("inspect", "GET", f"/v1.43/images/{form}/json", None),
+                    ("history", "GET", f"/v1.43/images/{form}/history", None),
+                    # `docker run` and `docker create` both ask create; a 404 makes the CLI pull, refused below
+                    ("run/create", "POST", "/v1.43/containers/create?name=web", {"Image": form}),
+                    ("save", "GET", "/v1.43/images/get?names=" + urllib.parse.quote(form, safe=""), None),
+                    ("save one", "GET", f"/v1.43/images/{form}/get", None)):
+                with self.subTest(channel=channel, form=form):
+                    start = len(self.docker.requests)
+                    error = self.refused(method, target, body)
+                    self.assertEqual((error.code, error.http_status), ("not_found", 404))
+                    self.assertEqual(self.save_requests(start), [])
+                    self.assertIsNone(self.docker.last_create())
+
+    def test_a_change_under_the_reserved_name_is_refused_in_any_spelling(self):
+        context = tar_bytes([("Dockerfile", "file", b"FROM scratch\n")])
+        names = dict(self.docker.images)
+        for form in self.forms(KEY):
+            quoted = urllib.parse.quote(form, safe="")
+            for channel, method, target, body in (
+                    ("tag", "POST", f"/v1.43/images/{form}/tag?repo=mine&tag=1", None),
+                    ("tag as", "POST", f"/v1.43/images/{RUNNER_IMAGE}/tag?repo={quoted}", None),
+                    ("push", "POST", f"/v1.43/images/{form}/push", None),
+                    ("rmi", "DELETE", f"/v1.43/images/{form}", None),
+                    ("pull", "POST", "/v1.43/images/create?fromImage=" + quoted, None),
+                    ("build", "POST", "/v1.43/build?t=" + quoted, context),
+                    ("load", "POST", "/v1.43/images/load?quiet=1", oci_archive([form])),
+                    ("commit", "POST", f"/v1.43/commit?container=svc&repo={quoted}", None)):
+                with self.subTest(channel=channel, form=form):
+                    start = len(self.docker.requests)
+                    error = self.refused(method, target, body)
+                    self.assertEqual((error.code, error.http_status), ("reserved_name", 403))
+                    self.assertEqual([m for m, _, _ in self.docker.requests[start:] if m in ("POST", "DELETE")], [])
+        self.assertEqual((self.native.pulls, self.native.builds, self.native.loads), ([], [], []))
+        self.assertEqual(preparation.image_aliases(self.root, GID), {})
+        # Every name on the daemon names what it named before (a commit or a tag would have added or moved one).
+        self.assertEqual({name: image["Id"] for name, image in self.docker.images.items()},
+                         {name: image["Id"] for name, image in names.items()})
+
+    def test_the_run_image_is_the_grants_by_its_id_and_shows_no_reserved_name(self):
+        inspected = self.handle("GET", f"/v1.43/images/{self.run_id}/json").body
+        listed = {item["Id"]: item for item in self.handle("GET", "/v1.43/images/json").body}
+        for channel, shown in (("inspect", inspected), ("list", listed[self.run_id])):
+            with self.subTest(channel):
+                self.assertEqual(shown["Id"], self.run_id)
+                self.assertEqual((shown["RepoTags"], shown["RepoDigests"]), ([], []))
+                self.assertEqual(shown["Config"]["Labels"], RUN_LABELS)
+        self.assertEqual(self.create({"Image": self.run_id}, name="web").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], self.run_id)
+
+    def test_the_saved_archive_of_the_run_image_names_nothing_reserved_and_keeps_its_id(self):
+        start = len(self.docker.requests)
+        members = self.saved("/v1.43/images/get?names=" + self.run_id)
+        self.assertEqual(self.save_requests(start), ["/v1.43/images/get?names=" + urllib.parse.quote(self.run_id)])
+        manifest = json.loads(members["manifest.json"])
+        self.assertEqual([entry["RepoTags"] for entry in manifest], [[]])
+        index = json.loads(members["index.json"])
+        self.assertTrue(index["manifests"])
+        self.assertEqual([entry.get("annotations") for entry in index["manifests"]], [None] * len(index["manifests"]))
+        self.assertNotIn("repositories", members)
+        for name, data in members.items():
+            with self.subTest(name):
+                self.assertNotIn(b"progon-image", data or b"")
+                self.assertNotIn(KEY.encode(), data or b"")
+        # The config is the daemon's own: its digest is still the image's id, its labels the run image's.
+        config = members[manifest[0]["Config"]]
+        self.assertEqual("sha256:" + hashlib.sha256(config).hexdigest(), self.run_id)
+        self.assertEqual(json.loads(config)["config"]["Labels"], RUN_LABELS)
+
+    def test_an_ordinary_name_of_the_same_image_goes_the_ordinary_way_without_the_key(self):
+        self.docker.images["app/base:1"] = self.run_image  # another name of the very image
+        inspected = self.handle("GET", "/v1.43/images/app/base:1/json").body
+        self.assertEqual((inspected["Id"], inspected["RepoTags"]), (self.run_id, ["app/base:1"]))
+        self.assertEqual(inspected["RepoDigests"], ["app/base@" + self.run_id])
+        members = self.saved("/v1.43/images/get?names=app/base:1")
+        self.assertEqual([entry["RepoTags"] for entry in json.loads(members["manifest.json"])], [["app/base:1"]])
+        self.assertEqual([entry["annotations"]["io.containerd.image.name"]
+                          for entry in json.loads(members["index.json"])["manifests"]], ["docker.io/app/base:1"])
+        self.assertEqual(self.create({"Image": "app/base:1"}, name="web").status, 201)
+        self.assertEqual(self.docker.last_create()["Image"], self.run_id)
+
+    def test_another_projects_key_image_is_neither_seen_nor_run(self):
+        listed = [item["Id"] for item in self.handle("GET", "/v1.43/images/json").body]
+        self.assertNotIn(self.foreign["Id"], listed)
+        for ref in [self.foreign["Id"], self.foreign["Id"][7:19]] + self.forms(OTHER_KEY):
+            for channel, method, target, body in (
+                    ("inspect", "GET", f"/v1.43/images/{ref}/json", None),
+                    ("run/create", "POST", "/v1.43/containers/create?name=web", {"Image": ref}),
+                    ("save", "GET", f"/v1.43/images/{ref}/get", None)):
+                with self.subTest(channel=channel, ref=ref):
+                    error = self.refused(method, target, body)
+                    self.assertEqual((error.code, error.http_status), ("not_found", 404))
+        self.assertIsNone(self.docker.last_create())
+        self.assertEqual(self.save_requests(), [])
 
 
 class RefusalStatusTest(PolicyCase):
@@ -1650,8 +1810,9 @@ class ImageLoadTest(PolicyCase):
         self.assertEqual(self.docker.last_create()["Image"], self.docker.images[tags[0]]["Id"])
         listed = {item["Id"]: item["RepoTags"] for item in self.handle("GET", "/images/json").body}
         self.assertEqual(listed[self.docker.images[tags[0]]["Id"]], ["own:1"])
-        save = self.handle("GET", "/v1.51/images/get?names=own:1")
-        self.assertEqual(save.path, "/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe=""))
+        start = len(self.docker.requests)
+        self.saved("/v1.51/images/get?names=own:1")
+        self.assertEqual(self.save_requests(start), ["/v1.51/images/get?names=" + urllib.parse.quote(tags[0], safe="")])
         self.handle("DELETE", "/containers/app")  # Docker refuses to untag the last name of an image a container uses
         named = self.docker.images[tags[0]]["Id"]
         self.assertEqual(self.handle("DELETE", "/images/own:1?noprune=0").body, [{"Untagged": "own:1"}, {"Deleted": named}])

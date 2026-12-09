@@ -1106,6 +1106,23 @@ shared tags, its `RepoDigests` the VM's shared ones and `<repository of a name t
 the grant's own repositories: never a reference of another grant's namespace (`pg-<12>/`), though that grant made the
 same image. A reference in another grant's namespace is `not_found` to the run (inspect, removal, create, save).
 
+Project images. The repository of key images (`progon-image`, §2 "Image store") is the server's, in every spelling
+Docker reads as it (`progon-image[:<t>]`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`,
+`index.docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, `progon-image:<t>@sha256:...`). Under such a
+name an image is absent to a read, `not_found` (404): inspect, create (so `docker run` and `docker create`), save and
+`history`; and a change is refused `reserved_name` (403, `details{name}`), before anything reaches the daemon: a pull
+(`fromImage`), a build's tag (`t`), a commit's `repo`, a load whose archive names it (in `index.json` or
+`manifest.json`), a removal, and `tag` (the image, or `repo` as the new name) and `push`, which otherwise stay outside
+the allow-list (`unsupported_endpoint`). A grant whose run image its image stage made (`start` with the stage's image
+id, §3) sees that image by its id as its runner image: inspect, list, create from it and save it. No answer names the
+repository: it is left out of `RepoTags` and `RepoDigests` in list and inspect, and of a save's archive (below). Another
+project's key image is not one the grant sees: `not_found` by its id too. A name outside the repository goes the
+ordinary way, though its image is a key image (its id that of the run image): its own names are shown, never the key's.
+The config of a key image carries one label of progon, `progon.image.format=1`, beside those of its base and the
+project's `LABEL`s; key, folder and project are in the image store's record only, since the config's digest is the
+image's id. A broker build reads its base images from the daemon's local images as before: a Dockerfile's `FROM`
+is not checked against these names.
+
 `gateway` and `relay` need `broker: true` and `network: grant`; either one starts the
 relay. With `gateway`, `ExtraHosts: NAME:host-gateway` resolves to the gateway of
 the grant's bridge instead of the VM's. With `relay`, the broker listens on the gateway of
@@ -1319,6 +1336,16 @@ daemon gets the broker's canonical `{"architecture":"amd64","os":"linux"}`, neve
 caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older refuses it with
 `docker_engine_too_old` (503, `details{api_version, required: "1.48"}`, "Docker Engine 28.0+ required for image save
 --platform").
+
+The archive is the daemon's, passed on member by member as it arrives, with its names filtered: a name of the
+repository of key images or of another grant's namespace is left out of `manifest.json` (`RepoTags`) and of
+`index.json` (an image's `io.containerd.image.name` with its `org.opencontainers.image.ref.name`, which is that name's
+tag), and `repositories` keeps the other names or, with none left, is left out. Every blob, the config among them, is
+the daemon's byte for byte, so an image's id is what it was. A daemon's error before the archive is its status and
+message, as before; the archive is sent `Transfer-Encoding: chunked` (`application/x-tar`) and ends with its last chunk
+only once the daemon's archive has ended: an archive the daemon breaks off, or that its grant's end stops (checked
+every 5 s, the connection to the daemon then shut), ends without it, which the Docker CLI reports as an error, and is
+the `broker_refusal` `broker_error` or `grant_closed` in the diagnostics.
 
 The host CLI is installed in the tools directory as `docker-cli/docker`: a process is named after the file it
 runs, so the CLI's processes show `comm` `docker` and the cmdline `/work/.progon-tools/docker-cli/docker <args>`
