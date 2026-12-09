@@ -22,6 +22,7 @@ Anything the frontend would refuse, and what a build here must not do (`RUN --ne
 a platform other than linux/amd64), is `image_build_invalid` with `details{rule, line}`.
 """
 
+import json
 import re
 
 from .errors import ProgonError
@@ -216,6 +217,7 @@ class _Logical:
 
     def __init__(self, escape):
         self.escape, self.chars, self.places = escape, [], []
+        self.heredocs = []  # the bodies of its heredocs, each with its terminator line
 
     def add(self, line, text, column):
         for offset, char in enumerate(text):
@@ -261,19 +263,54 @@ def _instructions(lines, index, escape):
                 index += 1  # comments and empty lines inside a continuation are dropped
             if index >= count:
                 break
-        words = logical.text.split(None, 1)
-        if words and words[0].upper() in HEREDOC_INSTRUCTIONS:
+        if _carries_heredocs(logical.text):
             for match in _HEREDOC.finditer(logical.text):
-                index = _skip_heredoc(lines, index, match.group(3), match.group(1) == "-", start_line + 1)
+                index, body = _skip_heredoc(lines, index, match.group(3), match.group(1) == "-", start_line + 1)
+                logical.heredocs.append(body)
         yield logical
 
 
+def _carries_heredocs(text):
+    """Whether an instruction may carry heredocs, as the frontend reads it: a shell-form RUN, COPY or ADD, also as an
+    ONBUILD trigger. An exec form (a JSON array after the flags) has none, whatever its strings hold."""
+    words = text.split(None, 1)
+    if words and words[0].upper() == "ONBUILD":
+        words = words[1].split(None, 1) if len(words) > 1 else []
+    if not words or words[0].upper() not in HEREDOC_INSTRUCTIONS:
+        return False
+    return _exec_form(_after_flags(words[1] if len(words) > 1 else "")) is None
+
+
+def _after_flags(text):
+    """The arguments of an instruction, after its leading `--` flags."""
+    rest = text.lstrip()
+    while rest.startswith("--"):
+        parts = rest.split(None, 1)
+        rest = parts[1].lstrip() if len(parts) > 1 else ""
+    return rest
+
+
+def _exec_form(text):
+    """The strings of an exec-form argument list (a JSON array of strings), else None."""
+    if not text.startswith("["):
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return None
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return value
+    return None
+
+
 def _skip_heredoc(lines, index, terminator, strip_tabs, line):
+    """(index after the heredoc, its body with the terminator line)."""
+    start = index
     while index < len(lines):
         body = lines[index].lstrip("\t") if strip_tabs else lines[index]
         index += 1
         if body == terminator:
-            return index
+            return index, "\n".join(lines[start:index])
     raise invalid("dockerfile_syntax", line, "the heredoc %s is not terminated" % terminator)
 
 
@@ -316,13 +353,14 @@ class _Parser:
             self.onbuild(logical)
 
     def onbuild(self, logical):
-        """Keep the trigger for the stages built on this one; it is read when one is (parse_trigger)."""
+        """Keep the trigger, with the bodies of its heredocs, for the stages built on this one; it is read when one is
+        (parse_trigger)."""
         trigger = logical.text.strip()[len("ONBUILD"):].strip()
         words = trigger.split(None, 1)
         if not words or words[0].upper() not in INSTRUCTIONS or words[0].upper() in ("FROM", "ONBUILD", "MAINTAINER"):
             raise invalid("dockerfile_syntax", logical.line, "ONBUILD needs an instruction other than FROM, ONBUILD "
                           "and MAINTAINER")
-        self.stages[-1].onbuild.append(trigger)
+        self.stages[-1].onbuild.append("\n".join([trigger] + logical.heredocs))
 
     def trigger_instruction(self, logical):
         words = logical.text.split(None, 1)

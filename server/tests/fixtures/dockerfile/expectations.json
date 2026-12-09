@@ -86,6 +86,17 @@
         {"instruction": "mount", "kind": "local", "name": "cache", "target": null, "stage": 0, "text": "progon.local/cache", "line": 3, "start": 17, "end": 35}
       ]
     },
+    "heredoc-forms.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "base", "base": 0, "line": 1, "onbuild": ["RUN <<EOF\nFROM nginx\nCOPY --from=redis /a /b\nEOF"]},
+        {"index": 1, "name": null, "base": 1, "line": 7, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 1, "start": 5, "end": 16},
+        {"instruction": "from", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "base", "line": 7, "start": null, "end": null},
+        {"instruction": "copy", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 8, "start": 12, "end": 19}
+      ]
+    },
     "platform.Dockerfile": {
       "stages": [
         {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
@@ -132,6 +143,7 @@
     {"dockerfile": "local.Dockerfile", "stage": 0, "trigger": "RUN --mount=type=bind,from=progon.local/cache,target=/c true",
      "refs": [{"instruction": "mount", "kind": "local", "name": "cache", "target": null, "stage": 0, "text": "progon.local/cache", "line": null, "start": null, "end": null}]},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN make", "refs": []},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN <<EOF\nFROM nginx\nCOPY --from=redis /a /b\nEOF", "refs": []},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=${IMAGE} /a /a", "refusal": {"rule": "arg_without_default"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=progon.local/tools:1 /a /a", "refusal": {"rule": "local_reference"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network=host true", "refusal": {"rule": "network_host"}},
