@@ -119,6 +119,7 @@ same directory.
   ledger.lock                flock of the disk ledger
   evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
   oci.lock                   flock of the `oci/` index
+  oci/                       one OCI image layout of the images a builder reads by digest (below)
 ```
 
 Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
@@ -147,6 +148,35 @@ Locks. Store locks are flocks of their own open files: a holder in another root,
 A wait tries a held lock again every second and stops within that second when what it waits for ends (a cancel, the
 grant closing, the session lost, the stage's limit). The order is a key's lock, then `evict.lock`, then `ledger.lock`,
 then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
+
+The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
+from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive
+of `GET /images/get` (§3 "Saving images"), never by unpacking the archive over the layout:
+
+```
+oci/oci-layout               {"imageLayoutVersion": "1.0.0"}
+oci/index.json               the roots: an image manifest's descriptor each (linux/amd64), annotated
+                             `progon.root=ext:<manifest digest>` or `progon.root=key:<key>`
+oci/blobs/sha256/<hex>       a blob, by its digest
+oci/incoming/<w>.lock        flock held by a writer `<w>` while it adds an image
+oci/incoming/<w>.json        {digests[]}: the blobs that writer needs, kept while its flock is held
+oci/incoming/<w>/            its temporary blob files
+```
+
+- A root is an image manifest of linux/amd64. A registry's multi-platform index, whose other platforms the archive
+  does not hold, is never a root: its linux/amd64 manifest is.
+- Adding: under `oci.lock` the writer registers (its flock, claim and directory) and sees which blobs are missing; it
+  writes those outside the lock, each to a temporary file, checked against its digest and size and linked into
+  `blobs/sha256/` (an existing blob is never overwritten); then under `oci.lock` again it checks every blob of the
+  image and only then adds the root to `index.json` (written whole, as above). A root already in the index is kept.
+- Removing roots and sweeping run under `oci.lock`; eviction holds `evict.lock` exclusive around it. A root a build
+  reads (`uses/`) is not removed. A blob goes only when no root of the index and no living writer's claim reaches it
+  through the descriptors (index, manifest, config, layers), so a layer another image shares stays.
+- Recovery: whoever takes `oci.lock` next removes what a dead writer left (its flock is free): its claim, temporary
+  files and directory, and a temporary `index.json`; blobs it linked without publishing its root reach nothing and go
+  with the next sweep. The index therefore never names a missing blob.
+- The unique size of a root, what evicting it frees on the store's filesystem, counts its blobs that no other root
+  and no living writer reaches.
 
 ### Run history
 
