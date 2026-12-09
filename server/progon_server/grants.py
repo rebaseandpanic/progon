@@ -188,11 +188,18 @@ def _measure_again(ctx, exc, now):
     """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
     `transient_shortage` of `disk_mib` alone, on an image store bound to a daemon whose snapshot is missing or older
     than its 300 s (so the room counted nothing evictable). A fresh snapshot is never measured again."""
-    from . import imageready  # imageready imports buildkit, which imports this module
     details = exc.details or {}
     if exc.code != "insufficient_capacity" or details.get("kind") != admission.TRANSIENT_SHORTAGE \
             or details.get("resources") != ["disk_mib"]:
         return False
+    return _snapshot_stale(ctx, now)
+
+
+def _snapshot_stale(ctx, now):
+    """Whether the image store is bound to a daemon (its files usable, its anchor there) and its evictable snapshot
+    is missing or older than its 300 s, so the room counts nothing evictable (protocol §4). Read without Docker; a
+    store that cannot be read now is not stale here."""
+    from . import imageready  # imageready imports buildkit, which imports this module
     try:
         path = diskledger.store_path(ctx.config)
         return path is not None and os.path.isfile(path / "anchor.json") \
@@ -522,6 +529,12 @@ def require_state(grant, *states):
 
 def status(ctx, owner):
     validate_text("owner", owner)
+    if _snapshot_stale(ctx, ctx.now()):
+        # Nothing else refreshes the snapshot on an idle VM, and a room that counts nothing evictable keeps clients
+        # from its acquire: the detached gc pass of `acquire` (one at a time) measures it, and a later `status` counts
+        # it. This answer is not held up and asks Docker nothing.
+        from . import release  # release depends on this module
+        (ctx.spawn_gc or release.spawn_gc)(ctx)
     grants = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, grants)
     grants = store.list_grants(ctx.root)

@@ -432,6 +432,7 @@ class FailureTest(Builder):
 class HealthTest(Builder):
     def test_a_builder_that_does_not_start_is_recorded_and_the_next_start_clears_it(self):
         """health.json through the real path; `status` says builder_failed, then ready."""
+        self.site.spawned = []  # a gc pass status starts is recorded, not run: it would sweep what the build left
         self.image(ALPINE)
         first, second = self.grant(), self.grant()
         self.site.docker.image_builder_exit_code = 1

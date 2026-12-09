@@ -278,6 +278,7 @@ class EvictableAdmissionTest(unittest.TestCase):
 
     def test_the_snapshot_is_written_by_a_step_and_by_a_claiming_acquire_and_status_only_reads_it(self):
         from tests.test_imageready import CountingDocker
+        self.a.spawned = []  # the gc pass status or acquire starts is recorded, not run: only their own writes count
         self.key(1, 4096)
         field = self.status(self.a)["image_build"]
         self.assertEqual((field["state"], field["evictable_mib"], field["measured_at"]), ("ready", 0, None))
@@ -378,6 +379,7 @@ class EvictableAdmissionTest(unittest.TestCase):
 
     def test_gc_writes_the_snapshot_after_its_lifecycle_and_a_failure_to_write_it_does_not_fail_the_pass(self):
         from progon_server.errors import ProgonError
+        self.a.spawned = []  # only the test's own passes run
         self.key(1, 4096)
         self.assertIsNone(self.inventory())
         document = self.a.ok(self.a.call("gc"))
@@ -399,6 +401,39 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)
         self.a.ok(self.a.call("gc"))
         self.assertEqual(self.inventory()["measured_at"], store.iso(self.clock()))
+
+    def test_status_on_a_missing_or_stale_snapshot_starts_the_gc_pass_and_a_later_status_counts_what_it_measured(self):
+        """A VM whose room for the budget exists only through evictable images, with nothing that refreshed the
+        snapshot: clients choose VMs by `status`, so `status` starts the detached gc pass that measures it."""
+        self.a.spawned = []  # a started pass is recorded; the test runs it as the detached process would
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                self.a.spawned.clear()
+                self.key(1, 4096)
+                (self.a.image_store / "inventory.json").unlink(missing_ok=True)
+                if seconds_ago is not None:
+                    self.write_inventory(seconds_ago, 4096 * MIB)
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["room"]["disk_mib"], reply["image_build"]["evictable_mib"]), (1024, 0))
+                self.assertEqual(calls, [])  # its own answer asks Docker nothing
+                self.assertEqual(self.a.spawned, [self.a.root])  # the pass is started, not waited for
+                self.a.ok(self.a.call("gc", "--detached"))  # that pass
+                self.clock.advance(300)  # what it wrote is still fresh
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["room"]["disk_mib"], reply["image_build"]["evictable_mib"], calls),
+                                 (1024 + 4096, 4096, []))
+                self.assertEqual(self.a.spawned, [self.a.root])  # a fresh snapshot starts no pass
+                code, document = self.acquire(self.a, 2048, key="request-%d" % n)  # 1024 MiB beyond the free room
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.claims(), {document["grant_id"]: 1024})
+                self.a.ok(self.a.call("release", *self.a.cred(document)))
+                self.clock.advance(1)
+
+    def test_status_starts_no_gc_pass_without_a_bound_image_store(self):
+        self.a.spawned = []
+        (self.a.image_store / "anchor.json").unlink()
+        self.status(self.a)
+        self.assertEqual(self.a.spawned, [])
 
 
 class DeadlineTest(unittest.TestCase):
