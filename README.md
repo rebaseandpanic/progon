@@ -103,9 +103,10 @@ per-grant Docker API proxy through which a run starts its own containers.
   evicts the project images and their inputs no live grant uses, least
   recently used first.
 - **Project images.** A kind may name a Dockerfile in `.progon/images/<name>/`
-  instead of a registry image: whichever VM the run gets builds it there once
-  per key (the folders' content and the bases' digests), as the run's first
-  stage, and later runs on that VM, of any project and any root on its Docker
+  instead of a registry image: whichever VM the run gets builds it there under
+  its key (the folders' content and the bases' digests), as the run's first
+  stage, and again only for a new key or when that VM no longer has the key's
+  image; later runs on that VM, of any project and any root on its Docker
   daemon, use it or wait for the build under way.
 - **Locally** progon only reads git, packs the snapshot, talks ssh and parses
   the downloaded reports.
@@ -226,10 +227,12 @@ today; free-space thresholds, disk state in `status`), a pool list served by the
   sandbox for untrusted code.
 - There is no server-side queue: waiting for room is the client polling, up to
   `--quota-wait`.
-- A project image is built again only when its key changes: there is no forced rebuild, no build argument or target
-  from the profile (the last stage, every `ARG` at its default), and no layer cache between two keys, so a new key
-  is a cold build on each VM. Key images are shared by every project on a Docker daemon: hidden from other runs by
-  name and id, but not secret from them ([SECURITY.md](SECURITY.md)).
+- A project image is built again when its key changes, and under the same key when the VM no longer has it: its image
+  or record is gone (evicted when a filesystem lacked room, removed from the daemon, or its build never completed).
+  There is no forced rebuild, no build argument or target from the profile (the last stage, every `ARG` at its
+  default), and no layer cache between two keys, so a new key is a cold build on each VM. Key images are shared by
+  every project on a Docker daemon: hidden from other runs by name and id, but not secret from them
+  ([SECURITY.md](SECURITY.md)).
 - Which process the kernel killed for memory is not known to progon: such a kill is reported with the runner's
   memory, and the Killed and Timeout results it may have affected are flagged, not changed.
 
