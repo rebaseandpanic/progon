@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a progon running from a pyz (`progon wait`, a background run's supervisor, any long command) no longer fails with `ZipImportError`, a zlib error or `SyntaxError`, or loads code of another build, when `progon update` or another command's auto-update replaces progon.pyz while it runs: a pyz now reads its archive once at its start and runs its modules and files from that copy, and a background run gets the copy of the command that started it; a process started from an older pyz is still exposed until it ends (progon-170)
+
 ### 0.22.0 - 2026-12-08
 
 - Fixed: the client's run cache (`~/.cache/progon/runs`, `groups`) no longer grows without limit and fills the disk: the raw results of a run (`results/`, `server/`, `run.json`, a source snapshot left behind) are removed once it ended more than `run.keep_results_days` ago (`PROGON_KEEP_RESULTS_DAYS`, default 2), and a whole run, or a split run's group with its parts, once it ended more than `run.keep_days` ago (`PROGON_KEEP_DAYS`, default 14), keeping the 5 newest of each project and kind and never touching a run still going; what the history marks of accepted mutants (`killed <run>`, `history unverifiable`) read of a run or group is kept in `<home>/evidence/<project>/<kind>.json` before it is removed whole, so a mark stays when its run goes; a run makes that pass before it starts, at most once an hour, within about 10 s, and says on stderr what it removed; the new command `progon clean [--dry-run] [--days N]` makes it at once; a run whose disk has less free space than its snapshots and 1 GiB is refused with exit 2 (stage `snapshot`) after a pass, before a grant is requested, instead of failing with ENOSPC while it prepares (progon-151)

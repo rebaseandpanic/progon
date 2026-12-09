@@ -80,6 +80,8 @@ it prints `progon 0.6.9 is on the VMs (you have 0.6.8): progon update` and goes 
 a package prints `progon 0.6.9 is available: uv tool upgrade progon` and goes on, or
 stops (exit 64) with that command when a VM refuses its protocol
 ([docs/configuration.md](docs/configuration.md#updating-progon), "Updating progon").
+A progon still running from the replaced pyz (`progon wait`, a background run) goes on
+with the build it started with.
 `scripts/build-pyz.sh` builds `dist/progon.pyz` from a checkout (`python3 -m
 zipapp`). A checkout also runs as is, through `bin/progon`; `progon update` then
 refuses and a checkout is updated with git.

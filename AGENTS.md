@@ -27,7 +27,10 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
   `diagnostics`, `errors`, `help`, `stats` (`progon stats`: the poll of the VMs,
   the pool, its output), `install` (how progon runs: pyz, package,
-  checkout, and how each updates).
+  checkout, and how each updates), `pyzimage` (a pyz runs from the image of its
+  archive read at its start, so replacing the file cannot break it; standard
+  library only, executed before the package exists; `client/scripts/pyz-main.py`
+  is the pyz's `__main__.py` that installs it).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
   registered in `client/progon/adapters/__init__.py`, with its `*.awk` progress
   scripts. The core never parses a tool's report. `place.py` is the adapters'

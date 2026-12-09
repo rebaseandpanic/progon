@@ -352,7 +352,10 @@ or `(protocol 1, sources <dir>)` for a copy of the sources outside git.
 - a pyz: replaced by `<vm.root>/dist/progon.pyz` of the first VM in `vm.hosts`
   whose copy runs: downloaded next to it, checked with `version`, renamed over it,
   its mode kept. The directory of the pyz (of the real file, when `progon` is a
-  symlink) must be writable;
+  symlink) must be writable. A progon already running from the pyz (`progon wait`,
+  a background run) goes on with the build it started with: a pyz reads its archive
+  once, at its start, and runs from that copy; a background run gets the copy of the
+  command that started it;
 - a package: progon never replaces its files; it runs the upgrade of the tool that
   installed it (`uv tool upgrade progon`, `pipx upgrade progon`,
   `<python> -m pip install --upgrade progon`, with `--user` for a package in the user site,

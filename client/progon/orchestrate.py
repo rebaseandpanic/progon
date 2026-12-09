@@ -256,8 +256,6 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     `cancelled`: the run was cancelled before it started; it ends cancelled, without a VM. `transport` and `clock`
     replace SSH and time (tests).
     """
-    # Loaded now: `progon update` may replace the pyz this process runs from while the run goes on.
-    from . import baseline, group  # noqa: F401
     run_dir = Path(run_dir)
     plan = store.read_json(run_dir / "plan.json")
     adapter = get_adapter(plan["adapter"])
@@ -1742,15 +1740,29 @@ def _run_notify(config, run_id, code, summary):
 
 
 def start_background(config, run_dir):
-    """Detach a supervisor for a prepared run; returns its pid."""
+    """Detach a supervisor for a prepared run; returns its pid. From a progon.pyz it runs from this process's image
+    of the archive, given on its stdin (progon.pyzimage): the build that prepared the run, whatever replaced the file
+    since."""
+    from . import pyzimage
     log = open(Path(run_dir) / "progress.log", "ab")
-    root = str(Path(__file__).resolve().parent.parent)
-    bootstrap = "import sys; sys.path.insert(0, sys.argv[1]); from progon.cli import main; sys.exit(main(sys.argv[2:]))"
-    argv = [sys.executable, "-I", "-c", bootstrap, root, "_supervise", str(run_dir)]
+    image = pyzimage.running_image()
+    if image is None:
+        root = str(Path(__file__).resolve().parent.parent)
+        bootstrap = ("import sys; sys.path.insert(0, sys.argv[1]); from progon.cli import main; "
+                     "sys.exit(main(sys.argv[2:]))")
+        argv = [sys.executable, "-I", "-c", bootstrap, root, "_supervise", str(run_dir)]
+    else:
+        argv = [sys.executable, "-I", "-c", pyzimage.SUPERVISOR_BOOT, image[0], "_supervise", str(run_dir)]
     env = config.child_environment(os.environ)
-    process = subprocess.Popen(argv, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env,
-                               start_new_session=True, cwd=str(run_dir))
-    log.close()
+    try:
+        process = subprocess.Popen(argv, stdout=log, stderr=log,
+                                   stdin=subprocess.DEVNULL if image is None else subprocess.PIPE, env=env,
+                                   start_new_session=True, cwd=str(run_dir))
+    finally:
+        log.close()
+    if image is not None:
+        with process.stdin:
+            process.stdin.write(image[1])
     # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
     store.advance_state(run_dir, "starting", pid=process.pid, pid_identity=store.process_identity(process.pid))
     return process.pid
