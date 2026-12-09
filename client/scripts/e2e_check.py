@@ -2275,14 +2275,14 @@ def main(argv=None, run=subprocess.run, out=print):
     try:
         names, root2 = _also_root(names)
         names, parallel = _parallel(names)
-        if every and names:
-            raise SetError("--each-vm runs the whole set; it takes no project names")
         if root2 is not None:
             if every or len(names) != 1:
                 raise SetError("--also-root runs one row, named `project kind [args]` in one argument, and not "
                                "with --each-vm")
             entry = _also_root_entry(names[0])
         else:
+            if every and names:
+                raise SetError("--each-vm runs the whole set; it takes no project names")
             rows = load(names)
         os.chdir(REPO)  # the configuration as the runs see it: they start in the repository root
         from progon.config import load_config
