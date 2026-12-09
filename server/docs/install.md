@@ -381,6 +381,29 @@ Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
 
+### Rollback
+
+A server older than project images (its `acquire` names no `image_build` feature) builds none:
+clients with an `image_build` profile take the VMs that do. What the newer server kept stays on the
+VM as data, since no release, expiry or gc ever removes it: the key images `progon-image:<key>` on
+the Docker daemon and the image store (`image_store`, default
+`$HOME/.local/state/progon-image-store` of the server user). Choose one of the two:
+
+- remove them, as the server's SSH user, once no root on that Docker daemon runs a server with
+  project images (drained and empty, as for an upgrade). Each tag goes by its name, unforced, so an
+  image that another name still holds stays:
+
+  ```sh
+  docker image ls --filter reference=progon-image --format '{{.Repository}}:{{.Tag}}' | xargs -r -n 1 docker image rm
+  rm -rf <image_store>
+  ```
+
+- or keep them and accept the SSH trust model (§1): the older server's broker does not reserve the
+  repository `progon-image`, so its runs see the key images as ordinary local images of the daemon
+  and may run, save, tag or remove them by name ([SECURITY.md](../../SECURITY.md)). A newer server installed again later
+  takes back what is left: a key image without its record, or a record whose image is gone, is
+  built again, never adopted.
+
 Clients update themselves: before a run, an installed client asks the VMs' `hello`
 and replaces itself with a newer `ROOT/dist/progon.pyz` when it may (rules:
 [configuration.md, "Updating progon"](../../client/docs/configuration.md#updating-progon)).

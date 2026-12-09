@@ -36,6 +36,8 @@ the key itself. A waiter's own leaving never stops the build it waits for. A wai
 once, `mode: wait`, with what the build it waits for has logged so far, or that it had not started its steps.
 
 The record, its logs and the outcome stay until the grant is released (a client that comes back finds the outcome).
+The grant's cleanup (release, expiry) waits for the executor to end and holds its flock to the end (executor_stopped),
+so no work of the stage outlives the grant; `gc` sweeps what of a stage is left after its grant's cleanup.
 """
 
 import base64
@@ -59,6 +61,7 @@ ACTIVATION_MARGIN = 65  # a heartbeat keeps the grant's activation at least this
 POLL_LIMIT = 25  # the longest hold of one `--poll`
 POLL_INTERVAL = 0.5
 WAIT_SECONDS = 1  # how often the executor looks again while it waits for a folder
+STOP_SECONDS = 30  # how long a cleanup of the grant waits for the stage's executor to end
 TIMEOUT_RANGE = (60, 86400)
 REQUEST_LIMIT = 64 * 1024  # bytes of the JSON of `--begin`
 FOLDERS_LIMIT = 64
@@ -248,6 +251,77 @@ def heartbeat(ctx, gid):
         if record is not None and record["state"] == RUNNING:
             _beat(ctx, grant, record)
             store.write_json(record_path(ctx.root, gid), record)
+
+
+@contextlib.contextmanager
+def executor_stopped(ctx, gid):
+    """At the grant's cleanup, once the grant is closed (`closing`, its open marker gone): hold the flock of the stage's
+    executor (`<gid>.run`), waiting while the executor holds it. The executor sees the closed grant at its next look
+    (between blocking steps, at every poll of a build, every second while it waits), removes its builder's container
+    and network and ends; held to the end of the cleanup, the flock keeps any executor of the grant from running
+    meanwhile, and one started later finds no stage. A grant without a stage has nothing to wait for, and neither has
+    one whose flock file cannot be made (a full disk): no executor ever held it. An executor that still holds it after
+    STOP_SECONDS is `image_stage_running`: the cleanup stays pending and the next release or gc waits again."""
+    if not record_path(ctx.root, gid).exists():
+        yield
+        return
+    path = _run_lock_path(ctx.root, gid)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        if os.path.lexists(path):
+            raise
+        yield
+        return
+    try:
+        deadline = ctx.monotonic() + STOP_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if ctx.monotonic() >= deadline:
+                    raise ProgonError("image_stage_running", "the executor of the grant's image stage did not stop "
+                                      "within %d s" % STOP_SECONDS, {"grant_id": gid}) from None
+                ctx.sleep(WAIT_SECONDS)
+        yield
+    finally:
+        os.close(fd)
+
+
+def stage_grant_ids(root):
+    """The grants that files of `state/image-stages/` name: a record, an executor's flock, a directory of logs."""
+    try:
+        names = os.listdir(stages_dir(root))
+    except FileNotFoundError:
+        return []
+    found = set()
+    for name in names:
+        for suffix in (".json", ".run", ""):
+            if name.endswith(suffix) and store.valid_grant_id(name[:len(name) - len(suffix)]):
+                found.add(name[:len(name) - len(suffix)])
+    return sorted(found)
+
+
+def sweep(ctx, gid):
+    """gc, for a grant whose cleanup is done or whose record is gone: what of its stage is still there (written after
+    its cleanup, by an `image-stage` started late) is forgotten. Left to the next pass while an executor holds the
+    flock."""
+    path = _run_lock_path(ctx.root, gid)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        fd = None
+    try:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+        forget(ctx, gid)
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def forget(ctx, gid):

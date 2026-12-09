@@ -53,6 +53,9 @@ broken connection does not stop it; the client sends the folders the server lack
 with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads the full logs (`--log`) and may
 `--cancel`. A final key whose image is ready is present at once; what the stage's builds read (external bases,
 neighbours' images) is pinned in the image store's `uses/` while the stage runs, the final image until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
+Release and expiry wait for the executor to end (within 30 s, else `cleanup_pending`) and then remove the builder's
+container and network, the stage's records and the grant's `uses/`, `reserves/` and `claims/` lines; key images stay,
+for the next run to find `present` (protocol §3 `release`).
 Each folder is built by `buildctl` in a container of its own, `pg-<12>-imgbuild`, capped by the grant and with
 no registry reachable; its image is loaded into the daemon and tagged `progon-image:<key>` only once its id is checked
 (protocol §5 "Building a folder"). `start` of that final image's id runs it without its ENTRYPOINT and HEALTHCHECK,
