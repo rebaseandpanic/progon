@@ -33,7 +33,8 @@ a step starts, its `edit` (files of the tree written whole) is committed in the 
 those edits make. A step expects each image folder's result (`images`) and may expect the image ids of the run it
 follows (`same_image_ids`). A `pair` row runs twice at once from one root: the builder, and once its live state shows
 it building, the waiter alone on its VM; `build_log` checks `progon show <run> --build-log` of every run of a row,
-`build_log_lines` its whole lines, `summary_absent_lines` whole lines no summary of the row may have,
+`build_log_lines` its whole lines, `build_log_sequence` whole lines it must have in that order, with any other lines
+between them, `summary_absent_lines` whole lines no summary of the row may have,
 `summary_tail_max` how many lines of a failed build's output its summary may show at most.
 `image_reference` and `no_image_build` check the image a run used and that it built none (meta of report.json).
 `attempt_token` reads the token of a failed build's attempt from each run's build log and summary: one in both runs of
@@ -108,10 +109,10 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
             "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines", "image_reference",
-            "no_image_build", "summary_tail_max"}
+            "no_image_build", "summary_tail_max", "build_log_sequence"}
 # The keys that expect an image stage, which `no_image_build` says the run has none of.
-IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "attempt_token",
-                    "summary_tail_max")
+IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "build_log_sequence",
+                    "attempt_token", "summary_tail_max")
 # The token of a build attempt (`attempt_token`): the word right after the row's text on a line, letters and digits
 # first, then also `.`, `_`, `:` and `-` (a uuid, a number); the step's command, where the text is followed by the
 # shell that makes the token (`$(...)`, a quote), gives none.
@@ -208,8 +209,8 @@ def _check_modes(modes, here):
 
 def _check_steps(row, workspace, here):
     """The keys of a row in a sequence: `edit` and `same_image_ids` on a row that follows another (`same_vm_as`),
-    `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` and
-    `build_log_lines` texts;
+    `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log`,
+    `build_log_lines` and `build_log_sequence` texts;
     `attempt_token` a text and `summary_tail_max` a count of 1 or more, each on a row whose image stage fails;
     `new_attempt` true, with `attempt_token` and `same_vm_as`; `image_reference` a text; `no_image_build` true,
     without a key that expects an image stage."""
@@ -234,7 +235,7 @@ def _check_steps(row, workspace, here):
             raise SetError("%s: `%s` is true or absent" % (here, key))
     if "same_image_ids" in row and "same_vm_as" not in row:
         raise SetError("%s: `same_image_ids` compares with the run the row follows: it needs `same_vm_as`" % here)
-    for key in ("build_log", "build_log_lines"):
+    for key in ("build_log", "build_log_lines", "build_log_sequence"):
         texts = row.get(key, [])
         if not isinstance(texts, list) or not all(isinstance(text, str) and text.strip() for text in texts):
             raise SetError("%s: `%s` is a list of texts" % (here, key))
@@ -788,7 +789,7 @@ def compare_image_ids(row, report, followed):
     return []
 
 
-BUILD_LOG_KEYS = ("build_log", "build_log_lines", "attempt_token")
+BUILD_LOG_KEYS = ("build_log", "build_log_lines", "build_log_sequence", "attempt_token")
 # What comes before a line of a build's output: the summary's `| ` (a line of the tail it shows of a failed build), and
 # the number of the build's step whose line it is (`#<n> `, protocol §5: a step's output in the folder's log).
 TAIL_MARK = "| "
@@ -845,13 +846,15 @@ def shown_build_log(row, run_id, show):
 
 
 def compare_build_log(row, shown):
-    """`build_log`, `build_log_lines`: `progon show <run> --build-log` succeeded, each text of `build_log` is a part
-    of one of its lines, and each of `build_log_lines` one of its lines whole (line_forms: `line 1` is not
-    `line 15`). `shown`: its (exit code, output), or None when it was not run."""
+    """`build_log`, `build_log_lines`, `build_log_sequence`: `progon show <run> --build-log` succeeded, each text of
+    `build_log` is a part of one of its lines, each of `build_log_lines` one of its lines whole (line_forms: `line 1`
+    is not `line 15`), and the texts of `build_log_sequence` are lines of it whole in that order, any other lines
+    between them. `shown`: its (exit code, output), or None when it was not run."""
     parts, whole = row.get("build_log") or [], row.get("build_log_lines") or []
-    if not parts and not whole:
+    sequence = row.get("build_log_sequence") or []
+    key = next((key for key in ("build_log", "build_log_lines", "build_log_sequence") if row.get(key)), None)
+    if key is None:
         return []
-    key = "build_log" if parts else "build_log_lines"
     if shown is None:
         return ["%s: `progon show --build-log` was not run for this run" % key]
     code, text = shown
@@ -860,7 +863,21 @@ def compare_build_log(row, shown):
     lines = text.splitlines()
     forms = [line_forms(line) for line in lines]
     return (["build_log: no line says %r" % part for part in parts if not any(part in line for line in lines)]
-            + ["build_log_lines: no line is %r" % line for line in whole if not any(line in f for f in forms)])
+            + ["build_log_lines: no line is %r" % line for line in whole if not any(line in f for f in forms)]
+            + _sequence_mismatch(sequence, forms))
+
+
+def _sequence_mismatch(sequence, forms):
+    """`build_log_sequence`: [] when each text is a line of the log whole (`forms`, line_forms of its lines) after the
+    line the text before it is, else the first text the log has not at its place."""
+    found = 0
+    for line in forms:
+        if found < len(sequence) and sequence[found] in line:
+            found += 1
+    if found == len(sequence):
+        return []
+    after = " after the line %r" % sequence[found - 1] if found else ""
+    return ["build_log_sequence: no line is %r%s" % (sequence[found], after)]
 
 
 def attempt_tokens(prefix, text):

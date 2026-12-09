@@ -100,7 +100,12 @@ builder. A pair's waiter covers no VM.
 hold each text as a part of one of its lines. `build_log_lines` (texts) wants each text as a whole line of it, so
 `e2e-failing-step line 1` is not `e2e-failing-step line 15`: a line is compared without the whitespace around it, and
 also without the step number `#<n> ` it starts with, as buildkit numbers a step's output in the log (protocol §5;
-the number depends on the build's steps, so a row names the line without it).
+the number depends on the build's steps, so a row names the line without it). `build_log_sequence` (texts) wants
+each text as a whole line of it, compared the same way, in the order the row gives them: a text must be a line after
+the line of the text before it, and any other lines may stand between them (a build's progress, its diagnostics, a
+value of the attempt). A step that prints known lines is named line by line, so a log that loses a line of the
+middle, or has two of them the other way round, is a mismatch even with its first and last lines there; a line whose
+value differs on each attempt is left out of the sequence and checked by its own key (`attempt_token`).
 
 `attempt_token` (a text; a row whose `failed_stages` names `image`) tells one attempt at building a key from another
 where the key and the failure are the same: the failing step prints a value of its own on every attempt after that
@@ -230,6 +235,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build ("Steps on one VM and pairs") |
 | `build_log` | texts each a part of a line of `progon show <run> --build-log` of every run of the row |
 | `build_log_lines` | texts each a whole line of that build log, compared without the whitespace around it and also without its step number `#<n> ` ("Steps on one VM and pairs") |
+| `build_log_sequence` | texts each a whole line of that build log, compared as `build_log_lines`, in the order given, with any other lines between them: every line of a step's known output, so none of its middle is lost ("Steps on one VM and pairs") |
 | `attempt_token`, `new_attempt` | the text before the token a failing build step prints on each attempt: one token in each run's build log and summary, the same in both runs of a pair; `new_attempt = true`, another token than the run the row follows ("Steps on one VM and pairs") |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
