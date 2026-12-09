@@ -120,6 +120,10 @@ same directory.
   keys/<key>.lock            flock held by the build of the key
   keymeta/<key>.json         {key, config_digest, onbuild[], ...}: what the key's result is made of; kept when its
                              image is evicted
+  externals/tags/<h>.json    {ref, manifest_digest, config_digest, checked_at}: the registry's latest answer for an
+                             external reference, `<h>` the sha256 of its normalized name (below)
+  externals/manifests/<x>.json  {config_digest, onbuild[], size}: what the image of manifest `sha256:<x>` is made of,
+                             known once its config has been read; both outlive the image's bytes
   ledger.lock                flock of the disk ledger
   evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
   oci.lock                   flock of the `oci/` index
@@ -156,6 +160,23 @@ A wait tries a held lock again every second and stops within that second when wh
 grant closing, the session lost, the stage's limit); a wait that ends in the lock checks that once more and lets the
 lock go when it ended meanwhile. The order is a key's lock, then `evict.lock`, then `ledger.lock`,
 then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
+
+External references. A build's external image is named as the builder names it: registry and `library/` explicit,
+`:latest` when it has neither tag nor digest (`docker.io/library/alpine:latest`). Before any key is computed, each one
+gets the digest of its linux/amd64 manifest and of that image's config, without layers and without any disk step:
+
+| Reference | Registry (`docker manifest inspect --verbose`, the server user's credentials) | Outcome |
+|---|---|---|
+| pinned by digest | not asked | that digest |
+| a tag answered within `image_check_seconds` | not asked | the recorded digest |
+| a tag | answers | its digest, recorded with the time |
+| a tag | `no such manifest`, or no linux/amd64 manifest | `image_base_not_found` (`details.ref`), whatever was recorded |
+| a tag | anything else: network, 5xx, refused or unauthorized, no answer in 120 s | the recorded digest, `registry_checked: false`; without one `image_registry_unavailable` (`details.ref`) |
+
+An image of the daemon is never an external image. Of several references the worst outcome stands,
+`image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
+when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
+ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
 from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive

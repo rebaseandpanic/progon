@@ -18,6 +18,10 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
   keys/<key>.json        the record of a key image: it confirms the image (`ready_image`)
   keys/<key>.lock        flock of the build of the key
   keymeta/<key>.json     what the key's result is made of (config digest, ONBUILD triggers, inputs); outlives the image
+  externals/tags/<sha256 of a normalized reference>.json  the registry's latest answer for it: {ref, manifest_digest,
+                         config_digest, checked_at}
+  externals/manifests/<hex of a manifest digest>.json  what that image is made of: {config_digest, onbuild[], size};
+                         both outlive the image's bytes
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
 
 Lock order: a key's lock, then evict.lock, then ledger.lock, then oci.lock. A store lock is taken after any lock of a
@@ -27,6 +31,7 @@ root (protocol §2) and no root lock while one is held.
 import contextlib
 import errno
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -350,6 +355,44 @@ class Store:
         if not _valid_keymeta(key, document):
             raise ValueError("keymeta needs the key, the config digest and the ONBUILD triggers")
         store.write_json(self.keymeta_path(key), document)
+
+    # externals --------------------------------------------------------------------------------------------------------
+
+    def tag_path(self, reference):
+        """`externals/tags/<sha256 of the normalized reference>.json`."""
+        name = hashlib.sha256(reference.encode("utf-8")).hexdigest()
+        return self.path / "externals" / "tags" / (name + ".json")
+
+    def manifest_path(self, digest):
+        """`externals/manifests/<hex of the manifest digest>.json`."""
+        if not _valid_image_id(digest):
+            raise ValueError("a manifest digest is sha256: and 64 hex digits")
+        return self.path / "externals" / "manifests" / (digest[len("sha256:"):] + ".json")
+
+    def read_tag(self, reference):
+        """The latest registry answer for `reference`: {ref, manifest_digest, config_digest, checked_at}, or None when
+        it is missing, unreadable or not about this reference."""
+        document = _read_json(self.tag_path(reference))
+        if not isinstance(document, dict) or document.get("ref") != reference \
+                or not _valid_image_id(document.get("manifest_digest")) \
+                or not _valid_image_id(document.get("config_digest")) \
+                or not isinstance(document.get("checked_at"), str):
+            return None
+        return document
+
+    def write_tag(self, reference, manifest_digest, config_digest, checked_at):
+        store.write_json(self.tag_path(reference), {"ref": reference, "manifest_digest": manifest_digest,
+                                                    "config_digest": config_digest, "checked_at": checked_at})
+
+    def read_manifest(self, digest):
+        """What the image of a manifest is made of: {config_digest, onbuild[], size}, or None when it is missing or
+        unreadable (its config has not been read yet)."""
+        document = _read_json(self.manifest_path(digest))
+        if not isinstance(document, dict) or not _valid_image_id(document.get("config_digest")) \
+                or not isinstance(document.get("onbuild"), list) \
+                or not all(isinstance(trigger, str) for trigger in document["onbuild"]):
+            return None
+        return document
 
     # locks ------------------------------------------------------------------------------------------------------------
 
