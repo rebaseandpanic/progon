@@ -108,6 +108,28 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 return descriptor
 
 
+def image_of(archive, digest):
+    """The digest of the linux/amd64 image manifest that `digest` names in the archive `archive` (a `GET /images/get`
+    tar): `digest` itself when it is an image manifest, the linux/amd64 child the archive holds when it is an index (a
+    multi-platform image pinned by its index digest). None for an index without one; anything else is a LayoutError."""
+    if DIGEST_PATTERN.fullmatch(digest or "") is None:
+        raise ValueError("a manifest digest is sha256:<64 hex>")
+    with tarfile.open(archive, "r:*") as tar:
+        members = _blob_members(tar)
+        if digest not in members:
+            raise LayoutError("the archive lacks %s" % digest)
+        document = _archive_document(tar, members, digest)
+        if _is_image_manifest(document):
+            return digest
+        if not isinstance(document, dict) or not isinstance(document.get("manifests"), list):
+            raise LayoutError("%s of the archive is neither an image manifest nor an index" % digest)
+        found = {image["digest"] for image in _platform_images(tar, members, {"mediaType": INDEX_MEDIA_TYPES[0],
+                                                                                "digest": digest})}
+        if len(found) > 1:
+            raise LayoutError("the index %s holds %d linux/amd64 images" % (digest, len(found)))
+        return next(iter(found), None)
+
+
 @contextlib.contextmanager
 def _writer(oci, writer):
     """A writer's flock (its liveness), claim and temporary directory, made under `oci.lock`. They go when it ends,

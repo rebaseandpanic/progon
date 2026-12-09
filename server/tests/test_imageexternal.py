@@ -37,9 +37,10 @@ def _digest(data):
 
 
 class Archive:
-    """The `GET /images/get` archive of one linux/amd64 image with ONBUILD triggers."""
+    """The `GET /images/get` archive of one linux/amd64 image with ONBUILD triggers. `pinned_index`: the image is the
+    child of a multi-platform index (linux/amd64 only when `amd64`), and `pin` is that index's digest."""
 
-    def __init__(self, name, onbuild=(), layer=b"layer"):
+    def __init__(self, name, onbuild=(), layer=b"layer", pinned_index=False, amd64=True):
         self.blobs = {}
         layer_descriptor = self._blob(layer * 16)
         config = _json({"os": "linux", "architecture": "amd64", "config": {"OnBuild": list(onbuild)},
@@ -48,8 +49,18 @@ class Archive:
         manifest = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": self.config,
                           "layers": [dict(layer_descriptor, mediaType="application/vnd.oci.image.layer.v1.tar")]})
         self.manifest = self._blob(manifest)
+        top = dict(self.manifest, mediaType=OCI_MANIFEST)
+        self.pin = self.digest
+        if pinned_index:  # the archive holds only the linux/amd64 child, as a pull of one platform leaves it
+            children = [{"mediaType": OCI_MANIFEST, "digest": _digest(b"arm64"), "size": 5,
+                         "platform": {"os": "linux", "architecture": "arm64"}}]
+            if amd64:
+                children.insert(0, dict(top, platform={"os": "linux", "architecture": "amd64"}))
+            top = dict(self._blob(_json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": children})),
+                       mediaType=OCI_INDEX)
+            self.pin = top["digest"]
         index = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": [
-            dict(self.manifest, mediaType=OCI_MANIFEST, annotations={"io.containerd.image.name": name})]})
+            dict(top, annotations={"io.containerd.image.name": name})]})
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w") as tar:
             for path, data in [("oci-layout", _json({"imageLayoutVersion": "1.0.0"})), ("index.json", index)] + [
@@ -146,7 +157,7 @@ class MaterializeTest(Case):
         self.assertEqual(self.daemon.present, set())
         self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
         self.assertEqual(record, {"config_digest": self.image.config["digest"], "onbuild": ["COPY . /app"],
-                                  "size": self.image.size})
+                                  "size": self.image.size, "image_digest": self.image.digest})
         self.assertEqual(self.store.read_manifest(self.image.digest), record)
 
     def test_a_moved_tag_changes_nothing_the_resolved_digest_is_what_is_pulled_and_stored(self):
@@ -200,6 +211,53 @@ class MaterializeTest(Case):
         imageexternal.export_neighbour(self.store, self.daemon, key, floor_bytes=0, statvfs=lambda _path: PLENTY)
         self.assertEqual(self.daemon.calls, [("export", imagestore.image_reference(key))])
         self.assertEqual(self.root_names(), ["key:" + key])
+
+
+class PinnedIndexTest(Case):
+    """`FROM alpine@sha256:<index>`: a multi-platform image pinned by the digest of its index."""
+
+    def pin(self, image):
+        reference = "docker.io/library/alpine@" + image.pin
+        self.daemon.archives = {reference: image}
+        return reference
+
+    def materialize_pin(self, reference, image):
+        return imageexternal.materialize(self.store, self.root, self.daemon, reference, image.pin, floor_bytes=0,
+                                         statvfs=lambda _path: PLENTY, sleep=lambda _seconds: None)
+
+    def resolve(self, reference):
+        registry = mock.Mock(inspect=mock.Mock(side_effect=AssertionError("a pin asks no registry")))
+        return resolve(self.store, [reference], registry, 3600, 1_800_000_000.0)[reference]
+
+    def test_the_linux_amd64_child_is_the_root_and_a_second_materialization_pulls_nothing(self):
+        image = Archive("docker.io/library/alpine", onbuild=["RUN make"], pinned_index=True)
+        self.assertNotEqual(image.pin, image.digest)
+        reference = self.pin(image)
+        cold = self.resolve(reference)
+        record = self.materialize_pin(reference, image)
+        self.assertEqual(self.daemon.calls[:2], [("has", reference), ("pull", reference)])
+        self.assertEqual(record, {"config_digest": image.config["digest"], "onbuild": ["RUN make"],
+                                  "size": image.size, "image_digest": image.digest})
+        self.assertEqual(self.root_names(), ["ext:" + image.digest])
+        self.assertEqual((self.store.read_manifest(image.pin), self.store.read_manifest(image.digest)),
+                         (record, record))
+        self.daemon.calls.clear()
+        self.assertEqual(self.materialize_pin(reference, image), record)
+        self.assertEqual(self.daemon.calls, [])
+        warm = self.resolve(reference)
+        self.assertEqual((cold.manifest_digest, cold.image_digest, cold.needs_materialization),
+                         (image.pin, None, True))
+        self.assertEqual((warm.manifest_digest, warm.image_digest, warm.onbuild, warm.needs_materialization),
+                         (image.pin, image.digest, ["RUN make"], False))  # the key's input stays the pin
+
+    def test_an_index_without_a_linux_amd64_image_is_a_base_not_found(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True, amd64=False)
+        reference = self.pin(image)
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize_pin(reference, image)
+        self.assertEqual((caught.exception.code, caught.exception.details["ref"]), ("image_base_not_found", reference))
+        self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
+        self.assertIsNone(self.store.read_manifest(image.pin))
 
 
 class TwoRootsTest(Case):
@@ -286,7 +344,10 @@ class DockerCommandTest(unittest.TestCase):
             "echo \"$DOCKER_CONFIG $*\" >> '%s'\n"
             "if [ \"$1\" = manifest ]; then cat '%s'; fi\n"
             "if [ \"$1\" = pull ] && [ -f '%s' ]; then sleep 30; fi\n"
-            "exit 0\n" % (self.log, self.answer, self.dir / "slow"))
+            "if [ \"$1\" = pull ] && [ -f '%s' ]; then\n"
+            "  echo 'no matching manifest for linux/amd64 in the manifest list entries' >&2; exit 1\n"
+            "fi\n"
+            "exit 0\n" % (self.log, self.answer, self.dir / "slow", self.dir / "arm64-only"))
         self.script.chmod(0o755)
         self.config = self.dir / "config"
         self.config.mkdir()
@@ -323,6 +384,12 @@ class DockerCommandTest(unittest.TestCase):
         with self.environment(credentials=False), self.assertRaises(ProgonError) as caught:
             imageexternal.Daemon(binary=str(self.script), client=mock.Mock()).pull(REFERENCE)
         self.assertEqual(caught.exception.code, "image_registry_unavailable")
+
+    def test_a_pull_of_an_index_without_linux_amd64_is_a_base_not_found(self):
+        (self.dir / "arm64-only").write_text("")
+        with self.environment(credentials=True), self.assertRaises(ProgonError) as caught:
+            imageexternal.Daemon(binary=str(self.script), client=mock.Mock()).pull(REFERENCE)
+        self.assertEqual(caught.exception.code, "image_base_not_found")
 
     def test_a_stop_kills_a_running_pull_within_two_seconds(self):
         (self.dir / "slow").write_text("")

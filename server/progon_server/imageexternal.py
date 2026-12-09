@@ -9,8 +9,10 @@ whose wait ends when the stage stops:
      moved since the resolution changes nothing;
   2. it is exported (`GET /images/get`) to a file of the image store and the daemon's copy is removed at once, unless
      that copy was there before the pull: an earlier or another grant's copy is never touched;
-  3. the file is added to `oci/` as the root `ext:<manifest digest>` (imageoci), and what the image is made of is
-     recorded in `externals/manifests/<hex>.json`: {config_digest, onbuild[], size}.
+  3. the file is added to `oci/` as the root `ext:<image manifest digest>` (imageoci), and what the image is made of
+     is recorded in `externals/manifests/<hex>.json`: {config_digest, onbuild[], size, image_digest}. A pin of a
+     multi-platform index stands for the linux/amd64 child its index lists: that image is the root, recorded under
+     both digests, `image_digest` naming it.
 
 A neighbour's image (`progon-image:<key>`) is exported into `oci/` as the root `key:<key>` the same way, without a
 pull and without removing it.
@@ -38,7 +40,7 @@ STDERR_LIMIT = 400
 EXPORT_CHUNK = 1024 * 1024
 EXPORT_API = "/v1.48"  # the first API version whose `images/get` takes a platform
 PLATFORM = {"os": "linux", "architecture": "amd64"}
-NOT_FOUND = "manifest unknown"
+NOT_FOUND = ("manifest unknown", "no such manifest", "no matching manifest")
 
 
 def pinned(reference, digest):
@@ -49,17 +51,17 @@ def pinned(reference, digest):
 
 def materialize(image_store, root, daemon, reference, manifest_digest, *, config_digest=None, floor_bytes,
                 stop=never, sleep=time.sleep, statvfs=os.statvfs):
-    """Make the image `reference` resolved to `manifest_digest` (and `config_digest`, when the registry named it) a
-    root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size}. Nothing is done
-    for an image already there."""
-    name = imageoci.root_name("ext", manifest_digest)
-    known = _materialized(image_store, manifest_digest, name)
+    """Make the image `reference` resolved or pinned to `manifest_digest` (and `config_digest`, when the registry
+    named it) a root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size,
+    image_digest}. A pin of a multi-platform index stands for its linux/amd64 image: that image is the root, and the
+    record of the pin names it. Nothing is done for an image already there."""
+    known = _materialized(image_store, manifest_digest)
     if known is not None:
         return known
     target = pinned(reference, manifest_digest)
     with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep), \
             image_store.external_lock(manifest_digest, stop=stop, sleep=sleep):
-        known = _materialized(image_store, manifest_digest, name)  # another root of the daemon may have done it
+        known = _materialized(image_store, manifest_digest)  # another root of the daemon may have done it
         if known is not None:
             return known
         _require_floor("docker", daemon.root_dir(), floor_bytes, statvfs)
@@ -74,7 +76,8 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             if ours:
                 daemon.remove(target)  # before the root is published, and long before a builder starts
                 ours = False
-            descriptor = _add(image_store, archive, name, manifest_digest, stop, sleep)
+            image = _image_of(archive, reference, manifest_digest)
+            descriptor = _add(image_store, archive, imageoci.root_name("ext", image), image, stop, sleep)
         except BaseException:
             if ours:
                 try:
@@ -84,18 +87,33 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             raise
         finally:
             _discard(archive)
-        record = _record_of(image_store, descriptor)
+        record = dict(_record_of(image_store, descriptor), image_digest=image)
         if config_digest is not None and record["config_digest"] != config_digest:
             raise ProgonError("docker_error", "the image %s has config %s, not the %s its registry named"
                               % (target, record["config_digest"], config_digest), {"command": "images/get"})
+        if image != manifest_digest:
+            store.write_json(image_store.manifest_path(image), record)
         store.write_json(image_store.manifest_path(manifest_digest), record)
         return record
 
 
-def _materialized(image_store, manifest_digest, name):
+def _image_of(archive, reference, manifest_digest):
+    """The linux/amd64 image manifest the export holds for `manifest_digest`."""
+    try:
+        image = imageoci.image_of(archive, manifest_digest)
+    except imageoci.LayoutError as exc:
+        raise ProgonError("docker_error", "the daemon's export does not hold the image: %s" % exc,
+                          {"command": "images/get"}) from None
+    if image is None:
+        raise ProgonError("image_base_not_found", "the image %s has no linux/amd64 image" % reference,
+                          {"ref": reference})
+    return image
+
+
+def _materialized(image_store, manifest_digest):
     """The record of an image whose root is in `oci/`, else None."""
     known = image_store.read_manifest(manifest_digest)
-    if known is not None and name in imageoci.roots(image_store):
+    if known is not None and imageoci.root_name("ext", known["image_digest"]) in imageoci.roots(image_store):
         return known
     return None
 
@@ -214,7 +232,7 @@ class Daemon:
                 _kill(process)
         if process.returncode != 0:
             message = stderr.decode("utf-8", "replace").strip()[-STDERR_LIMIT:]
-            if NOT_FOUND in message or "no such manifest" in message:
+            if any(text in message for text in NOT_FOUND):
                 raise ProgonError("image_base_not_found", "the image %s is no longer in its registry" % reference,
                                   {"ref": reference, "registry_message": message})
             raise ProgonError("image_registry_unavailable", "the image %s cannot be pulled" % reference,

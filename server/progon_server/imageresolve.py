@@ -5,7 +5,9 @@ the digest of its linux/amd64 manifest and of that image's config, before any ke
 step: nothing is pulled, admitted or locked here, and a store whose bytes were evicted, on a disk below its floor,
 resolves its known references all the same.
 
-A reference pinned by digest is used as written, without a registry. A tag is answered by `externals/tags`:
+A reference pinned by digest is used as written, without a registry; a pin of a multi-platform index stands for
+its linux/amd64 image once that image is materialized (`externals/manifests` of the pin names it).
+A tag is answered by `externals/tags`:
   the answer is younger than `image_check_seconds`              the recorded digest, no registry
   else the registry is asked (`docker manifest inspect --verbose`, with the server user's registry credentials):
     it answers                                                  its digest, recorded with the time
@@ -50,14 +52,18 @@ class Answer:
 
 
 class Resolved:
-    """An external reference of a build: `manifest_digest` is what the build reads (the key's input); `config_digest`
-    and `onbuild` are None until its config has been read, `needs_materialization` says so; `registry_checked` is false
-    when the registry could not be asked and a recorded digest stands in."""
+    """An external reference of a build: `manifest_digest` is the digest it was resolved or pinned to (the key's
+    input); `image_digest` the linux/amd64 image manifest that stands for it in `oci/` (itself, or the child of a
+    multi-platform index pinned by its digest); `image_digest`, `config_digest` and `onbuild` are None until its config
+    has been read, `needs_materialization` says so; `registry_checked` is false when the registry could not be asked
+    and a recorded digest stands in."""
 
-    __slots__ = ("ref", "manifest_digest", "config_digest", "onbuild", "registry_checked", "needs_materialization")
+    __slots__ = ("ref", "manifest_digest", "image_digest", "config_digest", "onbuild", "registry_checked",
+                 "needs_materialization")
 
-    def __init__(self, ref, manifest_digest, config_digest, onbuild, registry_checked):
+    def __init__(self, ref, manifest_digest, config_digest, onbuild, registry_checked, image_digest=None):
         self.ref, self.manifest_digest, self.config_digest = ref, manifest_digest, config_digest
+        self.image_digest = image_digest
         self.onbuild, self.registry_checked = onbuild, registry_checked
         self.needs_materialization = onbuild is None
 
@@ -124,7 +130,8 @@ def _with_config(image_store, reference, manifest_digest, config_digest, registr
     """The reference with its config and ONBUILD triggers when `externals/manifests` knows them."""
     known = image_store.read_manifest(manifest_digest)
     if known is not None and config_digest in (None, known["config_digest"]):
-        return Resolved(reference, manifest_digest, known["config_digest"], list(known["onbuild"]), registry_checked)
+        return Resolved(reference, manifest_digest, known["config_digest"], list(known["onbuild"]), registry_checked,
+                        image_digest=known["image_digest"])
     return Resolved(reference, manifest_digest, config_digest, None, registry_checked)
 
 

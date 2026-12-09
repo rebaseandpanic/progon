@@ -20,8 +20,8 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
   keymeta/<key>.json     what the key's result is made of (config digest, ONBUILD triggers, inputs); outlives the image
   externals/tags/<sha256 of a normalized reference>.json  the registry's latest answer for it: {ref, manifest_digest,
                          config_digest, checked_at}
-  externals/manifests/<hex of a manifest digest>.json  what that image is made of: {config_digest, onbuild[], size};
-                         both outlive the image's bytes
+  externals/manifests/<hex of a manifest digest>.json  what that image is made of: {config_digest, onbuild[], size,
+                         image_digest}; both outlive the image's bytes
   externals/locks/<hex of a manifest digest>.lock  flock of that image's materialization, for every root of the
                          daemon (imageexternal)
   contexts/<hex of tree>/, contexts/meta/<hex of tree>.json  a received image folder and its syntactic graph
@@ -389,14 +389,16 @@ class Store:
                                                     "config_digest": config_digest, "checked_at": checked_at})
 
     def read_manifest(self, digest):
-        """What the image of a manifest is made of: {config_digest, onbuild[], size}, or None when it is missing or
-        unreadable (its config has not been read yet)."""
+        """What the image of a manifest is made of: {config_digest, onbuild[], size, image_digest}, or None when it is
+        missing or unreadable (its config has not been read yet). `image_digest` is the linux/amd64 image manifest in
+        `oci/`: the digest itself, or the child that a multi-platform index pinned by its digest stands for."""
         document = _read_json(self.manifest_path(digest))
         if not isinstance(document, dict) or not _valid_image_id(document.get("config_digest")) \
                 or not isinstance(document.get("onbuild"), list) \
-                or not all(isinstance(trigger, str) for trigger in document["onbuild"]):
+                or not all(isinstance(trigger, str) for trigger in document["onbuild"]) \
+                or not _valid_image_id(document.get("image_digest", digest)):
             return None
-        return document
+        return dict(document, image_digest=document.get("image_digest", digest))
 
     # locks ------------------------------------------------------------------------------------------------------------
 

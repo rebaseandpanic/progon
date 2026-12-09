@@ -122,8 +122,10 @@ same directory.
                              image is evicted
   externals/tags/<h>.json    {ref, manifest_digest, config_digest, checked_at}: the registry's latest answer for an
                              external reference, `<h>` the sha256 of its normalized name (below)
-  externals/manifests/<x>.json  {config_digest, onbuild[], size}: what the image of manifest `sha256:<x>` is made of,
-                             known once its config has been read; both outlive the image's bytes
+  externals/manifests/<x>.json  {config_digest, onbuild[], size, image_digest}: what the image of manifest
+                             `sha256:<x>` is made of, known once its config has been read; `image_digest` is the
+                             linux/amd64 image manifest that stands for it in `oci/` (`sha256:<x>` itself, or the
+                             child of a multi-platform index pinned by its digest); both outlive the image's bytes
   externals/incoming/<r>.tar an image's export while it is added to `oci/`; never read
   externals/locks/<x>.lock   flock of the materialization of the image of manifest `sha256:<x>`, for every root
   contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
@@ -178,6 +180,12 @@ gets the digest of its linux/amd64 manifest and of that image's config, without 
 | a tag | `no such manifest`, or no linux/amd64 manifest | `image_base_not_found` (`details.ref`), whatever was recorded |
 | a tag | anything else: network, 5xx, refused or unauthorized, no answer in 120 s | the recorded digest, `registry_checked: false`; without one `image_registry_unavailable` (`details.ref`) |
 
+A reference pinned by digest keeps that digest as the key's input whether it names an image manifest or a
+multi-platform index, so a build of the pin has the same key before and after its image is materialized. A pinned
+index stands for its linux/amd64 child: the pull of `<name>@<index digest>` selects it, the export must list it for
+linux/amd64 under that index (an index without one is `image_base_not_found`), and the record of the pin names it as
+`image_digest`; a later resolution of the pin reads that record and asks no registry.
+
 The registry's answer is a list of manifests, one per platform, or a lone manifest. Of a list, the entry whose platform
 is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
 it names a platform.
@@ -195,10 +203,12 @@ with the disk floor free on the daemon's filesystem and the store's: `docker pul
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
 process killed within a second of a stop; `GET /images/get` of that name to `externals/incoming/`; removal of that
 name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
-touched); the export added to `oci/` as the root `ext:<manifest digest>`; then `externals/manifests/<x>.json` from
-the image's config, which must be the one the registry named. A neighbour's image `progon-image:<key>` is exported
+touched); the export added to `oci/` as the root `ext:<image digest>` (the linux/amd64 image manifest); then
+`externals/manifests/<x>.json` from the image's config, which must be the one the registry named, under the digest
+resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>` is exported
 into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry answers with
-`manifest unknown` is `image_base_not_found`; any other failure of it `image_registry_unavailable`.
+`manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it
+`image_registry_unavailable`.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
 from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive
