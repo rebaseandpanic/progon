@@ -687,9 +687,9 @@ class KeyTest(Case):
 
 class ColdKeyTest(Case):
     def stage_with_registry_down(self, dockerfile):
-        grant = self.grant()
         self.registry.answers.clear()
-        self.site.clock.advance(3601)
+        self.site.clock.advance(3601)  # past the tag checks; the grant comes after, within its activation
+        grant = self.grant()
         self.daemon.calls.clear()
         self.registry.asked.clear()
         return self.run_stage(grant, {"app": dockerfile}, "app")
