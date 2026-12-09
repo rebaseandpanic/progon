@@ -193,7 +193,6 @@ class StatusWithoutDockerTest(ReadyCase):
                                       {"st_dev": device, "evictable_bytes": "900"},
                                       {"st_dev": device, "evictable_bytes": True}],
             "st_dev a float equal to the device": [{"st_dev": float(device), "evictable_bytes": 900 * MIB}],
-            "st_dev true": [{"st_dev": True, "evictable_bytes": 900 * MIB}],
         }
         for label, filesystems in shapes.items():
             with self.subTest(label):
@@ -201,6 +200,24 @@ class StatusWithoutDockerTest(ReadyCase):
                 (self.store_path() / "inventory.json").write_text(json.dumps(document))
                 field = self.status()["image_build"]  # an answer, not an internal error
                 self.assertEqual((field["state"], field["evictable_mib"]), ("ready", 0))
+        with self.subTest("st_dev true on a root whose device is 1"):
+            # `True == 1` in Python: the root is made to sit on device 1, so only the type of st_dev rules it out
+            real_stat, rooted = os.stat, []
+
+            def stat(path, *args, **kwargs):
+                result = real_stat(path, *args, **kwargs)
+                if isinstance(path, (str, os.PathLike)) and os.path.realpath(path) == str(self.site.root):
+                    rooted.append(path)
+                    return os.stat_result((*result[:2], 1, *result[3:10]))
+                return result
+
+            document = {"measured_at": store.iso(START - 10),
+                        "filesystems": [{"st_dev": True, "evictable_bytes": 900 * MIB}]}
+            (self.store_path() / "inventory.json").write_text(json.dumps(document))
+            with mock.patch.object(imageready.os, "stat", stat):
+                field = self.status()["image_build"]
+            self.assertTrue(rooted, "the root's device was never asked")
+            self.assertEqual((field["state"], field["evictable_mib"]), ("ready", 0))
 
     def test_evictable_space_of_another_filesystem_counts_nothing(self):
         self.write_inventory(10, 900 * MIB, device=os.stat(self.site.root).st_dev + 1)
