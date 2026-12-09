@@ -793,6 +793,7 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
         return _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
                                 follow)
     except server.Interrupted:
+        outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
         raise
 
@@ -1499,12 +1500,15 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         stages.insert(failed, stage)
     elif run_state == "interrupted" or cancelled:
         reason = "cancelled" if cancelled else "interrupted"
+        where = phase or outcome.get("interrupted_stage")
         if runner_stages.get("test", {}).get("status") == "done":
             reason += " after the tests had completed (stage %s, %ds)" % (phase, report["meta"].get("seconds") or 0)
-        elif phase:
-            reason += " during stage %s after %ds" % (phase, report["meta"].get("seconds") or 0)
-        log = _stage_log(results, phase, adapter) if phase else calls
-        stage = model.new_stage(phase or "quota", "fail", (reason + last)[:REASON_MAX], log)
+        elif where:
+            reason += " during stage %s after %ds" % (where, report["meta"].get("seconds") or 0)
+        image_log = run_dir / IMAGE_STAGE_LOG
+        log = _stage_log(results, phase, adapter) if phase \
+            else image_log if where == "image" and image_log.is_file() else calls
+        stage = model.new_stage(where or "quota", "fail", (reason + last)[:REASON_MAX], log)
         stage["cancelled"] = True
         stages.append(stage)
     elif error:

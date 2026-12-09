@@ -931,6 +931,12 @@ class ImageStageInterruptTest(ImageStageCase):
         self.assertIn("image-build --log", actions[cancel:])  # the logs are read after the cancel, before the release
         meta = report["meta"]["image_build"]
         self.assertEqual(meta["log_incomplete"], [])
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "image")  # the stage it happened in, in report.json ...
+        self.assertTrue(failed["cancelled"])
+        self.assertIn("during stage image", failed["reason"])
+        from progon.summary import summary_lines
+        self.assertIn("stage=image", "\n".join(summary_lines(report)[0]))  # ... and in the summary
         return fake, actions[cancel:], meta
 
     def test_an_interrupt_in_begin(self):
