@@ -1,0 +1,18 @@
+# A file of an image folder whose mode is changed in the working tree: .progon/images/mode/key.txt is 0644 in git
+# and 0600 in the row's scenario tree before its commit; the folder gets a new file each set, so the image is built,
+# and checks/mode.sh reads 0600 in it.
+project = "image-build-mode"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "mode"
+modes = { ".progon/images/mode/key.txt" = "0600" }
+
+[[row]]
+kind = "mode"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+images = { mode = "built" }

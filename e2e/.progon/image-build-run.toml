@@ -1,0 +1,89 @@
+# e2e: how a run uses an image built from .progon/images (e2e/projects/image-build): start settings of the image that
+# do not apply, its VOLUMEs, PATH with the broker; the broker in a glibc image and in a musl image with its own docker,
+# BuildKit, a fixture and a run without network. Every folder copies from `seed`, where the workspace puts a new file
+# each set. The rows run this profile in its scenario tree (e2e/.work/image-build-run): `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+
+# ENTRYPOINT, HEALTHCHECK and two VOLUMEs of the image; PATH from the profile, and a directory a prepare step names
+# through $PROGON_ENV whose tool works through the broker.
+[kind.run]
+image_build = "run"
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+env = { PATH = "/opt/e2e-profile/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+    '''mkdir -p "$HOME/e2e-env-bin" && cp tools/e2e-env-tool "$HOME/e2e-env-bin/e2e-env-tool" && chmod 0755 "$HOME/e2e-env-bin/e2e-env-tool" && echo "PATH=$HOME/e2e-env-bin:$PATH" >> "$PROGON_ENV"''',
+]
+[kind.run.selection]
+default = ["checks/run.sh"]
+
+# broker = true in a glibc image without a docker of its own: the broker's CLI.
+[kind.broker]
+image_build = "broker-glibc"
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+[kind.broker.selection]
+default = ["checks/broker.sh"]
+
+# broker = true in a musl image with its own docker CLI.
+[kind.musl]
+image_build = "broker-musl"
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+prepare = [
+    '''v=$(/usr/local/bin/docker --version | sed -n 's/^Docker version \([^,]*\),.*/\1/p') && [ -n "$v" ] && echo "e2e-version: docker $v"''',
+]
+[kind.musl.selection]
+default = ["checks/musl.sh"]
+
+# buildkit = true: `docker buildx build` with the run's own BuildKit daemon.
+[kind.buildkit]
+image_build = "buildkit"
+broker = true
+buildkit = true
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+[kind.buildkit.selection]
+default = ["checks/buildkit.sh"]
+
+# A fixture beside the built runner image.
+[kind.stub]
+image_build = "fixture"
+prepare = [
+    '''v=$(busybox --help 2>&1 | head -n 1 | cut -d' ' -f2) && [ -n "$v" ] && echo "e2e-version: busybox $v"''',
+]
+[[kind.stub.fixture]]
+name = "e2e-stub"
+image = "busybox:latest"
+pull = true
+cpu = 0.5
+memory_mib = 128
+command = ["sh", "-c", "mkdir -p /www && echo e2e-fixture-answer > /www/index.html && exec httpd -f -p 8080 -h /www"]
+ready = ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+[kind.stub.selection]
+default = ["checks/stub.sh"]
+
+# network = "none": the build had the network, the run has none.
+[kind.offline]
+image_build = "offline"
+network = "none"
+prepare = [
+    '''v=$(python3 -c 'import platform; print(platform.python_version())') && echo "e2e-version: Python $v"''',
+]
+[kind.offline.selection]
+default = ["checks/offline.sh"]

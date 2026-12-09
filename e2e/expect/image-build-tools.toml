@@ -1,0 +1,60 @@
+# What an image built from .progon/images must hold for progon's runner (e2e/.progon/image-build-tools.toml). The
+# folder `minimal` gets a new file each set and the others copy from it, so every image is built on its VM; after the
+# commit, line 5 of calc/twice.py gets a comment: the change `--since HEAD` selects.
+# minimal: busybox and nothing else: the run passes, one test.
+# no-sh: an image without sh: the VM refuses to start the run, image_unusable, at stage image; no test runs.
+# no-wc: an image without wc: the runner stops before any stage, image_tools_missing naming wc.
+# since: Cosmic Ray with --since in an image without git: image_tools_missing, git for --since.
+# baseline: --baseline-without in an image without git and patch: image_tools_missing, git or patch for the baseline.
+project = "image-build-tools"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "minimal"
+file = "calc/twice.py"
+line = 5
+text = "    return value * 2  # changed for --since"
+
+[[row]]
+kind = "minimal"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+
+[[row]]
+kind = "no-sh"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stage_reason = "image_unusable"
+stages = { test = "absent" }
+
+[[row]]
+kind = "no-wc"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stage_reason = "image_tools_missing: the image lacks wc;"
+stages = { test = "absent" }
+
+[[row]]
+kind = "since"
+args = ["--since", "HEAD"]
+selection = "calc/twice.py --since HEAD"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stage_reason = "image_tools_missing: the image lacks git for --since;"
+stages = { test = "absent" }
+
+[[row]]
+kind = "baseline"
+args = ["--baseline-without", "e2e/projects/image-build/sign-fix.patch"]
+selection = ""
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stage_reason = "image_tools_missing: the image lacks git or patch for the baseline;"
+stages = { test = "absent", baseline = "absent" }

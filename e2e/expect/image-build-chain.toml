@@ -1,0 +1,67 @@
+# A chain of two folders, chain-parent <- chain-child (e2e/.progon/image-build-chain.toml), run four times on one VM,
+# each run after the one before it was released, the tree edited and committed between them:
+# chain: the first run (a new file in chain-parent each set): both folders built.
+# child: chain-child's file edited: only the child is built again, the parent is present.
+# parent: chain-parent's file edited: the parent's key changes, and with it the child's: both built.
+# broken: chain-parent's Dockerfile gets a step that fails: the run fails at stage image, its summary names the
+#   parent's folder and the step, the tail has the step's output, the build log has the parent's log; no test runs.
+project = "image-build-chain"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "chain-parent"
+
+[[row]]
+kind = "chain"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+images = { chain-parent = "built", chain-child = "built" }
+
+[[row]]
+kind = "child"
+same_vm_as = "image-build-chain chain"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+images = { chain-parent = "present", chain-child = "built" }
+[[row.edit]]
+file = ".progon/images/chain-child/child.txt"
+text = "the child folder's file, edited\n"
+
+[[row]]
+kind = "parent"
+same_vm_as = "image-build-chain child"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+images = { chain-parent = "built", chain-child = "built" }
+[[row.edit]]
+file = ".progon/images/chain-parent/parent.txt"
+text = "the parent folder's file, edited\n"
+
+[[row]]
+kind = "broken"
+same_vm_as = "image-build-chain parent"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stages = { test = "absent" }
+images = { chain-parent = "absent", chain-child = "absent" }
+summary_lines = ["image chain-parent: image_build_failed at step 3, the last lines of its build:", "e2e-broken-parent 42"]
+build_log = ["== image chain-parent: not built (image_build_failed) ==", "e2e-broken-parent 42"]
+[[row.edit]]
+file = ".progon/images/chain-parent/Dockerfile"
+text = """
+# The parent of a chain of two folders, broken on purpose by its last step: its output's last line is computed by
+# the shell, so only the step's output has it, never the step's command.
+FROM busybox
+COPY parent.txt /opt/e2e/chain/parent.txt
+RUN echo "e2e-broken-parent $((40 + 2))"; exit 3
+"""

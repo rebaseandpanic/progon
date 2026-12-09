@@ -1,0 +1,68 @@
+# How runs use images built from .progon/images (e2e/.progon/image-build-run.toml, e2e/projects/image-build). Every
+# folder copies from `seed`, which gets a new file each set, so each image is built on its VM (the kinds share seed:
+# one run builds it and the others wait for it, so no row names its folders' results). Each test is TAP, one point
+# per surface; a surface that is not there fails its point.
+# run (8 points): the image's ENTRYPOINT (no exec "$@") and HEALTHCHECK (it would leave a trace) do not apply;
+#   VOLUME /data holds the image's file and VOLUME /work/repo/vol hides no file of the repository (vol/repo.txt);
+#   the broker's tools are first in PATH with PATH set by the profile; the profile's directory is searched; the
+#   tool of a directory a prepare step names through $PROGON_ENV runs a container through the broker; docker is the
+#   broker's.
+# broker (2): glibc image, no docker of its own: docker is the broker's CLI, a container it starts prints to the test.
+# musl (2): Alpine with its own docker: `docker` is the image's client (its --version), a container through the
+#   broker prints to the test.
+# buildkit (2): `docker buildx build` passes and exports the file its RUN step wrote.
+# stub (1): a fixture's answer reaches the test.
+# offline (2): network = "none": the file the build downloaded is in the image, a connection out fails.
+project = "image-build-run"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "seed"
+
+[[row]]
+kind = "run"
+verdict = "GREEN"
+exit = 0
+passed = 8
+failed = 0
+versions = ["dash"]
+
+[[row]]
+kind = "broker"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+versions = ["dash"]
+
+[[row]]
+kind = "musl"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+versions = ["docker"]
+
+[[row]]
+kind = "buildkit"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+versions = ["dash"]
+
+[[row]]
+kind = "stub"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+
+[[row]]
+kind = "offline"
+verdict = "GREEN"
+exit = 0
+passed = 2
+failed = 0
+versions = ["Python"]

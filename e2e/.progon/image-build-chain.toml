@@ -1,0 +1,28 @@
+# e2e: a chain of two folders, chain-parent <- chain-child, run four times in a row on one VM, its folders edited
+# between the runs (e2e/expect/image-build-chain.toml): one kind per step, the same image. The rows run this profile
+# in their scenario tree (e2e/.work/image-build-chain): `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+image_build = "chain-child"
+prepare = [
+    '''v=$(busybox --help 2>&1 | head -n 1 | cut -d' ' -f2) && [ -n "$v" ] && echo "e2e-version: busybox $v"''',
+]
+
+# The first run: both folders built.
+[kind.chain.selection]
+default = ["checks/chain.sh"]
+
+# After an edit of the child only.
+[kind.child.selection]
+default = ["checks/chain.sh"]
+
+# After an edit of the parent.
+[kind.parent.selection]
+default = ["checks/chain.sh"]
+
+# After the parent is broken.
+[kind.broken.selection]
+default = ["checks/chain.sh"]
