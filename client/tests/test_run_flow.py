@@ -786,6 +786,56 @@ class ImageStageFlowTest(ImageStageCase):
         self.assertFalse((self.run_dir / "live-state.json").exists())
 
 
+# Hints a progon-server gives in `status.image_build` (server/progon_server/imageready.py), as it words them.
+SERVER_HINTS = {
+    "image_store_conflict": "every root on this Docker daemon must name the same image store, one made for this daemon "
+                            "(install.md §3, image_store)",
+    "image_store_unusable": "the image store must be a directory of the server user that no one else may write, in "
+                            "format 1 (install.md §3, image_store)",
+    "no_subordinate_ids": "allot the runner user 65536 subordinate ids in /etc/subuid and /etc/subgid (install.md §1)",
+}
+
+
+class UnreadyPoolServer(FakeServer):
+    """A pool whose every VM answers `status` with a builder that is not set up, each for its own reason."""
+
+    def __init__(self, clock, replies, reasons):
+        super().__init__(clock, replies)
+        self.reasons = reasons  # {host: reason}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] != "status":
+            return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+        self.calls.append((host, "status"))
+        reason = self.reasons[host.split("@")[-1]]
+        return ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[],
+                  image_build={"state": "unavailable", "reason": reason, "hint": SERVER_HINTS[reason],
+                               "evictable_mib": 0, "measured_at": "2026-12-09T10:00:00Z"})
+
+
+class PoolRefusalTest(ImageStageCase):
+    """No VM of the pool can build the project image: the refusal keeps every VM's own reason and hint whole."""
+
+    def test_every_vm_and_every_hint_reach_the_summary_and_the_report(self):
+        self.config = Config(["u@h1", "u@h2", "u@h3"], ROOT, None, "agent", self.home, [], None, "environment")
+        reasons = {"h1": "image_store_conflict", "h2": "image_store_unusable", "h3": "no_subordinate_ids"}
+        fake = UnreadyPoolServer(self.clock, default_replies(), reasons)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertNotIn("acquire", fake.commands())
+        from progon.summary import summary_lines
+        stage = self.failed(report)
+        line = next(l for l in summary_lines(report)[0] if l.startswith("infrastructure failure: stage=image"))
+        for text in (stage["reason"], line,
+                     next(s for s in model.read_report(self.run_dir / "report.json")["stages"]
+                          if s["status"] == "fail")["reason"]):
+            self.assertIn("image_builder_unavailable", text)
+            for number, (host, reason) in enumerate(sorted(reasons.items()), 1):
+                self.assertIn("vm%d: cannot build project images (%s); %s" % (number, reason, SERVER_HINTS[reason]),
+                              text)
+            self.assertIn("kinds without image_build run there as before", text)  # the advice, whole
+
+
 class ImageStageFailureFlowTest(ImageStageCase):
     """A failed stage of two folders whose logs come in short pieces, the connection lost while the second is read:
     what came is kept, the failure's code stays as the server gave it, and the release comes after the reads."""

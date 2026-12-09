@@ -46,6 +46,7 @@ DIAGNOSTICS_INTERVAL = 30
 # Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.
 WAIT_FAILURES_MAX = 5
 REASON_MAX = 300
+VM_REASON_MAX = 300  # one VM's part of a refusal line: the line keeps every VM, so it is bounded by VM, not as a whole
 TAIL_LINES = 50  # kept per failed stage; the summary shows the last few
 TAIL_WIDTH = 300
 DROPPED_WARNING = ("older container records were dropped; an OOM kill among them is not visible: "
@@ -1857,8 +1858,15 @@ def _capacities(per_vm):
     return (": " + ", ".join(shown)) if shown else ""
 
 
+def _vm_part(vm, info):
+    """One VM's part of a refusal line, at most VM_REASON_MAX characters: a long one is shortened on its own."""
+    text = _vm_reason(vm, info)
+    return text if len(text) <= VM_REASON_MAX else text[:VM_REASON_MAX - 3] + "..."
+
+
 def _refusal_stage(refusal, log):
-    """A refused request: the image stage for image refusals, else quota. One line, with progon's advice."""
+    """A refused request: the image stage for image refusals, else quota. One line, with progon's advice: the code,
+    every VM's own reason (each bounded by itself, VM_REASON_MAX) and the advice are kept whole, never cut as one."""
     if not isinstance(refusal, dict):
         return model.new_stage("quota", "fail", "refused: %s" % str(refusal)[:REASON_MAX], log)
     code = refusal.get("code") or "unknown"
@@ -1866,7 +1874,7 @@ def _refusal_stage(refusal, log):
     reason = "refused: %s" % code
     per_vm = refusal.get("vm_reasons")
     if isinstance(per_vm, dict) and per_vm:
-        reason += " (%s)" % ", ".join(_vm_reason(vm, info) for vm, info in sorted(per_vm.items()))
+        reason += " (%s)" % ", ".join(_vm_part(vm, info) for vm, info in sorted(per_vm.items()))
     advice = REFUSAL_ADVICE.get(code)
     if refusal.get("never_fits"):
         advice = "waiting cannot help, the budget is not below what the VM can ever grant (total minus reserves%s); " \
@@ -1878,7 +1886,7 @@ def _refusal_stage(refusal, log):
         advice = "no VM had capacity within the quota wait; retry later or wait longer (--quota-wait S)"
     if advice:
         reason += "; " + advice
-    return model.new_stage(stage, "fail", reason[:REASON_MAX], log)
+    return model.new_stage(stage, "fail", reason, log)
 
 
 def _cleanup(run_dir, plan, code, files_meta=None):
