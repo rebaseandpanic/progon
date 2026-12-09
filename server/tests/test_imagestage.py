@@ -16,6 +16,7 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -449,7 +450,9 @@ class LimitTest(Case):
 
         def settle(executor, item, builder):
             # another stage builds the key: its lock held from another open file, never released
-            fd = os.open(executor.store._key_lock_path(item.key), os.O_RDWR | os.O_CREAT, 0o600)
+            path = executor.store._key_lock_path(item.key)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # as the store's own locks make it
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
             try:
                 return original(executor, item, builder)
@@ -804,6 +807,9 @@ class ProjectsTest(Case):
                 except threading.BrokenBarrierError:
                     pass
             return found
+        # the stage waiting for the key lock waits in real time, without moving the clock: the other one stands at
+        # the barrier for real seconds, which must not spend the waiting stage's limit
+        self.sleep = lambda _seconds: time.sleep(0.01)
         with mock.patch.object(imagestore.Store, "read_record", read_record):
             threads = [threading.Thread(target=self.execute, args=(grant,)) for grant in grants_]
             for thread in threads:
