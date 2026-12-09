@@ -5,16 +5,23 @@
 set -u
 failed=0
 
-# expect <file> <variable name> <its value>: /opt/e2e/chain/<file> holds exactly that text
+# expect <file> <variable name> <its value>: /opt/e2e/chain/<file> holds exactly that text and one newline, byte for
+# byte (each step writes its file so), so a missing or an extra line end fails as a changed word does
 expect() {
   if [ -z "$3" ]; then
     echo "$2 is not set: the kind names no text for $1"
     failed=1
     return
   fi
-  got=$(cat "/opt/e2e/chain/$1" 2>&1) || { echo "missing /opt/e2e/chain/$1: $got"; failed=1; return; }
-  if [ "$got" != "$3" ]; then
-    echo "/opt/e2e/chain/$1: expected '$3', got '$got'"
+  path="/opt/e2e/chain/$1"
+  if [ ! -f "$path" ]; then
+    echo "missing $path"
+    failed=1
+    return
+  fi
+  if ! printf '%s\n' "$3" | cmp -s - "$path"; then
+    echo "$path: expected '$3' and one newline, got these bytes:"
+    od -c "$path"
     failed=1
   fi
 }
