@@ -10,8 +10,9 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import files, snapshot
+from . import files
 from .errors import ProgonError
+from .snapshot import reserved as reserved_paths
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -379,7 +380,7 @@ def load_profile(file, kind):
         dests.add(dest)
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
         source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
-        reserved = snapshot.reserved(file.parent, source["repo"])
+        reserved = reserved_paths(file.parent, source["repo"])
         if reserved:
             source["reserved"] = reserved  # progon's own directories: never in a snapshot nor a diff
         sources.append(source)
