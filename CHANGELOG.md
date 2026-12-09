@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a gomutants v0.7.5 run (its latest release, which progon installs by default) again keeps its results on the way in a cache progon reads, so a run that dies keeps the mutants measured so far; it ran with `--cache=off` and a run that ended before gomutants' reports kept none (progon-247)
+
 ### 0.22.2 - 2026-12-09
 
 - Fixed: the client's test suite no longer fails when a run's lines cross a second between the two runs a test compares (the outcome delivery tests compared wall-clock times). The client itself is the same as 0.22.1, which was tagged but not released because its CI failed on this (progon-136)

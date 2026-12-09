@@ -1197,14 +1197,14 @@ Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
   path from the mutant id. A `--full --baseline` run keeps its incremental cache (below); every other run writes
   a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, when `gomutants --version` is
-  one whose cache progon reads (v0.7.3, v0.7.4), else `--cache=off` with one line in the summary; a `--cache` in
+  one whose cache progon reads (v0.7.3, v0.7.4, v0.7.5), else `--cache=off` with one line in the summary; a `--cache` in
   `args` is the project's, and progon adds none (one line too). Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
   written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
   cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
   only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why; progon
-  reads either only from a version it knows, v0.7.3 or v0.7.4) (after a SIGKILL: gomutants writes it
+  reads either only from a version it knows, v0.7.3, v0.7.4 or v0.7.5) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant).
