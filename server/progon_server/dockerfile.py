@@ -84,16 +84,17 @@ class Ref:
 
 
 class Stage:
-    """One `FROM`: its index, its `AS` name (lower case, or None) and the index of its base in `Graph.refs` (None for
-    `scratch`)."""
+    """One `FROM`: its index, its `AS` name (lower case, or None), the index of its base in `Graph.refs` (None for
+    `scratch`) and its ONBUILD triggers as written: what a stage built on it runs first."""
 
-    __slots__ = ("index", "name", "base", "line")
+    __slots__ = ("index", "name", "base", "line", "onbuild")
 
-    def __init__(self, index, name, base, line):
+    def __init__(self, index, name, base, line, onbuild=None):
         self.index, self.name, self.base, self.line = index, name, base, line
+        self.onbuild = list(onbuild or [])
 
     def document(self):
-        return {"index": self.index, "name": self.name, "base": self.base, "line": self.line}
+        return {"index": self.index, "name": self.name, "base": self.base, "line": self.line, "onbuild": self.onbuild}
 
 
 class Graph:
@@ -114,7 +115,8 @@ class Graph:
 
     @classmethod
     def from_document(cls, document):
-        stages = [Stage(item["index"], item["name"], item["base"], item["line"]) for item in document["stages"]]
+        stages = [Stage(item["index"], item["name"], item["base"], item["line"], item.get("onbuild"))
+                  for item in document["stages"]]
         return cls(stages, [Ref.from_document(item) for item in document["refs"]])
 
 
@@ -310,6 +312,17 @@ class _Parser:
             self.copy(logical)
         elif keyword == "RUN":
             self.run(logical)
+        elif keyword == "ONBUILD":
+            self.onbuild(logical)
+
+    def onbuild(self, logical):
+        """Keep the trigger for the stages built on this one; it is read when one is (parse_trigger)."""
+        trigger = logical.text.strip()[len("ONBUILD"):].strip()
+        words = trigger.split(None, 1)
+        if not words or words[0].upper() not in INSTRUCTIONS or words[0].upper() in ("FROM", "ONBUILD", "MAINTAINER"):
+            raise invalid("dockerfile_syntax", logical.line, "ONBUILD needs an instruction other than FROM, ONBUILD "
+                          "and MAINTAINER")
+        self.stages[-1].onbuild.append(trigger)
 
     def trigger_instruction(self, logical):
         words = logical.text.split(None, 1)

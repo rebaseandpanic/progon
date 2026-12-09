@@ -2,17 +2,17 @@
   "comment": "What each Dockerfile of this folder parses to, written from the Dockerfile frontend's rules. A reference: instruction (syntax, from, copy, mount), kind (stage: target is its index; external: name is the normalized reference; local: name is the neighbour folder), stage it is written in, text after variables, line and columns [start, end) of its text for the external and local ones. A refusal: the rule and the line of image_build_invalid. triggers: ONBUILD lines read against the stages of a Dockerfile.",
   "dockerfiles": {
     "basic.Dockerfile": {
-      "stages": [{"index": 0, "name": null, "base": 0, "line": 1}],
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []}],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11}
       ]
     },
     "stages.Dockerfile": {
       "stages": [
-        {"index": 0, "name": "build", "base": 0, "line": 1},
-        {"index": 1, "name": "alpine", "base": 1, "line": 3},
-        {"index": 2, "name": null, "base": 5, "line": 7},
-        {"index": 3, "name": "later", "base": 8, "line": 10}
+        {"index": 0, "name": "build", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": "alpine", "base": 1, "line": 3, "onbuild": []},
+        {"index": 2, "name": null, "base": 5, "line": 7, "onbuild": []},
+        {"index": 3, "name": "later", "base": 8, "line": 10, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/golang:1.22", "target": null, "stage": 0, "text": "golang:1.22", "line": 1, "start": 5, "end": 16},
@@ -28,8 +28,8 @@
     },
     "mount.Dockerfile": {
       "stages": [
-        {"index": 0, "name": "base", "base": 0, "line": 1},
-        {"index": 1, "name": null, "base": 1, "line": 2}
+        {"index": 0, "name": "base", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 2, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/ubuntu:24.04", "target": null, "stage": 0, "text": "ubuntu:24.04", "line": 1, "start": 5, "end": 17},
@@ -39,7 +39,7 @@
       ]
     },
     "syntax-escape.Dockerfile": {
-      "stages": [{"index": 0, "name": "build", "base": 1, "line": 3}],
+      "stages": [{"index": 0, "name": "build", "base": 1, "line": 3, "onbuild": []}],
       "refs": [
         {"instruction": "syntax", "kind": "external", "name": "docker.io/docker/dockerfile:1.7", "target": null, "stage": null, "text": "docker/dockerfile:1.7", "line": 1, "start": 9, "end": 30},
         {"instruction": "from", "kind": "external", "name": "mcr.microsoft.com/dotnet/sdk:8.0", "target": null, "stage": 0, "text": "mcr.microsoft.com/dotnet/sdk:8.0", "line": 3, "start": 5, "end": 37},
@@ -48,8 +48,8 @@
     },
     "args.Dockerfile": {
       "stages": [
-        {"index": 0, "name": "one", "base": 0, "line": 4},
-        {"index": 1, "name": null, "base": 3, "line": 8}
+        {"index": 0, "name": "one", "base": 0, "line": 4, "onbuild": []},
+        {"index": 1, "name": null, "base": 3, "line": 8, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/debian:bookworm-slim", "target": null, "stage": 0, "text": "debian:bookworm-slim", "line": 4, "start": 5, "end": 19},
@@ -60,8 +60,8 @@
     },
     "continuation-heredoc.Dockerfile": {
       "stages": [
-        {"index": 0, "name": "a", "base": 0, "line": 1},
-        {"index": 1, "name": null, "base": 1, "line": 6}
+        {"index": 0, "name": "a", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 6, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 1, "start": 5, "end": 16},
@@ -71,15 +71,15 @@
     },
     "scratch.Dockerfile": {
       "stages": [
-        {"index": 0, "name": "empty", "base": null, "line": 1},
-        {"index": 1, "name": null, "base": null, "line": 2}
+        {"index": 0, "name": "empty", "base": null, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": null, "line": 2, "onbuild": []}
       ],
       "refs": [
         {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "empty", "line": 3, "start": null, "end": null}
       ]
     },
     "local.Dockerfile": {
-      "stages": [{"index": 0, "name": "b", "base": 0, "line": 1}],
+      "stages": [{"index": 0, "name": "b", "base": 0, "line": 1, "onbuild": []}],
       "refs": [
         {"instruction": "from", "kind": "local", "name": "base", "target": null, "stage": 0, "text": "progon.local/base", "line": 1, "start": 5, "end": 22},
         {"instruction": "copy", "kind": "local", "name": "tools", "target": null, "stage": 0, "text": "progon.local/tools", "line": 2, "start": 12, "end": 30},
@@ -88,14 +88,25 @@
     },
     "platform.Dockerfile": {
       "stages": [
-        {"index": 0, "name": null, "base": 0, "line": 1},
-        {"index": 1, "name": null, "base": 1, "line": 2}
+        {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 2, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 28, "end": 34},
         {"instruction": "from", "kind": "external", "name": "docker.io/library/golang:latest", "target": null, "stage": 1, "text": "golang", "line": 2, "start": 31, "end": 37}
       ]
     },
+    "onbuild.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "base", "base": 0, "line": 1, "onbuild": ["COPY --from=busybox:1.36.1 /bin/busybox /b", "run echo hi"]},
+        {"index": 1, "name": null, "base": 1, "line": 4, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "base", "line": 4, "start": null, "end": null}
+      ]
+    },
+    "refuse-onbuild-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-unknown-instruction.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-no-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": null}},
     "refuse-heredoc-open.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},

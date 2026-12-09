@@ -760,6 +760,22 @@ mode, mtime 0 and the server user as owner; and its syntactic graph (stages and 
 `contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
 the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
+What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base
+runs its triggers at the start of the stage, so an image, a neighbour folder or a stage a trigger names
+(`COPY --from=<stage>`) is reached in its turn, until nothing is added. Only what is reached (and the `# syntax=`
+frontend) is resolved and goes into the key; a reference of a stage nothing reaches never goes to a registry. The
+triggers of a base come from metadata, never from an image: an earlier stage's ONBUILD instructions, an external
+image's `externals/manifests` record, a neighbour's `keymeta`; a base whose triggers are not known yet is fetched, or
+built, before the key that depends on it. Refused as `image_build_invalid`:
+
+| Rule | Cause |
+|---|---|
+| `folder_missing` | a `progon.local/<name>` reached, in the Dockerfile (`details{folder, line}`) or in a base's trigger (`details{folder, base, trigger}`), names a folder that was not sent |
+| `chain_cycle` | a folder reaches itself through its neighbours (`details.folders`) |
+| `chain_depth` | the chain is more than 8 folders deep (`details.folders`) |
+| `stage_cycle` | a stage needs itself, through its references or its base's triggers |
+| any rule of the Dockerfile's own | a trigger the parser refuses, with `details{base, stage}` |
+
 ## 6. Broker
 
 Per grant, started by `start` when `broker: true`, a process in its own session,
