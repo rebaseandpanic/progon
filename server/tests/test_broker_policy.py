@@ -5,6 +5,7 @@ import os
 import threading
 import unittest
 import urllib.parse
+from pathlib import Path
 
 from progon_server import preparation
 from progon_server.broker.context import process_start_ticks
@@ -1704,6 +1705,146 @@ class ImageLoadTest(PolicyCase):
     def test_load_options_other_than_quiet_are_refused(self):
         error = self.refused("POST", "/images/load?platform=linux/arm64", oci_archive(["own:1"]))
         self.assertEqual((error.code, error.details), ("unsupported_load_option", {"option": "platform"}))
+
+
+class CountedBody:
+    """A request body read by the spool: counts the bytes read, hands out at most `block` bytes a read, and runs
+    `before_first` once, just before the first byte is read."""
+
+    def __init__(self, data, block=None, before_first=None):
+        self.data, self.block, self.before_first = data, block, before_first
+        self.read_bytes = 0
+        self.reads = 0
+
+    def read(self, size):
+        if self.reads == 0 and self.before_first is not None:
+            self.before_first()
+        self.reads += 1
+        size = min(size, self.block) if self.block else size
+        chunk = self.data[self.read_bytes:self.read_bytes + size]
+        self.read_bytes += len(chunk)
+        return chunk
+
+
+class LoadDiskTest(PolicyCase):
+    """The broker's load keeps the ordinary disk threshold (the floor plus the grant's budget on the root's
+    filesystem, protocol §6 "Loading images"): admitted before the body is read, evicting first when short; watched
+    while the body is spooled; the archive still bounded by the grant's budget."""
+
+    def setUp(self):
+        super().setUp()
+        from progon_server import config, imagestore
+        from tests.support import FakeClock
+        from tests.support import FakeDocker as StoreDocker
+        directory = Path(config.load(self.root).image_store)
+        directory.mkdir(mode=0o700)
+        (directory / "format").write_text("%d\n" % imagestore.FORMAT)
+        self.daemon = StoreDocker(FakeClock())  # the daemon as the image store's eviction asks it
+        self.daemon.info["DockerRootDir"] = str(self.root)  # its data on the root's filesystem
+        (directory / "anchor.json").write_text(json.dumps({"daemon_id": self.daemon.info["ID"],
+                                                           "path": str(directory)}))
+        self.bound = imagestore.Store(directory, self.daemon.info["ID"])
+        self.native.eviction_docker = self.daemon
+        untag = self.daemon.untag_image
+
+        def freeing(tag):  # the root's filesystem gets the image's bytes back
+            size = (self.daemon.images.get(tag) or {}).get("Size", 0)
+            done = untag(tag)
+            if done:
+                self.native.free_bytes += size
+            return done
+        self.daemon.untag_image = freeing
+        self.required = preparation.DISK_FLOOR_BYTES + 1024 * MIB  # the floor plus the grant's 1024 MiB budget
+
+    def key(self, n, size):
+        from progon_server import imagestore
+        key = ("%x" % n) * 64
+        self.daemon.images[imagestore.image_reference(key)] = {"Id": image_id("%x" % (n + 1)), "Size": size,
+                                                               "Config": {"Labels": {}}}
+        self.bound.write_record(key, {"key": key, "image_id": image_id("%x" % (n + 1)),
+                                      "used_at": "2026-01-0%dT00:00:00Z" % n, "projects": [["demo", "app"]]})
+        return key
+
+    def keys(self):
+        return sorted(tag for tag in self.daemon.images if tag.startswith("progon-image:"))
+
+    def load(self, body, target="/v1.51/images/load?quiet=0"):
+        stream = self.broker.handle(Request("POST", target, {}, b"", stream=body))
+        chunks = []
+        stream.produce(chunks.append)
+        return [json.loads(chunk) for chunk in chunks]
+
+    def refused_load(self, body):
+        with self.assertRaises(BrokerError) as caught:
+            self.load(body)
+        return caught.exception
+
+    def spooled(self):
+        directory = self.root / "proxies" / GID / "load"
+        return sorted(p.name for p in directory.iterdir() if p.name != ".lock") if directory.is_dir() else []
+
+    def test_below_the_threshold_with_nothing_to_evict_nothing_is_read_or_spooled(self):
+        self.native.free_bytes = self.required - 1
+        body = CountedBody(oci_archive(["docker.io/library/own:1"]))
+        error = self.refused_load(body)
+        self.assertEqual((error.code, error.details["available_bytes"], error.details["required_bytes"],
+                          error.details["evictable_bytes"]), ("insufficient_disk", self.required - 1, self.required, 0))
+        self.assertEqual((body.read_bytes, self.spooled(), self.native.loads), (0, [], []))
+
+    def test_below_the_threshold_eviction_finishes_before_the_body_and_both_loads_go_on_in_the_same_call(self):
+        for label, target in (("docker load", "/v1.51/images/load?quiet=0"), ("buildx --load", "/v1.51/images/load")):
+            with self.subTest(label):
+                key = self.key(1, 64 * MIB)
+                self.native.free_bytes = self.required - 32 * MIB
+                seen = []
+                body = CountedBody(oci_archive(["docker.io/library/own:1"]),
+                                   before_first=lambda: seen.append((self.keys(), self.native.free_bytes)))
+                loads = len(self.native.loads)
+                lines = self.load(body, target)
+                self.assertEqual(seen, [([], self.required + 32 * MIB)])  # evicted, then the body read
+                self.assertNotIn("progon-image:" + key, self.keys())
+                self.assertEqual(lines, [{"stream": "Loaded image: own:1\n"}])
+                self.assertEqual(len(self.native.loads), loads + 1)
+                self.assertEqual(self.spooled(), [])
+
+    def test_with_room_enough_nothing_is_evicted(self):
+        key = self.key(1, 64 * MIB)
+        self.native.free_bytes = self.required
+        self.assertEqual(self.load(CountedBody(oci_archive(["docker.io/library/own:1"]))),
+                         [{"stream": "Loaded image: own:1\n"}])
+        self.assertEqual(self.keys(), ["progon-image:" + key])
+        self.assertEqual(len(self.native.loads), 1)
+
+    def test_an_archive_beyond_the_grants_budget_is_still_load_too_large(self):
+        write_grant(self.root, cpu=self.cpu, memory_mib=self.memory_mib, disk_mib=1)
+        blob = ("blobs/sha256/" + "2" * 64, "file", b"\0" * (2 * MIB))
+        error = self.refused_load(CountedBody(tar_bytes(oci_members(["docker.io/library/own:1"]) + [blob])))
+        self.assertEqual((error.code, error.http_status), ("load_too_large", 413))
+        self.assertEqual((self.spooled(), self.native.loads), ([], []))
+
+    def test_a_spool_that_takes_the_disk_below_the_threshold_stops_and_leaves_nothing(self):
+        data = oci_archive(["docker.io/library/own:1"])
+        block = 512
+        self.assertGreater(len(data), 8 * block)
+        measures = []
+
+        def disk_free(path):  # the filesystem falls below the threshold after the fourth block
+            measures.append(path)
+            return self.required if len(measures) <= 4 else self.required // 2
+        self.native.disk_free = disk_free
+        body = CountedBody(data, block=block)
+        error = self.refused_load(body)
+        self.assertEqual((error.code, error.details["available_bytes"], error.details["required_bytes"]),
+                         ("insufficient_disk", self.required // 2, self.required))
+        self.assertLess(body.read_bytes, len(data))  # stopped while the body arrived
+        self.assertEqual((self.spooled(), self.native.loads), ([], []))
+
+    def test_a_spool_whose_disk_stays_at_the_threshold_loads(self):
+        data = oci_archive(["docker.io/library/own:1"])
+        self.native.free_bytes = self.required
+        body = CountedBody(data, block=512)
+        self.assertEqual(self.load(body), [{"stream": "Loaded image: own:1\n"}])
+        self.assertEqual((body.read_bytes, len(self.native.loads), self.spooled()), (len(data), 1, []))
 
 
 if __name__ == "__main__":

@@ -36,7 +36,8 @@ only the filesystem of the root; a separate Docker data filesystem is not measur
 - admission (`acquire`): the disk budget must be below the static capacity (total
   minus `reserve.disk_mib`) and fit the room now; fewer than 1000 free inodes also
   refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
-- image preparation (a pull or build that is not cached): the root's filesystem must
+- image preparation (a pull or build that is not cached, an image archive a run loads
+  through the broker, before its body is read and while it is spooled): the root's filesystem must
   have 5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
   `details{available_bytes, required_bytes}`). With the default budget that is 9 GiB
   free at the first run of an uncached image.

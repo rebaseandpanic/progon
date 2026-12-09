@@ -475,17 +475,32 @@ def _admit(root, grant, native, ticks_of=process_start_ticks):
     holders = pending(root)
     if holders:
         raise _pending_error(holders[0], "An earlier image preparation on this VM has not finished", grant.gid)
-    free = native.disk_free(root)
-    required = DISK_FLOOR_BYTES + grant.disk_bytes
-    if free < required:
-        # the threshold stays as it was; short of it, what the image store keeps on this filesystem may go first
+    admit_disk(root, grant, native)
+
+
+def disk_required(grant):
+    """The ordinary steps' threshold: the preparation floor plus the grant's disk budget, on the root's filesystem."""
+    return DISK_FLOOR_BYTES + grant.disk_bytes
+
+
+def short_of_disk(available, required, evictable=None):
+    """The ordinary steps' refusal `insufficient_disk` with its numbers."""
+    details = {"available_bytes": available, "required_bytes": required}
+    if evictable is not None:
+        details["evictable_bytes"] = evictable
+    return PreparationError("insufficient_disk", "Free disk is below the preparation floor plus the grant disk budget",
+                            EXIT_CAPACITY, details=details)
+
+
+def admit_disk(root, grant, native):
+    """The ordinary steps' disk admission: the threshold as it was; short of it, what the image store keeps on the
+    root's filesystem may go first; still short, `insufficient_disk` with the numbers."""
+    required = disk_required(grant)
+    if native.disk_free(root) < required:
         evictable = _evict_for(root, grant, native, required)
         free = native.disk_free(root)
         if free < required:
-            raise PreparationError("insufficient_disk",
-                                   "Free disk is below the preparation floor plus the grant disk budget", EXIT_CAPACITY,
-                                   details={"available_bytes": free, "required_bytes": required,
-                                            "evictable_bytes": evictable})
+            raise short_of_disk(free, required, evictable)
 
 
 def _evict_for(root, grant, native, required):

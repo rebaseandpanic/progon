@@ -1047,7 +1047,18 @@ class _Session:
         def budget_left():
             return grant.disk_bytes - directory_bytes(workdir(root, grant.gid))
 
-        archive = imageload.receive(root, grant.gid, body, budget_left)
+        # The ordinary threshold, before the first byte of the body is read: short of it, eviction first, else
+        # insufficient_disk. While the body arrives the same threshold is watched; the spool's own bytes are the
+        # grant's budget, so they are counted back.
+        preparation.admit_disk(root, grant, native)
+        required = preparation.disk_required(grant)
+
+        def room(spooled):
+            free = native.disk_free(root)
+            if free + spooled < required:
+                raise preparation.short_of_disk(free, required)
+
+        archive = imageload.receive(root, grant.gid, body, budget_left, room)
         # An archive `docker save` wrote names the images by the grant's own tags: load them under the names the
         # run gave those tags (also names it has untagged since).
         names = preparation.tag_names(root, grant.gid)
