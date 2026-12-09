@@ -190,9 +190,9 @@ HEAD and whether it was dirty.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
-| `image` | string | required | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `image` | string | required unless `image_build` | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
 | `image_build` | string | — | instead of `image`: the name of a folder `.progon/images/<name>/` whose Dockerfile builds the runner image on the VM ("Building the runner image" below); one path component that is also a component of a Docker reference, `[a-z0-9]+([._-][a-z0-9]+)*`, 1 to 64 characters. A kind has `image` or `image_build`; a kind's own one replaces the other inherited from `[defaults]` |
-| `image_build_timeout_seconds` | integer | 5400 | only with `image_build`: the longest the folder's build may take, 60 to 86400; inherited only with the `image_build` it is set with |
+| `image_build_timeout_seconds` | integer | 5400 | only with `image_build`: the longest the whole image stage may take, sending the folders, waiting for another run's build of the same image and the builds of the chain included, 60 to 86400; inherited only with the `image_build` it is set with |
 | `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it, or when its tag was not checked with the registry within `image_check_seconds` (`image`; without `image_setup` a cached image checked within that time, or pinned by digest, is answered at once, without waiting for another run's image preparation; a check waits for it). The run starts from the image id the VM answered; when the registry cannot be asked, the image the VM has is used and the summary says `registry not checked`. `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
 | `memory_mib` | int | 2048 | runner memory |
@@ -243,7 +243,9 @@ declares that room.
 `image_build = "<name>"` takes the runner image from the folder `.progon/images/<name>/` of the profile's
 directory instead of a registry: the folder (its Dockerfile and what it copies) goes to the VM, the VM builds its last
 stage for linux/amd64, and the run starts from that image. The build is the run's first step; one folder's image is
-kept on a VM and built again only when the folder changes.
+kept on a VM under a key and built again only when the key changes: the folder's content, the digests its
+external images resolve to, the keys of the folders it names, the VM's builder and the key's format. An image
+of that key the VM no longer has is built again under the same key.
 
 The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,
 `[[source]]`, `dest` and `exclude` say, and must lie in a git working tree. It sends what a snapshot would take from
@@ -287,7 +289,8 @@ The image and its Dockerfile:
   `broker = true` glibc (the broker's Docker CLI) or a `docker` of its own; and what the kind's adapter needs (its
   section below);
 - everything the tests need is readable and executable by any uid; tools go to system paths and `ENV PATH`, not to a
-  home directory (a run's HOME is `/work/home`); the runner has no supplementary groups;
+  home directory (a run's HOME is `/work/home`); the runner's groups are its own gid and, when that is not
+  progon's shared gid, the shared gid: never the supplementary groups the image gives a user;
 - nothing under `/work`: the project's sources come to `/work/repo` with every run. A `VOLUME` outside `/work`
   becomes a volume of the run, filled from the image; one under `/work` is the same directory of the run's work
   directory;

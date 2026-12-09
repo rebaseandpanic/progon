@@ -439,8 +439,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   names as folders of `.progon/images/`, trees `sha256:<64 hex>`, `timeout_seconds` 60..86400; `bytes` and
   `entries` of all folders together within the limits of one folder in §5, else `image_build_invalid` with
   `transfer_limit` or `member_count_limit`) → `stage_id, state, need[tree], replayed`. A malformed request is
-  `invalid_arguments`. The same request again joins the stage (`replayed: true`, the outcome when it has one); another
-  request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
+  `invalid_arguments`. The same request again joins the stage and answers the same fields with `replayed: true` (the
+  outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
 - `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
   stored`. The limits of §5 hold for the stage's folders together: a folder sent again replaces its own count.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
