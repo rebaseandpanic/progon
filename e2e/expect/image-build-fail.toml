@@ -1,11 +1,13 @@
 # A build that fails (.progon/images/fail-build, e2e/.progon/image-build-fail.toml; a new file in the folder each
-# set): a long step, then a step that prints 31 lines and exits 3, the last line `e2e-failing-step 42`.
+# set): a long step, then a step that prints 32 lines and exits 3: 30 numbered lines, `attempt-token <uuid>` (a value
+# of its own on each attempt at the key) and the last line `e2e-failing-step 42`.
 # broken: a pair, the run that builds the key and one that starts on its VM while it builds and waits for that build.
 #   Both fail at stage image, no test runs; each summary names the folder and the failed step (3, after FROM and the
 #   long step) with the last lines of the build, the step's last line among them; `progon show <run> --build-log` of
-#   each prints the folder's log, the step's output in it.
+#   each prints the folder's log, the step's output in it. Both show one attempt token, the same: the waiter joined
+#   the builder's attempt and did not build the key itself to the same failure.
 # again: the next run of the same key on the same VM, once the pair is released: the failure is not remembered, the
-#   key is built again and fails the same way, with its own build log.
+#   key is built again and fails the same way, with its own build log and another attempt token than the pair's.
 project = "image-build-fail"
 
 [workspace]
@@ -22,6 +24,7 @@ stages = { test = "absent" }
 images = { fail-build = "absent" }
 summary_lines = ["image fail-build: image_build_failed at step 3, the last lines of its build:", "e2e-failing-step 42"]
 build_log = ["== image fail-build: not built (image_build_failed) ==", "e2e-failing-step line 1", "e2e-failing-step 42"]
+attempt_token = "attempt-token"
 
 [[row]]
 kind = "again"
@@ -33,3 +36,5 @@ stages = { test = "absent" }
 images = { fail-build = "absent" }
 summary_lines = ["image fail-build: image_build_failed at step 3, the last lines of its build:", "e2e-failing-step 42"]
 build_log = ["== image fail-build: not built (image_build_failed) ==", "e2e-failing-step line 1", "e2e-failing-step 42"]
+attempt_token = "attempt-token"
+new_attempt = true
