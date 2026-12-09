@@ -9,11 +9,12 @@ The directory is bound to one daemon, and the daemon to one directory:
   anchor.json            {daemon_id, path}: the daemon the directory serves and the directory's own path
   Docker volume `progon-image-store`, labels `progon.image-store.path` and `progon.image-store.daemon`: the directory
                          the daemon's roots share
-Both are written once, by the first root that binds, and checked by every later one. A directory of another daemon,
-a daemon whose roots use another directory, another format, owner or a directory others may write make the store
-unusable for building (`Unusable`); nothing there is changed then.
+Both are written once, by the first root that binds, and checked by every later one: what is there is checked before
+anything is written. A directory of another daemon, a daemon whose roots use another directory, another format, owner
+or a directory others may write make the store unusable for building (`Unusable`); nothing there is changed then.
 
-Files of the store (every write: temporary file, fsync, rename, fsync of the directory):
+Files of the store. A file written once (`format`, `anchor.json`) is written aside and linked into place, so an
+existing one wins; the others are replaced whole (temporary file, fsync, rename, fsync of the directory):
   keys/<key>.json        the record of a key image: it confirms the image (`ready_image`)
   keys/<key>.lock        flock of the build of the key
   keymeta/<key>.json     what the key's result is made of (config digest, ONBUILD triggers, inputs); outlives the image
@@ -119,15 +120,23 @@ def bind(config, docker, info=None):
     the store.
     """
     path = Path(os.path.realpath(configured_path(config)))
-    _prepare_directory(path)
-    _check_format(path)
     daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
-    # An anchor that is there is checked first, the volume next, and only then is an absent anchor written: a store
-    # the daemon's roots do not share is never stamped as this daemon's.
+    # Everything that is there is checked before anything is written: a bind that refuses changes nothing, and a
+    # store the daemon's roots do not share is never stamped as this daemon's.
+    check_files(config)  # the directory, its format and the anchor's path, when they are there
     anchored = os.path.lexists(path / "anchor.json")
     if anchored:
         _check_anchor(path, daemon_id)
-    _check_volume(docker, path, daemon_id)
+    volume = docker.inspect_volume(VOLUME)
+    if volume is not None:
+        _check_volume_labels(volume, path, daemon_id)
+    # The writes, in their order: format, the volume, the anchor.
+    _prepare_directory(path)
+    _check_format(path)
+    if volume is None:
+        docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
+        # a concurrent first bind keeps its own labels: check what won
+        _check_volume_labels(docker.inspect_volume(VOLUME), path, daemon_id)
     if not anchored:
         anchor = {"daemon_id": daemon_id, "path": str(path)}
         _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
@@ -234,12 +243,8 @@ def _check_anchor(path, daemon_id):
         raise _conflict(path, "anchor_path", "the image store was made at another path", anchor_path=found["path"][:500])
 
 
-def _check_volume(docker, path, daemon_id):
-    """The daemon's own mark of the directory its roots share: a labelled volume, made when absent."""
-    info = docker.inspect_volume(VOLUME)
-    if info is None:
-        docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
-        info = docker.inspect_volume(VOLUME)  # a concurrent first bind keeps its own labels: read what won
+def _check_volume_labels(info, path, daemon_id):
+    """The daemon's own mark of the directory its roots share: the labels of its volume `info`."""
     labels = (info or {}).get("Labels") or {}
     if labels.get(LABEL_PATH) != str(path):
         raise _conflict(path, "volume_path", "the roots of this Docker daemon share another image store",

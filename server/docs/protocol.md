@@ -127,9 +127,10 @@ same directory.
 ```
 
 Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
-`progon.image-store.path=<path>` and `progon.image-store.daemon=<daemon_id>`. The first root to bind the store (its
-first `acquire --image-build`, §3) writes `format`, then the volume, then `anchor.json`, each only when absent (an
-existing one is kept); every bind checks them, an anchor that is there before the volume.
+`progon.image-store.path=<path>` and `progon.image-store.daemon=<daemon_id>`. A bind (each `acquire --image-build`,
+§3) first checks what is there, writing nothing: the directory, `format`, `anchor.json`, the volume's labels. Only then
+does the first one make the directory and write `format`, then the volume, then `anchor.json`, each only when absent
+(an existing one is kept), and check what won against a concurrent first bind.
 The store cannot serve, and the root does not build project images, when:
 
 | Reason | Cause (`details.cause`) |
@@ -139,9 +140,11 @@ The store cannot serve, and the root does not build project images, when:
 
 Nothing is changed in a store that cannot serve.
 
-Writes. Every file is written whole: a temporary file next to it, fsync, rename, fsync of the directory. A failed
-write (a full disk, a crash before the rename) leaves the previous file as it was; a temporary file left behind is
-never read.
+Writes. Every file is written whole to a temporary file next to it and fsynced, then published, then its directory
+is fsynced. A file written once (`format`, `anchor.json`, a blob of `oci/`) is published by a link, so an existing one
+wins and is never replaced; every other file (records, `keymeta/`, `daemon.json`, `health.json`, `inventory.json`,
+`oci/index.json`) by a rename over the previous one. A failed write (a full disk, a crash before the publication)
+leaves the previous file as it was; a temporary file left behind is never read.
 
 Records. A key's image is ready only when `keys/<key>.json` reads (a regular file, a JSON object whose `key` is the
 key and whose `image_id` is `sha256:` and 64 hex digits) and that id is the image under `progon-image:<key>`. A

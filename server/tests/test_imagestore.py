@@ -162,6 +162,45 @@ class BindingTest(StoreCase):
         os.chmod(self.site.image_store, 0o777)
         self.assert_refused("image_store_unusable", "mode")
 
+    def contents(self):
+        """The store directory as it is: {name: bytes}, None when it is not there."""
+        if not self.site.image_store.exists():
+            return None
+        return {path.name: path.read_bytes() for path in sorted(self.site.image_store.iterdir())}
+
+    def test_a_refused_bind_changes_nothing_in_the_store(self):
+        other_volume = {"progon.image-store.path": "/srv/other-image-store",
+                        "progon.image-store.daemon": self.docker.info["ID"]}
+        other_anchor = json.dumps({"daemon_id": self.docker.info["ID"], "path": "/srv/old-image-store"}) + "\n"
+        cases = {
+            "the volume names another store": (other_volume, None, "volume_path"),
+            "the anchor names another path": (None, other_anchor, "anchor_path"),
+            "the anchor names another daemon": (None, json.dumps({"daemon_id": "daemon-" + "e" * 12,
+                                                                  "path": str(self.site.image_store)}),
+                                                "anchor_daemon"),
+        }
+        for label, (volume, anchor, cause) in cases.items():
+            with self.subTest(label):
+                self.docker.volumes.clear()
+                for path in self.site.image_store.iterdir():
+                    path.unlink()
+                if volume is not None:
+                    self.docker.add_volume("progon-image-store", volume)
+                if anchor is not None:
+                    (self.site.image_store / "anchor.json").write_text(anchor)
+                before = self.contents()
+                self.assert_refused("image_store_conflict", cause)
+                self.assertEqual(self.contents(), before)
+                self.assertNotIn("format", before)
+                self.assertEqual(self.docker.volumes.get("progon-image-store", {}).get("Labels"), volume)
+
+    def test_a_refused_bind_does_not_make_the_directory(self):
+        self.site.image_store.rmdir()
+        self.docker.add_volume("progon-image-store", {"progon.image-store.path": "/srv/other-image-store",
+                                                      "progon.image-store.daemon": self.docker.info["ID"]})
+        self.assert_refused("image_store_conflict", "volume_path")
+        self.assertIsNone(self.contents())
+
 
 class LockTest(StoreCase):
     """The build of a key is held per key and across roots; a wait ends within a second of its stop."""

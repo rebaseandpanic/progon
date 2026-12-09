@@ -104,6 +104,8 @@ def require(ctx):
         bound = imagestore.bind(ctx.config, ctx.docker, info)
     except imagestore.Unusable as exc:
         raise refusal(exc.reason, exc.details)
+    except OSError:  # the store's files could not be read now
+        raise refusal("check_unavailable")
     except ProgonError as exc:
         if exc.code in ("docker_unavailable", "docker_error"):
             raise refusal("check_unavailable", {"docker": exc.code})
