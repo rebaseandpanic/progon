@@ -498,7 +498,7 @@ class RegistryOutOfTheSnapshotTest(unittest.TestCase):
                        '[[source]]\nrepo = "../other"\ndest = "other"\n[defaults]' % root)
                 profile.write_text(REGISTRY_PROFILE.replace("[defaults]", two) % ".")
                 sources = self.sources(profile)
-                self.assertEqual([s.get("reserved") for s in sources], [".", None])
+                self.assertEqual([s.get("reserved") for s in sources], [["."], None])
                 self.assertEqual(sorted(snapshot_files(sources)), ["other/accepted/demo.json"])  # the sibling stays
                 self.assertTrue(excluded_files(sources))
                 self.assertTrue(all(name.startswith("registry/") for name in excluded_files(sources)))

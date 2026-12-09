@@ -61,8 +61,10 @@ from `[defaults]`; both in one table, or `image_setup` / `prepare_image = false`
 The image needs `sh` and the runner's utilities (`mkdir`, `date`, `cut`, `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`,
 `kill`; `git` for `--since`, `git` or `patch` for a baseline) in PATH, tools in system paths readable by any uid,
 nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folder; `USER`, `WORKDIR`, `ENTRYPOINT`,
-`CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The full rules: "Building the runner image"
-in `progon help profiles`.
+`CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The folder sits beside the profile, in the git
+tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid files; at most 128 MiB compressed,
+512 MiB, 10000 entries); it is never part of the sources' snapshot. The full rules: "Building the runner image" in
+`progon help profiles`.
 
 Go:
 

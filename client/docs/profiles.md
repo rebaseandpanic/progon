@@ -245,6 +245,16 @@ directory instead of a registry: the folder (its Dockerfile and what it copies) 
 stage for linux/amd64, and the run starts from that image. The build is the run's first step; one folder's image is
 kept on a VM and built again only when the folder changes.
 
+The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,
+`[[source]]`, `dest` and `exclude` say, and must lie in a git working tree. It sends what a snapshot would take from
+it: tracked files (ignored ones too) and untracked files that are not ignored; never `.git`, `.owner`, `.mcp.json`,
+`.netrc`, nor the configured netrc under any name. An empty directory is not sent; a directory that holds a file is,
+with its mode. Only regular files and directories: a symlink, a device or fifo, a setuid or setgid file, a folder
+without a `Dockerfile` at its top, or the folders of one image together past 128 MiB compressed, 512 MiB of files or
+10000 entries are refused with the rule and the path, exit 64. Each file is read once, before any VM is asked: a
+file changed afterwards waits for the next run. The folder's identity (`tree`) is its paths, file contents and modes
+(directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
+
 Inheritance (the same for `progon check`, a run in front or with `--background`, and the parts of a group):
 
 - `image_build` in a kind replaces an `image` of `[defaults]`, and an `image` in a kind replaces an `image_build` of

@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Added: profile keys `image_build` (a folder of `.progon/images/` whose Dockerfile builds the runner image) and `image_build_timeout_seconds` (60..86400, default 5400); a kind's own `image` or `image_build` replaces the other from `[defaults]`, both in one table conflict, an inherited time limit goes with its `image_build`, and `image_setup` or `prepare_image = false` with `image_build` is refused naming the table it came from (progon-164)
+- Added: the folder of an `image_build` is taken from `.progon/images/<name>/` beside the profile (whatever `root` and `[[source]]` say), in a git working tree, with the files a snapshot would take; symlinks, devices, setuid/setgid files, a missing `Dockerfile` and the content limits (128 MiB sent, 512 MiB, 10000 entries) are refused with their rule and path; each file is read once into a normalized gzip tar (times and owners 0) and the canonical `tree` of protocol §5; `.progon/images/` is in no snapshot of the sources nor `--since` diff (progon-164)
 
 ### 0.21.0 - 2026-12-08
 
