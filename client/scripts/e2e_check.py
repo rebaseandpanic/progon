@@ -34,6 +34,7 @@ those edits make. A step expects each image folder's result (`images`) and may e
 follows (`same_image_ids`). A `pair` row runs twice at once from one root: the builder, and once its live state shows
 it building, the waiter alone on its VM; `build_log` checks `progon show <run> --build-log` of every run of a row,
 `build_log_lines` its whole lines, `summary_absent_lines` whole lines no summary of the row may have.
+`image_reference` and `no_image_build` check the image a run used and that it built none (meta of report.json).
 `attempt_token` reads the token of a failed build's attempt from each run's build log and summary: one in both runs of
 a pair (the waiter joined the builder's attempt), and, with `new_attempt`, another than the run the row follows (the
 key was built again).
@@ -105,7 +106,10 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
-            "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines"}
+            "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines", "image_reference",
+            "no_image_build"}
+# The keys that expect an image stage, which `no_image_build` says the run has none of.
+IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "attempt_token")
 # The token of a build attempt (`attempt_token`): the word right after the row's text on a line, letters and digits
 # first, then also `.`, `_`, `:` and `-` (a uuid, a number); the step's command, where the text is followed by the
 # shell that makes the token (`$(...)`, a quote), gives none.
@@ -205,7 +209,7 @@ def _check_steps(row, workspace, here):
     `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` and
     `build_log_lines` texts;
     `attempt_token` a text, on a row whose image stage fails; `new_attempt` true, with `attempt_token` and
-    `same_vm_as`."""
+    `same_vm_as`; `image_reference` a text; `no_image_build` true, without a key that expects an image stage."""
     if "edit" in row:
         edits = row["edit"]
         if not isinstance(edits, list) or not edits:
@@ -241,6 +245,16 @@ def _check_steps(row, workspace, here):
     if "new_attempt" in row and not ("same_vm_as" in row and "attempt_token" in row):
         raise SetError("%s: `new_attempt` compares the row's attempt token with the run it follows: it needs "
                        "`same_vm_as` and `attempt_token`" % here)
+    if "image_reference" in row and not (isinstance(row["image_reference"], str) and row["image_reference"].strip()):
+        raise SetError("%s: `image_reference` is the reference of the image the run used, as its profile writes it"
+                       % here)
+    if "no_image_build" in row:
+        if row["no_image_build"] is not True:
+            raise SetError("%s: `no_image_build` is true or absent" % here)
+        expecting = [key for key in IMAGE_STAGE_KEYS if key in row]
+        if expecting:
+            raise SetError("%s: `no_image_build` says the run has no image stage, which %s expect%s" % (
+                here, ", ".join("`%s`" % key for key in expecting), "s" if len(expecting) == 1 else ""))
 
 
 def row_key(project, row):
@@ -722,6 +736,26 @@ def compare_images(row, report):
         got = [str(r) for name, r, _ in chain if name == folder]
         if got != ([] if result == "absent" else [result]):
             problems.append("images: image %s expected %s, got %s" % (folder, result, ", ".join(got) or "absent"))
+    return problems
+
+
+def compare_run_image(row, report):
+    """`image_reference`: the image the run used is the one named, `reference` of meta.image in the report (the
+    profile's, client/docs/model.md); `no_image_build`: the report has no meta.image_build (the run's kind builds
+    no image). [] for no report (`compare` says so)."""
+    if report is None:
+        return []
+    meta = report.get("meta") or {}
+    problems = []
+    if "image_reference" in row:
+        image = meta.get("image")
+        got = image.get("reference") if isinstance(image, dict) else None
+        if got != row["image_reference"]:
+            problems.append("image: expected the run's image %s, got %s" % (row["image_reference"], got or "none"))
+    if row.get("no_image_build") and meta.get("image_build") is not None:
+        build = meta["image_build"]
+        problems.append("image_build: expected none, the run has an image stage (final %s)"
+                        % (build.get("final") if isinstance(build, dict) else build))
     return problems
 
 
@@ -1954,7 +1988,8 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, sh
                 + compare_console(row, run_dir / "results")
                 + (compare_native(adapter, report, run_dir / "results", row) if report is not None else [])
                 + compare_native_plan(adapter, report, run_dir / "results", row)
-                + compare_images(row, report) + compare_image_ids(row, report, followed)
+                + compare_images(row, report) + compare_run_image(row, report)
+                + compare_image_ids(row, report, followed)
                 + compare_build_log(row, shown) + token_problems + compare_new_attempt(row, token, followed_token))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []

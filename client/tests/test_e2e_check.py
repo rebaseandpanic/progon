@@ -1801,7 +1801,14 @@ class StepsTest(unittest.TestCase):
             "absent summary lines that are not a list": ("", 'summary_absent_lines = "line 1"\n',
                                                          "`summary_absent_lines`"),
             "an absent summary line that is blank": ("", 'summary_absent_lines = ["  "]\n', "`summary_absent_lines`"),
-            "an attempt token that is not a text":("", 'failed_stages = ["image"]\nattempt_token = 1\n',
+            "an image reference that is not a text": ("", "image_reference = 1\n", "`image_reference`"),
+            "an empty image reference": ("", 'image_reference = ""\n', "`image_reference`"),
+            "no image build that is not true": ("", 'no_image_build = "yes"\n', "`no_image_build`"),
+            "no image build and folder results": ("", 'no_image_build = true\n[row.images]\nbase = "built"\n',
+                                                  "which `images` expects"),
+            "no image build and a build log": ("", 'no_image_build = true\nbuild_log_lines = ["x"]\npair = true\n',
+                                               "which `pair`, `build_log_lines` expect"),
+            "an attempt token that is not a text": ("", 'failed_stages = ["image"]\nattempt_token = 1\n',
                                                     "`attempt_token`"),
             "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
             "an attempt token of a build that does not fail": ("", 'attempt_token = "attempt-token"\n',
@@ -1919,6 +1926,29 @@ class StepsTest(unittest.TestCase):
                 self.assertEqual(check.compare_images(row(images=images), data), problems)
         failed = image_failed("r1", "vm1")
         self.assertEqual(check.compare_images(row(images={"base": "absent", "app": "absent"}), failed), [])
+
+    def test_the_run_used_the_image_the_row_names_and_built_none(self):
+        def ran(reference="debian:bookworm-slim", build=None):
+            data = report(MIXED)
+            if reference is not None:
+                data["meta"]["image"] = {"reference": reference, "id": "sha256:" + "f" * 64, "digest": None}
+            if build is not None:
+                data["meta"]["image_build"] = build
+            return data
+        wanted = row(image_reference="debian:bookworm-slim", no_image_build=True)
+        cases = {
+            "the image of [defaults], no image stage": (ran(), []),
+            "another image": (ran("debian:12"),
+                              ["image: expected the run's image debian:bookworm-slim, got debian:12"]),
+            "no image": (ran(None), ["image: expected the run's image debian:bookworm-slim, got none"]),
+            "an image stage": (ran(build=chain(("base", "built", BASE))),
+                               ["image_build: expected none, the run has an image stage (final base)"]),
+        }
+        for case, (data, problems) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(check.compare_run_image(wanted, data), problems)
+        self.assertEqual(check.compare_run_image(row(), ran("debian:12", chain(("base", "built", BASE)))), [])
+        self.assertEqual(check.compare_run_image(wanted, None), [])  # no report: compare says so
 
     def test_each_folder_s_image_id_is_that_of_the_run_followed(self):
         followed = self.image_report("r1", "vm1", ("base", "built", BASE), ("app", "built", APP))
