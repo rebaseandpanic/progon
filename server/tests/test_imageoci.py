@@ -339,6 +339,48 @@ class RecoveryTest(LayoutCase):
         self.assert_resolves()
 
 
+class IndexIntegrityTest(LayoutCase):
+    """An index that cannot be read whole is an error: nothing is swept on it, since what it names is unknown."""
+
+    def test_an_unreadable_index_removes_no_blob(self):
+        image = self.image("named")
+        self.add(image)
+        cases = {
+            "not JSON": b'{"manifests": [',
+            "not an index": b'{"schemaVersion": 2}',
+            "descriptors of another type": b'{"manifests": ["sha256:00"]}',
+            "larger than the limit": b'{"manifests": [], "pad": "' + b"x" * imageoci.DOCUMENT_LIMIT + b'"}',
+        }
+        for label, content in cases.items():
+            with self.subTest(label):
+                (self.oci / "index.json").write_bytes(content)
+                blobs = self.blob_names()
+                for operation in (lambda: imageoci.collect(self.store, sleep=quick),
+                                  lambda: imageoci.remove_roots(self.store, ["ext:none"], sleep=quick),
+                                  lambda: self.add(self.image("another"))):
+                    with self.assertRaises(imageoci.LayoutError):
+                        operation()
+                self.assertEqual(self.blob_names(), blobs)
+                self.assertEqual((self.oci / "index.json").read_bytes(), content)
+
+    def test_a_missing_index_is_an_empty_layout(self):
+        image = self.image("first")
+        self.assertEqual(imageoci.roots(self.store), {})
+        self.add(image)
+        self.assertEqual(list(imageoci.roots(self.store)), ["ext:" + image.digest])
+
+    def test_an_index_over_the_limit_is_never_written(self):
+        self.add(self.image("first"))
+        index = (self.oci / "index.json").read_bytes()
+        second = self.image("second")
+        # every document of the archive and the index as it is stay below the limit; the index with this root not
+        with mock.patch.object(imageoci, "DOCUMENT_LIMIT", 20000):
+            with self.assertRaises(imageoci.LayoutError) as caught:
+                imageoci.add(self.store, second.path, "key:" + "a" * 30000, sleep=quick)
+        self.assertIn("the index would be", str(caught.exception))
+        self.assertEqual((self.oci / "index.json").read_bytes(), index)
+
+
 class UniqueSizeTest(LayoutCase):
     """What evicting a root frees excludes the blobs another root reaches."""
 

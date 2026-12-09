@@ -444,13 +444,31 @@ def _blob_path(oci, digest):
 
 
 def _read_index(oci):
-    index = _read_document(oci / "index.json")
-    if not isinstance(index, dict) or not isinstance(index.get("manifests"), list):
+    """The index: empty when it is missing. One that cannot be read whole (larger than DOCUMENT_LIMIT, not JSON, not
+    an index) is a LayoutError: nothing is added, removed or swept on it, since what it names is unknown."""
+    path = oci / "index.json"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(DOCUMENT_LIMIT + 1)
+    except FileNotFoundError:
         return {"schemaVersion": 2, "mediaType": INDEX_MEDIA_TYPES[0], "manifests": []}
+    if len(data) > DOCUMENT_LIMIT:
+        raise LayoutError("%s is larger than %d bytes" % (path, DOCUMENT_LIMIT))
+    try:
+        index = json.loads(data)
+    except ValueError:
+        raise LayoutError("%s is not JSON" % path)
+    if not isinstance(index, dict) or not isinstance(index.get("manifests"), list) \
+            or not all(isinstance(descriptor, dict) for descriptor in index["manifests"]):
+        raise LayoutError("%s is not an image index" % path)
     return index
 
 
 def _write_index(oci, index):
+    """Replace the index whole; one that `_read_index` could not read back is refused."""
+    size = len(json.dumps(index, sort_keys=True, indent=1).encode())  # as store.write_json encodes it
+    if size > DOCUMENT_LIMIT:
+        raise LayoutError("the index would be %d bytes, more than %d" % (size, DOCUMENT_LIMIT))
     store.write_json(oci / "index.json", index)
 
 
