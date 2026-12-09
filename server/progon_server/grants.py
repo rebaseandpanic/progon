@@ -161,11 +161,19 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
                     now = ctx.now()
-                    admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
-                                    admission.evictable_mib(ctx.config, ctx.root, now))
-                    # Admitted only with the evictable space: that part is claimed under ledger.lock (_secure).
-                    secure = admission.claim_mib(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
-                                                 requested["disk_mib"]) > 0
+                    try:
+                        admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
+                                        admission.evictable_mib(ctx.config, ctx.root, now))
+                    except ProgonError as exc:
+                        if not _measure_again(ctx, exc, now):
+                            raise
+                        # Refused for disk alone on a snapshot that counted nothing: the evictable space is measured
+                        # under ledger.lock (_secure), which claims what the grant needs of it or refuses again.
+                        secure = True
+                    else:
+                        # Admitted only with the evictable space: that part is claimed under ledger.lock (_secure).
+                        secure = admission.claim_mib(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
+                                                     requested["disk_mib"]) > 0
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
                                    (sample, grants) if secure else None)
         except ProgonError as exc:
@@ -174,6 +182,23 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+
+
+def _measure_again(ctx, exc, now):
+    """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
+    `transient_shortage` of `disk_mib` alone, on an image store bound to a daemon whose snapshot is missing or older
+    than its 300 s (so the room counted nothing evictable). A fresh snapshot is never measured again."""
+    from . import imageready  # imageready imports buildkit, which imports this module
+    details = exc.details or {}
+    if exc.code != "insufficient_capacity" or details.get("kind") != admission.TRANSIENT_SHORTAGE \
+            or details.get("resources") != ["disk_mib"]:
+        return False
+    try:
+        path = diskledger.store_path(ctx.config)
+        return path is not None and os.path.isfile(path / "anchor.json") \
+            and not imageready.inventory_fresh(path, now)
+    except OSError:
+        return False
 
 
 def _note_refusal(ctx, exc, owner, project, requested):
@@ -319,10 +344,11 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
 
 
 def _secure(ctx, gid, requested, sample, grants):
-    """The grant's reserve, and the claim of the evictable space its admission counted on (protocol §4), under
-    `ledger.lock`: the free space and the evictable space are measured again there (the latter writes the store's
-    snapshot), so two roots admitting at once never count on the same bytes. Short of them now, the acquire is
-    refused (`insufficient_capacity`, `transient_shortage`, `disk_mib`) before the grant's record."""
+    """The grant's reserve, and the claim of the evictable space its admission counted on, or that a refusal for
+    disk on a stale snapshot is decided again on (_measure_again; protocol §4), under `ledger.lock`: the free space
+    and the evictable space are measured again there (the latter writes the store's snapshot), so two roots
+    admitting at once never count on the same bytes. Short of them now, the acquire is refused
+    (`insufficient_capacity`, `transient_shortage`, `disk_mib`, with these numbers) before the grant's record."""
     path = diskledger.store_path(ctx.config)
     if path is not None and not path.is_dir():
         path = None  # a store not made yet: no snapshot, nothing evictable, no lock to take

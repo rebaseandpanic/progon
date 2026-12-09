@@ -185,7 +185,7 @@ def evictable(path, root, now):
     moment = _moment(measured_at)
     if moment is None:
         return 0, None
-    if not 0 <= now - moment <= INVENTORY_FRESH_SECONDS:
+    if not _fresh(moment, now):
         return 0, measured_at
     filesystems = inventory.get("filesystems")
     if not isinstance(filesystems, list):  # a snapshot of another shape counts nothing
@@ -200,6 +200,18 @@ def evictable(path, root, now):
             if isinstance(evictable, int) and not isinstance(evictable, bool) and evictable > 0:
                 return evictable // (1024 * 1024), measured_at
     return 0, measured_at
+
+
+def inventory_fresh(path, now):
+    """Whether the store's inventory snapshot is there, readable and at most INVENTORY_FRESH_SECONDS old, whatever
+    it counts."""
+    inventory = _read_json(os.path.join(path, INVENTORY_FILE))
+    moment = _moment(inventory.get("measured_at")) if isinstance(inventory, dict) else None
+    return moment is not None and _fresh(moment, now)
+
+
+def _fresh(moment, now):
+    return 0 <= now - moment <= INVENTORY_FRESH_SECONDS
 
 
 def _read_json(path):

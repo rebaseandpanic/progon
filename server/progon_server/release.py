@@ -565,14 +565,20 @@ def gc(ctx):
 def _gc_image_store(ctx, now):
     """The lifecycle of the image store the daemon's roots share (imagedisk.gc): {removed} or {error}. A store not
     made or not bound yet has nothing to remove; one that cannot be used, or is another daemon's, is left as it is:
-    nothing is written in it, not even a lock."""
+    nothing is written in it, not even a lock. After the lifecycle the store's snapshot of what is evictable
+    (`inventory.json`, protocol §4) is written anew, so the passes that acquires start keep it fresh for admission
+    and `status`; a snapshot that cannot be written now is left to the next pass, the pass's answer unchanged."""
     from . import imagedisk, imagestore
     try:
-        path, daemon_id, anchored, _ = imagestore.check_binding(ctx.config, ctx.docker)
+        info = ctx.docker.daemon_info()
+        path, daemon_id, anchored, _ = imagestore.check_binding(ctx.config, ctx.docker, info)
         if not anchored:
             return {"removed": None}
         bound = imagestore.Store(path, daemon_id)
-        return {"removed": imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)}
+        removed = imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            imagedisk.snapshot(bound, ctx.docker, ctx.device, ctx.now(), info)
+        return {"removed": removed}
     except imagestore.Unusable as exc:
         return {"error": exc.reason}
     except (OSError, ValueError, ProgonError):

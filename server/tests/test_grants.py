@@ -305,6 +305,101 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.status(self.a)["room"]["disk_mib"], room - (4096 - 1024))
         self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)
 
+    def inventory(self):
+        path = self.a.image_store / "inventory.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def write_inventory(self, seconds_ago, evictable_bytes):
+        store.write_json(self.a.image_store / "inventory.json", {
+            "measured_at": store.iso(self.clock() - seconds_ago),
+            "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": evictable_bytes}]})
+
+    def counted_status(self):
+        """`status` of root a with every Docker call recorded: (reply, the calls)."""
+        from tests.test_imageready import CountingDocker
+        counting = CountingDocker(self.docker)
+        self.a.docker = counting
+        try:
+            return self.status(self.a), counting.calls
+        finally:
+            self.a.docker = self.docker
+
+    def test_a_disk_refusal_on_a_missing_or_stale_snapshot_measures_again_and_admits_with_a_claim(self):
+        self.a.spawned = []  # no gc pass in acquire: nothing else refreshes the snapshot
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                self.free = (5120 + 1024) * MIB
+                reference = self.key(1, 4096)
+                if seconds_ago is not None:
+                    self.step("0" * 32, 0)  # the snapshot counts the key...
+                    self.clock.advance(seconds_ago)  # ...until it is stale
+                self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)  # the room counts nothing
+                code, document = self.acquire(self.a, 2048, key="request-%d" % n)  # 1024 MiB beyond the free room
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.claims(), {document["grant_id"]: 1024})
+                self.assertEqual(self.inventory(), {
+                    "measured_at": store.iso(self.clock()),
+                    "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": 4096 * MIB}]})
+                # an ordinary step of the grant then evicts the key and settles its claim
+                self.step(document["grant_id"], 1536)
+                self.assertNotIn(reference, self.docker.images)
+                self.assertEqual(self.claims(), {})
+                self.a.ok(self.a.call("release", *self.a.cred(document)))
+
+    def test_a_disk_refusal_on_a_missing_or_stale_snapshot_with_nothing_evictable_stands_on_the_fresh_numbers(self):
+        self.a.spawned = []
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                (self.a.image_store / "inventory.json").unlink(missing_ok=True)
+                if seconds_ago is not None:
+                    self.write_inventory(seconds_ago, 4096 * MIB)  # what it counted is gone since
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["image_build"]["evictable_mib"], calls), (0, []))  # status measures nothing
+                code, refused = self.acquire(self.a, 2048, key="request-%d" % n)
+                self.assertEqual(code, 10, refused)
+                details = refused["error"]["details"]
+                self.assertEqual((refused["error"]["code"], details["kind"], details["resources"],
+                                  details["room"]["disk_mib"]),
+                                 ("insufficient_capacity", "transient_shortage", ["disk_mib"], 1024))
+                self.assertEqual(self.inventory(), {"measured_at": store.iso(self.clock()), "filesystems": []})
+                self.assertEqual(store.list_grants(self.a.root), [])
+                self.assertEqual(self.claims(), {})
+                self.clock.advance(1)
+
+    def test_a_disk_refusal_on_a_fresh_snapshot_is_not_measured_again(self):
+        self.a.spawned = []
+        self.key(1, 4096)  # evictable now, but the fresh snapshot says nothing is
+        self.write_inventory(10, 0)
+        written = self.inventory()
+        code, refused = self.acquire(self.a, 2048)
+        self.assertEqual((code, refused["error"]["details"]["resources"]), (10, ["disk_mib"]))
+        self.assertEqual(self.inventory(), written)
+        self.assertEqual(self.claims(), {})
+
+    def test_gc_writes_the_snapshot_after_its_lifecycle_and_a_failure_to_write_it_does_not_fail_the_pass(self):
+        from progon_server.errors import ProgonError
+        self.key(1, 4096)
+        self.assertIsNone(self.inventory())
+        document = self.a.ok(self.a.call("gc"))
+        self.assertIsNotNone(document["image_store"]["removed"])
+        self.assertEqual(self.inventory(), {
+            "measured_at": store.iso(self.clock()),
+            "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": 4096 * MIB}]})
+        reply, calls = self.counted_status()
+        self.assertEqual((reply["image_build"]["evictable_mib"], calls), (4096, []))
+        written = self.inventory()
+        self.clock.advance(301)
+
+        def unanswered():
+            raise ProgonError("docker_unavailable", "the daemon does not answer")
+        with mock.patch.object(self.docker, "unique_sizes", unanswered):
+            document = self.a.ok(self.a.call("gc"))
+        self.assertIsNotNone(document["image_store"]["removed"])
+        self.assertEqual(self.inventory(), written)  # left to the next pass
+        self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)
+        self.a.ok(self.a.call("gc"))
+        self.assertEqual(self.inventory()["measured_at"], store.iso(self.clock()))
+
 
 class DeadlineTest(unittest.TestCase):
     def setUp(self):
