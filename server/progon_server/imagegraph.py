@@ -12,7 +12,7 @@ external image's from `externals/manifests` (imageresolve); a neighbour's from t
 triggers are not known yet is `pending`: its bytes are fetched, or the neighbour built, before the key is computed.
 
 The chain: a folder's neighbours (`progon.local/<name>`, its own or its triggers') are settled before the folder,
-no folder of the chain may reach itself, and the chain is at most CHAIN_DEPTH folders deep (FR-004).
+no folder of the chain may reach itself, and the chain is at most CHAIN_DEPTH folders deep.
 """
 
 from . import dockerfile

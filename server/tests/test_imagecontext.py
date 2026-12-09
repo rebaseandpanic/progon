@@ -247,7 +247,7 @@ class SlowStream:
 
 
 class SessionTest(Case):
-    """The stage's session lives while its last heartbeat is less than 60 s old (DP19)."""
+    """The stage's session lives while its last heartbeat is less than 60 s old."""
 
     def session(self, clock):
         beats = []

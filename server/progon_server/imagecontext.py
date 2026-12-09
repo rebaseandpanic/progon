@@ -1,7 +1,7 @@
 """The folders of project images received into the image store (protocol §5 "Image folders").
 
 `image-build --context` sends one folder as a gzip-compressed tar. It is checked while it streams, member by member,
-before a byte of it is written: what a folder may hold (FR-006) is
+before a byte of it is written: what a folder may hold is
 
   at most 128 MiB sent, 512 MiB unpacked (the sum of its files' sizes) and 10000 entries;
   only regular files and directories: no link (`link`), device or fifo (`device`), no setuid or setgid bit
