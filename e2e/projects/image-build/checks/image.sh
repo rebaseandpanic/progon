@@ -35,7 +35,7 @@ matches /opt/e2e/alpine-os-release '^VERSION_ID=3\.20\.[0-9]+$'
 # base's FROM debian:${DEBIAN_TAG} with the ARG's default, bookworm-slim: Debian 12
 matches /etc/debian_version '^12\.'
 if [ "$(/opt/e2e/busybox echo busybox-ok 2>&1)" != busybox-ok ]; then
-  echo "/opt/e2e/busybox (COPY --from=busybox) does not run"
+  echo "/opt/e2e/busybox (COPY --from=busybox:musl) does not run"
   failed=1
 fi
 # a mode the folder's file (0644) does not have, readable by the run's uid
