@@ -3,8 +3,9 @@
 # of its own on each attempt at the key) and the last line `e2e-failing-step 42`.
 # broken: a pair, the run that builds the key and one that starts on its VM while it builds and waits for that build.
 #   Both fail at stage image, no test runs; each summary names the folder and the failed step (3, after FROM and the
-#   long step) with the last lines of the build, the step's last line among them and none of its first twelve (a tail
-#   of at most 20 lines ends before them, whatever few lines the build prints after the step's output);
+#   long step) with the last lines of the build, at most 20 of them, the step's last line among them and none of its
+#   first twelve (a tail of at most 20 lines ends before them, whatever few lines the build prints after the step's
+#   output; their absence alone does not bound the tail, the count does);
 #   `progon show <run> --build-log` of each prints the folder's whole log, the step's first line and its last line
 #   each a line of it. Both show one attempt token, the same: the waiter joined the builder's attempt and did not
 #   build the key itself to the same failure.
@@ -26,6 +27,7 @@ stages = { test = "absent" }
 images = { fail-build = "absent" }
 summary_lines = ["image fail-build: image_build_failed at step 3, the last lines of its build:", "e2e-failing-step 42"]
 summary_absent_lines = ["e2e-failing-step line 1", "e2e-failing-step line 12"]
+summary_tail_max = 20
 build_log = ["== image fail-build: not built (image_build_failed) =="]
 build_log_lines = ["e2e-failing-step line 1", "e2e-failing-step 42"]
 attempt_token = "attempt-token"
@@ -40,6 +42,7 @@ stages = { test = "absent" }
 images = { fail-build = "absent" }
 summary_lines = ["image fail-build: image_build_failed at step 3, the last lines of its build:", "e2e-failing-step 42"]
 summary_absent_lines = ["e2e-failing-step line 1", "e2e-failing-step line 12"]
+summary_tail_max = 20
 build_log = ["== image fail-build: not built (image_build_failed) =="]
 build_log_lines = ["e2e-failing-step line 1", "e2e-failing-step 42"]
 attempt_token = "attempt-token"
