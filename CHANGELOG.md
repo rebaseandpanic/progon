@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### 0.22.2 - 2026-12-09
+
+- Fixed: the client's test suite no longer fails when a run's lines cross a second between the two runs a test compares (the outcome delivery tests compared wall-clock times). The client itself is the same as 0.22.1, which was tagged but not released because its CI failed on this (progon-136)
+
 ### 0.22.1 - 2026-12-09
 
 - Fixed: a progon running from a pyz (`progon wait`, a background run's supervisor, any long command) no longer fails with `ZipImportError`, a zlib error or `SyntaxError`, or loads code of another build, when `progon update` or another command's auto-update replaces progon.pyz while it runs: a pyz now reads its archive once at its start and runs its modules and files from that copy, and a background run gets the copy of the command that started it; a process started from an older pyz is still exposed until it ends (progon-170)
