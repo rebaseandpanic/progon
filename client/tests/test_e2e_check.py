@@ -22,7 +22,7 @@ CHECKOUT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
-from progon import model  # noqa: E402
+from progon import model, orchestrate, server  # noqa: E402
 from progon.summary import image_failure_lines, mutation_line, partial_line  # noqa: E402
 
 SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
@@ -203,6 +203,38 @@ class CompareTest(unittest.TestCase):
         self.assertEqual((pairs[0][1]["name"], [t["name"] for t in left]),
                          ("DivideTheory(4,2,3)", ["DivideTheory(a: 6, b: 2, expected: 3)"]))
         self.assertTrue(check._matches(test("test_x[1-2]", model.FAILED), {"name": "test_x[1-2]*"}))
+
+    def test_each_reason_pattern_is_found_in_one_failed_stage_whatever_the_prose_between_them(self):
+        patterns = [r"\bimage_unusable\b", r"\bimage_unusable \([^)]*\bsh\b", r'"Building the runner image"']
+        expected = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[],
+                       stage_reason_patterns=patterns)
+
+        def refused(message):  # the image stage's reason as the client makes it of the server's refusal at start
+            return orchestrate._server_error("image", server.ServerError("vm1", "start", "image_unusable", message))
+
+        def run(*reasons):
+            stages = [{"name": "image", "status": "fail", "reason": reason} for reason in reasons]
+            found = compare(expected, report([], stages=stages), exit_code=2, versions=(),
+                            summary="progon demo unit: INFRASTRUCTURE FAILURE (vm1, 3s)\n")
+            return [p for p in found if p.startswith("stage reason")]
+        named = refused("the project image has no sh to run the run's commands")["reason"]
+        cases = {
+            "the refusal of an image without sh": ((named,), []),
+            "other words around the same code, name and hint": (
+                (refused("sh is missing from the image; the runner's commands need it")["reason"],), []),
+            "another tool named, sh only in the hint": (
+                (refused("the project image has no env to run the run's commands")["reason"],),
+                ["stage reason: no failed stage matches %r" % patterns[1]]),
+            "no hint": (
+                ("vm1 start: image_unusable (the project image has no sh to run the run's commands)",),
+                ["stage reason: no failed stage matches %r" % patterns[2]]),
+            "the code and the hint in two stages": (
+                ("vm1 start: image_unusable (no sh)", named.partition("; ")[2]),
+                ["stage reason: no one failed stage matches all of %s" % ", ".join(map(repr, patterns))]),
+        }
+        for case, (reasons, problems) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(run(*reasons), problems)
 
     def test_expected_failed_stages_are_exactly_those_and_their_reason_is_the_one_meant(self):
         expected = {"kind": "broken", "verdict": "INFRASTRUCTURE FAILURE", "exit": 2, "failed_stages": ["preparation"],
@@ -1848,6 +1880,12 @@ class StepsTest(unittest.TestCase):
             "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
             "an attempt token of a build that does not fail": ("", 'attempt_token = "attempt-token"\n',
                                                                "`failed_stages` must name `image`"),
+            "reason patterns that are not a list": ("", 'failed_stages = ["image"]\nstage_reason_patterns = "sh"\n',
+                                                    "`stage_reason_patterns`"),
+            "a reason pattern that does not compile": ("", 'failed_stages = ["image"]\nstage_reason_patterns = ["("]\n',
+                                                       "is not a regular expression"),
+            "reason patterns of a row whose stages do not fail": ("", 'stage_reason_patterns = ["sh"]\n',
+                                                                  "`failed_stages` names none"),
             "a summary tail of no line": ("", 'failed_stages = ["image"]\nsummary_tail_max = 0\n',
                                           "`summary_tail_max`"),
             "a summary tail that is not a number": ("", 'failed_stages = ["image"]\nsummary_tail_max = "20"\n',

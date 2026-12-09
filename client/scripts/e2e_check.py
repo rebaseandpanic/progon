@@ -36,6 +36,8 @@ it building, the waiter alone on its VM; `build_log` checks `progon show <run> -
 `build_log_lines` its whole lines, `build_log_sequence` whole lines it must have in that order, with any other lines
 between them, `summary_absent_lines` whole lines no summary of the row may have,
 `summary_tail_max` how many lines of a failed build's output its summary may show at most.
+`stage_reason_patterns` are regular expressions one failed stage's reason must each match, so a code, a name and a
+hint are checked apart from the prose between them.
 `image_reference` and `no_image_build` check the image a run used and that it built none (meta of report.json).
 `attempt_token` reads the token of a failed build's attempt from each run's build log and summary: one in both runs of
 a pair (the waiter joined the builder's attempt), and, with `new_attempt`, another than the run the row follows (the
@@ -109,7 +111,7 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
             "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines", "image_reference",
-            "no_image_build", "summary_tail_max", "build_log_sequence"}
+            "no_image_build", "summary_tail_max", "build_log_sequence", "stage_reason_patterns"}
 # The keys that expect an image stage, which `no_image_build` says the run has none of.
 IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "build_log_sequence",
                     "attempt_token", "summary_tail_max")
@@ -368,6 +370,18 @@ def parse_expectations(document, where):
         lines = row.get("summary_absent_lines", [])
         if not isinstance(lines, list) or not all(isinstance(line, str) and line.strip() for line in lines):
             raise SetError("%s: `summary_absent_lines` is a list of texts, each a whole line" % here)
+        patterns = row.get("stage_reason_patterns", [])
+        if not isinstance(patterns, list) or not all(isinstance(p, str) and p for p in patterns):
+            raise SetError("%s: `stage_reason_patterns` is a list of regular expressions" % here)
+        for pattern in patterns:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise SetError("%s: `stage_reason_patterns`: %r is not a regular expression (%s)"
+                               % (here, pattern, exc)) from None
+        if patterns and not row.get("failed_stages"):
+            raise SetError("%s: `stage_reason_patterns` reads a failed stage: the row's `failed_stages` names none"
+                           % here)
         if "plan_native" in row and row["plan_native"] is not True:
             raise SetError("%s: `plan_native` is true or absent" % here)
         unbound = row.get("unbound", [])
@@ -628,11 +642,12 @@ def compare(row, report, exit_code, summary, found_versions):
         got_state = present.get(name, "absent")
         if got_state != state:
             problems.append("stage %s: expected %s, got %s" % (name, state, got_state))
+    texts = [" ".join([s.get("reason") or "", *(s.get("tail") or [])]) for s in report.get("stages", [])
+             if s.get("status") == "fail"]
     if "stage_reason" in row:
-        texts = [" ".join([s.get("reason") or "", *(s.get("tail") or [])]) for s in report.get("stages", [])
-                 if s.get("status") == "fail"]
         if not any(row["stage_reason"] in text for text in texts):
             problems.append("stage reason: no failed stage says %r" % row["stage_reason"])
+    problems += _compare_reason_patterns(row.get("stage_reason_patterns") or [], texts)
     got = counts(report)
     for key, status in (("passed", model.PASSED), ("failed", model.FAILED), ("skipped", model.SKIPPED)):
         if key in row and got[status] != row[key]:
@@ -695,6 +710,18 @@ def compare(row, report, exit_code, summary, found_versions):
     if row.get("stable"):
         problems += _pre_releases(found_versions)
     return problems
+
+
+def _compare_reason_patterns(patterns, texts):
+    """`stage_reason_patterns`: one failed stage (`texts`, the reason and log tail of each) in which every pattern is
+    found (re.search); [] when one is. Else each pattern no failed stage has, or, when each is in some stage, that no
+    one stage has them all."""
+    if not patterns or any(all(re.search(p, text) for p in patterns) for text in texts):
+        return []
+    missing = [p for p in patterns if not any(re.search(p, text) for text in texts)]
+    if missing:
+        return ["stage reason: no failed stage matches %r" % p for p in missing]
+    return ["stage reason: no one failed stage matches all of %s" % ", ".join(map(repr, patterns))]
 
 
 def _compare_baseline(row, report):
