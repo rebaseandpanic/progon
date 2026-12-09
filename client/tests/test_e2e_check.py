@@ -1645,6 +1645,327 @@ class TwoRootsTest(unittest.TestCase):
                 self.assertIn("--also-root", err.getvalue())
 
 
+IMAGE_FAILED_SUMMARY = "progon demo unit: INFRASTRUCTURE FAILURE (vm1, 3s)\nimage base: image_build_failed at step 2\n"
+
+
+def image_failed(run_id, vm):
+    """A report of a run whose image stage failed at folder base: no result and no id of any folder, no runner."""
+    data = report(vm=vm, run_id=run_id, stages=[{"name": "image", "status": "fail", "reason": "base failed"}])
+    data["meta"]["image_build"] = {"final": "app", "state": "failed", "images": [], "logs": [],
+                                   "error": {"code": "image_build_failed", "folder": "base", "step": 2, "tail": []}}
+    return data
+
+
+class StepsTest(unittest.TestCase):
+    """Sequences of rows on one VM, pairs of one key from one root, modes and edits of the scenario tree, folder
+    results, image ids of the run followed and build logs (e2e/README.md, "Steps on one VM and pairs",
+    "[workspace]")."""
+
+    ROWS = SetTest.ROWS
+    setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
+    finished, started = SetTest.finished, SetTest.started
+    live, image_report = TwoRootsTest.live, TwoRootsTest.image_report
+
+    def fake(self, outputs, logs=None, at_start=None):
+        """progon replaced at the edge: a start takes the next output (and calls `at_start`), `show <run>
+        --build-log` answers `logs[run]` (exit code, text)."""
+        def run(argv, **kwargs):
+            self.calls.append((argv, kwargs.get("env") or {}))
+            if "wait" in argv or "cancel" in argv:
+                return types.SimpleNamespace(returncode=1 if "wait" in argv else 0, stdout="", stderr="")
+            if "show" in argv:
+                code, text = (logs or {})[argv[argv.index("show") + 1]]
+                return types.SimpleNamespace(returncode=code, stdout=text, stderr="")
+            if at_start:
+                at_start()
+            return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
+        return run
+
+    def run_set(self, expectations, run, **kwargs):
+        self.project("demo")
+        rows = [("demo", e, None, None, self.profiles / "demo.toml") for e in expectations]
+        lines = []
+        kwargs.setdefault("sleep", lambda seconds: None)
+        code = check.run_set(rows, self.config, {}, run, lines.append, False, self.root / "work",
+                             resolve=lambda reference: "sha256:" + "0" * 64, **kwargs)
+        return code, lines
+
+    def steps(self):
+        """(what each progon call was, the VMs it was given) in order."""
+        return [("start" if "--profile" in argv else argv[2], env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
+
+    # -- the rows ----------------------------------------------------------------------------------------------------
+
+    def test_a_row_may_follow_a_row_that_follows_another(self):
+        step = '[[row]]\nkind = "%s"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\nsame_vm_as = "%s"\n'
+        self.project("a", rows=self.ROWS + step % ("child", "a unit") + step % ("parent", "a child")
+                     + step % ("broken", "a parent"))
+        self.project("b", adapter="shell")
+        self.listed("a unit", "a child", "a parent", "a broken", "b unit")
+        rows = {check.row_key(r[0], r[1]): r[1] for r in self.load(["a"])}
+        self.assertEqual({key: check.step_of(row, rows) for key, row in rows.items()},
+                         {"a unit": 0, "a child": 1, "a parent": 2, "a broken": 3})
+
+    def test_an_edit_at_a_step_another_row_of_the_project_runs_at_does_not_run(self):
+        edit = '[[row.edit]]\nfile = "x.txt"\ntext = "2"\n'
+        step = '[[row]]\nkind = "%s"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\nsame_vm_as = "a unit"\n'
+        self.project("a", rows='[workspace]\ncopy = "p"\nnonce = "base"\n' + self.ROWS + step % "child" + edit
+                     + step % "again")
+        self.project("b", adapter="shell")
+        self.listed("a unit", "a child", "a again", "b unit")
+        with self.assertRaises(check.SetError) as raised:
+            self.load()
+        self.assertIn("a child: its edit is at step 1 of the project, which a again run at too", str(raised.exception))
+
+    def test_a_step_s_keys_are_refused_when_written_wrong(self):
+        follow = 'same_vm_as = "a unit"\n'
+        cases = {
+            "an edit of a row that follows none": ('[workspace]\ncopy = "p"\nnonce = "base"\n',
+                                                   '[[row.edit]]\nfile = "x"\ntext = "y"\n', "same_vm_as"),
+            "an edit without a tree": ("", follow + '[[row.edit]]\nfile = "x"\ntext = "y"\n', "[workspace]"),
+            "an edit outside the tree": ('[workspace]\ncopy = "p"\nnonce = "base"\n',
+                                         follow + '[[row.edit]]\nfile = "../x"\ntext = "y"\n', "inside the tree"),
+            "an absolute edit": ('[workspace]\ncopy = "p"\nnonce = "base"\n',
+                                 follow + '[[row.edit]]\nfile = "/x"\ntext = "y"\n', "inside the tree"),
+            "an edit without its text": ('[workspace]\ncopy = "p"\nnonce = "base"\n',
+                                         follow + '[[row.edit]]\nfile = "x"\n', "`text`"),
+            "an edit with a key of its own": ('[workspace]\ncopy = "p"\nnonce = "base"\n',
+                                              follow + '[[row.edit]]\nfile = "x"\ntext = "y"\nmode = "0600"\n',
+                                              "unknown key(s) mode"),
+            "a folder result not known": ("", '[row.images]\nbase = "rebuilt"\n', "`images`"),
+            "image ids of no run followed": ("", "same_image_ids = true\n", "same_vm_as"),
+            "a pair that is not true": ("", "pair = 1\n", "`pair`"),
+            "a build log that is not texts": ("", 'build_log = "image base"\n', "`build_log`"),
+            "a mode that is not octal": ('[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n"a" = "0800"\n',
+                                         "", "octal"),
+            "a mode given as a number": ('[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n"a" = 384\n',
+                                        "", "octal"),
+            "a mode outside the tree": ('[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n"../a" = "0600"\n',
+                                        "", "inside the tree"),
+        }
+        for case, (head, keys, said) in cases.items():
+            with self.subTest(case):
+                with self.assertRaises(check.SetError) as raised:
+                    check.parse_expectations(check.tomllib.loads('project = "a"\n' + head + self.ROWS + keys), "a")
+                self.assertIn(said, str(raised.exception))
+        found = check.parse_expectations(check.tomllib.loads(
+            'project = "a"\n[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n'
+            '".progon/images/app/k" = "0600"\n' + self.ROWS + '[[row]]\nkind = "child"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\n' + follow
+            + 'same_image_ids = true\npair = true\nbuild_log = ["image base"]\n[row.images]\nbase = "present"\n'
+            'app = "built"\n[[row.edit]]\nfile = ".progon/images/app/hello.txt"\ntext = "2"\n'), "a")
+        self.assertEqual(found[1][1]["edit"], [{"file": ".progon/images/app/hello.txt", "text": "2"}])
+
+    # -- a sequence ----------------------------------------------------------------------------------------------------
+
+    def tree(self):
+        """The scenario tree of project demo, committed: e2e/.work/demo with the image folders base and app."""
+        tree = self.root / "e2e" / ".work" / "demo"
+        for folder, files in (("base", {"Dockerfile": "FROM alpine\n"}),
+                              ("app", {"Dockerfile": "FROM base\n", "hello.txt": "1\n"})):
+            (tree / ".progon" / "images" / folder).mkdir(parents=True)
+            for name, text in files.items():
+                (tree / ".progon" / "images" / folder / name).write_text(text)
+        for argv in (["init", "--quiet", "--initial-branch=main"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "base"]):
+            check.subprocess.run(["git", "-C", str(tree), *argv], check=True, capture_output=True)
+        return tree
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_each_step_starts_alone_on_the_vm_once_the_one_before_has_ended_on_its_committed_edit(self):
+        tree = self.tree()
+        app, base = tree / ".progon" / "images" / "app", tree / ".progon" / "images" / "base"
+        seen = []
+
+        def at_start():  # the tree as each run starts: the files and the subject of its last commit
+            subject = check.subprocess.run(["git", "-C", str(tree), "log", "-1", "--format=%s"], check=True,
+                                           capture_output=True, text=True).stdout.strip()
+            status = check.subprocess.run(["git", "-C", str(tree), "status", "--porcelain"], check=True,
+                                          capture_output=True, text=True).stdout
+            seen.append(((app / "hello.txt").read_text(), (base / "Dockerfile").read_text(), subject, status))
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "present", BASE),
+                                              ("app", "built", "sha256:" + "c" * 64)), 1)
+        self.finished("r3", self.image_report("r3", "vm1", ("base", "built", "sha256:" + "d" * 64),
+                                              ("app", "built", "sha256:" + "e" * 64)), 1)
+        rows = [row(failed=1, images={"base": "built", "app": "built"}),
+                row(kind="child", failed=1, same_vm_as="demo unit", images={"base": "present", "app": "built"},
+                    edit=[{"file": ".progon/images/app/hello.txt", "text": "2\n"}]),
+                row(kind="parent", failed=1, same_vm_as="demo child", images={"base": "built", "app": "built"},
+                    edit=[{"file": ".progon/images/base/Dockerfile", "text": "FROM alpine\nRUN true\n"}])]
+        with mock.patch.object(check, "E2E", self.root / "e2e"):
+            code, lines = self.run_set(rows, self.fake(self.started("r1", "r2", "r3"), at_start=at_start))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.steps(), [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None),
+                                        ("start", "u@h2"), ("wait", None)])
+        self.assertEqual(seen, [("1\n", "FROM alpine\n", "base", ""),
+                                ("2\n", "FROM alpine\n", "step: demo child", ""),
+                                ("2\n", "FROM alpine\nRUN true\n", "step: demo parent", "")])
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_an_edit_that_changes_nothing_stops_the_set_before_its_step(self):
+        self.tree()
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        rows = [row(failed=1), row(kind="child", failed=1, same_vm_as="demo unit",
+                                   edit=[{"file": ".progon/images/app/hello.txt", "text": "1\n"}])]
+        with mock.patch.object(check, "E2E", self.root / "e2e"):
+            with self.assertRaises(check.SetError) as raised:
+                self.run_set(rows, self.fake(self.started("r1", "r2")))
+        self.assertIn("demo child: its edit of .progon/images/app/hello.txt changes nothing", str(raised.exception))
+        self.assertEqual(sum(1 for argv, _ in self.calls if "--profile" in argv), 1)
+
+    def test_a_step_follows_a_run_whose_image_stage_failed_on_its_vm(self):
+        # the failed build ran on the grant's VM: the next run of the key goes there and builds it again (a run
+        # stopped before any VM, the quota's, is a mismatch with no start: SetTest)
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "built", BASE), ("app", "built", APP)), 1)
+        failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[],
+                     images={"base": "absent", "app": "absent"})
+        code, lines = self.run_set([failed, row(kind="again", failed=1, same_vm_as="demo unit",
+                                                images={"base": "built", "app": "built"})],
+                                   self.fake(self.started("r1", "r2")))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.steps(), [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None)])
+
+    def test_a_folder_s_result_as_the_row_expects_it(self):
+        ran = self.image_report("r1", "vm1", ("base", "present", BASE), ("app", "built", APP))
+        self.assertEqual(check.compare_images(row(images={"base": "present", "app": "built"}), ran), [])
+        self.assertEqual(check.compare_images(row(), ran), [])
+        cases = {
+            "another result": ({"base": "built"}, ran, ["images: image base expected built, got present"]),
+            "a folder the stage did not report": ({"lib": "built"}, ran,
+                                                  ["images: image lib expected built, got absent"]),
+            "a result where none is expected": ({"app": "absent"}, ran,
+                                                ["images: image app expected absent, got built"]),
+            "no image stage": ({"app": "waited"}, report(MIXED), ["images: image app expected waited, got absent"]),
+        }
+        for case, (images, data, problems) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(check.compare_images(row(images=images), data), problems)
+        failed = image_failed("r1", "vm1")
+        self.assertEqual(check.compare_images(row(images={"base": "absent", "app": "absent"}), failed), [])
+
+    def test_each_folder_s_image_id_is_that_of_the_run_followed(self):
+        followed = self.image_report("r1", "vm1", ("base", "built", BASE), ("app", "built", APP))
+        wanted = row(same_vm_as="demo unit", same_image_ids=True)
+        same = self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "present", APP))
+        self.assertEqual(check.compare_image_ids(wanted, same, followed), [])
+        cases = {
+            "another id": self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "built", BASE)),
+            "no id": self.image_report("r2", "vm1", ("base", "present", None), ("app", "present", APP)),
+            "another chain": self.image_report("r2", "vm1", ("app", "present", APP)),
+            "no image stage": report(MIXED, run_id="r2"),
+        }
+        for case, data in cases.items():
+            with self.subTest(case):
+                problems = check.compare_image_ids(wanted, data, followed)
+                self.assertTrue(len(problems) == 1 and problems[0].startswith("same_image_ids: "), problems)
+        no_ids = self.image_report("r1", "vm1", ("base", "built", None), ("app", "built", None))
+        self.assertTrue(check.compare_image_ids(wanted, self.image_report("r2", "vm1", ("base", "present", None),
+                                                                          ("app", "present", None)), no_ids))
+        self.assertTrue(check.compare_image_ids(wanted, same, report(MIXED)))  # the run followed has none
+        self.assertEqual(check.compare_image_ids(row(same_vm_as="demo unit"), cases["another id"], followed), [])
+
+    def test_a_step_with_another_image_id_than_the_run_it_follows_fails(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "built", BASE)), 1)
+        code, lines = self.run_set([row(failed=1), row(kind="again", failed=1, same_vm_as="demo unit",
+                                                       same_image_ids=True)], self.fake(self.started("r1", "r2")))
+        self.assertEqual(code, 1)
+        self.assertTrue(any(line.startswith("FAIL demo · again") for line in lines), lines)
+        self.assertTrue(any(line.strip().startswith("same_image_ids: the image ids are not those of the run it "
+                                                    "follows") for line in lines), lines)
+
+    # -- a pair --------------------------------------------------------------------------------------------------------
+
+    def test_a_pair_s_waiter_starts_on_the_builders_vm_once_it_is_seen_building_and_shares_its_build(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP)), 1)
+        self.live("r1", "building image base (step 2/4, 9s)")
+        code, lines = self.run_set([row(failed=1, pair=True, images={"base": "built", "app": "built"})],
+                                   self.fake(self.started("r1", "r2")))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(self.steps(), [("start", None), ("start", "u@h2"), ("wait", None)])
+        self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
+        self.assertTrue(any(line.startswith("ok   demo · unit (waiter)") for line in lines), lines)
+
+    def test_a_pair_s_waiter_that_built_the_key_itself_fails_the_row(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "built", "sha256:" + "d" * 64),
+                                              ("app", "built", APP)), 1)
+        self.live("r1", "building image base (9s)")
+        code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1", "r2")))
+        self.assertEqual(code, 1)
+        self.assertIn("       pair: image base of the second run: expected waited, got built", lines)
+
+    def test_a_pair_of_a_failed_build_compares_both_runs_and_their_build_logs_with_the_row(self):
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=IMAGE_FAILED_SUMMARY)
+        self.live("r1", "building image base (step 2/3, 40s)")
+        failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[], pair=True,
+                     summary_lines=["image base: image_build_failed at step 2"],
+                     build_log=["== image base: not built (image_build_failed) ==", "step 2: exit 1"])
+        log = "== image base: not built (image_build_failed) ==\n#5 step 2: exit 1\n"
+        cases = {
+            "both logs as the row wants them": ({"r1": (0, log), "r2": (0, log)}, 0, []),
+            "the waiter's log without the step": (
+                {"r1": (0, log), "r2": (0, "== image base: not built (image_build_failed) ==\n")}, 1,
+                ["       build_log: no line says 'step 2: exit 1'"]),
+            "a show that fails": ({"r1": (2, "progon: no such run r1\n"), "r2": (0, log)}, 1,
+                                  ["       build_log: `progon show --build-log` exited 2: progon: no such run r1"]),
+        }
+        for case, (logs, wanted_code, problems) in cases.items():
+            with self.subTest(case):
+                self.calls.clear()
+                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs))
+                self.assertEqual(code, wanted_code, lines)
+                self.assertEqual([line for line in lines if line.startswith("       ")
+                                  and not line.startswith("       run ")], problems)
+                shown = [argv[argv.index("show") + 1:] for argv, _ in self.calls if "show" in argv]
+                self.assertEqual(shown, [["r1", "--build-log"], ["r2", "--build-log"]])
+
+    def test_a_pair_s_builder_never_seen_building_fails_the_row_and_its_waiter_does_not_start(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)
+        code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1")),
+                                   ended=lambda runs_dir, run_id: True)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.steps(), [("start", None), ("wait", None)])
+        self.assertIn("       pair: the run never was seen building its image: %s; its waiter was not started"
+                      % check.NOT_BUILDING_ENDED, lines)
+
+    def test_a_pair_is_not_a_row_of_the_two_roots_mode(self):
+        self.project("pair", rows='[workspace]\ncopy = "proj"\nnonce = "base"\n' + self.ROWS + "pair = true\n")
+        self.listed("pair unit")
+        with self.assertRaises(check.SetError) as raised:
+            check._also_root_entry("pair unit", lambda names: self.load(names, adapters=("go",)))
+        self.assertIn("`pair`", str(raised.exception))
+
+    # -- modes ---------------------------------------------------------------------------------------------------------
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_workspace_gives_files_of_the_tree_their_mode_before_the_commit(self):
+        (self.root / "proj" / "checks").mkdir(parents=True)
+        (self.root / "proj" / "checks" / "a.sh").write_text("exit 0\n")
+        profiles = self.root / "e2e" / ".progon"
+        (profiles / "images" / "app").mkdir(parents=True)
+        (profiles / "images" / "app" / "Dockerfile").write_text("FROM scratch\n")
+        (profiles / "images" / "app" / "key.txt").write_text("k\n")
+        (profiles / "ib.toml").write_text('schema = 1\nroot = ".."\n')
+        workspace = {"copy": "proj", "nonce": "app", "modes": {".progon/images/app/key.txt": "0600",
+                                                               "checks/a.sh": "0755"}}
+        with mock.patch.object(check, "E2E", self.root / "e2e"), mock.patch.object(check, "REPO", self.root):
+            check.prepare_workspace("ib", workspace, profiles / "ib.toml")
+            tree = self.root / "e2e" / ".work" / "ib"
+            self.assertEqual((tree / ".progon" / "images" / "app" / "key.txt").stat().st_mode & 0o7777, 0o600)
+            self.assertEqual((tree / "checks" / "a.sh").stat().st_mode & 0o7777, 0o755)
+            status = check.subprocess.run(["git", "-C", str(tree), "status", "--porcelain"], capture_output=True,
+                                          text=True, check=True).stdout
+            self.assertEqual(status, "")
+            with self.assertRaises(check.SetError) as raised:
+                check.prepare_workspace("ib", dict(workspace, modes={".progon/images/app/none.txt": "0600"}),
+                                        profiles / "ib.toml")
+            self.assertIn("workspace.modes names no file .progon/images/app/none.txt", str(raised.exception))
+
+
 class DigestTest(unittest.TestCase):
     """The digest a registry serves for a tag, asked the way the registry API v2 does (an anonymous token first)."""
 

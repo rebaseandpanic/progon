@@ -27,6 +27,13 @@ second, every folder of the chain with one image id in both reports. The first r
 BUILDING_DEADLINE_SECONDS, or ends first: the row is a mismatch with the reason and the second root never starts.
 Nothing here removes an image: what the VM holds besides the row's images stays as it was.
 
+Rows of a project with a scenario tree can make a sequence on one VM: a row with `same_vm_as` starts once the row it
+follows has ended (released its grant), alone on that row's VM, and may itself be followed, step after step. Before
+a step starts, its `edit` (files of the tree written whole) is committed in the tree, so the step's key is the one
+those edits make. A step expects each image folder's result (`images`) and may expect the image ids of the run it
+follows (`same_image_ids`). A `pair` row runs twice at once from one root: the builder, and once its live state shows
+it building, the waiter alone on its VM; `build_log` checks `progon show <run> --build-log` of every run of a row.
+
 Exit 0: every row matches, known mismatches aside; 1: a mismatch; 2: the set cannot run (not whole, not understood,
 an image not resolved, a row progon refused to start, no VM configured).
 """
@@ -87,13 +94,20 @@ STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", 
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
 SOURCE_KEYS = {"url", "commit"}
-WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce"}
+WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce", "modes"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
-            "plan_native", "summary_lines", "fingerprinted", "same_vm_as"}
+            "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
+            "build_log"}
+# A step's edit of its scenario tree: a file of the tree, by its path in it, written whole with `text`.
+EDIT_KEYS = {"file", "text"}
+# A folder's result in meta.image_build.images (client/docs/model.md), or `absent`: no result of that folder.
+IMAGE_RESULTS = ("built", "present", "waited", "absent")
+# An access mode a workspace gives a file of its tree, in octal: `0600`, `644`, `4755`.
+MODE_RE = re.compile(r"[0-7]{3,4}")
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -159,6 +173,54 @@ def _check_fingerprinted(wanted, here):
             raise SetError("%s.killed_lines: %r is not `file:line` (a file, a line of 1 or more)" % (here, place))
 
 
+def _tree_path(value):
+    """Whether `value` is a path inside a scenario tree: relative, not empty, without `..`."""
+    if not isinstance(value, str) or not value or value.startswith("/"):
+        return False
+    parts = value.split("/")
+    return ".." not in parts and posixpath.normpath(value) != "."
+
+
+def _check_modes(modes, here):
+    """`modes`: { "<path in the tree>" = "<octal mode>" }, not empty."""
+    if not isinstance(modes, dict) or not modes:
+        raise SetError('%s: workspace.modes is a table { "<path in the tree>" = "0600" }' % here)
+    for path, mode in modes.items():
+        if not _tree_path(path):
+            raise SetError("%s: workspace.modes: %r is not a path inside the tree" % (here, path))
+        if not isinstance(mode, str) or not MODE_RE.fullmatch(mode):
+            raise SetError("%s: workspace.modes.%s: %r is not an octal mode such as \"0600\"" % (here, path, mode))
+
+
+def _check_steps(row, workspace, here):
+    """The keys of a row in a sequence: `edit` and `same_image_ids` on a row that follows another (`same_vm_as`),
+    `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` texts."""
+    if "edit" in row:
+        edits = row["edit"]
+        if not isinstance(edits, list) or not edits:
+            raise SetError("%s: `edit` is a list of [[row.edit]] { file, text }" % here)
+        for edit in edits:
+            _check_keys(edit, EDIT_KEYS, here + ": edit")
+            if not _tree_path(edit.get("file")) or not isinstance(edit.get("text"), str):
+                raise SetError("%s: an edit needs `file` (a path inside the tree) and `text` (its whole content)"
+                               % here)
+        if "same_vm_as" not in row:
+            raise SetError("%s: `edit` is a step after another row: it needs `same_vm_as`" % here)
+        if workspace is None:
+            raise SetError("%s: `edit` changes the project's scenario tree: the project needs a [workspace]" % here)
+    images = row.get("images", {})
+    if not isinstance(images, dict) or any(result not in IMAGE_RESULTS for result in images.values()):
+        raise SetError("%s: `images` is { <folder> = %s }" % (here, " | ".join('"%s"' % r for r in IMAGE_RESULTS)))
+    for key in ("same_image_ids", "pair"):
+        if key in row and row[key] is not True:
+            raise SetError("%s: `%s` is true or absent" % (here, key))
+    if "same_image_ids" in row and "same_vm_as" not in row:
+        raise SetError("%s: `same_image_ids` compares with the run the row follows: it needs `same_vm_as`" % here)
+    texts = row.get("build_log", [])
+    if not isinstance(texts, list) or not all(isinstance(text, str) and text for text in texts):
+        raise SetError("%s: `build_log` is a list of texts" % here)
+
+
 def row_key(project, row):
     """The row's place in the matrix: `project kind args...`."""
     return " ".join([project, row["kind"], *row.get("args", [])])
@@ -182,6 +244,8 @@ def parse_expectations(document, where):
             raise SetError("%s: workspace.nonce is the image folder that gets a new file each set" % where)
         if "nonce" not in workspace and not {"file", "line", "text"} <= set(workspace):
             raise SetError("%s: a workspace needs `file`, `line` and `text`, or `nonce`" % where)
+        if "modes" in workspace:
+            _check_modes(workspace["modes"], where)
     if source is not None and workspace is not None:
         raise SetError("%s: a project has a source or a workspace, not both" % where)
     rows = document.get("row")
@@ -208,6 +272,7 @@ def parse_expectations(document, where):
             raise SetError("%s: `selection` must be a string" % here)
         if "same_vm_as" in row and not isinstance(row["same_vm_as"], str):
             raise SetError("%s: `same_vm_as` is the `project kind [args]` of the row it follows" % here)
+        _check_steps(row, workspace, here)
         for function, where in row.get("functions", {}).items():
             if not isinstance(where, str) or not re.fullmatch(r".+:\d+-\d+", where):
                 raise SetError("%s: functions.%s must be `file:first-last`" % (here, function))
@@ -277,6 +342,42 @@ def parse_expectations(document, where):
     return result
 
 
+def step_of(row, rows_by_key):
+    """The step of a row in its sequence: 0 for a row that follows none, else one more than the row it follows
+    (`same_vm_as`); None when the sequence names no row or comes back to a row it passed."""
+    step, seen = 0, set()
+    while row.get("same_vm_as") is not None:
+        after = row["same_vm_as"]
+        if after in seen or after not in rows_by_key:
+            return None
+        seen.add(after)
+        row, step = rows_by_key[after], step + 1
+    return step
+
+
+def _sequence_problems(all_rows, keys):
+    """Why the rows' sequences cannot run: a `same_vm_as` that names no other row of the project, or a loop of them;
+    a row with `edit` whose project has another row at its step (that row would run on the tree the edit changes)."""
+    by_key = {row_key(r[0], r[1]): r[1] for r in all_rows}
+    problems, steps = [], {}
+    for project, row, *_ in all_rows:
+        after = row.get("same_vm_as")
+        step = step_of(row, by_key)
+        if after is not None and (after not in keys or after == row_key(project, row)
+                                  or not after.startswith(project + " ") or step is None):
+            problems.append("%s: same_vm_as %r names no other row of the project that runs first"
+                            % (row_key(project, row), after))
+            continue
+        steps.setdefault((project, step), []).append(row)
+    for (project, step), rows in sorted(steps.items(), key=lambda item: item[0]):
+        edited = next((r for r in rows if "edit" in r), None)
+        if edited is not None and len(rows) > 1:
+            problems.append("%s: its edit is at step %d of the project, which %s run at too, on the tree it changes"
+                            % (row_key(project, edited), step,
+                               ", ".join(row_key(project, r) for r in rows if r is not edited)))
+    return problems
+
+
 def _effective_adapter(profile, kind):
     return ((profile.get("kind") or {}).get(kind) or {}).get("adapter") or (profile.get("defaults") or {}).get("adapter")
 
@@ -315,13 +416,7 @@ def load(names, directory=None, profiles=None, matrix=None, adapters=None):
     problems += ["an expectation row twice: %s" % k for k, n in keys.items() if n > 1]
     problems += ["in %s, no expectation row: %s" % (matrix.name, k) for k in listed if k not in keys]
     problems += ["an expectation row not in %s: %s" % (matrix.name, k) for k in keys if k not in listed]
-    for project, row, *_ in all_rows:
-        after = row.get("same_vm_as")
-        if after is not None and (after not in keys or after == row_key(project, row)
-                                  or not after.startswith(project + " ") or "same_vm_as" in next(
-                                      r[1] for r in all_rows if row_key(r[0], r[1]) == after)):
-            problems.append("%s: same_vm_as %r names no other row of the project that runs first"
-                            % (row_key(project, row), after))
+    problems += _sequence_problems(all_rows, keys)
     if problems:
         raise SetError("the set is not whole:\n  " + "\n  ".join(problems))
     if adapters is None:
@@ -579,6 +674,53 @@ def compare_console(row, results):
         except OSError:
             continue
     return ["console: no line %r in the test console" % line for line in row["console"] if line in wanted]
+
+
+def compare_images(row, report):
+    """`images`: each named folder's result in meta.image_build.images of the report, once (`built`, `present`,
+    `waited`), or no result of it (`absent`: a failed stage reports none of its folders)."""
+    wanted = row.get("images") or {}
+    if not wanted:
+        return []
+    chain = _chain(report) or []
+    problems = []
+    for folder, result in sorted(wanted.items()):
+        got = [str(r) for name, r, _ in chain if name == folder]
+        if got != ([] if result == "absent" else [result]):
+            problems.append("images: image %s expected %s, got %s" % (folder, result, ", ".join(got) or "absent"))
+    return problems
+
+
+def compare_image_ids(row, report, followed):
+    """`same_image_ids`: the report's image stage has the folders of the run the row follows, each with an image id,
+    the same as there."""
+    if not row.get("same_image_ids"):
+        return []
+    mine, theirs = _chain(report), _chain(followed)
+    if mine is None or theirs is None:
+        return ["same_image_ids: %s has no images of an image stage"
+                % ("the run's report" if mine is None else "the report of the run it follows")]
+    mine = [(folder, image_id) for folder, _, image_id in mine]
+    theirs = [(folder, image_id) for folder, _, image_id in theirs]
+    if mine != theirs or not all(image_id for _, image_id in mine):
+        return ["same_image_ids: the image ids are not those of the run it follows: %s; it follows %s" % (
+            ", ".join("%s %s" % pair for pair in mine), ", ".join("%s %s" % pair for pair in theirs))]
+    return []
+
+
+def compare_build_log(row, run_id, show):
+    """`build_log`: `progon show <run> --build-log` succeeds and each wanted text is a part of one of its lines.
+    `show(run_id)` runs it: (exit code, output)."""
+    wanted = row.get("build_log") or []
+    if not wanted:
+        return []
+    if show is None:
+        return ["build_log: `progon show --build-log` was not run for this run"]
+    code, text = show(run_id)
+    if code != 0:
+        return ["build_log: `progon show --build-log` exited %s: %s" % (code, first_line(text))]
+    lines = text.splitlines()
+    return ["build_log: no line says %r" % part for part in wanted if not any(part in line for line in lines)]
 
 
 PLACE_PREFIX = re.compile(r"^(.+?):(\d+)((?::\d+)?): ?")
@@ -1387,11 +1529,20 @@ def started(report):
     return bool(meta.get("grant_id")) and any(s.get("name") in RUNNER_STAGES for s in (report or {}).get("stages", []))
 
 
+def reached_vm(report):
+    """Whether the run reached a VM, so that a row may follow it there: its runner started, or its image stage ran on
+    the grant's VM (a build that failed ends the run before the runner)."""
+    meta = (report or {}).get("meta") or {}
+    return started(report) or (bool(meta.get("grant_id"))
+                               and any(s.get("name") == "image" for s in (report or {}).get("stages", [])))
+
+
 def vm_coverage(results, hosts):
     """A mismatch per configured VM (vm1, vm2, ...) on which no row's runner started."""
-    # a linked row ran alone on the VM of the row it follows: its `vm` is of that one host, never of the pool
+    # a linked row, and the waiter of a pair, ran alone on the VM of another run: its `vm` is of that one host, never
+    # of the pool
     ran = {((r["report"] or {}).get("meta") or {}).get("vm") for r in results
-           if started(r["report"]) and not r.get("linked")}
+           if started(r["report"]) and not r.get("linked") and not r.get("waiter")}
     return ["vm%d (%s): no row of the set ran on it" % (number, host)
             for number, host in enumerate(hosts, 1) if "vm%d" % number not in ran]
 
@@ -1548,7 +1699,10 @@ def prepare_workspace(project, workspace, profile=None):
     With `nonce` the repository is the row's scenario tree: the profile and the image folders beside it
     (`.progon/<project>.toml`, `.progon/images/`) are committed in it too, the folder `nonce` names with a file of
     its own, new each time, so the image's key is one no VM has. Returns the profile in the tree (the row runs it in
-    place: image folders are read beside the profile, from git), else None."""
+    place: image folders are read beside the profile, from git), else None.
+
+    `modes` gives files of the tree their access mode before the commit: git keeps only whether a file is
+    executable, and the client takes a folder's modes from the working tree."""
     target = E2E / ".work" / project
     if target.exists():
         shutil.rmtree(target)
@@ -1564,6 +1718,10 @@ def prepare_workspace(project, workspace, profile=None):
         if not folder.is_dir():
             raise SetError("%s: workspace.nonce names no image folder %s" % (project, folder))
         (folder / "e2e-nonce.txt").write_text(uuid.uuid4().hex + "\n")
+    for path, mode in sorted((workspace.get("modes") or {}).items()):
+        if not (target / path).is_file() or (target / path).is_symlink():
+            raise SetError("%s: workspace.modes names no file %s of the tree" % (project, path))
+        os.chmod(target / path, int(mode, 8))
     _git("-C", str(target), "init", "--quiet", "--initial-branch=main")  # the base of a row's default diff
     _git("-C", str(target), "add", "-A")
     _git("-C", str(target), "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "--quiet", "-m",
@@ -1577,6 +1735,22 @@ def prepare_workspace(project, workspace, profile=None):
     lines[workspace["line"] - 1] = workspace["text"] + "\n"
     path.write_text("".join(lines))
     return scenario
+
+
+def apply_edits(project, row):
+    """A step's `edit` in the project's scenario tree (e2e/.work/<project>): each file written whole, then all
+    committed, so the step runs on the tree those edits make. SetError for an edit that changes nothing (the step
+    would build what the one before it did)."""
+    target = E2E / ".work" / project
+    for edit in row["edit"]:
+        path = target / edit["file"]
+        if path.is_file() and path.read_text() == edit["text"]:
+            raise SetError("%s: its edit of %s changes nothing" % (row_key(project, row), edit["file"]))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(edit["text"])
+    _git("-C", str(target), "add", "-A")
+    _git("-C", str(target), "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "--quiet", "-m",
+         "step: %s" % row_key(project, row))
 
 
 def start(project, row, profile, env, run=subprocess.run):
@@ -1651,15 +1825,18 @@ def _run_files(run_dir):
     return report, summary, found, state, unreadable
 
 
-def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None):
-    """The row's result; a file of the run that cannot be read is a mismatch of this row, not of the set."""
+def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, show=None, followed=None):
+    """The row's result; a file of the run that cannot be read is a mismatch of this row, not of the set. `show`
+    runs `progon show <run> --build-log` (compare_build_log); `followed` is the report of the run the row follows."""
     run_dir = Path(runs_dir) / run_id
     report, summary, found, state, unreadable = _run_files(run_dir)
     problems = (unreadable + identity(row, project, run_id, report, state, adapter, source, hosts)
                 + compare(row, report, state.get("exit"), summary, found)
                 + compare_console(row, run_dir / "results")
                 + (compare_native(adapter, report, run_dir / "results", row) if report is not None else [])
-                + compare_native_plan(adapter, report, run_dir / "results", row))
+                + compare_native_plan(adapter, report, run_dir / "results", row)
+                + compare_images(row, report) + compare_image_ids(row, report, followed)
+                + compare_build_log(row, run_id, show))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
@@ -1679,7 +1856,7 @@ def _ended(runs_dir, run_id):
 
 
 def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, log_name="wait.log",
-            resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended):
+            resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended, clock=time.monotonic):
     """Start every row, at most `parallel` going at once, one `progon wait` for all, compare; the exit code of the
     set. The whole set must also have run on every configured VM; a selection need not."""
     work = Path(work or E2E / ".work")
@@ -1688,21 +1865,111 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
     linked = [p for p in prepared if "same_vm_as" in p[1]]
     log = work / log_name
     log.parent.mkdir(parents=True, exist_ok=True)
-    started_rows = _start_rows([(p, env) for p in first], config, run, parallel, sleep, ended)
-    ids = [r[2] for r in started_rows]
+    show = _build_log_shower(run, env)
+    entries = [(p, env, config.hosts) for p in first]
+    waiters = _Waiters(config.runs_dir, run, ended, clock)
+    started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters)
+    ids = [r[2] for r in started_rows] + waiters.ids()
     out("e2e: %d run(s) started, VM root %s, VMs %s: %s" % (len(ids), config.root, " ".join(config.hosts),
                                                             " ".join(ids)))
     with log.open("w") as handle:  # every summary, for the record; the table below is what counts
         run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
             stderr=subprocess.STDOUT)
-    results = []
-    for project, row, run_id, adapter, source, images in started_rows:
-        result = collect(config.runs_dir, project, row, run_id, adapter, source, config.hosts)
-        result["images"] = images
-        results.append(result)
+    results = _collect_started(started_rows, entries, waiters, config, show, {})
     if linked:
-        results += _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended)
+        results += _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended, clock, show)
     return _report_set(results, config, out, whole, log)
+
+
+def _build_log_shower(run, env):
+    """show(run_id) -> (exit code, output) of `progon show <run> --build-log`, for compare_build_log."""
+    def show(run_id):
+        result = run([sys.executable, str(PROGON), "show", run_id, "--build-log"], env=env, cwd=str(REPO),
+                     capture_output=True, text=True)
+        return result.returncode, (result.stdout or "") + (result.stderr or "")
+    return show
+
+
+def _collect_started(started_rows, entries, waiters, config, show, by_key, alone=False):
+    """The results of the started rows of one step (each with the VMs it was started on), a pair's waiter after its
+    builder; `by_key` the results of the earlier steps, by row, of which each row's `same_vm_as` is the run it
+    follows. `alone`: each row was started alone on its one VM, which its result keeps (`host`)."""
+    results = []
+    for (project, row, run_id, adapter, source, images), (_, _, hosts) in zip(started_rows, entries):
+        followed = (by_key.get(row.get("same_vm_as")) or {}).get("report")
+        result = collect(config.runs_dir, project, row, run_id, adapter, source, hosts, show, followed)
+        result["images"] = images
+        if alone:  # started alone on a VM: a run that follows it goes there
+            result["host"] = hosts[0]
+        results.append(result)
+        if row.get("pair"):
+            results += _pair_result(result, waiters.outcome[run_id], adapter, source, config, show, followed)
+    return results
+
+
+def _pair_result(builder, outcome, adapter, source, config, show, followed):
+    """[the waiter's result] of a pair row, or [] with the builder's mismatch when the waiter never started. The
+    waiter is compared with the row (its `images` and `same_image_ids` are the builder's), and, unless the row
+    expects the image stage to fail, with the builder: the folder seen building `built` there and `waited` here,
+    one image id per folder."""
+    folder, where, waiter_id = outcome
+    if waiter_id is None:
+        builder["problems"].append("pair: the run never was seen building its image: %s; its waiter was not started"
+                                   % where)
+        return []
+    project, row = builder["project"], builder["row"]
+    as_waiter = {k: v for k, v in row.items() if k not in ("images", "same_image_ids")}
+    waiter = collect(config.runs_dir, project, as_waiter, waiter_id, adapter, source, [where], show, followed)
+    if "image" not in row.get("failed_stages", []):
+        waiter["problems"] += compare_two_roots(folder, builder["report"], waiter["report"], "pair")
+    waiter.update(row=row, images=builder["images"], waiter=True, label="(waiter)")
+    return [waiter]
+
+
+class _Waiters:
+    """The waiters of the pair rows of one step: each builder's live state is read until it shows the run building a
+    folder of its image, then the same row starts alone on the builder's VM (the waiter). `outcome[builder]`:
+    (folder, host, waiter's run id), or (None, why, None) when it was never seen building (the run ended first,
+    BUILDING_DEADLINE_SECONDS passed, or its VM is not one it was started on)."""
+
+    def __init__(self, runs_dir, run, ended, clock, deadline=BUILDING_DEADLINE_SECONDS):
+        self.runs_dir, self.run, self.ended, self.clock, self.deadline = runs_dir, run, ended, clock, deadline
+        self.pending, self.outcome = {}, {}
+
+    def add(self, builder_id, prepared, env, hosts):
+        self.pending[builder_id] = (prepared, env, hosts, self.clock() + self.deadline)
+
+    def ids(self):
+        return [waiter for _, _, waiter in self.outcome.values() if waiter is not None]
+
+    def going(self):
+        return sum(1 for waiter in self.ids() if not self.ended(self.runs_dir, waiter))
+
+    def poll(self):
+        """Start the waiter of each builder now seen building; settle those that never will be."""
+        for builder_id in list(self.pending):
+            prepared, env, hosts, end = self.pending[builder_id]
+            seen = _building_seen(self.runs_dir, builder_id, hosts)
+            if seen is None:
+                if self.ended(self.runs_dir, builder_id):
+                    seen = (None, NOT_BUILDING_ENDED)
+                elif self.clock() >= end:
+                    seen = (None, NOT_BUILDING_IN_TIME % self.deadline)
+                else:
+                    continue
+            del self.pending[builder_id]
+            folder, where = seen
+            waiter = None
+            if folder is not None:
+                project, row, _, _, (target, _) = prepared
+                waiter = start(project, row, target, dict(env, PROGON_VM_HOSTS=where), self.run)
+            self.outcome[builder_id] = (folder, where, waiter)
+
+    def finish(self, sleep):
+        while self.pending:
+            self.poll()
+            if self.pending:
+                sleep(BUILDING_POLL_SECONDS)
 
 
 def _report_set(results, config, out, whole, log):
@@ -1742,60 +2009,93 @@ def _prepare(rows, work, resolve):
     return prepared
 
 
-def _start_rows(entries, config, run, parallel, sleep, ended):
-    """Start each (prepared row, environment), at most `parallel` going at once; the started rows. On a SetError the
-    runs already started are cancelled (they would hold their grants until their timeouts)."""
+def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None):
+    """Start each (prepared row, environment, the VMs it may run on), at most `parallel` going at once; the started
+    rows. A pair row's waiter starts once its builder is seen building (`waiters`, read between starts and after
+    them). On a SetError the runs already started are cancelled (they would hold their grants until their
+    timeouts)."""
     started_rows = []
     try:
-        for index, ((project, row, adapter, source, (target, images)), env) in enumerate(entries):
-            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) >= parallel:
+        for index, ((project, row, adapter, source, (target, images)), env, hosts) in enumerate(entries):
+            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) + (
+                    waiters.going() if waiters else 0) >= parallel:
+                if waiters:
+                    waiters.poll()
                 sleep(ENDED_POLL_SECONDS)
             if index:
+                if waiters:
+                    waiters.poll()
                 sleep(START_GAP_SECONDS)
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images))
-        ids = [r[2] for r in started_rows]
+            if row.get("pair"):
+                waiters.add(run_id, entries[index][0], env, hosts)
+        if waiters:
+            waiters.finish(sleep)
+        ids = [r[2] for r in started_rows] + (waiters.ids() if waiters else [])
         if len(set(ids)) != len(ids):
             raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
     except SetError:
-        for run_id in dict.fromkeys(r[2] for r in started_rows):
+        for run_id in dict.fromkeys([r[2] for r in started_rows] + (waiters.ids() if waiters else [])):
             run([sys.executable, str(PROGON), "cancel", run_id], env=dict(entries[0][1]) if entries else None,
                 cwd=str(REPO), capture_output=True, text=True)
         raise
     return started_rows
 
 
-def _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended):
-    """The rows that follow another row (`same_vm_as`), once it has ended: each alone on the VM that row ran on
-    (PROGON_VM_HOSTS), so what the first left there (an image, a cache) is what the second finds. A row whose first
-    did not reach a VM is a mismatch, not run."""
-    by_key = {row_key(r["project"], r["row"]): r for r in results}
-    entries, missed = [], []
+def _host_of(result, hosts):
+    """The VM a result's run ran on: the one it was started alone on, else the configured VM its report names;
+    None when it reached none."""
+    if result.get("host"):
+        return result["host"]
+    label = ((result.get("report") or {}).get("meta") or {}).get("vm") or ""
+    number = int(label[2:]) if re.fullmatch(r"vm\d+", label) else 0
+    return hosts[number - 1] if 1 <= number <= len(hosts) else None
+
+
+def _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended, clock=time.monotonic, show=None):
+    """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
+    it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
+    (an image, a cache) is what it finds; a row's `edit` is committed in its project's tree before its step starts. A
+    row whose first did not reach a VM is a mismatch, not run, and so is every row after it."""
+    by_key = {row_key(r["project"], r["row"]): r for r in results if not r.get("waiter")}
+    keys = {row_key(p[0], p[1]): p[1] for p in linked}
+    keys.update((k, r["row"]) for k, r in by_key.items())
+    steps = {}
     for prepared in linked:
-        project, row = prepared[0], prepared[1]
-        first = by_key.get(row["same_vm_as"]) or {}
-        label = ((first.get("report") or {}).get("meta") or {}).get("vm") or ""
-        number = int(label[2:]) if re.fullmatch(r"vm\d+", label) else 0
-        if not started(first.get("report")) or not 1 <= number <= len(config.hosts):
-            missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
-                           "versions": [], "known": [], "linked": True, "images": prepared[4][1],
-                           "problems": ["linked: %s did not run on a VM; this row follows it there"
-                                        % row["same_vm_as"]]})
-            continue
-        entries.append((prepared, dict(env, PROGON_VM_HOSTS=config.hosts[number - 1])))
+        steps.setdefault(step_of(prepared[1], keys), []).append(prepared)
     found = []
-    if entries:
-        started_rows = _start_rows(entries, config, run, parallel, sleep, ended)
-        ids = [r[2] for r in started_rows]
-        out("e2e: %d linked run(s) started: %s" % (len(ids), " ".join(ids)))
-        with log.open("a") as handle:
-            run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
-                stderr=subprocess.STDOUT)
-        for (project, row, run_id, adapter, source, images), (_, alone) in zip(started_rows, entries):
-            result = collect(config.runs_dir, project, row, run_id, adapter, source, [alone["PROGON_VM_HOSTS"]])
-            result.update(images=images, linked=True)
-            found.append(result)
-    return found + missed
+    for step in sorted(steps):
+        entries, missed = [], []
+        for prepared in steps[step]:
+            project, row = prepared[0], prepared[1]
+            first = by_key.get(row["same_vm_as"]) or {}
+            host = _host_of(first, config.hosts)
+            if not reached_vm(first.get("report")) or host is None:
+                missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
+                               "versions": [], "known": [], "linked": True, "images": prepared[4][1],
+                               "problems": ["linked: %s did not run on a VM; this row follows it there"
+                                            % row["same_vm_as"]]})
+                continue
+            entries.append((prepared, dict(env, PROGON_VM_HOSTS=host), [host]))
+        step_found = []
+        if entries:
+            for (project, row, *_), _, _ in entries:
+                if "edit" in row:
+                    apply_edits(project, row)
+            waiters = _Waiters(config.runs_dir, run, ended, clock)
+            started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters)
+            ids = [r[2] for r in started_rows] + waiters.ids()
+            out("e2e: %d linked run(s) started: %s" % (len(ids), " ".join(ids)))
+            with log.open("a") as handle:
+                run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
+                    stderr=subprocess.STDOUT)
+            step_found = _collect_started(started_rows, entries, waiters, config, show, by_key, alone=True)
+            for result in step_found:
+                result["linked"] = True
+        found += step_found + missed
+        by_key.update((row_key(r["project"], r["row"]), r) for r in step_found + missed if not r.get("waiter"))
+    return found
 
 
 # -- two roots of one VM (--also-root) ------------------------------------------------------------------------------
@@ -1821,22 +2121,35 @@ def await_building(runs_dir, run_id, hosts, ended=_ended, sleep=time.sleep, cloc
     VM is not one of `hosts`."""
     end = clock() + deadline
     while True:
-        folder = building_folder(runs_dir, run_id)
-        if folder is not None:
-            try:
-                state = store.read_state(Path(runs_dir) / run_id)
-            except (OSError, ValueError, AttributeError, TypeError):
-                state = {}
-            label = state.get("vm") if isinstance(state, dict) else None
-            number = int(label[2:]) if isinstance(label, str) and re.fullmatch(r"vm\d+", label) else 0
-            if 1 <= number <= len(hosts):
-                return folder, hosts[number - 1]
-            return None, "it builds image %s on VM %s, not one of the %d configured" % (folder, label, len(hosts))
+        seen = _building_seen(runs_dir, run_id, hosts)
+        if seen is not None:
+            return seen
         if ended(runs_dir, run_id):
-            return None, "it ended without showing `building image <folder>` in its live state"
+            return None, NOT_BUILDING_ENDED
         if clock() >= end:
-            return None, "its live state showed no `building image <folder>` within %d s" % deadline
+            return None, NOT_BUILDING_IN_TIME % deadline
         sleep(BUILDING_POLL_SECONDS)
+
+
+NOT_BUILDING_ENDED = "it ended without showing `building image <folder>` in its live state"
+NOT_BUILDING_IN_TIME = "its live state showed no `building image <folder>` within %d s"
+
+
+def _building_seen(runs_dir, run_id, hosts):
+    """(folder, host) when the run's live state shows it building a folder on one of `hosts` (the VM its state
+    names), (None, why) when it builds on another VM, None while it shows no build."""
+    folder = building_folder(runs_dir, run_id)
+    if folder is None:
+        return None
+    try:
+        state = store.read_state(Path(runs_dir) / run_id)
+    except (OSError, ValueError, AttributeError, TypeError):
+        state = {}
+    label = state.get("vm") if isinstance(state, dict) else None
+    number = int(label[2:]) if isinstance(label, str) and re.fullmatch(r"vm\d+", label) else 0
+    if 1 <= number <= len(hosts):
+        return folder, hosts[number - 1]
+    return None, "it builds image %s on VM %s, not one of the %d configured" % (folder, label, len(hosts))
 
 
 def _chain(report):
@@ -1848,25 +2161,25 @@ def _chain(report):
     return [(i.get("folder"), i.get("result"), i.get("image_id")) for i in images]
 
 
-def compare_two_roots(folder, first, second):
-    """Mismatches of one row's two runs from two roots of one VM: the folder the first was seen building is `built`
-    in the first's report and `waited` in the second's, once each, and every folder of the chain has an image id,
-    the same in both reports. [] when the two shared one build."""
+def compare_two_roots(folder, first, second, mode="also-root"):
+    """Mismatches of one row's two runs on one VM (two roots, or a pair from one root; `mode` begins each line): the
+    folder the first was seen building is `built` in the first's report and `waited` in the second's, once each, and
+    every folder of the chain has an image id, the same in both reports. [] when the two shared one build."""
     chains = {"first": _chain(first), "second": _chain(second)}
-    problems = ["also-root: the %s run's report has no images of an image stage" % name
+    problems = ["%s: the %s run's report has no images of an image stage" % (mode, name)
                 for name, chain in chains.items() if chain is None]
     if problems:
         return problems
     for name, wanted in (("first", "built"), ("second", "waited")):
         got = [result for name_of, result, _ in chains[name] if name_of == folder]
         if got != [wanted]:
-            problems.append("also-root: image %s of the %s run: expected %s, got %s"
-                            % (folder, name, wanted, ", ".join(str(r) for r in got) or "no such folder"))
+            problems.append("%s: image %s of the %s run: expected %s, got %s"
+                            % (mode, folder, name, wanted, ", ".join(str(r) for r in got) or "no such folder"))
     ids = {name: [(f, i) for f, _, i in chain] for name, chain in chains.items()}
     if ids["first"] != ids["second"] or not all(i for _, i in ids["first"]):
         shown = {name: ", ".join("%s %s" % pair for pair in pairs) for name, pairs in ids.items()}
-        problems.append("also-root: the image ids are not one per folder in both runs: first %s; second %s"
-                        % (shown["first"], shown["second"]))
+        problems.append("%s: the image ids are not one per folder in both runs: first %s; second %s"
+                        % (mode, shown["first"], shown["second"]))
     return problems
 
 
@@ -1898,7 +2211,8 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
     with log.open("w") as handle:
         run([sys.executable, str(PROGON), "wait", first_id, *([second_id] if second_id else [])], env=env,
             cwd=str(REPO), stdout=handle, stderr=subprocess.STDOUT)
-    first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts)
+    first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts,
+                    _build_log_shower(run, env))
     first["images"] = images
     results = [first]
     if second_id is None:
@@ -1935,6 +2249,8 @@ def _also_root_entry(key, load_rows=None):
                        "another root would find the image present" % " ".join(words))
     if "same_vm_as" in entry[1]:
         raise SetError("--also-root: %s follows another row (`same_vm_as`)" % " ".join(words))
+    if entry[1].get("pair"):
+        raise SetError("--also-root: %s runs as a pair from one root (`pair`)" % " ".join(words))
     return entry
 
 

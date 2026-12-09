@@ -44,7 +44,7 @@ before a client release over the pool, before a server release with `--each-vm` 
 of the same VM, two progon-servers that share its Docker daemon: it checks that runs asking for one image key from
 both build it once. It is meant for a row of the `image-build` project with a long step in a Dockerfile of its
 chain, so that the build lasts long enough for a second run to arrive; the row must have a workspace `nonce` (its key is one no VM
-has, so the first run builds it) and no `same_vm_as`. ROOT2 is an absolute path, another root than the configured
+has, so the first run builds it), no `same_vm_as` and no `pair`. ROOT2 is an absolute path, another root than the configured
 one, with progon-server installed on the VM by its release process (`RELEASING.md`, `server/docs/install.md`).
 
 1. The row starts from the configured root as in the set (`--fresh`, `--keep`, its profile in its scenario tree).
@@ -60,6 +60,41 @@ one, with progon-server installed on the VM by its release process (`RELEASING.m
 The first run shows no build within 1800 s, or ends before it does: its row is a mismatch with that reason and the
 second root never starts. The mode removes no image: whatever else the VM holds stays as it was. Exit codes are the
 set's (0, 1, 2); the VMs' coverage is not asked for.
+
+## Steps on one VM and pairs
+
+Rows of one project can run in a sequence on one VM, each step on what the steps before it left there (an image
+present, a key to build again). A row with `same_vm_as` is a step after the row it names; that row may itself follow
+another, so a sequence has any number of steps (a loop, or a link to another project's row, is refused before
+anything runs). The set runs step by step: the rows that follow none, all waited for; then every row of step 1, each
+alone (`PROGON_VM_HOSTS`) on the VM the row it follows ran on, all waited for (their grants released); then step 2,
+and so on. A row whose predecessor reached no VM (no runner and no image stage there) is a mismatch and does not start,
+and nor does any step after it.
+
+- `[[row.edit]]` (`file`, `text`; a row with `same_vm_as` in a project with a `[workspace]`): before its step starts,
+  each `file` of the project's tree (`e2e/.work/<name>`, a path in it, `.progon/images/<folder>/...` for an image
+  folder) is written whole with `text`, and the tree is committed: the step builds the key those edits make. An edit
+  that changes nothing stops the set (exit 2), and so does an edit at a step where another row of its project runs
+  (that row would run on the tree the edit changes).
+- `images` (`{ <folder> = "built" | "present" | "waited" | "absent" }`): each named folder's result in
+  `meta.image_build.images` of the run's `report.json`, once; `absent`, no result of it (a failed image stage
+  reports none).
+- `same_image_ids = true` (a row with `same_vm_as`): the run's image stage has the folders of the run it follows, in
+  that order, each with an image id, the same as there.
+
+`pair = true` runs the row twice at once from the configured root, for one key on one VM: the row starts as any
+other (the builder); once its live state shows it building a folder (as `--also-root` reads it), the same row starts
+alone on its VM (the waiter, `(waiter)` in the table), so it waits for that build. Both are compared with the row;
+`images` and `same_image_ids` are the builder's. Unless the row expects the image stage to fail (`failed_stages`
+names `image`), the pair is also compared as two roots are: the folder seen building is `built` by the builder and
+`waited` by the waiter, and every folder of the chain has one image id in both; a failed build gives neither a result
+nor an id, and each run is compared with the row alone. As with `--also-root`, the build must last long enough for
+the waiter to arrive (a long step in a Dockerfile of the chain, before a failing one); a builder never seen building
+within 1800 s, or that ends first, is a mismatch and its waiter does not start. A row that follows a pair follows its
+builder. A pair's waiter covers no VM.
+
+`build_log` (texts): `progon show <run> --build-log` of each run of the row (both runs of a pair) must succeed and
+hold each text as a part of one of its lines.
 
 ## Layout
 
@@ -116,9 +151,9 @@ that runs the test process out of memory under a small `memory_mib` in the row's
 past `--timeout` (a `timeout` row on the same sample).
 
 The set's limits: every row is `--fresh` (no state of an earlier run is used: a row on a kept state, as the second of
-two runs, is a manual check); the rows are independent of each other; one client build runs the whole set;
-`--each-vm` runs the set on each VM alone, never on a pool of VMs of different server versions (a mixed pool is a
-manual check).
+two runs, is a manual check); the rows are independent of each other but for the steps of a sequence on one VM; one
+client build runs the whole set; `--each-vm` runs the set on each VM alone, never on a pool of VMs of different server
+versions (a mixed pool is a manual check).
 
 Latest versions: an npm, pip or Go tool is installed at its latest release (Playwright's sample names its latest
 @playwright/test and the Playwright image of that version together, raised together on a release: the image's `latest`
@@ -169,6 +204,10 @@ Written from the tests' design, before the project's first run, never copied fro
 | `plan_native` | `true`: M of the report equals the plan the tool itself wrote during the run, read from its raw files (Cosmic Ray's session, gomutants' `N found`, Stryker.NET's first HTML report, mutmut's .meta, StrykerJS's plan event); a mutmut .meta the run's end cut while mutmut rewrote it (empty or not whole JSON) leaves the tool's plan unknown, and M of the report must be unknown too |
 | `unbound` | the kills during the mutations no evidence binds to a mutant's attempt that the run must report: `oom` (`unbound_oom`, a kernel OOM kill), `signal` (`unbound_signal`), as the summary warns of them |
 | `reclassified` | the mutants the sample's fault hits (an id pattern, or `file:line`): only they may be `Pending` for memory or a signal where the tool says `Killed`, `Timeout` or `RuntimeError` |
+| `images`, `same_image_ids` | each image folder's result (`built`, `present`, `waited`, `absent`); the image ids of the run the row follows ("Steps on one VM and pairs") |
+| `[[row.edit]]` | `file`, `text`: a file of the project's tree written whole and committed before the row's step starts ("Steps on one VM and pairs") |
+| `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build ("Steps on one VM and pairs") |
+| `build_log` | texts each a part of a line of `progon show <run> --build-log` of every run of the row |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,
@@ -176,9 +215,13 @@ with one line replaced after it, so `--since HEAD` and the default diff select e
 (an image folder) instead of the line, the copy is the row's scenario tree: the profile goes to
 `.progon/<project>.toml` in it with the image folders beside it, the folder `nonce` names gets a new file, and all
 is committed; the row runs that profile in place, never a pinned copy, so its image's key is one no VM has.
+`modes` (`{ "<path in the tree>" = "0600" }`, octal) gives those files of the tree their access mode before the
+commit: git keeps only whether a file is executable, and the client takes an image folder's modes from the working
+tree (`".progon/images/app/key.txt" = "0600"` is sent with that mode). A path that is not a file of the tree stops
+the set (exit 2).
 `same_vm_as` (a row's `project kind [args]`): the row starts once that row has ended, alone on the VM it ran on
 (`PROGON_VM_HOSTS`), so it finds what the first left there (an image present, a build to wait for); it counts for no
-VM's coverage. A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
+VM's coverage, and may be followed itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
 stage of the runner is its run, and covers no VM. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
 are the latest.
