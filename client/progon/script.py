@@ -21,6 +21,9 @@ RESULTS = "/work/results"
 PROGON_RESULTS = RESULTS + "/progon"
 SCRATCH = "/work/.progon"
 REPO = "/work/repo"
+# The broker's tools (its docker CLI, the compose plugin, the build transport): the server puts them first on the
+# run container's PATH (protocol §3).
+TOOLS = "/work/.progon-tools"
 SCRIPT_DIR = ".progon-run"  # inside the snapshot, i.e. /work/repo/.progon-run
 SCRIPT_NAME = "run.sh"
 SINCE_PATCH = "since.patch"  # in SCRIPT_DIR, with --since for a tool that sets needs_patch
@@ -501,8 +504,9 @@ class Paths:
     """Container paths the script uses. The defaults are the progon-server runner layout (/work, /work/repo, /work/results)."""
 
     def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP, proc_cgroup=PROC_CGROUP,
-                 host_psi=HOST_PSI):
+                 host_psi=HOST_PSI, tools=TOOLS):
         self.repo = repo
+        self.tools = tools  # the broker's tools directory (a test points it at a directory of its own)
         self.results = results
         self.progon = results + "/progon"
         self.scratch = scratch
@@ -663,7 +667,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     ] + PROGON_RUN + PROGON_BOUNDED + PROGON_TOOL + STOP_LINES
     lines += _stop_collect_lines(adapter.stop_fragment(profile, selection, ctx))
     lines += _progress_function(adapter)
-    uses_broker = bool(profile.fixture) or bool(getattr(profile, "broker", False))
+    uses_broker = _uses_broker(profile)
     if uses_broker:
         lines += _network_function()
     if getattr(profile, "internal_network", False):
@@ -677,6 +681,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     env.update(profile.env)
     for name in sorted(env):
         lines.append("export %s=%s" % (name, q(env[name])))
+    lines += broker_path_lines(profile, paths)
     lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
     lines += [
         # A runtime directory of the user's own, unless the image or the profile names one (an empty one too: it
@@ -721,7 +726,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += PREPARE_ENV_BEGIN
         for command in preparation:
             lines.append("run_step sh -c %s" % q("set -u; cd %s && %s" % (q(ctx.workdir), command)))
-        lines += prepare_env_load(profile)
+        lines += prepare_env_load(profile, paths)
         # a value $PROGON_ENV gave replaced the one with the words for IPv6: they are appended to it as well
         lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
         lines.append("stage_ok")
@@ -820,12 +825,29 @@ def _waited(fragment):
     return ["(", fragment, ") &", "progon_child=$!", 'wait "$progon_child"', "progon_child="]
 
 
+def _uses_broker(profile):
+    return bool(profile.fixture) or bool(getattr(profile, "broker", False))
+
+
+def broker_path_lines(profile, paths=None):
+    """In a kind with image_build and the broker: the broker's tools directory back in front of PATH when what was
+    just exported (the profile's `env`, a prepare step's $PROGON_ENV) put another directory there, so the broker's
+    docker is the one found at every step and the directories that PATH names follow it. Other kinds keep PATH as it
+    is set."""
+    if not (getattr(profile, "image_build", None) and _uses_broker(profile)):
+        return []
+    tools = q((paths or Paths()).tools)
+    return ['case "${PATH-}" in %s|%s:*) ;; "") PATH=%s; export PATH ;; *) PATH=%s:$PATH; export PATH ;; esac'
+            % (tools, tools, tools, tools)]
+
+
 # A `prepare` command runs in its own shell, so what it exports is lost. It can instead append `NAME=value`
 # lines to the file $PROGON_ENV; when the stage ends, the runner exports them for the tests (and the baseline).
 PREPARE_ENV_BEGIN = ['PROGON_ENV="$P/prepare.env"; : > "$PROGON_ENV"; export PROGON_ENV']
-def prepare_env_load(profile):
+def prepare_env_load(profile, paths=None):
     """Export the `NAME=value` lines a prepare step appended to $PROGON_ENV, but the names the profile may not set
-    either (profile.runner_variable, and the BuildKit variables of a buildkit run), which are logged and skipped."""
+    either (profile.runner_variable, and the BuildKit variables of a buildkit run), which are logged and skipped; then
+    put the broker's tools first in PATH again where broker_path_lines applies."""
     reserved = list(RUNNER_VARIABLES) + [prefix + "*" for prefix in RUNNER_PREFIXES]
     if getattr(profile, "buildkit", False):
         reserved += [name for name in BUILDKIT_ENV if not name.startswith(RUNNER_PREFIXES)]
@@ -838,7 +860,7 @@ def prepare_env_load(profile):
         % ("|".join(reserved), shlex.quote("progon: $PROGON_ENV sets %s, which progon sets itself; not exported\\n")),
         '  export "$progon_line"',
         'done < "$PROGON_ENV"',
-    ]
+    ] + broker_path_lines(profile, paths)
 
 
 def _state_lines(names, paths, state_dir):

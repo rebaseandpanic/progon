@@ -512,6 +512,86 @@ class ImageToolsTest(ScriptCase):
         self.assertIn(errors.IMAGE_TOOLS_HINT, error["reason"])
 
 
+class PathAdapter(FakeAdapter):
+    """Records the test stage's PATH, the docker it finds there and what `path-probe` found there prints."""
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          'printf "%%s\\n" "$PATH" > "%s/path.txt"' % ctx.report_dir,
+                          'command -v docker > "%s/docker.txt"' % ctx.report_dir,
+                          'path-probe > "%s/probe.txt" 2>/dev/null || printf "not found\\n" > "%s/probe.txt"'
+                          % (ctx.report_dir, ctx.report_dir),
+                          "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+
+class BrokerPathTest(ScriptCase):
+    """A kind with image_build and the broker has the broker's tools directory first in PATH once $PROGON_ENV is loaded,
+    whether PATH came from the image, the profile's env or $PROGON_ENV, and the rest of PATH as it was given after it;
+    a kind without image_build keeps the PATH it is given. The server starts the runner with the tools directory in
+    front of the image's PATH; here a directory of the test stands for /work/.progon-tools."""
+
+    def setUp(self):
+        super().setUp()
+        if shutil.which("sh") is None:
+            self.skipTest("sh is not installed in this environment")
+        self.base = os.environ["PATH"]
+        self.tools = self.bin_dir("tools")  # the broker's
+        self.declared = self.bin_dir("declared", probe=True)  # a directory a prepare step adds through $PROGON_ENV
+        self.profile_dir = self.bin_dir("profile")  # a directory the profile's PATH names
+        self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
+                           tools=str(self.tools))
+
+    def bin_dir(self, name, probe=False):
+        """A directory with a docker of its own (the stand-in of the broker's CLI) and, with `probe`, `path-probe`."""
+        directory = self.root / name
+        directory.mkdir()
+        (directory / "docker").write_text(DOCKER_STUB)
+        (directory / "docker").chmod(0o755)
+        if probe:
+            (directory / "path-probe").write_text("#!/bin/sh\nprintf 'from declared\\n'\n")
+            (directory / "path-probe").chmod(0o755)
+        return directory
+
+    def run_kind(self, profile, profile_path=None, env_path=None):
+        """(PATH, docker, path-probe's output) the test stage of a broker kind sees."""
+        profile.broker = True
+        if profile_path is not None:
+            profile.env = dict(profile.env, PATH=profile_path)
+        if env_path is not None:
+            profile.prepare = ["printf 'PATH=%%s\\n' %s >> \"$PROGON_ENV\"" % shlex.quote(env_path)]
+        text = generate(profile, PathAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH="%s:%s" % (self.tools, self.base), HOSTNAME="runner",
+                   DOCKER_STUB_NETWORKS="bridge net")
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = lambda name: (self.root / "results" / "fake" / name).read_text().rstrip("\n")
+        return seen("path.txt"), seen("docker.txt"), seen("probe.txt")
+
+    def test_an_image_build_kind_has_the_broker_s_tools_first_wherever_path_comes_from(self):
+        tools, declared, profile_dir = str(self.tools), str(self.declared), str(self.profile_dir)
+        for source, profile_path, env_path, path, probe in (
+                ("image", None, None, [tools, self.base], "not found"),
+                ("profile", profile_dir + ":" + self.base, None, [tools, profile_dir, self.base], "not found"),
+                ("$PROGON_ENV", None, declared + ":" + self.base, [tools, declared, self.base], "from declared"),
+                ("$PROGON_ENV over the profile", profile_dir + ":" + self.base, declared + ":" + self.base,
+                 [tools, declared, self.base], "from declared")):
+            with self.subTest(source=source):
+                self.assertEqual(self.run_kind(ImageProfile(), profile_path, env_path),
+                                 (":".join(path), tools + "/docker", probe))
+
+    def test_a_kind_without_image_build_keeps_the_path_it_is_given(self):
+        declared, profile_dir = str(self.declared), str(self.profile_dir)
+        for source, profile_path, env_path, path, docker, probe in (
+                ("profile", profile_dir + ":" + self.base, None, profile_dir + ":" + self.base,
+                 profile_dir + "/docker", "not found"),
+                ("$PROGON_ENV", None, declared + ":" + self.base, declared + ":" + self.base,
+                 declared + "/docker", "from declared")):
+            with self.subTest(source=source):
+                self.assertEqual(self.run_kind(Profile(), profile_path, env_path), (path, docker, probe))
+
+
 class ScriptTest(ScriptCase):
     def test_green_run_records_stages_and_environment(self):
         profile = Profile()

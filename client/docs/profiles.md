@@ -335,6 +335,10 @@ The image and its Dockerfile:
 - everything the tests need is readable and executable by any uid; tools go to system paths and `ENV PATH`, not to a
   home directory (a run's HOME is `/work/home`); the runner's groups are its own gid and, when that is not
   progon's shared gid, the shared gid: never the supplementary groups the image gives a user;
+- with `broker = true` the broker's tools come first in PATH at every step: the PATH of the image's `ENV`, of the
+  kind's `env` or the one a prepare step gives through `$PROGON_ENV` follows them, so the tests find what such a
+  directory holds, and `docker` is looked up in the broker's tools first (a kind without `image_build` keeps the
+  PATH its `env` or `$PROGON_ENV` sets as it is);
 - nothing under `/work`: the project's sources come to `/work/repo` with every run. A `VOLUME` outside `/work`
   becomes a volume of the run, filled from the image; one under `/work` is the same directory of the run's work
   directory;

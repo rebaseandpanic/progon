@@ -60,7 +60,8 @@ A runner image no registry has: `image_build = "<name>"` in place of `image` bui
 from `[defaults]`; both in one table, or `image_setup` / `prepare_image = false` with `image_build`, are refused.
 The image needs `sh` and the runner's utilities (`mkdir`, `date`, `cut`, `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`,
 `kill`; `git` for `--since`, `git` or `patch` for a baseline; a lack fails the start, `image_tools_missing`, with
-the names; no `sh` at all is the server's `image_unusable`) in PATH, tools in system paths readable by any uid,
+the names; no `sh` at all is the server's `image_unusable`) in PATH, tools in system paths readable by any uid
+(with `broker = true` the broker's tools stay first in PATH, before a PATH from `env` or `$PROGON_ENV`),
 nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folder; `USER`, `WORKDIR`, `ENTRYPOINT`,
 `CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The folder sits beside the profile, in the git
 tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid files; at most 128 MiB compressed,
