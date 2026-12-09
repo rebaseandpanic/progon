@@ -627,3 +627,8 @@ class Site:
         spec = {"image": IMAGE, "command": ["sh", "/work/repo/.progon-run.sh"], "timeout_seconds": 100}
         spec.update(overrides)
         return self.call("start", *self.cred(grant), stdin=json.dumps(spec).encode())
+
+
+def option_values(arguments, flag):
+    """The values that follow each `flag` in a command line's `arguments`."""
+    return [arguments[i + 1] for i, value in enumerate(arguments[:-1]) if value == flag]

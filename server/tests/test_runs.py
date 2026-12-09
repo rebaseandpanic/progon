@@ -15,14 +15,10 @@ from unittest import mock
 
 from progon_server import docker, export, runs, store
 from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
-from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar
+from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar, option_values
 from tests.test_imagestage import ALPINE, Case as StageCase
 
 MIB = 1024 * 1024
-
-
-def option_values(arguments, flag):
-    return [arguments[i + 1] for i, value in enumerate(arguments[:-1]) if value == flag]
 
 
 class UploadTest(unittest.TestCase):
