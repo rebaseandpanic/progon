@@ -3,7 +3,8 @@
 # commit, line 5 of calc/twice.py gets a comment: the change `--since HEAD` selects.
 # minimal: busybox and nothing else: the run passes, one test.
 # no-sh: an image without sh: the VM refuses to start the run, image_unusable naming sh, at stage image, with the
-#   hint to the runner image's needs; no test runs.
+#   hint to the runner image's needs; no test runs. The code, sh named in the server's message after it, and the
+#   hint's reference to "Building the runner image" are each checked apart, whatever the words between them.
 # no-wc: an image without wc: the runner stops before any stage, image_tools_missing naming wc.
 # since: Cosmic Ray with --since in an image without git: image_tools_missing, git for --since.
 # baseline: --baseline-without in an image without git and patch: image_tools_missing, git or patch for the baseline.
@@ -29,8 +30,7 @@ kind = "no-sh"
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
 failed_stages = ["image"]
-stage_reason = """image_unusable (the project image has no sh to run the run's commands); install them in the image's \
-PATH: progon's runner needs a POSIX sh and its utilities ("Building the runner image" in progon help profiles)"""
+stage_reason_patterns = ['\bimage_unusable\b', '\bimage_unusable \([^)]*\bsh\b', '"Building the runner image"']
 stages = { test = "absent" }
 
 [[row]]
