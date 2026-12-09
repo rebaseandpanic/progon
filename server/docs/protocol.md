@@ -764,6 +764,24 @@ own budget on the root's filesystem, whatever the other reserves. A root without
 the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
 daemon publish no reserve.
 
+Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: saved
+external images (roots `ext:` of `oci/`, image store's filesystem), key images `progon-image:<key>` with their
+records (the filesystem of the daemon's `DockerRootDir`), and the content of received folders `contexts/<x>/` (image
+store's filesystem; its syntactic graph in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any
+other image of the daemon is never touched. Order: external images, then key images, then folders' content, the
+least recently used first within each (an external image by its manifest record, a key by its record's `used_at`, a
+folder by its directory), until the filesystem has the room asked for or nothing is left to try. Never evicted,
+whichever root of the daemon holds it: an image or folder a live `uses/` record names (a grant's final image from
+its hand-out to its release, even before `start`; a running stage's folders and inputs), and a key whose build is
+held. A record whose open marker is gone protects nothing. A hand-out holds `evict.lock` shared (check the key's
+record and tag, write `uses/`, check again; a record changed meanwhile gives no id); eviction holds it exclusive and
+reads every root's `uses/` again before each removal; a key image the daemon refuses to remove (`image rm
+--no-prune`) is in use and the next candidate is taken. What an eviction did is counted (`evicted`), estimated
+(`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
+measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
+only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
+evictable_bytes}]} in the image store is the estimate of what is not protected, per filesystem.
+
 ## 5. Image preparation contract
 
 - A pull, build, commit or load is a job: its record `state/preparations/<job>.json`,

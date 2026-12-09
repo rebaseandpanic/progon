@@ -1,0 +1,202 @@
+"""What the feature keeps on the disk of a Docker daemon, what of it may go, and its eviction (protocol §4
+"Eviction").
+
+The candidates, per filesystem (the bytes are freed where they lie):
+  external   a saved external image, root `ext:<digest>` of `oci/`, on the filesystem of the image store; its
+             estimate is what that root alone reaches (imageoci.unique_sizes), its use the time its manifest record
+             was last written
+  key        a key image `progon-image:<key>` with its record, on the filesystem of the daemon's `DockerRootDir`; its
+             estimate is the daemon's unique size of the image (Size − SharedSize), its use the record's `used_at`
+  context    a received image folder `contexts/<x>/`, on the filesystem of the image store; its estimate is what
+             the directory holds, its use the time it was last changed
+Nothing else is ever a candidate: no plain `image`, fixture or grant image, no other image of the daemon.
+
+Protected, never evicted (whichever root holds it): an image or tree a live `uses/` record of any root names (the
+final image of a grant from its hand-out to its release, the folders and inputs of a running stage), and a key whose
+build is held (its flock in `keys/`). A record whose open marker is gone protects nothing.
+
+Eviction holds `evict.lock` exclusive, so no image is handed out meanwhile (a hand-out holds it shared: check the
+record, write `uses/`, check again). It takes the candidates in order (external images, then key images, then
+folders' content; the least recently used first within each), reads every root's `uses/` again right before each
+removal, skips what is protected or cannot be removed (a daemon that refuses `image rm --no-prune` uses the image),
+and measures the filesystem after each removal: what was freed is that measure, apart from the estimate. It stops
+once the target is met or nothing is left to try.
+
+`inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
+of what is not protected, per filesystem.
+"""
+
+import contextlib
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+
+from . import imagecontext, imageoci, imagestore, store
+
+EXTERNAL, KEY, CONTEXT = "external", "key", "context"
+ORDER = {EXTERNAL: 0, KEY: 1, CONTEXT: 2}
+INVENTORY_FILE = "inventory.json"
+
+
+def _marker_live(document):
+    marker = document.get("marker_path") if isinstance(document, dict) else None
+    return isinstance(marker, str) and os.path.exists(marker)
+
+
+def protected(store_path):
+    """(images, trees) that the live `uses/` records of every root name."""
+    images, trees = set(), set()
+    directory = Path(store_path) / "uses"
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return images, trees
+    for name in names:
+        document = imagestore.read_json(directory / name)
+        if not _marker_live(document):
+            continue
+        images.update(item for item in document.get("images") or [] if isinstance(item, str))
+        trees.update(item for item in document.get("trees") or [] if isinstance(item, str))
+    return images, trees
+
+
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _moment(text):
+    try:
+        return store.epoch(text) or 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def candidates(bound, docker, device, info=None):
+    """Every candidate of the store and the daemon: [{kind, name, fs, estimate_bytes, used, image_id, projects}],
+    in the order eviction takes them on one filesystem."""
+    store_fs = device(bound.path)
+    found = []
+    sizes = imageoci.unique_sizes(bound)
+    for name, size in sizes.items():
+        if not name.startswith("ext:"):
+            continue
+        digest = name[len("ext:"):]
+        found.append({"kind": EXTERNAL, "name": name, "fs": store_fs, "estimate_bytes": size,
+                      "used": _mtime(bound.manifest_path(digest)), "image_id": digest, "projects": []})
+    keys_dir = bound.path / "keys"
+    records = []
+    for entry in sorted(keys_dir.glob("*.json")) if keys_dir.is_dir() else []:
+        key = entry.name[:-len(".json")]
+        if imagestore.valid_key(key):
+            record = bound.read_record(key)
+            if record is not None:
+                records.append((key, record))
+    if records:
+        daemon = info if info is not None else docker.daemon_info()
+        docker_fs = device(daemon.get("DockerRootDir"))
+        unique = docker.unique_sizes()
+        for key, record in records:
+            image_id = record["image_id"]
+            found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": unique.get(image_id, 0),
+                          "used": _moment(record.get("used_at")), "image_id": image_id,
+                          "projects": [pair[0] for pair in record.get("projects") or []
+                                       if isinstance(pair, list) and pair]})
+    contexts = bound.path / "contexts"
+    for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+        tree = imagecontext.TREE_PREFIX + entry.name
+        if entry.is_dir() and imagecontext.valid_tree(tree):
+            from .tree import directory_bytes
+            found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
+                          "used": _mtime(entry), "image_id": None, "projects": []})
+    found.sort(key=lambda item: (ORDER[item["kind"]], item["used"], item["name"]))
+    return found
+
+
+def is_protected(candidate, guard):
+    images, trees = guard
+    if candidate["kind"] == CONTEXT:
+        return candidate["name"] in trees
+    return candidate["image_id"] in images or candidate["name"] in images
+
+
+def snapshot(bound, docker, device, now, info=None):
+    """Write `inventory.json`: per filesystem, the estimate of every candidate nothing protects."""
+    guard = protected(bound.path)
+    totals = {}
+    for candidate in candidates(bound, docker, device, info):
+        if not is_protected(candidate, guard):
+            totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
+    document = {"measured_at": store.iso(now),
+                "filesystems": [{"st_dev": fs, "evictable_bytes": total} for fs, total in sorted(totals.items())]}
+    store.write_json(bound.path / INVENTORY_FILE, document)
+    return document
+
+
+def _remove(bound, docker, candidate, guard):
+    """Remove one candidate; False when it cannot go now (its build is held, the daemon uses it, it went already)."""
+    if candidate["kind"] == KEY:
+        key = candidate["name"]
+        with bound.try_key_lock(key) as held:
+            if not held:
+                return False  # a build of the key runs
+            if not docker.untag_image(imagestore.image_reference(key)):
+                return False  # the daemon uses it
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(bound.record_path(key))  # its keymeta stays
+        return True
+    if candidate["kind"] == EXTERNAL:
+        images, _ = guard
+        kept = [name for name in imageoci.roots(bound) if name[len("ext:"):] in images]
+        return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=kept))
+    path = imagecontext.content_path(bound, candidate["name"])
+    if not path.is_dir():
+        return False
+    shutil.rmtree(path)  # its meta (the syntactic graph) stays
+    return True
+
+
+def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
+          info=None):
+    """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
+    try. The report: {count, estimate_bytes, freed_bytes, keys, enough}; `keys` names an evicted key only when the
+    grant's `project` is among the projects of its record (the others are counted, not named)."""
+    report = {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": [], "enough": False}
+    tried = set()
+    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
+        while free() < target_bytes:
+            guard = protected(bound.path)  # every root's, read again under the exclusive lock before each removal
+            options = [candidate for candidate in candidates(bound, docker, device, info)
+                       if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
+                       and not is_protected(candidate, guard)]
+            if not options:
+                break
+            candidate = options[0]
+            tried.add((candidate["kind"], candidate["name"]))
+            before = free()
+            if not _remove(bound, docker, candidate, guard):
+                continue
+            report["count"] += 1
+            report["estimate_bytes"] += candidate["estimate_bytes"]
+            report["freed_bytes"] += max(0, free() - before)
+            if candidate["kind"] == KEY and project in candidate["projects"]:
+                report["keys"].append(candidate["name"])
+        report["enough"] = free() >= target_bytes
+    return report
+
+
+def event(report):
+    """The grant's event of an eviction: counts, bytes as estimated and as freed, the keys it may name."""
+    return {"evicted": report["count"], "estimate_bytes": report["estimate_bytes"],
+            "freed_bytes": report["freed_bytes"], "keys": list(report["keys"])}
+
+
+def read_inventory(store_path):
+    try:
+        return json.loads((Path(store_path) / INVENTORY_FILE).read_text())
+    except (OSError, ValueError):
+        return None

@@ -125,6 +125,25 @@ class Docker:
             args += ["--filter", "label=" + label]
         return sorted(set(self._ids(args)))
 
+    def unique_sizes(self):
+        """{image id: bytes only that image holds} from the daemon's disk usage (`GET /system/df`: Size − SharedSize;
+        an unknown SharedSize counts as none shared)."""
+        from .broker.docker_api import DockerError
+        try:
+            usage = DockerClient().json("GET", "/system/df")
+        except OSError as exc:  # the connection failed or timed out
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "system/df"}) from None
+        except DockerError as exc:
+            raise ProgonError("docker_error", "the daemon refused its disk usage: %s" % exc,
+                              {"command": "system/df"}) from None
+        sizes = {}
+        for image in (usage or {}).get("Images") or []:
+            if isinstance(image, dict) and isinstance(image.get("Id"), str):
+                size, shared = image.get("Size") or 0, image.get("SharedSize") or 0
+                sizes[image["Id"]] = max(0, int(size) - max(0, int(shared)))
+        return sizes
+
     def remove_image(self, image_id):
         """`docker image rm --no-prune <id>`, never forced: the daemon refuses while a container uses the image or
         several references name it, and leaves its untagged parents (they may be another's). False when it refuses."""

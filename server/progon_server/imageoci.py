@@ -235,6 +235,21 @@ def roots(bound):
     return found
 
 
+def unique_sizes(bound):
+    """{root name: bytes of the blobs on disk that this root alone reaches}: what removing it alone frees."""
+    oci = layout_path(bound)
+    reached = {name: _reachable(oci, descriptor) for name, descriptor in roots(bound).items()}
+    sizes = {}
+    for name, digests in reached.items():
+        others = set().union(*(found for other, found in reached.items() if other != name))
+        total = 0
+        for digest in digests - others:
+            with contextlib.suppress(OSError, LayoutError):
+                total += _blob_path(oci, digest).stat().st_size
+        sizes[name] = total
+    return sizes
+
+
 def complete(bound, root):
     """Whether `root` is in the index and every blob it reaches is on disk: a builder is given only a whole image."""
     oci = layout_path(bound)
