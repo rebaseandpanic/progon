@@ -253,6 +253,26 @@ class LockTest(StoreCase):
                 self.assertFalse(held)
         self.assertEqual(len(self.sleeps), 3)
 
+    def test_a_stop_during_the_last_wait_is_seen_when_the_lock_comes(self):
+        holder = contextlib.ExitStack()
+        holder.enter_context(self.first.key_lock(KEY))
+        reasons = []
+
+        def sleep(seconds):
+            self.sleep(seconds)
+            holder.close()  # the holder lets go during the wait ...
+            reasons.append("cancelled")  # ... and the stop comes during the same wait
+
+        def stop():
+            return reasons[-1] if reasons else None
+
+        with self.assertRaises(imagestore.Stopped) as caught:
+            with self.second.key_lock(KEY, stop=stop, sleep=sleep):
+                self.fail("a stopped wait was served the lock")
+        self.assertEqual(caught.exception.reason, "cancelled")
+        with self.first.try_key_lock(KEY) as held:
+            self.assertTrue(held)  # the stopped wait let the lock go
+
     def test_shared_holders_coexist_and_exclude_an_exclusive_one(self):
         def busy():
             return "busy"  # stops a wait at once: the lock was held

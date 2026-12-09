@@ -153,7 +153,8 @@ an existing tag is never adopted.
 
 Locks. Store locks are flocks of their own open files: a holder in another root, process or thread conflicts alike.
 A wait tries a held lock again every second and stops within that second when what it waits for ends (a cancel, the
-grant closing, the session lost, the stage's limit). The order is a key's lock, then `evict.lock`, then `ledger.lock`,
+grant closing, the session lost, the stage's limit); a wait that ends in the lock checks that once more and lets the
+lock go when it ended meanwhile. The order is a key's lock, then `evict.lock`, then `ledger.lock`,
 then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
