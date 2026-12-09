@@ -177,6 +177,10 @@ gets the digest of its linux/amd64 manifest and of that image's config, without 
 | a tag | `no such manifest`, or no linux/amd64 manifest | `image_base_not_found` (`details.ref`), whatever was recorded |
 | a tag | anything else: network, 5xx, refused or unauthorized, no answer in 120 s | the recorded digest, `registry_checked: false`; without one `image_registry_unavailable` (`details.ref`) |
 
+The registry's answer is a list of manifests, one per platform, or a lone manifest. Of a list, the entry whose platform
+is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
+it names a platform.
+
 An image of the daemon is never an external image. Of several references the worst outcome stands,
 `image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
 when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
