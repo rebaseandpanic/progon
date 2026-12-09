@@ -18,6 +18,13 @@ folder of the chain, neighbours first, is present, waited for (another stage bui
 bases materialized, its neighbours' images exported, the builder run (`ctx.image_builder`). The final image is handed
 out under the eviction lock (shared) and protected in `uses/` until the grant is released.
 
+One build of a key at a time, from any root of the daemon: the holder of `keys/<key>.lock` builds it, the others wait
+for the lock. A waiter that gets it finds the image (`waited`), or the failure of the attempt that ran while it waited
+(`attempts/<key>/<attempt>/outcome.json`: it ends with that error and that attempt's log, and does not build again),
+or neither: the holder left (cancel, a closed grant, a lost session, its time limit, its death) and the waiter builds
+the key itself. A waiter's own leaving never stops the build it waits for. A waiter whose time limit passes ends at
+once, `mode: wait`, with what the build it waits for has logged so far, or that it had not started its steps.
+
 The record, its logs and the outcome stay until the grant is released (a client that comes back finds the outcome).
 """
 
@@ -52,6 +59,7 @@ LOG_HEAD = LOG_LIMIT // 2
 LOG_SLACK = 1024 * 1024  # how far the tail file grows past what is kept before it is cut
 LOG_MARKER = b"\n[... the log is truncated here: its start and its end are kept ...]\n"
 TAIL_LINES, TAIL_CHARS = 20, 200
+ATTEMPT_LOG = "build"  # the log of an attempt at a key in its directory of the image store, what its waiters read
 START_LIMIT = 3  # executors started for one stage: a stage whose executor keeps dying fails
 MODES = ("resolving", "waiting", "building", "evicting", "materializing", "awaiting_context", "present")
 RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
@@ -84,6 +92,11 @@ def root_hash(root):
 
 def uses_path(image_store_path, root, gid):
     return Path(image_store_path) / "uses" / ("%s-%s.json" % (root_hash(root), gid))
+
+
+def attempt_log(image_store, key, attempt):
+    """The log of an attempt at `key`, kept beside it in the image store (head and tail, like a folder's log)."""
+    return Log(image_store.attempt_dir(key, attempt), ATTEMPT_LOG, prefix="")
 
 
 def read_record(root, gid):
@@ -356,7 +369,7 @@ def _closed_reason(ctx, gid):
     if record is None or record.get("cancel"):
         return "cancelled"
     grant = store.read_grant(ctx.root, gid)
-    if grant is None or grants.is_terminal(grant) or grant.get("closing"):
+    if grant is None or grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
         return "grant_closed"
     return None
 
@@ -433,6 +446,7 @@ class _Executor:
         self.store = None
         self.started = ctx.monotonic()
         self.waiting = False
+        self.waited = None  # (folder, key) while the stage waits for another stage's build of the key
 
     # the outcome
 
@@ -468,9 +482,15 @@ class _Executor:
         if reason == "timeout":
             mode = "wait" if current["mode"] == "waiting" else "build"
             message = "the image stage took longer than its %d s" % self.request["timeout_seconds"]
-            details = {"mode": mode, "started_steps": current["step"] is not None}
-            if current["step"] is None:
+            started_steps = current["step"] is not None
+            if mode == "wait":
+                started_steps = self.snapshot()
+                if not started_steps:
+                    message += (": the build it waits for had not started its steps (the run that builds it is "
+                                "resolving or materializing its bases)")
+            elif current["step"] is None:
                 message += ": the build had not started its steps (%s)" % current["mode"]
+            details = {"mode": mode, "started_steps": started_steps}
         else:
             message = {"cancelled": "the image stage was cancelled",
                        "grant_closed": "the grant was closed during the image stage",
@@ -487,6 +507,40 @@ class _Executor:
             self.logs[folder].write(("error: %s\n" % message).encode())
             details.setdefault("tail", self.logs[folder].tail())
         return {"code": code, "message": message, "details": details}
+
+    def snapshot(self):
+        """At a waiter's time limit: what the build it waits for has logged so far, in the folder's log; whether it
+        has (an attempt that runs and has written)."""
+        if self.waited is None:
+            return False
+        folder, key = self.waited
+        attempt = self.store.read_attempt(key)
+        if attempt is None or self.store.read_outcome(key, attempt) is not None:
+            return False
+        data, _ = attempt_log(self.store, key, attempt).read_view(0, LOG_LIMIT)
+        if not data:
+            return False
+        self.logs[folder].write(b"the build it waits for, so far:\n" + data
+                                + (b"" if data.endswith(b"\n") else b"\n"))
+        return True
+
+    def seen_attempt(self, key):
+        """The key's attempt and whether it had ended in a failure, when the wait began."""
+        attempt = self.store.read_attempt(key)
+        return attempt, attempt is not None and self.store.read_outcome(key, attempt) is not None
+
+    def shared_failure(self, item, seen):
+        """After the wait: the failure of the attempt that ran during it, ended with as that attempt's own (its code,
+        its message, its log); None when the holder left without an outcome and this stage builds the key."""
+        attempt = self.store.read_attempt(item.key)
+        if attempt is None or (attempt, True) == seen:
+            return
+        error = self.store.read_outcome(item.key, attempt)
+        if error is None:
+            return
+        data, _ = attempt_log(self.store, item.key, attempt).read_view(0, LOG_LIMIT)
+        self.logs[item.folder].write(data)
+        raise ProgonError(error["code"], error["message"], dict(error["details"], folder=item.folder))
 
     def current(self):
         record = read_record(self.ctx.root, self.gid)
@@ -596,10 +650,15 @@ class _Executor:
                 held.close()
                 self.at("waiting", item.folder)
                 self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
+                seen, self.waited = self.seen_attempt(item.key), (item.folder, item.key)
                 held.enter_context(self.store.key_lock(item.key, stop=self.stop, sleep=self.ctx.sleep))
+                self.waited = None
                 image_id = self.store.ready_image(item.key, self.ctx.docker)
                 if image_id is not None:
                     return self.present(item, image_id, "waited", started, locked=True)
+                self.shared_failure(item, seen)
+                self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
+                self.at("resolving", item.folder)
             for name in item.refs:
                 self.materialize(item.folder, self.resolved[name])
             for neighbour in item.neighbours.values():
@@ -762,8 +821,8 @@ class Log:
     absolute offsets (a dropped middle is skipped); a folder's log is read as its view, head + marker + tail, at most
     LOG_LIMIT bytes, whose size is fixed once the folder is done."""
 
-    def __init__(self, directory, name):
-        self.base = Path(directory) / ("stage" if name is None else "folder-" + name)
+    def __init__(self, directory, name, prefix="folder-"):
+        self.base = Path(directory) / ("stage" if name is None else prefix + name)
 
     def _part(self, suffix):
         return self.base.with_name(self.base.name + suffix)

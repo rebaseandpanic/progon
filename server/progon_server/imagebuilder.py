@@ -4,6 +4,11 @@ and its record and keymeta are written.
 
 One attempt:
 
+  0. the fence: every container of another attempt at the key (`progon.image.keyhash`, any grant, any root of the
+     daemon: one whose executor died and left it running) is removed, and its absence seen, before the attempt is
+     written to `keys/<key>.attempt`; only the attempt that file names is imported, tagged and recorded, so a late
+     output of an earlier one is never published. The attempt's log is also written to
+     `attempts/<key>/<attempt>/build.*`, which the stages waiting for the key read;
   1. the inputs (imageinputs): the Dockerfile rewritten to synthetic context names and the source policy that denies
      `docker-image://*`, written to `attempts/<key>/<attempt>/`, and each context an image of `oci/` by its digest;
   2. the attempt's container `pg-<12>-imgbuild`, from the builder image (`buildkit.runner_image`) with the
@@ -23,8 +28,10 @@ One attempt:
      manifest (the containerd image store names an image by it). Only then is it tagged `progon-image:<key>` (a tag
      there before, without a record, is replaced, never adopted) and its keymeta and record written.
 
-The container, its network and the attempt's directory go when the attempt ends, however it ends; a failed or
-stopped attempt leaves no image under the key, no record, no keymeta and no temporary name.
+The container, its network and the attempt's inputs and output go when the attempt ends, however it ends; a failed
+or stopped attempt leaves no image under the key, no record, no keymeta and no temporary name. A failed attempt that
+is still the key's leaves its log and `outcome.json` (the error): the stages that waited for it end with that error
+and that log and do not build it again. A stopped one leaves nothing: the next holder of the lock builds the key.
 """
 
 import base64
@@ -35,10 +42,9 @@ import re
 import secrets
 import shutil
 import tarfile
-from pathlib import Path
 
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imageinputs, imageoci, imageready
-from . import imagestore, store
+from . import imagestage, imagestore, store
 from .errors import ProgonError
 from .imagestore import Stopped
 
@@ -66,9 +72,20 @@ LINE_LIMIT = 64 * 1024  # bytes of one line of buildctl's output kept; the rest 
 def build(ctx, job):
     attempt = secrets.token_hex(8)
     started = ctx.monotonic()
-    directory = Path(job.store.path) / "attempts" / job.key / attempt
+    directory = job.store.attempt_dir(job.key, attempt)
     made = {}
+    failure = None
     try:
+        _fence(ctx, job, attempt)
+        directory.mkdir(mode=0o700, parents=True)
+        job.store.write_attempt(job.key, attempt)
+        own, shared = job.log, imagestage.attempt_log(job.store, job.key, attempt)
+
+        def log(data):
+            own(data)
+            shared.write(data)
+        job.log = log
+        job.log(("attempt %s at %s: the builder starts\n" % (attempt, job.key)).encode())
         inputs = _inputs(job)
         written = imageinputs.write(job.store, job.key, attempt, inputs)
         out = directory / "out"
@@ -76,11 +93,56 @@ def build(ctx, job):
         cid = _start(ctx, job, attempt, written, out, made)
         temporary = "%s:%s" % (ATTEMPT_REPOSITORY, attempt)
         _run(ctx, job, cid, inputs, temporary)
-        return _import(ctx, job, out / ARCHIVE, temporary, started)
+        return _import(ctx, job, out / ARCHIVE, temporary, started, attempt)
+    except ProgonError as exc:
+        failure = exc
+        raise
     finally:
         _remove(ctx, made)
-        shutil.rmtree(directory, ignore_errors=True)
-        _remove_empty(directory.parent)
+        _end_attempt(job, attempt, directory, failure)
+
+
+def keyhash(key):
+    return hashlib.sha256(key.encode("ascii")).hexdigest()
+
+
+def _fence(ctx, job, attempt):
+    """Remove every container of another attempt at the key, whoever made it, until none is listed: a builder whose
+    executor died runs on, and two attempts at one key never run at once."""
+    label = "%s=%s" % (LABEL_KEYHASH, keyhash(job.key))
+    while True:
+        _check_stop(job)
+        others = []
+        for cid in ctx.docker.list_containers(label):
+            info = ctx.docker.inspect_container(cid) or {}
+            if ((info.get("Config") or {}).get("Labels") or {}).get(LABEL_ATTEMPT) != attempt:
+                others.append(cid)
+        if not others:
+            return
+        for cid in others:
+            job.log(("removing the builder of an earlier attempt at this image: %s\n" % cid[:12]).encode())
+            try:
+                ctx.docker.remove_container(cid)
+            except ProgonError:
+                pass  # listed again below: the attempt does not start while it is there
+        ctx.sleep(POLL_SECONDS)
+
+
+def _end_attempt(job, attempt, directory, failure):
+    """The attempt's inputs and output removed; a failure of the key's current attempt kept with its log."""
+    current = job.store.read_attempt(job.key) == attempt
+    if failure is not None and current and directory.is_dir():
+        job.store.write_outcome(job.key, attempt, {"code": failure.code, "message": failure.message,
+                                                   "details": dict(failure.details)})
+        for item in directory.iterdir():
+            if item.name != "outcome.json" and not item.name.startswith(imagestage.ATTEMPT_LOG + "."):
+                if item.is_dir():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    _discard(item)
+        return
+    shutil.rmtree(directory, ignore_errors=True)
+    _remove_empty(directory.parent)
 
 
 # ---- the inputs ------------------------------------------------------------------------------------------------------
@@ -105,7 +167,7 @@ def name(gid):
 
 def labels(grant, attempt, key):
     return {grants.LABEL_GRANT: grant["grant_id"], grants.LABEL_OWNER: grant["owner"], buildkit.LABEL_ROLE: ROLE,
-            LABEL_ATTEMPT: attempt, LABEL_KEYHASH: hashlib.sha256(key.encode("ascii")).hexdigest()}
+            LABEL_ATTEMPT: attempt, LABEL_KEYHASH: keyhash(key)}
 
 
 def container_arguments(ctx, grant, builder, attempt, key, mounts):
@@ -414,13 +476,21 @@ class Stream:
 
 # ---- the import ------------------------------------------------------------------------------------------------------
 
-def _import(ctx, job, archive, temporary, started):
+def _check_attempt(job, attempt):
+    """Only the key's attempt publishes (`keys/<key>.attempt`): one another holder replaced stops here."""
+    if job.store.read_attempt(job.key) != attempt:
+        raise ProgonError("docker_error", "another attempt at the image replaced this one",
+                          {"folder": job.folder, "reason": "attempt_replaced"})
+
+
+def _import(ctx, job, archive, temporary, started, attempt):
     root, config_digest, config = _archive_image(archive, job.folder)
     daemon = ctx.image_daemon or imageexternal.Daemon()
     reference = imagestore.image_reference(job.key)
     loaded = tagged = False
     try:
         _check_stop(job)
+        _check_attempt(job, attempt)
         job.log(b"importing the image\n")
         daemon.load(str(archive), job.stop)
         loaded = True
@@ -430,6 +500,7 @@ def _import(ctx, job, archive, temporary, started):
                               % (image_id, root), {"folder": job.folder, "reason": "image_mismatch",
                                                    "image_id": image_id, "manifest_digest": root})
         _check_stop(job)
+        _check_attempt(job, attempt)
         daemon.tag(image_id, reference)
         tagged = True
         daemon.remove(temporary)

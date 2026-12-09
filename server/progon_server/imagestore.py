@@ -16,7 +16,10 @@ or a directory others may write make the store unusable for building (`Unusable`
 Files of the store. A file written once (`format`, `anchor.json`) is written aside and linked into place, so an
 existing one wins; the others are replaced whole (temporary file, fsync, rename, fsync of the directory):
   keys/<key>.json        the record of a key image: it confirms the image (`ready_image`)
-  keys/<key>.lock        flock of the build of the key
+  keys/<key>.lock        flock of the build of the key: its holder alone builds it
+  keys/<key>.attempt     the attempt at the key's build its holder runs now; only that attempt publishes
+  attempts/<key>/<attempt>/  that attempt's inputs and output while it runs; its log (`build.*`), and when it failed
+                         its `outcome.json`, are what the stages that waited for it share
   keymeta/<key>.json     what the key's result is made of (config digest, ONBUILD triggers, inputs); outlives the image
   externals/tags/<sha256 of a normalized reference>.json  the registry's latest answer for it: {ref, manifest_digest,
                          config_digest, checked_at}
@@ -56,6 +59,7 @@ REPOSITORY = "progon-image"  # the repository of key images: `progon-image:<key>
 KEY_PATTERN = re.compile(r"[0-9a-f]{64}")
 IMAGE_ID_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 RECORD_LIMIT = 1024 * 1024  # bytes of a record or keymeta file read at most; a longer one is unreadable
+ATTEMPT_PATTERN = re.compile(r"[0-9a-f]{16}")
 WAIT_INTERVAL = 1.0  # seconds between two tries of a held flock: a stop is seen within this
 
 # The reasons a store cannot serve (protocol §3 `status.image_build.reason`)
@@ -328,6 +332,39 @@ class Store:
     def keymeta_path(self, key):
         _require_key(key)
         return self.path / "keymeta" / (key + ".json")
+
+    # attempts ------------------------------------------------------------------------------------------------------
+
+    def attempt_dir(self, key, attempt):
+        _require_key(key)
+        if not isinstance(attempt, str) or ATTEMPT_PATTERN.fullmatch(attempt) is None:
+            raise ValueError("not an attempt: %r" % (attempt,))
+        return self.path / "attempts" / key / attempt
+
+    def read_attempt(self, key):
+        """The attempt `keys/<key>.attempt` names, or None."""
+        _require_key(key)
+        document = _read_json(self.path / "keys" / (key + ".attempt"))
+        attempt = document.get("attempt") if isinstance(document, dict) and document.get("key") == key else None
+        return attempt if isinstance(attempt, str) and ATTEMPT_PATTERN.fullmatch(attempt) else None
+
+    def write_attempt(self, key, attempt):
+        """Name `attempt` the key's attempt; written by the holder of the key's lock only, after the containers of
+        any other attempt at the key are gone."""
+        self.attempt_dir(key, attempt)
+        store.write_json(self.path / "keys" / (key + ".attempt"), {"key": key, "attempt": attempt})
+
+    def read_outcome(self, key, attempt):
+        """The failure an attempt ended with: {code, message, details}, or None (it runs, it succeeded, it stopped)."""
+        document = _read_json(self.attempt_dir(key, attempt) / "outcome.json")
+        error = document.get("error") if isinstance(document, dict) else None
+        if not isinstance(error, dict) or not isinstance(error.get("code"), str) \
+                or not isinstance(error.get("message"), str) or not isinstance(error.get("details"), dict):
+            return None
+        return error
+
+    def write_outcome(self, key, attempt, error):
+        store.write_json(self.attempt_dir(key, attempt) / "outcome.json", {"error": error})
 
     # records -------------------------------------------------------------------------------------------------------
 

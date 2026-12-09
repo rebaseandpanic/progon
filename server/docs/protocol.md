@@ -120,7 +120,8 @@ same directory.
   health.json                {builder{ok, at, message}}: the latest start of a builder (§3)
   inventory.json             {measured_at, filesystems[{st_dev, evictable_bytes}]}: what eviction could free (§3)
   keys/<key>.json            the record of a key image: {key, image_id, ...}
-  keys/<key>.lock            flock held by the build of the key
+  keys/<key>.lock            flock held by the build of the key: its holder alone builds it
+  keys/<key>.attempt         the attempt `<a>` at the key that holder runs; only that attempt publishes (§5)
   keymeta/<key>.json         {key, config_digest, onbuild[], ...}: what the key's result is made of; kept when its
                              image is evicted
   externals/tags/<h>.json    {ref, manifest_digest, config_digest, checked_at}: the registry's latest answer for an
@@ -142,8 +143,10 @@ same directory.
                              grant's open marker) is gone holds nothing
   oci.lock                   flock of the `oci/` index
   oci/                       one OCI image layout of the images a builder reads by digest (below)
-  attempts/<key>/<a>/        one build of the key (§5 "Building a folder"): `df/Dockerfile`, `policy.json` and `out/`;
-                             removed when the build ends
+  attempts/<key>/<a>/        one build of the key (§5 "Building a folder"): `df/Dockerfile`, `policy.json`, `out/` and
+                             its log `build.*`, removed when the build ends; a failed attempt that is still the key's
+                             keeps only `outcome.json` (its error) and its log, which the stages that waited for it
+                             read
 ```
 
 Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
@@ -461,7 +464,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   `seconds`, `logs[{folder, size, complete}]` (the size of each log to read with `--log` before `release`). On failure
   `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
-  `details.reason` `cancelled`, `grant_closed` or `session_lost`.
+  `details.reason` `cancelled`, `grant_closed` (the grant's record says `closing`, or its open marker is gone) or
+  `session_lost`.
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
@@ -475,12 +479,23 @@ absent, and its derived image, §6); the keys of the chain (§5; an external bas
 stored first, its config being new). A final key whose image is ready is `present` then, with nothing pulled, exported
 or waited for (the registries unasked when the tags were checked within `image_check_seconds`, the bases neither
 stored nor asked otherwise). Else each folder of the chain, neighbours first: a ready key is `present`; a key another
-stage builds is waited for (`waited` when it got ready); else its bases are stored (§2 "Image store"; a base whose
+stage builds is waited for (`waited` when it got ready, below); else its bases are stored (§2 "Image store"; a base whose
 registry cannot be reached and that is not stored whole is `image_registry_unavailable`), its neighbours' images
 exported, and it is built (`built`). A folder that fails ends the stage: its dependants are not built, and the error
 names it. Each key the stage uses gets the grant's project and folder in its record (`projects`) and its `used_at`.
 The final image is handed out under `evict.lock` (shared): its key checked, the grant's line in `uses/` written, the
 key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
+
+One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
+stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock finds the key's image (`waited`,
+its `used_at` written); or the failure of the attempt that ran while it waited (its `outcome.json`): it ends with
+that code and message and that attempt's log in its folder's log, and does not build the key again (a failure is not
+remembered: a stage that comes later builds it); or neither, when the holder left without an outcome (`--cancel`, a
+closed grant, a lost session, its time limit, a dead executor): then the waiter builds the key itself, from the start.
+A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
+A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
+gets what the attempt it waits for has logged so far (`started_steps: true`), or, before any attempt runs (the holder
+resolves or stores its bases), the message says that the build had not started its steps.
 
 Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
 `image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,
@@ -904,6 +919,12 @@ folder used by two projects has one key.
 ### Building a folder
 
 The stage that holds the key's flock builds the folder in one attempt `<a>` (16 hex digits):
+
+- Fence. Every container labelled `progon.image.keyhash` of the key with another `progon.image.attempt` (any grant,
+  any root of the daemon: a builder whose executor died runs on) is removed, and listed again until none is; only
+  then is `<a>` written to `keys/<key>.attempt` and the attempt started. The image is loaded, tagged and recorded only
+  while that file names `<a>`, so a late output of an earlier attempt is never published. The attempt's log is also
+  `attempts/<key>/<a>/build.*`, which its waiters read.
 
 - Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
   `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file

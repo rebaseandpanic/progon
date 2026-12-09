@@ -129,8 +129,9 @@ class Builder(StageCase):
         answer = self.run_stage(grant, folders, final)
         return grant, answer
 
-    def assert_nothing_under(self, key):
-        """No image, record, keymeta, temporary name, attempt or attempt container is left of `key`."""
+    def assert_nothing_under(self, key, failed=False):
+        """No image, record, keymeta, temporary name, attempt or attempt container is left of `key`; a failed attempt
+        keeps only its outcome and its log, which the stages that waited for it read."""
         image_store = self.store()
         reference = imagestore.image_reference(key)
         self.assertIsNone(image_store.read_record(key))
@@ -139,7 +140,13 @@ class Builder(StageCase):
         self.assertNotIn(reference, self.daemon.ids)
         self.assertEqual([name for name in self.daemon.ids if name.startswith(imagebuilder.ATTEMPT_REPOSITORY)], [])
         attempts = Path(self.site.image_store) / "attempts" / key
-        self.assertEqual(list(attempts.iterdir()) if attempts.exists() else [], [])
+        left = sorted(attempts.iterdir()) if attempts.exists() else []
+        if not failed:
+            self.assertEqual(left, [])
+        for directory in left:
+            names = {item.name for item in directory.iterdir()}
+            self.assertIn("outcome.json", names)
+            self.assertLessEqual(names, {"outcome.json", "build.head", "build.tail", "build.dropped"})
         self.assert_no_attempt_objects()
 
     def assert_no_attempt_objects(self):
@@ -351,7 +358,7 @@ class FailureTest(Builder):
             getattr(self, name)["app"] = value
         _, answer = self.build(self.FOLDERS)
         self.assertEqual(answer["state"], "failed", answer)
-        self.assert_nothing_under(self.attempts[-1]["key"])
+        self.assert_nothing_under(self.attempts[-1]["key"], failed=True)
         return answer["outcome"]["error"]
 
     def test_a_failed_step(self):
