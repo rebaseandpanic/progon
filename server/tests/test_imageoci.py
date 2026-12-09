@@ -1,5 +1,6 @@
 """The image store's shared OCI layout (protocol §2 "Image store"): writers, eviction, recovery, unique size."""
 
+import fcntl
 import hashlib
 import io
 import json
@@ -299,8 +300,23 @@ class ConcurrencyTest(LayoutCase):
             waiting.set()
             quick(seconds)
 
+        real_replace, held_at_publication = os.replace, []
+
+        def replace(source, target):  # the moment index.json is replaced: is oci.lock held by the writer?
+            if str(target) == str(self.oci / "index.json"):
+                fd = os.open(self.store.path / "oci.lock", os.O_RDWR | os.O_CLOEXEC)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)  # another open file conflicts with a holder
+                    held_at_publication.append(False)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    held_at_publication.append(True)
+                finally:
+                    os.close(fd)
+            return real_replace(source, target)
+
         outcome = {}
-        with mock.patch.object(imageoci, "_write_blob", write_blob):
+        with mock.patch.object(imageoci, "_write_blob", write_blob), mock.patch.object(os, "replace", replace):
             thread = threading.Thread(target=lambda: outcome.setdefault("descriptor", imageoci.add(
                 self.store, image.path, imageoci.root_name("ext", image.digest), sleep=sleep)))
             thread.start()
@@ -311,6 +327,7 @@ class ConcurrencyTest(LayoutCase):
                 self.assertTrue(waiting.wait(10), "the writer published without waiting for oci.lock")
                 self.assertFalse((self.oci / "index.json").exists())
             thread.join(10)
+        self.assertEqual(held_at_publication, [True], "index.json was replaced without oci.lock held")
         self.assertEqual(outcome["descriptor"]["digest"], image.digest)
         self.assert_resolves()
 
