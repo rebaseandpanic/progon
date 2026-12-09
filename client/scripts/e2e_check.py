@@ -215,7 +215,7 @@ def _check_steps(row, workspace, here):
     `build_log_lines` and `build_log_sequence` texts;
     `attempt_token` a text and `summary_tail_max` a count of 1 or more, each on a row whose image stage fails;
     `new_attempt` true, with `attempt_token` and `same_vm_as`; `image_reference` a text; `no_image_build` true,
-    without a key that expects an image stage."""
+    without a key that expects an image stage, `stages.image` other than `absent` or `failed_stages` naming `image`."""
     if "edit" in row:
         edits = row["edit"]
         if not isinstance(edits, list) or not edits:
@@ -268,6 +268,14 @@ def _check_steps(row, workspace, here):
         if expecting:
             raise SetError("%s: `no_image_build` says the run has no image stage, which %s expect%s" % (
                 here, ", ".join("`%s`" % key for key in expecting), "s" if len(expecting) == 1 else ""))
+        stages = row.get("stages")
+        image = stages.get("image", "absent") if isinstance(stages, dict) else "absent"
+        if image != "absent":
+            raise SetError('%s: `no_image_build` says the run has no image stage, which `stages.image = "%s"` '
+                           'expects (only "absent" goes with it)' % (here, image))
+        if "image" in row.get("failed_stages", []):
+            raise SetError("%s: `no_image_build` says the run has no image stage, which `failed_stages` naming "
+                           "`image` expects" % here)
 
 
 def row_key(project, row):

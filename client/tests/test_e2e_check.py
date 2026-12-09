@@ -1875,6 +1875,13 @@ class StepsTest(unittest.TestCase):
                                                   "which `images` expects"),
             "no image build and a build log": ("", 'no_image_build = true\nbuild_log_lines = ["x"]\npair = true\n',
                                                "which `pair`, `build_log_lines` expect"),
+            "no image build and an image stage that ends well": ("", 'no_image_build = true\n'
+                                                                 'stages = { image = "ok" }\n',
+                                                                 'which `stages.image = "ok"` expects'),
+            "no image build and an image stage that fails": ("", 'no_image_build = true\nstages = { image = "fail" }\n',
+                                                             'which `stages.image = "fail"` expects'),
+            "no image build and a failed image stage": ("", 'no_image_build = true\nfailed_stages = ["image"]\n',
+                                                        "which `failed_stages` naming `image` expects"),
             "an attempt token that is not a text": ("", 'failed_stages = ["image"]\nattempt_token = 1\n',
                                                     "`attempt_token`"),
             "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
@@ -1915,6 +1922,9 @@ class StepsTest(unittest.TestCase):
             + 'same_image_ids = true\npair = true\nbuild_log = ["image base"]\n[row.images]\nbase = "present"\n'
             'app = "built"\n[[row.edit]]\nfile = ".progon/images/app/hello.txt"\ntext = "2"\n'), "a")
         self.assertEqual(found[1][1]["edit"], [{"file": ".progon/images/app/hello.txt", "text": "2"}])
+        plain = check.parse_expectations(check.tomllib.loads(
+            'project = "a"\n' + self.ROWS + 'no_image_build = true\nstages = { image = "absent", test = "ok" }\n'), "a")
+        self.assertEqual(plain[0][1]["stages"], {"image": "absent", "test": "ok"})
 
     # -- a sequence ----------------------------------------------------------------------------------------------------
 
