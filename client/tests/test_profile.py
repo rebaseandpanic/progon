@@ -376,7 +376,7 @@ class ImageBuildTest(unittest.TestCase):
     def test_a_kind_s_image_build_replaces_the_inherited_image(self):
         """R042 (a), SC-018: the kind builds, the others take the image of [defaults]."""
         path = self.write(defaults='image = "golang:1.27"', unit='image_build = "ci"')
-        for args in ((), ("--background",), ("--split", "2")):
+        for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
             with self.subTest(args=args):
                 unit, lint = self.resolved(path, "unit", *args), self.resolved(path, "lint", *args)
                 self.assertEqual((unit.image_build, unit.image), ("ci", None))
@@ -388,7 +388,7 @@ class ImageBuildTest(unittest.TestCase):
         """R042 (b): the inherited time limit goes with the image_build it came with, and is no refusal."""
         path = self.write(defaults='image_build = "ci"\nimage_build_timeout_seconds = 600',
                           unit='image = "golang:1.27"')
-        for args in ((), ("--background",), ("--split", "2")):
+        for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
             with self.subTest(args=args):
                 unit, lint = self.resolved(path, "unit", *args), self.resolved(path, "lint", *args)
                 self.assertEqual((unit.image, unit.image_build, unit.image_build_timeout_seconds),
