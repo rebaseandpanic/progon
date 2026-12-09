@@ -37,6 +37,7 @@ from pathlib import Path
 from . import imagestore, store
 
 ROOT_ANNOTATION = "progon.root"
+REFERRER_ANNOTATION = "io.containerd.manifest.subject"  # a referrer of an image in an export's index
 ROOT_KINDS = ("ext", "key")
 INDEX_MEDIA_TYPES = ("application/vnd.oci.image.index.v1+json",
                      "application/vnd.docker.distribution.manifest.list.v2+json")
@@ -109,12 +110,14 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
 
 
 def archive_roots(archive):
-    """The digests the index of a `GET /images/get` archive names: an export of one platform names that platform's image
-    manifest, never the multi-platform index it came from."""
+    """The digests of the images the index of a `GET /images/get` archive names: an export of one platform names that
+    platform's image manifest, never the multi-platform index it came from. The image's referrers (attestations such
+    as a build's provenance), which the daemon writes next to it with the annotation REFERRER_ANNOTATION, are no
+    image of the archive and are left out."""
     with tarfile.open(archive, "r:*") as tar:
         index = _archive_index(tar)
     return [descriptor.get("digest") for descriptor in (index or {}).get("manifests") or ()
-            if isinstance(descriptor, dict)]
+            if isinstance(descriptor, dict) and REFERRER_ANNOTATION not in (descriptor.get("annotations") or {})]
 
 
 def _archive_index(tar):

@@ -42,7 +42,8 @@ class Archive:
     `pinned_index`: the image is the child of a multi-platform index (linux/amd64 only when `amd64`), `pin` is that
     index's digest, and the archive still holds only the child, without the index."""
 
-    def __init__(self, name, onbuild=(), layer=b"layer", pinned_index=False, amd64=True):
+    def __init__(self, name, onbuild=(), layer=b"layer", pinned_index=False, amd64=True, referrer=False,
+                 second_root=False):
         self.blobs = {}
         layer_descriptor = self._blob(layer * 16)
         config = _json({"os": "linux", "architecture": "amd64", "config": {"OnBuild": list(onbuild)},
@@ -64,8 +65,17 @@ class Archive:
             self.inspected = {"Descriptor": {"mediaType": OCI_INDEX, "digest": self.pin, "size": len(document)},
                               "Manifests": [self._summary(child["digest"], child["platform"]["architecture"])
                                             for child in children]}
-        index = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": [
-            dict(top, annotations={"io.containerd.image.name": name})]})
+        roots = [dict(top, annotations={"io.containerd.image.name": name})]
+        if referrer:  # a build's provenance, written next to the image as the daemon's export of one platform does
+            attestation = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": {
+                "mediaType": "application/vnd.oci.empty.v1+json", "digest": _digest(b"{}"), "size": 2}, "layers": []})
+            self.referrer = _digest(attestation)
+            roots.append(dict(self._blob(attestation), mediaType=OCI_MANIFEST, annotations={
+                "io.containerd.manifest.subject": self.digest, "vnd.docker.reference.type": "attestation-manifest"}))
+        if second_root:  # another image of the archive, no referrer
+            other = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": self.config, "layers": []})
+            roots.append(dict(self._blob(other), mediaType=OCI_MANIFEST))
+        index = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": roots})
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w") as tar:
             for path, data in [("oci-layout", _json({"imageLayoutVersion": "1.0.0"})), ("index.json", index)] + [
@@ -298,6 +308,39 @@ class PinnedIndexTest(Case):
             self.materialize_pin(reference, image)
         self.assertEqual(caught.exception.code, "docker_error")
         self.assertEqual(self.daemon.present, set())
+
+
+class ReferrerTest(Case):
+    """An export of one platform names the image's referrers (attestations) next to it in its index."""
+
+    def test_a_resolved_tag_whose_export_carries_an_attestation_is_materialized_as_its_image(self):
+        self.image = Archive(REFERENCE, onbuild=["COPY . /app"], referrer=True)
+        self.target = "docker.io/library/alpine@" + self.image.digest
+        self.daemon.archives = {self.target: self.image}
+        record = self.materialize()
+        self.assertEqual((record["image_digest"], record["config_digest"]),
+                         (self.image.digest, self.image.config["digest"]))
+        self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
+        stored = self.dir / "store" / "oci" / "blobs" / "sha256" / self.image.referrer.split(":", 1)[1]
+        self.assertFalse(stored.exists())  # referrers are not stored
+
+    def test_a_pinned_index_whose_export_carries_an_attestation_is_materialized_as_its_child(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True, referrer=True)
+        reference = "docker.io/library/alpine@" + image.pin
+        self.daemon.archives = {reference: image}
+        record = imageexternal.materialize(self.store, self.root, self.daemon, reference, image.pin, floor_bytes=0,
+                                           statvfs=lambda _path: PLENTY, sleep=lambda _seconds: None)
+        self.assertEqual(record["image_digest"], image.digest)
+        self.assertEqual(self.root_names(), ["ext:" + image.digest])
+
+    def test_a_second_root_that_is_no_referrer_is_refused(self):
+        self.image = Archive(REFERENCE, referrer=True, second_root=True)
+        self.target = "docker.io/library/alpine@" + self.image.digest
+        self.daemon.archives = {self.target: self.image}
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize()
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
 
 
 class TwoRootsTest(Case):

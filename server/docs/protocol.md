@@ -206,7 +206,8 @@ with the disk floor free on the daemon's filesystem and the store's: `docker pul
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
 process killed within a second of a stop; the image it stands for read from the daemon (above: the digest itself,
 or a pinned index's linux/amd64 child); `GET /images/get` of that name to `externals/incoming/`, whose root must be
-that image and nothing else; removal of that
+that image and nothing else (the image's referrers, attestations the daemon writes into the archive's index next to
+it with the annotation `io.containerd.manifest.subject`, are not roots and are not stored); removal of that
 name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
 touched); the export added to `oci/` as the root `ext:<image digest>` (the linux/amd64 image manifest); then
 `externals/manifests/<x>.json` from the image's config, which must be the one the registry named, under the digest
