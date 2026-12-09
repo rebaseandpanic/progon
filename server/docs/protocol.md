@@ -345,10 +345,13 @@ missing from the VM is no reason: the image stage pulls it as a run with `buildk
 `acquire --image-build` of a new request does not trust `status`: it reads `server.toml` and the id files again, asks
 the daemon (`GET /info`) whether it keeps images in containerd, checks the image store as a bind does before it
 writes (§2: the directory, `format`, `anchor.json` against the daemon, the volume's labels; a store that cannot serve
-is refused for that and left unchanged), records the answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`, a classic answer each time it is seen, so
-`status` names it for the next 600 s; a store not made yet is not made for it) and refuses a classic one before any
-binding, then binds the image store with the daemon (the volume, `anchor.json`; every
-later acquire checks the daemon against the anchor). It does so outside the root's locks and before a grant is made.
+is refused for that, as `image_store_conflict` even when the daemon's store is classic, and left unchanged), records
+the answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`; a store not made
+yet is not made for it) and refuses a classic one before any binding, then binds the image store with the daemon (the
+volume, `anchor.json`; every later acquire checks the daemon against the anchor). A classic answer is written again
+at each such acquire, so `status` names it for the 600 s after the latest; a containerd answer over an unchanged
+containerd record keeps the record as it is. The 600 s expiry clears only `image_store_not_containerd`: every other
+reason of the table is checked as before. It does so outside the root's locks and before a grant is made.
 A refusal is `image_builder_unavailable` (exit 10, `details{reason, hint}`, with `cause` and `path` for a store reason)
 and makes no grant; the reasons are those of the table. A replay of a request that has a grant is not checked: it
 answers as that grant does (its token, `idempotency_conflict`, or the grant's own end), whatever readiness is now. A
