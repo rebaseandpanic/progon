@@ -384,10 +384,12 @@ host's capacity and Docker daemon, so for maintenance of the whole VM drain ever
 ### Rollback
 
 A server older than project images (its `acquire` names no `image_build` feature) builds none:
-clients with an `image_build` profile take the VMs that do. What the newer server kept stays on the
-VM as data, since no release, expiry or gc ever removes it: the key images `progon-image:<key>` on
-the Docker daemon and the image store (`image_store`, default
-`$HOME/.local/state/progon-image-store` of the server user). Choose one of the two:
+clients with an `image_build` profile take the VMs that do. Two things the newer server kept stay on
+the VM. The key images `progon-image:<key>` on the Docker daemon outlive grants on any version: no
+release, expiry or gc removes them, only the newer server's eviction. The image store (`image_store`,
+default `$HOME/.local/state/progon-image-store` of the server user) is a cache whose contexts,
+roots and attempts the newer server's gc reclaims; the older server's gc does not know it, so what
+was in it at the rollback stays until removed. Choose one of the two:
 
 - remove them, as the server's SSH user, once no root on that Docker daemon runs a server with
   project images (drained and empty, as for an upgrade). Each tag goes by its name, unforced, so an
@@ -398,9 +400,13 @@ the Docker daemon and the image store (`image_store`, default
   rm -rf <image_store>
   ```
 
-- or keep them and accept the SSH trust model (§1): the older server's broker does not reserve the
-  repository `progon-image`, so its runs see the key images as ordinary local images of the daemon
-  and may run, save, tag or remove them by name ([SECURITY.md](../../SECURITY.md)). A newer server installed again later
+- or keep them and accept two things. The server's SSH user, like anyone with access to the Docker
+  daemon, can read, run, retag or remove the key images directly (the SSH trust model, §1). The
+  older server's broker does not reserve the repository `progon-image`, so to a run the key images
+  are ordinary local images of the daemon under its ordinary rules: a run reaches one only through
+  an image its own grant prepared (a profile `image` that names a key image is taken like any local
+  image), never tags it, and never removes an image another grant may use
+  ([SECURITY.md](../../SECURITY.md)). A newer server installed again later
   takes back what is left: a key image without its record, or a record whose image is gone, is
   built again, never adopted.
 
