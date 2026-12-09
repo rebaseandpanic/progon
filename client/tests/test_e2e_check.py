@@ -1648,12 +1648,30 @@ class TwoRootsTest(unittest.TestCase):
 IMAGE_FAILED_SUMMARY = "progon demo unit: INFRASTRUCTURE FAILURE (vm1, 3s)\nimage base: image_build_failed at step 2\n"
 
 
-def image_failed(run_id, vm):
+def image_failed(run_id, vm, kind="unit"):
     """A report of a run whose image stage failed at folder base: no result and no id of any folder, no runner."""
-    data = report(vm=vm, run_id=run_id, stages=[{"name": "image", "status": "fail", "reason": "base failed"}])
+    data = report(vm=vm, run_id=run_id, kind=kind,
+                  stages=[{"name": "image", "status": "fail", "reason": "base failed"}])
     data["meta"]["image_build"] = {"final": "app", "state": "failed", "images": [], "logs": [],
                                    "error": {"code": "image_build_failed", "folder": "base", "step": 2, "tail": []}}
     return data
+
+
+ATTEMPT, OTHER_ATTEMPT = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "6fa459ea-ee8a-3ca4-894e-db77e160355e"
+
+
+def attempt_summary(token):
+    """The summary of a run whose image stage failed at base, the last lines of the build with the step's line
+    `attempt-token <token>`."""
+    return IMAGE_FAILED_SUMMARY + "  | #5 attempt-token %s\n  | #5 ERROR: exit code: 3\n" % token
+
+
+def attempt_log(token):
+    """`progon show <run> --build-log` of that run: the step's command holds the text too, followed by the shell that
+    makes the token, and the step's output the token itself."""
+    return ("== image base: not built (image_build_failed) ==\n"
+            "#5 [2/2] RUN echo attempt-token $(cat /proc/sys/kernel/random/uuid); exit 3\n"
+            "#5 attempt-token %s\n#5 ERROR: exit code: 3\n" % token)
 
 
 class StepsTest(unittest.TestCase):
@@ -1717,6 +1735,26 @@ class StepsTest(unittest.TestCase):
             self.load()
         self.assertIn("a child: its edit is at step 1 of the project, which a again run at too", str(raised.exception))
 
+    def test_a_new_attempt_follows_a_row_that_reads_the_same_attempt_token(self):
+        failed = ('[[row]]\nkind = "%s"\nverdict = "INFRASTRUCTURE FAILURE"\nexit = 2\nfailed_stages = ["image"]\n'
+                  '%s')
+        again = 'same_vm_as = "a broken"\nnew_attempt = true\nattempt_token = "attempt-token"\n'
+        cases = {"the same text": ('attempt_token = "attempt-token"\n', None),
+                 "another text": ('attempt_token = "attempt"\n', "which needs the same `attempt_token`"),
+                 "none": ("", "which needs the same `attempt_token`")}
+        for case, (token, said) in cases.items():
+            with self.subTest(case):
+                self.project("a", rows=failed % ("broken", token) + failed % ("again", again))
+                self.project("b", adapter="shell")
+                self.listed("a broken", "a again", "b unit")
+                if said is None:
+                    self.assertEqual([r[1]["kind"] for r in self.load(["a"])], ["broken", "again"])
+                    continue
+                with self.assertRaises(check.SetError) as raised:
+                    self.load()
+                self.assertIn("a again: new_attempt compares its attempt token with that of a broken, " + said,
+                              str(raised.exception))
+
     def test_a_step_s_keys_are_refused_when_written_wrong(self):
         follow = 'same_vm_as = "a unit"\n'
         cases = {
@@ -1736,6 +1774,16 @@ class StepsTest(unittest.TestCase):
             "image ids of no run followed": ("", "same_image_ids = true\n", "same_vm_as"),
             "a pair that is not true": ("", "pair = 1\n", "`pair`"),
             "a build log that is not texts": ("", 'build_log = "image base"\n', "`build_log`"),
+            "an attempt token that is not a text": ("", 'failed_stages = ["image"]\nattempt_token = 1\n',
+                                                    "`attempt_token`"),
+            "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
+            "an attempt token of a build that does not fail": ("", 'attempt_token = "attempt-token"\n',
+                                                               "`failed_stages` must name `image`"),
+            "a new attempt that is not true": ("", follow + 'failed_stages = ["image"]\nattempt_token = "a"\n'
+                                               'new_attempt = 1\n', "`new_attempt`"),
+            "a new attempt without a token": ("", follow + "new_attempt = true\n", "`new_attempt`"),
+            "a new attempt of a row that follows none": ("", 'failed_stages = ["image"]\nattempt_token = "a"\n'
+                                                         "new_attempt = true\n", "`new_attempt`"),
             "a mode that is not octal": ('[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n"a" = "0800"\n',
                                          "", "octal"),
             "a mode given as a number": ('[workspace]\ncopy = "p"\nnonce = "base"\n[workspace.modes]\n"a" = 384\n',
@@ -1924,6 +1972,77 @@ class StepsTest(unittest.TestCase):
                                   and not line.startswith("       run ")], problems)
                 shown = [argv[argv.index("show") + 1:] for argv, _ in self.calls if "show" in argv]
                 self.assertEqual(shown, [["r1", "--build-log"], ["r2", "--build-log"]])
+
+    def test_a_pair_of_a_failed_build_shows_one_build_attempt_in_both_runs(self):
+        failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[], pair=True,
+                     attempt_token="attempt-token")
+        one, other = attempt_log(ATTEMPT), attempt_log(OTHER_ATTEMPT)
+        no_token = "== image base: not built (image_build_failed) ==\n#5 ERROR: exit code: 3\n"
+        cases = {
+            "the waiter joined the builder's attempt": (attempt_summary(ATTEMPT), one, 0, []),
+            "the waiter built the key on its own": (
+                attempt_summary(OTHER_ATTEMPT), other, 1,
+                ["       pair: the waiter's build attempt %s is not the builder's %s: it did not join the builder's "
+                 "build" % (OTHER_ATTEMPT, ATTEMPT)]),
+            "a summary of another attempt than its log": (
+                attempt_summary(OTHER_ATTEMPT), one, 1,
+                ["       attempt_token: the summary shows attempt %s, the build log %s" % (OTHER_ATTEMPT, ATTEMPT)]),
+            "a log of two attempts": (
+                attempt_summary(ATTEMPT), one + "#9 attempt-token %s\n" % OTHER_ATTEMPT, 1,
+                ["       attempt_token: the build log shows more than one attempt: %s, %s" % (ATTEMPT, OTHER_ATTEMPT)]),
+            "a log without the token": (
+                attempt_summary(ATTEMPT), no_token, 1,
+                ["       attempt_token: no line of the build log says 'attempt-token' with a token after it"]),
+            "a summary without the token": (
+                IMAGE_FAILED_SUMMARY, one, 1,
+                ["       attempt_token: no line of the summary says 'attempt-token' with a token after it"]),
+        }
+        for case, (summary, log, wanted_code, problems) in cases.items():
+            with self.subTest(case):
+                for run_dir in list(self.runs.iterdir()):
+                    shutil.rmtree(run_dir)
+                self.calls.clear()
+                self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+                self.finished("r2", image_failed("r2", "vm1"), 2, summary=summary)
+                self.live("r1", "building image base (step 2/2, 40s)")
+                logs = {"r1": (0, one), "r2": (0, log)}
+                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs))
+                self.assertEqual(code, wanted_code, lines)
+                self.assertEqual([line for line in lines if line.startswith("       ")
+                                  and not line.startswith("       run ")], problems)
+                shown = [argv[argv.index("show") + 1:] for argv, _ in self.calls if "show" in argv]
+                self.assertEqual(shown, [["r1", "--build-log"], ["r2", "--build-log"]])  # once each run
+
+    def test_a_step_that_builds_a_failed_key_again_shows_a_new_build_attempt(self):
+        failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[],
+                     attempt_token="attempt-token")
+        again = dict(failed, kind="again", same_vm_as="demo unit", new_attempt=True)
+        no_token = "== image base: not built (image_build_failed) ==\n#5 ERROR: exit code: 3\n"
+        cases = {
+            "built again": (attempt_log(ATTEMPT), OTHER_ATTEMPT, 0, []),
+            "the failure replayed": (
+                attempt_log(ATTEMPT), ATTEMPT, 1,
+                ["       new_attempt: its build attempt %s is the one of the run it follows: the key was not built "
+                 "again" % ATTEMPT]),
+            "the run followed shows no attempt": (
+                no_token, OTHER_ATTEMPT, 1,
+                ["       attempt_token: no line of the build log says 'attempt-token' with a token after it",
+                 "       new_attempt: the run it follows shows no attempt token to compare with"]),
+        }
+        for case, (first_log, token, wanted_code, problems) in cases.items():
+            with self.subTest(case):
+                for run_dir in list(self.runs.iterdir()):
+                    shutil.rmtree(run_dir)
+                self.calls.clear()
+                self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+                self.finished("r2", image_failed("r2", "vm1", kind="again"), 2, summary=attempt_summary(token))
+                logs = {"r1": (0, first_log), "r2": (0, attempt_log(token))}
+                code, lines = self.run_set([failed, again], self.fake(self.started("r1", "r2"), logs))
+                self.assertEqual(code, wanted_code, lines)
+                self.assertEqual([line for line in lines if line.startswith("       ")
+                                  and not line.startswith("       run ")], problems)
+                self.assertEqual(self.steps(), [("start", None), ("wait", None), ("show", None), ("start", "u@h2"),
+                                                ("wait", None), ("show", None)])
 
     def test_a_pair_s_builder_never_seen_building_fails_the_row_and_its_waiter_does_not_start(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)

@@ -33,6 +33,9 @@ a step starts, its `edit` (files of the tree written whole) is committed in the 
 those edits make. A step expects each image folder's result (`images`) and may expect the image ids of the run it
 follows (`same_image_ids`). A `pair` row runs twice at once from one root: the builder, and once its live state shows
 it building, the waiter alone on its VM; `build_log` checks `progon show <run> --build-log` of every run of a row.
+`attempt_token` reads the token of a failed build's attempt from each run's build log and summary: one in both runs of
+a pair (the waiter joined the builder's attempt), and, with `new_attempt`, another than the run the row follows (the
+key was built again).
 
 Exit 0: every row matches, known mismatches aside; 1: a mismatch; 2: the set cannot run (not whole, not understood,
 an image not resolved, a row progon refused to start, no VM configured).
@@ -101,7 +104,11 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
-            "build_log"}
+            "build_log", "attempt_token", "new_attempt"}
+# The token of a build attempt (`attempt_token`): the word right after the row's text on a line, letters and digits
+# first, then also `.`, `_`, `:` and `-` (a uuid, a number); the step's command, where the text is followed by the
+# shell that makes the token (`$(...)`, a quote), gives none.
+TOKEN_RE = r"\s*([0-9A-Za-z][0-9A-Za-z._:-]*)(?=\s|$)"
 # A step's edit of its scenario tree: a file of the tree, by its path in it, written whole with `text`.
 EDIT_KEYS = {"file", "text"}
 # A folder's result in meta.image_build.images (client/docs/model.md), or `absent`: no result of that folder.
@@ -194,7 +201,9 @@ def _check_modes(modes, here):
 
 def _check_steps(row, workspace, here):
     """The keys of a row in a sequence: `edit` and `same_image_ids` on a row that follows another (`same_vm_as`),
-    `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` texts."""
+    `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` texts;
+    `attempt_token` a text, on a row whose image stage fails; `new_attempt` true, with `attempt_token` and
+    `same_vm_as`."""
     if "edit" in row:
         edits = row["edit"]
         if not isinstance(edits, list) or not edits:
@@ -211,7 +220,7 @@ def _check_steps(row, workspace, here):
     images = row.get("images", {})
     if not isinstance(images, dict) or any(result not in IMAGE_RESULTS for result in images.values()):
         raise SetError("%s: `images` is { <folder> = %s }" % (here, " | ".join('"%s"' % r for r in IMAGE_RESULTS)))
-    for key in ("same_image_ids", "pair"):
+    for key in ("same_image_ids", "pair", "new_attempt"):
         if key in row and row[key] is not True:
             raise SetError("%s: `%s` is true or absent" % (here, key))
     if "same_image_ids" in row and "same_vm_as" not in row:
@@ -219,6 +228,16 @@ def _check_steps(row, workspace, here):
     texts = row.get("build_log", [])
     if not isinstance(texts, list) or not all(isinstance(text, str) and text for text in texts):
         raise SetError("%s: `build_log` is a list of texts" % here)
+    if "attempt_token" in row:
+        prefix = row["attempt_token"]
+        if not isinstance(prefix, str) or not prefix.strip():
+            raise SetError("%s: `attempt_token` is the text before a build attempt's token on its line" % here)
+        if "image" not in row.get("failed_stages", []):
+            raise SetError("%s: `attempt_token` is read from a failed build's summary tail and build log: the row's "
+                           "`failed_stages` must name `image`" % here)
+    if "new_attempt" in row and not ("same_vm_as" in row and "attempt_token" in row):
+        raise SetError("%s: `new_attempt` compares the row's attempt token with the run it follows: it needs "
+                       "`same_vm_as` and `attempt_token`" % here)
 
 
 def row_key(project, row):
@@ -357,7 +376,8 @@ def step_of(row, rows_by_key):
 
 def _sequence_problems(all_rows, keys):
     """Why the rows' sequences cannot run: a `same_vm_as` that names no other row of the project, or a loop of them;
-    a row with `edit` whose project has another row at its step (that row would run on the tree the edit changes)."""
+    a row with `new_attempt` whose row followed reads no token with the same `attempt_token`; a row with `edit` whose
+    project has another row at its step (that row would run on the tree the edit changes)."""
     by_key = {row_key(r[0], r[1]): r[1] for r in all_rows}
     problems, steps = [], {}
     for project, row, *_ in all_rows:
@@ -368,6 +388,9 @@ def _sequence_problems(all_rows, keys):
             problems.append("%s: same_vm_as %r names no other row of the project that runs first"
                             % (row_key(project, row), after))
             continue
+        if row.get("new_attempt") and by_key[after].get("attempt_token") != row["attempt_token"]:
+            problems.append("%s: new_attempt compares its attempt token with that of %s, which needs the same "
+                            "`attempt_token` (%r)" % (row_key(project, row), after, row["attempt_token"]))
         steps.setdefault((project, step), []).append(row)
     for (project, step), rows in sorted(steps.items(), key=lambda item: item[0]):
         edited = next((r for r in rows if "edit" in r), None)
@@ -708,19 +731,81 @@ def compare_image_ids(row, report, followed):
     return []
 
 
-def compare_build_log(row, run_id, show):
-    """`build_log`: `progon show <run> --build-log` succeeds and each wanted text is a part of one of its lines.
-    `show(run_id)` runs it: (exit code, output)."""
+BUILD_LOG_KEYS = ("build_log", "attempt_token")
+
+
+def shown_build_log(row, run_id, show):
+    """(exit code, output) of `progon show <run> --build-log`, run once by `show(run_id)` for a row whose keys read it
+    (BUILD_LOG_KEYS); None for another row, or when there is no `show`."""
+    if show is None or not any(row.get(key) for key in BUILD_LOG_KEYS):
+        return None
+    return show(run_id)
+
+
+def compare_build_log(row, shown):
+    """`build_log`: `progon show <run> --build-log` succeeded and each wanted text is a part of one of its lines.
+    `shown`: its (exit code, output), or None when it was not run."""
     wanted = row.get("build_log") or []
     if not wanted:
         return []
-    if show is None:
+    if shown is None:
         return ["build_log: `progon show --build-log` was not run for this run"]
-    code, text = show(run_id)
+    code, text = shown
     if code != 0:
         return ["build_log: `progon show --build-log` exited %s: %s" % (code, first_line(text))]
     lines = text.splitlines()
     return ["build_log: no line says %r" % part for part in wanted if not any(part in line for line in lines)]
+
+
+def attempt_tokens(prefix, text):
+    """The distinct tokens of the build attempts `text` shows, in the order they first come: the word right after
+    `prefix` on a line (TOKEN_RE)."""
+    pattern = re.compile(re.escape(prefix) + TOKEN_RE)
+    found = []
+    for line in (text or "").splitlines():
+        for match in pattern.finditer(line):
+            if match.group(1) not in found:
+                found.append(match.group(1))
+    return found
+
+
+def compare_attempt_token(row, summary, shown):
+    """`attempt_token`: (the token of the run's build attempt or None, mismatches). Its build log (`shown`, the
+    (exit code, output) of `progon show <run> --build-log`) and its summary each show one token after the row's text,
+    the same in both. The token is the build log's when it shows one, so a pair or a step compares what the run kept
+    even where its summary differs."""
+    prefix = row.get("attempt_token")
+    if not prefix:
+        return None, []
+    if shown is None or shown[0] != 0:
+        why = "it was not run" if shown is None else "it exited %s" % shown[0]
+        return None, ["attempt_token: no build log to read it from (`progon show --build-log`: %s)" % why]
+    problems, tokens = [], {}
+    for name, text in (("build log", shown[1]), ("summary", summary)):
+        found = attempt_tokens(prefix, text)
+        if not found:
+            problems.append("attempt_token: no line of the %s says %r with a token after it" % (name, prefix))
+        elif len(found) > 1:
+            problems.append("attempt_token: the %s shows more than one attempt: %s" % (name, ", ".join(found)))
+        else:
+            tokens[name] = found[0]
+    if len(tokens) == 2 and tokens["build log"] != tokens["summary"]:
+        problems.append("attempt_token: the summary shows attempt %s, the build log %s"
+                        % (tokens["summary"], tokens["build log"]))
+    return tokens.get("build log"), problems
+
+
+def compare_new_attempt(row, token, followed_token):
+    """`new_attempt`: the run's build attempt is not the one of the run it follows: its key was built again, not the
+    failure that run left replayed. `token`: the run's (None when it shows none: compare_attempt_token tells why)."""
+    if not row.get("new_attempt") or token is None:
+        return []
+    if followed_token is None:
+        return ["new_attempt: the run it follows shows no attempt token to compare with"]
+    if token == followed_token:
+        return ["new_attempt: its build attempt %s is the one of the run it follows: the key was not built again"
+                % token]
+    return []
 
 
 PLACE_PREFIX = re.compile(r"^(.+?):(\d+)((?::\d+)?): ?")
@@ -1825,22 +1910,26 @@ def _run_files(run_dir):
     return report, summary, found, state, unreadable
 
 
-def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, show=None, followed=None):
+def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, show=None, followed=None,
+            followed_token=None):
     """The row's result; a file of the run that cannot be read is a mismatch of this row, not of the set. `show`
-    runs `progon show <run> --build-log` (compare_build_log); `followed` is the report of the run the row follows."""
+    runs `progon show <run> --build-log` (shown_build_log); `followed` is the report of the run the row follows,
+    `followed_token` that run's build attempt (its result's `attempt_token`)."""
     run_dir = Path(runs_dir) / run_id
     report, summary, found, state, unreadable = _run_files(run_dir)
+    shown = shown_build_log(row, run_id, show)
+    token, token_problems = compare_attempt_token(row, summary, shown)
     problems = (unreadable + identity(row, project, run_id, report, state, adapter, source, hosts)
                 + compare(row, report, state.get("exit"), summary, found)
                 + compare_console(row, run_dir / "results")
                 + (compare_native(adapter, report, run_dir / "results", row) if report is not None else [])
                 + compare_native_plan(adapter, report, run_dir / "results", row)
                 + compare_images(row, report) + compare_image_ids(row, report, followed)
-                + compare_build_log(row, run_id, show))
+                + compare_build_log(row, shown) + token_problems + compare_new_attempt(row, token, followed_token))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
-            "versions": found, "problems": problems, "known": known}
+            "versions": found, "problems": problems, "known": known, "attempt_token": token}
 
 
 def _ended(runs_dir, run_id):
@@ -1882,7 +1971,7 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
 
 
 def _build_log_shower(run, env):
-    """show(run_id) -> (exit code, output) of `progon show <run> --build-log`, for compare_build_log."""
+    """show(run_id) -> (exit code, output) of `progon show <run> --build-log`, for shown_build_log."""
     def show(run_id):
         result = run([sys.executable, str(PROGON), "show", run_id, "--build-log"], env=env, cwd=str(REPO),
                      capture_output=True, text=True)
@@ -1896,8 +1985,9 @@ def _collect_started(started_rows, entries, waiters, config, show, by_key, alone
     follows. `alone`: each row was started alone on its one VM, which its result keeps (`host`)."""
     results = []
     for (project, row, run_id, adapter, source, images), (_, _, hosts) in zip(started_rows, entries):
-        followed = (by_key.get(row.get("same_vm_as")) or {}).get("report")
-        result = collect(config.runs_dir, project, row, run_id, adapter, source, hosts, show, followed)
+        followed = by_key.get(row.get("same_vm_as")) or {}
+        result = collect(config.runs_dir, project, row, run_id, adapter, source, hosts, show, followed.get("report"),
+                         followed.get("attempt_token"))
         result["images"] = images
         if alone:  # started alone on a VM: a run that follows it goes there
             result["host"] = hosts[0]
@@ -1909,9 +1999,10 @@ def _collect_started(started_rows, entries, waiters, config, show, by_key, alone
 
 def _pair_result(builder, outcome, adapter, source, config, show, followed):
     """[the waiter's result] of a pair row, or [] with the builder's mismatch when the waiter never started. The
-    waiter is compared with the row (its `images` and `same_image_ids` are the builder's), and, unless the row
-    expects the image stage to fail, with the builder: the folder seen building `built` there and `waited` here,
-    one image id per folder."""
+    waiter is compared with the row (its `images` and `same_image_ids` are the builder's), and with the builder:
+    unless the row expects the image stage to fail, the folder seen building `built` there and `waited` here, one
+    image id per folder; with `attempt_token`, the build attempt of the builder (the waiter joined it). `followed`:
+    the result of the run the row follows, or {}."""
     folder, where, waiter_id = outcome
     if waiter_id is None:
         builder["problems"].append("pair: the run never was seen building its image: %s; its waiter was not started"
@@ -1919,9 +2010,14 @@ def _pair_result(builder, outcome, adapter, source, config, show, followed):
         return []
     project, row = builder["project"], builder["row"]
     as_waiter = {k: v for k, v in row.items() if k not in ("images", "same_image_ids")}
-    waiter = collect(config.runs_dir, project, as_waiter, waiter_id, adapter, source, [where], show, followed)
+    waiter = collect(config.runs_dir, project, as_waiter, waiter_id, adapter, source, [where], show,
+                     followed.get("report"), followed.get("attempt_token"))
     if "image" not in row.get("failed_stages", []):
         waiter["problems"] += compare_two_roots(folder, builder["report"], waiter["report"], "pair")
+    mine, theirs = waiter["attempt_token"], builder["attempt_token"]
+    if mine is not None and theirs is not None and mine != theirs:
+        waiter["problems"].append("pair: the waiter's build attempt %s is not the builder's %s: it did not join the "
+                                  "builder's build" % (mine, theirs))
     waiter.update(row=row, images=builder["images"], waiter=True, label="(waiter)")
     return [waiter]
 

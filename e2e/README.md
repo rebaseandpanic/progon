@@ -96,6 +96,18 @@ builder. A pair's waiter covers no VM.
 `build_log` (texts): `progon show <run> --build-log` of each run of the row (both runs of a pair) must succeed and
 hold each text as a part of one of its lines.
 
+`attempt_token` (a text; a row whose `failed_stages` names `image`) tells one attempt at building a key from another
+where the key and the failure are the same: the failing step prints a value of its own on every attempt after that
+text, e.g. `attempt-token <uuid>`. The token is the word right after the text on a line (letters and digits first,
+then also `.`, `_`, `:`, `-`); the step's command, where the text is followed by the shell that makes the token
+(`echo attempt-token $(cat /proc/sys/kernel/random/uuid)`), gives none, so the text must not stand before a word of
+that shape anywhere else. Each run of the row must show exactly one token in its build log (`progon show <run>
+--build-log`) and the same one in its summary (the line must be among the last lines of the build the summary
+shows). Both runs of a pair must show one token: the waiter joined the builder's attempt, it did not build the key
+itself to the same failure. `new_attempt = true` (with `attempt_token` and `same_vm_as`; the row it follows has the same
+`attempt_token`): the run's token is not that of the run it follows, so the key was built again and the failure that
+run left was not replayed.
+
 ## Layout
 
 | Path | What |
@@ -208,6 +220,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `[[row.edit]]` | `file`, `text`: a file of the project's tree written whole and committed before the row's step starts ("Steps on one VM and pairs") |
 | `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build ("Steps on one VM and pairs") |
 | `build_log` | texts each a part of a line of `progon show <run> --build-log` of every run of the row |
+| `attempt_token`, `new_attempt` | the text before the token a failing build step prints on each attempt: one token in each run's build log and summary, the same in both runs of a pair; `new_attempt = true`, another token than the run the row follows ("Steps on one VM and pairs") |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,
