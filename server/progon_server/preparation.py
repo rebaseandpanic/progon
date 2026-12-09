@@ -336,6 +336,23 @@ def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS):
         yield
     finally:
         os.close(fd)  # closing the only descriptor releases the flock
+        if grant is not None:
+            _refresh_reserve(root, grant)
+
+
+def _refresh_reserve(root, grant):
+    """After a step of the grant: what it uses of its disk budget now, in its reserve (protocol §4)."""
+    from progon_server import config, diskledger, tree
+    from progon_server.broker.context import workdir
+    from progon_server.errors import ProgonError
+    gid = getattr(grant, "gid", None) or (grant.get("grant_id") if isinstance(grant, dict) else None)
+    if gid is None:
+        return
+    try:
+        used = tree.directory_bytes(workdir(root, gid))
+        diskledger.refresh(config.load(root), root, gid, used)
+    except (OSError, ValueError, ProgonError):
+        pass  # the reserve keeps what it said: it holds more, never less
 
 
 def _abandoned(job, ticks_of):

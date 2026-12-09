@@ -105,6 +105,46 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
 
 
+class AcquireReserveTest(unittest.TestCase):
+    """A grant's reserve in the daemon's disk ledger (protocol §4): one per grant, whatever its replays."""
+
+    def setUp(self):
+        self.site = Site(self)
+
+    def reserves(self):
+        directory = self.site.image_store / "reserves"
+        return sorted(os.listdir(directory)) if directory.is_dir() else []
+
+    def acquire(self, *extra):
+        code, document, _ = self.site.call("acquire", "--owner", "alice", "--request-key", "request-1", "--project",
+                                           "demo", "--task", "unit", "--cpu", "2", "--memory-mib", "2048",
+                                           "--disk-mib", "1024", *extra)
+        return code, document
+
+    def test_an_acquire_publishes_the_grants_whole_budget_on_its_roots_filesystem(self):
+        code, document = self.acquire()
+        self.assertEqual(code, 0, document)
+        names = self.reserves()
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].endswith("-%s.json" % document["grant_id"]))
+        reserve = json.loads((self.site.image_store / "reserves" / names[0]).read_text())
+        self.assertEqual((reserve["grant_id"], reserve["budget_bytes"], reserve["used_bytes"]),
+                         (document["grant_id"], 1024 * 1024 * 1024, 0))
+        self.assertEqual(reserve["fs"], os.stat(self.site.root).st_dev)
+        self.assertEqual(reserve["marker_path"], str(store.open_path(self.site.root, document["grant_id"])))
+
+    def test_a_replay_with_or_without_the_image_build_flag_writes_no_second_reserve(self):
+        code, first = self.acquire()
+        self.assertEqual(code, 0, first)
+        code, document = self.acquire("--image-build")  # the flag changed: not the same request
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+        self.assertEqual(len(self.reserves()), 1)
+        code, document = self.acquire()  # the same request again: the same grant
+        self.assertEqual((code, document["grant_id"], document["replayed"]), (0, first["grant_id"], True))
+        self.assertEqual(len(self.reserves()), 1)
+        self.assertEqual(len(store.list_grants(self.site.root)), 1)  # no grant of the other flag was made
+
+
 class DeadlineTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)

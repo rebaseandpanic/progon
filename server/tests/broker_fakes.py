@@ -25,7 +25,8 @@ def image_id(char):
 def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containers=(), spec=None, run_container=None):
     root = Path(tempfile.mkdtemp(prefix="progon-broker-test-")).resolve()
     from tests.support import SERVER_TOML
-    (root / "server.toml").write_text(SERVER_TOML)  # image_check_seconds: the default, 3600
+    # image_check_seconds: the default, 3600; the image store (the disk ledger) inside the temporary root
+    (root / "server.toml").write_text("image_store = %s\n%s" % (json.dumps(str(root / "image-store")), SERVER_TOML))
     (root / "state" / "grants").mkdir(parents=True)
     for name in ("repo", "results", "home"):
         (root / "runs" / GID / name).mkdir(parents=True)

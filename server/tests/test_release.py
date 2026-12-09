@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import admission, grants, history, preparation, release, store
+from progon_server import admission, diskledger, grants, history, preparation, release, store
 from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
@@ -94,6 +94,14 @@ class ReleaseTest(unittest.TestCase):
         self.gid = self.grant["grant_id"]
         self.cred = self.site.cred(self.grant)
         self.labels = {"progon.grant": self.gid, "progon.owner": "alice"}
+
+    def reserves(self):
+        """The names of `reserves/` in the daemon's ledger."""
+        directory = Path(self.site.image_store) / diskledger.RESERVES
+        return sorted(os.listdir(directory)) if directory.is_dir() else []
+
+    def reserve(self):
+        return diskledger.reserve_path(self.site.image_store, self.site.root, self.gid)
 
     def test_release_removes_everything_the_grant_holds(self):
         self.site.ok(self.site.start(self.grant, network="grant", broker=True))
@@ -288,6 +296,7 @@ class ReleaseTest(unittest.TestCase):
         stored = self.site.stored(self.grant)
         self.assertEqual((stored["state"], stored["cleanup_pending"]), ("released", False))
         self.assertEqual(self.site.docker.containers, {})
+        self.assertFalse(self.reserve().exists())  # the finished cleanup withdrew the grant's reserve
 
     def test_a_grant_of_an_older_server_gets_its_open_marker_and_a_full_disk_release_of_it_is_finished(self):
         # Recorded before the open marker existed: no `open_file`, no `.open`.
@@ -382,14 +391,18 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "state_corrupt"}])
 
     def test_an_acquire_that_fails_before_its_record_leaves_nothing_and_can_be_repeated(self):
-        before = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
+        before = (sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root))),
+                  self.reserves())
+        self.assertEqual(before[2], [self.reserve().name])  # the first grant's reserve, published by its acquire
         with full_disk():
             code, document = self.site.acquire(key="request-2")
         self.assertNotEqual(code, 0, document)
-        after = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
-        self.assertEqual(after, before)
+        after = (sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root))),
+                 self.reserves())
+        self.assertEqual(after, before)  # no second reserve either
         code, document = self.site.acquire(key="request-2")
         self.assertEqual((code, document["replayed"]), (0, False))
+        self.assertEqual(len(self.reserves()), 2)
 
     def test_an_unreadable_grant_record_refuses_admission_and_names_the_file(self):
         store.grant_path(self.site.root, self.gid).write_text("{not json")
@@ -463,9 +476,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "expired", "reason": "lease"}])
         stored = self.site.stored(self.grant)
         self.assertEqual((stored["state"], stored["cleanup_pending"]), ("expired", False))
+        self.assertEqual(self.reserves(), [])  # withdrawn, not lost: no reserve outlives the finished cleanup
 
     def test_a_release_on_a_full_disk_removes_and_answers_cleanup_pending(self):
         self.site.ok(self.site.start(self.grant))
+        self.assertTrue(self.reserve().exists())
         with full_disk():
             code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
@@ -473,6 +488,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((self.site.root / "runs" / self.gid).exists())
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertFalse(self.reserve().exists())
 
     def test_release_removes_the_tags_of_the_grants_namespace_and_no_other(self):
         # A loaded image carries the labels its archive gave it: it is found by the grant's tags, removed by tag.

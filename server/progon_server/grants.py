@@ -14,7 +14,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, drain, history, store, tree
+from . import admission, diskledger, drain, history, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -242,6 +242,7 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
                 tree.remove(workdir_of(ctx, gid))
+            diskledger.withdraw(ctx.config, ctx.root, gid)
             with contextlib.suppress(OSError):
                 store.delete_grant(ctx.root, gid)
         raise
@@ -297,6 +298,9 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
         grant["image_build"] = True  # its acquire passed the check of `--image-build`: it may build project images
     record(ctx, grant, "acquired")
     store.make_grant_files(ctx.root, gid)
+    # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
+    # reserve whenever it exists.
+    diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * 1024 * 1024, now=now)
     store.write_grant(ctx.root, grant)
     result = _acquire_result(ctx, grant, token)
     result["replayed"] = False

@@ -136,6 +136,8 @@ history_months = 6
 # this daemon shares their records, locks and cached inputs through this directory, so
 # give every root on the daemon the same path (the default is the same for roots of one
 # user). All those roots run as one user, the directory's owner; others may not write it.
+# One uid per daemon: the disk reserves of every grant of those roots live here too, so
+# each root's image steps leave room for the others' grants (protocol §4 "Disk reserves").
 # The first root to use it binds it to the daemon (an anchor.json there and a labelled
 # Docker volume `progon-image-store`); another daemon's directory, or a second directory
 # for one daemon, makes the VM unable to build project images (`image_store_conflict`).

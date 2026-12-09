@@ -137,6 +137,9 @@ same directory.
   contexts/incoming/<r>/     a folder while it is received; never read
   ledger.lock                flock of the disk ledger
   evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
+  reserves/<r>-<gid>.json    {grant_id, root, fs, budget_bytes, used_bytes, updated_at, marker_path}: the disk
+                             budget of grant `<gid>` of root `<r>` (below) on the filesystem `fs` (§4 "Disk reserves")
+  claims/<r>-<gid>.json      {grant_id, fs, bytes, marker_path}: space that grant was admitted on (§4)
   uses/<r>-<gid>.json        {grant_id, root, images[], trees[], marker_path, updated_at}: what grant `<gid>` of the
                              root `<r>` (the first 16 hex of the sha256 of its resolved path) holds: the folders of
                              its running stage and its final image until its release; one whose `marker_path` (the
@@ -745,6 +748,21 @@ gets at most 10 s per request, grants left past that are counted unmeasured. Dis
 unused part of disk budgets of live grants. Admission counts the grants of its own
 root only, and measures the filesystem of the root only. No server queue: the client polls
 `status`/`acquire` on all hosts and waits up to its `quota_wait_seconds`.
+
+Disk reserves. Every grant of every root on the Docker daemon, with or without `--image-build`, publishes its disk
+budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,
+budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its root's filesystem; `used_bytes` (what
+its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
+record (an acquire that fails before its record removes it too; a replay writes none). A record whose `marker_path`
+(the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
+bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
+must leave free on the filesystem they write the line: the preparation floor plus the unused part
+(`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live claim
+there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The ordinary
+preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the floor plus the grant's
+own budget on the root's filesystem, whatever the other reserves. A root without a usable image store (no home for
+the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+daemon publish no reserve.
 
 ## 5. Image preparation contract
 
