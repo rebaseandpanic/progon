@@ -15,6 +15,7 @@ e2e/run.sh go shell                # some projects (the names of e2e/expect/*.to
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
 PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh --each-vm   # another root of the same VMs, e.g. a staging server
 e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
+e2e/run.sh --also-root /srv/progon-staging 'image-build unit'   # one row from two roots of one VM (below)
 ```
 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
@@ -37,6 +38,29 @@ By hand, not per commit (a whole run takes as long as its slowest mutation row a
 before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM
 (RELEASING.md, step 2), and when an adapter, the runner script or the protocol client changes.
 
+## Two roots of one VM
+
+`e2e/run.sh --also-root ROOT2 'project kind [args]'` runs one row, named as in `e2e/matrix.toml`, from two roots
+of the same VM, two progon-servers that share its Docker daemon: it checks that runs asking for one image key from
+both build it once. It is meant for a row of the `image-build` project with a long step in a Dockerfile of its
+chain, so that the build lasts long enough for a second run to arrive; the row must have a workspace `nonce` (its key is one no VM
+has, so the first run builds it) and no `same_vm_as`. ROOT2 is an absolute path, another root than the configured
+one, with progon-server installed on the VM by its release process (`RELEASING.md`, `server/docs/install.md`).
+
+1. The row starts from the configured root as in the set (`--fresh`, `--keep`, its profile in its scenario tree).
+2. Its live state (`live-state.json` of the run directory) is read every second until it shows the image stage
+   building a folder (`building image <folder> (...)`, what `progon status` shows). Then the same row starts again
+   from ROOT2 (`PROGON_VM_ROOT=ROOT2`) alone on the VM the first run's state names (`PROGON_VM_HOSTS`).
+3. Both are waited for (`e2e/.work/wait-also-root.log`). The first is compared with its row as in the set. The
+   second is compared by its identity, the row's verdict and exit, and with the first: in `meta.image_build.images`
+   of the two `report.json`, the folder seen building is `built` in the first and `waited` in the second, and every
+   folder of the chain has an image id, the same in both. A second run that built the folder itself, found it
+   `present`, or ended on another image id is a mismatch.
+
+The first run shows no build within 1800 s, or ends before it does: its row is a mismatch with that reason and the
+second root never starts. The mode removes no image: whatever else the VM holds stays as it was. Exit codes are the
+set's (0, 1, 2); the VMs' coverage is not asked for.
+
 ## Layout
 
 | Path | What |
@@ -47,7 +71,7 @@ before a client release over the pool, before a server release with `--each-vm` 
 | `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`), `image-build` (a kind with `image_build`: its image built from `e2e/.progon/images/{base,app}`, a chain of two folders whose Dockerfiles use a cache mount, heredocs, `COPY --chmod`, `COPY --from` by index, stage and external image, a mount of an external image and an ONBUILD trigger) |
 | `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a workspace of two crates that do not compile; PHP: `php-phpunit`, `php-pest`, `php-broken`, a test file that does not parse, `php-fatal`, a test that stops PHP) |
 | `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the logs |
-| `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
+| `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker, the two-roots mode included (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
 
 Before anything runs, the set must be whole: the matrix and the expectations agree, every adapter of progon
 (`progon.adapters`) is the adapter of at least one row (a new adapter is not done until it has its project here,

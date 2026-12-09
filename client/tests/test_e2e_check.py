@@ -1488,6 +1488,163 @@ class SetTest(unittest.TestCase):
         self.assertIn("--each-vm", err.getvalue())
 
 
+def chain(*images):
+    """meta.image_build of a report: each image `(folder, result, image_id)` (client/docs/model.md)."""
+    return {"final": images[-1][0], "state": "succeeded", "images": [
+        {"folder": f, "key": "k-" + f, "result": r, "seconds": 1, "image_id": i, "registry_checked": True}
+        for f, r, i in images]}
+
+
+BASE, APP = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+
+
+class TwoRootsTest(unittest.TestCase):
+    """--also-root (e2e/README.md, "Two roots of one VM"): the second root starts once the first run's live state
+    shows it building its image, on that VM; the pair shares one build and one image id per folder."""
+
+    ROOT2 = "/srv/second"
+    ROWS = SetTest.ROWS
+    setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
+    finished, fake, started = SetTest.finished, SetTest.fake, SetTest.started
+
+    def live(self, run_id, activity, phase="image"):
+        (self.runs / run_id).mkdir(parents=True, exist_ok=True)
+        (self.runs / run_id / "live-state.json").write_text(json.dumps(
+            {"updated": "12:00:00", "phase": phase, "activity": activity, "failures": [], "survivors": []}))
+
+    def image_report(self, run_id, vm, *images):
+        data = report(MIXED, vm=vm, run_id=run_id)
+        data["meta"]["image_build"] = chain(*images)
+        return data
+
+    def test_the_folder_being_built_is_read_from_the_live_state_line_of_the_image_stage(self):
+        cases = {"building image base (step 3/7, 1m 05s)": "base", "building image app.v2 (12s)": "app.v2",
+                 "waiting for image base: built by another run on this VM (4s)": None,
+                 "freeing disk for image base (2s)": None, "image base: present": None,
+                 "sending image folder base": None}
+        for activity, folder in cases.items():
+            with self.subTest(activity=activity):
+                self.live("r1", activity)
+                self.assertEqual(check.building_folder(self.runs, "r1"), folder)
+        self.live("r1", "building image base (3s)", phase="test")
+        self.assertIsNone(check.building_folder(self.runs, "r1"))  # not the image stage
+        (self.runs / "r1" / "live-state.json").write_text("{cut")
+        self.assertIsNone(check.building_folder(self.runs, "r1"))
+        self.assertIsNone(check.building_folder(self.runs, "absent"))
+
+    def test_the_second_root_waits_for_the_build_on_the_vm_of_the_first(self):
+        (self.runs / "r1").mkdir()
+        (self.runs / "r1" / "state.json").write_text(json.dumps({"status": "running", "vm": "vm2"}))
+        reads = []
+
+        def sleep(seconds):
+            reads.append(seconds)
+            if len(reads) == 3:
+                self.live("r1", "building image base (step 1/4, 2s)")
+        found = check.await_building(self.runs, "r1", self.config.hosts, ended=lambda d, r: False, sleep=sleep,
+                                     clock=lambda: 0)
+        self.assertEqual(found, ("base", "u@h2"))
+        self.assertEqual(reads, [check.BUILDING_POLL_SECONDS] * 3)
+
+    def test_no_build_seen_in_time_or_before_the_run_ends_is_a_reason_not_a_start(self):
+        (self.runs / "r1").mkdir()
+        now = [0]
+
+        def sleep(seconds):
+            now[0] += seconds
+        folder, why = check.await_building(self.runs, "r1", self.config.hosts, ended=lambda d, r: False,
+                                           sleep=sleep, clock=lambda: now[0], deadline=10)
+        self.assertIsNone(folder)
+        self.assertIn("within 10 s", why)
+        self.assertEqual(now[0], 10)
+        folder, why = check.await_building(self.runs, "r1", self.config.hosts, ended=lambda d, r: True,
+                                           sleep=sleep, clock=lambda: now[0])
+        self.assertIsNone(folder)
+        self.assertIn("ended", why)
+
+    def test_one_build_one_wait_and_one_image_id_per_folder(self):
+        first = self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP))
+        shared = self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP))
+        self.assertEqual(check.compare_two_roots("base", first, shared), [])
+        cases = {
+            "the second built it too": (("base", "built", BASE), ("app", "built", APP)),
+            "the second found it present": (("base", "present", BASE), ("app", "waited", APP)),
+            "another image id": (("base", "waited", BASE), ("app", "waited", "sha256:" + "c" * 64)),
+            "no image id": (("base", "waited", None), ("app", "waited", APP)),
+            "another chain": (("base", "waited", BASE),),
+        }
+        for name, images in cases.items():
+            with self.subTest(case=name):
+                problems = check.compare_two_roots("base", first, self.image_report("r2", "vm1", *images))
+                self.assertTrue(problems and all(p.startswith("also-root: ") for p in problems), problems)
+        self.assertTrue(check.compare_two_roots("base", first, report(MIXED, run_id="r2")))  # no image stage
+
+    def two_roots(self, outputs, **kwargs):
+        self.project("demo")
+        entry = ("demo", row(failed=1), None, None, self.profiles / "demo.toml")
+        lines = []
+        code = check.run_two_roots(entry, self.ROOT2, self.config, {}, self.fake(outputs), lines.append,
+                                   self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
+                                   sleep=lambda seconds: None, **kwargs)
+        return code, lines
+
+    def test_the_second_root_starts_on_the_first_runs_vm_and_the_pair_is_compared(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP)), 1)
+        self.live("r1", "building image base (step 2/4, 9s)")
+        code, lines = self.two_roots(self.started("r1", "r2"))
+        self.assertEqual(code, 0, lines)
+        steps = [(argv[2] if "--profile" not in argv else "start", env.get("PROGON_VM_ROOT"),
+                  env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
+        self.assertEqual(steps, [("start", "/srv/staging", None), ("start", self.ROOT2, "u@h2"),
+                                 ("wait", None, None)])
+        self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
+        self.assertTrue(any(line.startswith("ok   demo · unit (root /srv/second)") for line in lines), lines)
+
+    def test_a_second_run_that_built_its_own_image_fails_the_row(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "built", "sha256:" + "d" * 64),
+                                              ("app", "built", APP)), 1)
+        self.live("r1", "building image base (9s)")
+        code, lines = self.two_roots(self.started("r1", "r2"))
+        self.assertEqual(code, 1)
+        self.assertTrue(any("also-root: image base of the second run: expected waited, got built" in line
+                            for line in lines), lines)
+
+    def test_a_first_run_never_seen_building_fails_the_row_and_the_second_root_does_not_start(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)
+        code, lines = self.two_roots(self.started("r1"))
+        self.assertEqual(code, 1)
+        self.assertEqual(sum(1 for argv, _ in self.calls if "--profile" in argv), 1)
+        self.assertTrue(any("also-root: the first run never was seen building its image" in line
+                            and "root /srv/second was not started" in line for line in lines), lines)
+
+    def test_the_mode_takes_one_row_whose_key_is_new_and_another_root(self):
+        nonce = '[workspace]\ncopy = "proj"\nnonce = "base"\n'
+        self.project("plain")
+        self.project("nonced", rows=nonce + self.ROWS + self.ROWS.replace('"unit"', '"again"')
+                     + 'same_vm_as = "nonced unit"\n')
+        self.listed("plain unit", "nonced unit", "nonced again")
+
+        def load(names):
+            return self.load(names, adapters=("go",))
+        entry = check._also_root_entry("nonced unit", load)
+        self.assertEqual((entry[0], entry[1]["kind"], entry[3]["nonce"]), ("nonced", "unit", "base"))
+        for key in ("plain unit", "nonced other", "nonced again", "nonced"):
+            # no workspace nonce (a second root could find the image present), no such row, a linked row, no kind
+            with self.subTest(key=key):
+                with self.assertRaises(check.SetError):
+                    check._also_root_entry(key, load)
+        for argv in (["--also-root", "relative", "plain unit"], ["--also-root"], ["--also-root", "/r2"],
+                     ["--also-root", "/r2", "plain", "unit"], ["--each-vm", "--also-root", "/r2", "plain unit"]):
+            # refused before any row is read or any VM is asked
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(check.main(argv), 2)
+                self.assertIn("--also-root", err.getvalue())
+
+
 class DigestTest(unittest.TestCase):
     """The digest a registry serves for a tag, asked the way the registry API v2 does (an anonymous token first)."""
 
