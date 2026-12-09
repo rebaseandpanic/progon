@@ -41,6 +41,7 @@ class Context:
     monotonic: Callable[[], float] = time.monotonic  # elapsed time within one command, whatever the wall clock does
     sleep: Callable[[float], None] = time.sleep
     statvfs: Callable[..., Any] = os.statvfs  # the room of a filesystem the image stage writes
+    device: Callable[[Any], int] = lambda path: os.stat(path).st_dev  # the filesystem of a path (imagedisk)
     # The image stage (imagestage): the registry and daemon of external images, the builder of a folder, the start
     # of its executor (None: imagestage._spawn) and the start ticks of a pid (None: /proc)
     registry: Any = None  # None: imageresolve.Registry()

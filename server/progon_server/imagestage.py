@@ -64,7 +64,8 @@ START_LIMIT = 3  # executors started for one stage: a stage whose executor keeps
 MODES = ("resolving", "waiting", "building", "evicting", "materializing", "awaiting_context", "present")
 RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
 STOP_CODES = {"cancelled": "image_grant_closed", "grant_closed": "image_grant_closed",
-              "session_lost": "image_grant_closed", "timeout": "image_build_timeout"}
+              "session_lost": "image_grant_closed", "timeout": "image_build_timeout",
+              imagedisk.DISK_FULL: "image_disk_full"}
 
 
 # ---- paths --------------------------------------------------------------------------------------------------------
@@ -158,10 +159,12 @@ def context(ctx, gid, token, tree, stdin):
     limits = tuple(limit - sum(counts[field] for counts in others)
                    for limit, field in zip(imagecontext.LIMITS, ("sent", "unpacked", "entries")))
     counts = {}
+    bound = _bind(ctx)
+    room = _room(ctx, bound, gid, record["project"], lambda: _closed_reason(ctx, gid))
     result = imagecontext.receive(
-        _bind(ctx), stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
+        bound, stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
         stop=lambda: _closed_reason(ctx, gid), clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
-        counts=counts)
+        counts=counts, room=room)
     with grants.locked_grant(ctx, gid) as grant:
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
@@ -359,6 +362,12 @@ def _bind(ctx):
         raise imageready.refusal(exc.reason, exc.details) from None
 
 
+def _room(ctx, bound, gid, project, stop):
+    """The grant's room for its image steps (imagedisk.Room)."""
+    return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
+                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic)
+
+
 def _floor_bytes(ctx):
     return ctx.config.reserve.disk_mib * 1024 * 1024
 
@@ -444,6 +453,7 @@ class _Executor:
         self.resolved = {}
         self.images = []
         self.store = None
+        self.room = None
         self.started = ctx.monotonic()
         self.waiting = False
         self.waited = None  # (folder, key) while the stage waits for another stage's build of the key
@@ -494,7 +504,8 @@ class _Executor:
         else:
             message = {"cancelled": "the image stage was cancelled",
                        "grant_closed": "the grant was closed during the image stage",
-                       "session_lost": "the client's session of the image stage was lost"}[reason]
+                       "session_lost": "the client's session of the image stage was lost",
+                       imagedisk.DISK_FULL: "a filesystem the image stage writes fell below its line"}[reason]
             details = {"reason": reason}
         return self.failed(STOP_CODES[reason], message, dict(details, folder=folder, step=current["step"]))
 
@@ -552,6 +563,7 @@ class _Executor:
 
     def stage(self):
         self.store = _bind(self.ctx)
+        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop)
         self.protect(trees=True)
         graphs = self.graphs()
         builder = self.builder_id()
@@ -667,9 +679,9 @@ class _Executor:
                 if not imageoci.complete(self.store, imageoci.root_name("key", neighbour)):
                     self.at("materializing", item.folder)
                     self.stop_now()
-                    imageexternal.export_neighbour(self.store, self.ctx.image_daemon or imageexternal.Daemon(),
-                                                   neighbour, floor_bytes=_floor_bytes(self.ctx), stop=self.stop,
-                                                   sleep=self.ctx.sleep, statvfs=self.ctx.statvfs)
+                    imageexternal.export_neighbour(self.store, self.daemon(), neighbour,
+                                                   floor_bytes=_floor_bytes(self.ctx), stop=self.watched(),
+                                                   sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
             self.at("building", item.folder)
             self.stop_now()
             image_id = self.ctx.image_builder.build(self.ctx, BuildJob(self, item, builder))
@@ -692,7 +704,7 @@ class _Executor:
         record = imageexternal.materialize(
             self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
             resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
-            stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs)
+            stop=self.watched(), sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
         imagedisk.touch(self.store.manifest_path(resolved.manifest_digest), self.ctx.now())  # its use
         self.resolved[resolved.ref] = imageresolve.Resolved(
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
@@ -719,8 +731,17 @@ class _Executor:
     def entry(self, item, image_id, result, started):
         checked = all(self.resolved[name].registry_checked for name in item.refs)
         seconds = 0 if started is None else int(self.ctx.monotonic() - started)
+        evicted = self.room.take() if self.room is not None else {"count": 0, "bytes": 0, "estimate_bytes": 0,
+                                                                   "keys": []}
         return {"folder": item.folder, "key": item.key, "image_id": image_id, "result": result, "seconds": seconds,
-                "registry_checked": checked, "evicted": {"count": 0, "bytes": 0, "keys": []}}
+                "registry_checked": checked, "evicted": evicted}
+
+    def daemon(self):
+        return self.ctx.image_daemon or imageexternal.Daemon()
+
+    def watched(self):
+        """The stage's stop with the watch on the filesystems a step writes: the daemon's and the image store's."""
+        return self.room.watch(self.stop, [self.daemon().root_dir(), self.store.path])
 
     def hand_out(self, key, image_id):
         """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
@@ -814,7 +835,10 @@ class BuildJob:
         self.project = executor.project
         self.log = executor.logs[item.folder].write
         self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
-        self.stop = executor.stop
+        self.stop = executor.watched()  # the build, its export and import stop when a filesystem falls below the line
+        # after the import: the line on the daemon's filesystem, evicting when short; else image_disk_full
+        self.after_import = lambda: executor.room.require("docker", executor.daemon().root_dir(),
+                                                          code="image_disk_full")
 
 
 # ---- logs ---------------------------------------------------------------------------------------------------------

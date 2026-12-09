@@ -138,6 +138,8 @@ history_months = 6
 # user). All those roots run as one user, the directory's owner; others may not write it.
 # One uid per daemon: the disk reserves of every grant of those roots live here too, so
 # each root's image steps leave room for the others' grants (protocol §4 "Disk reserves").
+# A running build, export or import is measured every 2 s: between two measures it may
+# briefly use room below that line before it is stopped and its result removed.
 # The first root to use it binds it to the daemon (an anchor.json there and a labelled
 # Docker volume `progon-image-store`); another daemon's directory, or a second directory
 # for one daemon, makes the VM unable to build project images (`image_store_conflict`).

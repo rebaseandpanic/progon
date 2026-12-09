@@ -109,7 +109,7 @@ def read_meta(image_store, tree):
 # ---- receiving ------------------------------------------------------------------------------------------------------
 
 def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, clock=time.monotonic,
-            statvfs=os.statvfs, limits=None, counts=None):
+            statvfs=os.statvfs, limits=None, counts=None, room=None):
     """Receive one folder from `stream` (gzip tar) whose declared tree is `tree`: {tree, stored}, `stored` false when
     the folder was already there. `limits` (sent, unpacked, entries) are what this folder may take: a stage gives what
     its other folders left of the sum; by default the module's limits as they are at the call. `counts`, a dict, receives what the stream carried: {sent, unpacked, entries}.
@@ -124,7 +124,7 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         pulse.beat()
         limits = limits or _limits()
         reader = _Reader(stream, pulse, limits[0])
-        files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits)
+        files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits, room)
         received = tree_of(files, directories)
         if received != tree:
             raise ProgonError("image_build_invalid", "the folder's tree is not the one declared",
@@ -185,7 +185,7 @@ class _Reader:
         return data
 
 
-def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None):
+def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None):
     """Write the members to `top` as they come: ({path: (mode, hex sha256)}, {directory path: mode}, bytes of the
     files)."""
     _, unpacked_limit, entry_limit = limits or _limits()
@@ -215,7 +215,7 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None):
                 unpacked += member.size
                 if unpacked > unpacked_limit:
                     raise invalid("unpacked_limit", path, "the folders are larger than %d bytes" % unpacked_limit)
-                _require_room(contexts, floor_bytes, member.size, statvfs)
+                _require_room(contexts, floor_bytes, member.size, statvfs, room)
                 digest = _write_file(top, path, member.mode & 0o777, archive.extractfile(member), reader.pulse)
                 files[path] = (member.mode & 0o777, digest)
     except (ProgonError, Stopped):
@@ -249,7 +249,12 @@ def _limits():
     return TRANSFER_LIMIT, UNPACKED_LIMIT, ENTRY_LIMIT
 
 
-def _require_room(contexts, floor_bytes, size, statvfs):
+def _require_room(contexts, floor_bytes, size, statvfs, room=None):
+    """Room for `size` more bytes above the floor; with a grant's `room` (imagedisk.Room), above its line, evicting
+    when short."""
+    if room is not None:
+        room.require("image_store", contexts, size)
+        return
     info = statvfs(contexts)
     available = info.f_bavail * info.f_frsize
     if available < floor_bytes + size:

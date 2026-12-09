@@ -60,7 +60,7 @@ def pinned(reference, digest):
 
 
 def materialize(image_store, root, daemon, reference, manifest_digest, *, config_digest=None, floor_bytes,
-                stop=never, sleep=time.sleep, statvfs=os.statvfs):
+                stop=never, sleep=time.sleep, statvfs=os.statvfs, room=None):
     """Make the image `reference` resolved or pinned to `manifest_digest` (and `config_digest`, when the registry
     named it) a root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size,
     image_digest}. A pin of a multi-platform index stands for its linux/amd64 image: that image is the root, and the
@@ -74,8 +74,8 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
         known = materialized(image_store, manifest_digest)  # another root of the daemon may have done it
         if known is not None:
             return known
-        _require_floor("docker", daemon.root_dir(), floor_bytes, statvfs)
-        _require_floor("image_store", image_store.path, floor_bytes, statvfs)
+        _require_floor("docker", daemon.root_dir(), floor_bytes, statvfs, room)
+        _require_floor("image_store", image_store.path, floor_bytes, statvfs, room)
         existed = daemon.has_image(target)
         archive = _archive_path(image_store)
         ours = not existed  # a copy that was there before the pull is not ours to remove
@@ -149,10 +149,11 @@ def materialized(image_store, manifest_digest):
     return None
 
 
-def export_neighbour(image_store, daemon, key, *, floor_bytes, stop=never, sleep=time.sleep, statvfs=os.statvfs):
+def export_neighbour(image_store, daemon, key, *, floor_bytes, stop=never, sleep=time.sleep, statvfs=os.statvfs,
+                     room=None):
     """Make the image of a neighbour's key the root `key:<key>` of `oci/`; its descriptor."""
     name = imageoci.root_name("key", key)
-    _require_floor("image_store", image_store.path, floor_bytes, statvfs)
+    _require_floor("image_store", image_store.path, floor_bytes, statvfs, room)
     archive = _archive_path(image_store)
     try:
         daemon.export(imagestore.image_reference(key), archive, stop)
@@ -198,7 +199,11 @@ def _read_blob(oci, digest):
         return None
 
 
-def _require_floor(fs, path, floor_bytes, statvfs):
+def _require_floor(fs, path, floor_bytes, statvfs, room=None):
+    """The floor on the filesystem of `path`; with a grant's `room` (imagedisk.Room), its line, evicting when short."""
+    if room is not None:
+        room.require(fs, path)
+        return
     info = statvfs(path)
     available = info.f_bavail * info.f_frsize
     if available < floor_bytes:

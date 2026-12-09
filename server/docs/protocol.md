@@ -463,7 +463,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   end); `complete` once the folder is done or the stage has ended, `size` then final.
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
-  evicted{count, bytes, keys[]}}]` (the folders of the chain, neighbours first), `image_id` (the final folder's),
+  evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
+  the folder's steps evicted, §4 "Eviction"), `image_id` (the final folder's),
   `seconds`, `logs[{folder, size, complete}]` (the size of each log to read with `--log` before `release`). On failure
   `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
@@ -760,8 +761,21 @@ must leave free on the filesystem they write the line: the preparation floor plu
 (`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live claim
 there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The ordinary
 preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the floor plus the grant's
-own budget on the root's filesystem, whatever the other reserves. A root without a usable image store (no home for
-the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+own budget on the root's filesystem, whatever the other reserves.
+
+Each image step checks the filesystem it writes: receiving a folder (the image store's, the line plus the file
+about to be written), materializing an external image (the daemon's `DockerRootDir` and the image store's),
+exporting a neighbour (the image store's). Short of the line, it evicts there (§4 "Eviction") up to the line and no
+further, so what secures the other grants is never taken; still short, `image_insufficient_disk` with
+`details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. A running build, export and
+import have those filesystems measured every 2 s: one below the line stops the step with `image_disk_full`, its
+partial result removed (between two measures a step may briefly go below the line). After the import the daemon's
+filesystem must be at the line, evicting when short; otherwise the new image goes, no record is written under the
+key, and the stage fails with `image_disk_full`, which the stages waiting for that build get as theirs. The ordinary
+steps, short of their threshold, evict on the root's filesystem before they refuse: the step goes on in the same
+call, or `insufficient_disk` carries `details{available_bytes, required_bytes, evictable_bytes}`; a grant event
+`image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). A root without a usable
+image store (no home for the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
 daemon publish no reserve.
 
 Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: saved
@@ -770,7 +784,7 @@ records (the filesystem of the daemon's `DockerRootDir`), and the content of rec
 store's filesystem; its syntactic graph in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any
 other image of the daemon is never touched. Order: external images, then key images, then folders' content, the
 least recently used first within each (an external image by its manifest record, a key by its record's `used_at`, a
-folder by its directory), until the filesystem has the room asked for or nothing is left to try. Never evicted,
+folder by its graph), until the filesystem has the room asked for or nothing is left to try. Never evicted,
 whichever root of the daemon holds it: an image or folder a live `uses/` record names (a grant's final image from
 its hand-out to its release, even before `start`; a running stage's folders and inputs), and a key whose build is
 held. A record whose open marker is gone protects nothing. A hand-out holds `evict.lock` shared (check the key's

@@ -43,12 +43,25 @@ import shutil
 import time
 from pathlib import Path
 
-from . import imagecontext, imageoci, imagestore, store
+from . import diskledger, imagecontext, imageoci, imagestore, store
+from .errors import ProgonError
 
 EXTERNAL, KEY, CONTEXT = "external", "key", "context"
 ORDER = {EXTERNAL: 0, KEY: 1, CONTEXT: 2}
 INVENTORY_FILE = "inventory.json"
 COMPACT_KEEP_SECONDS = 90 * 24 * 3600
+WATCH_SECONDS = 2  # how often a running build, export or import has its filesystems measured
+DISK_FULL = "disk_full"  # the stop reason of a step whose filesystem fell below its line
+
+
+def device(path):
+    """The filesystem of a path (`st_dev`)."""
+    return os.stat(path).st_dev
+
+
+def available(statvfs, path):
+    info = statvfs(path)
+    return info.f_bavail * info.f_frsize
 
 
 def touch(path, now=None):
@@ -115,8 +128,11 @@ def candidates(bound, docker, device, info=None):
                 records.append((key, record))
     if records:
         daemon = info if info is not None else docker.daemon_info()
-        docker_fs = device(daemon.get("DockerRootDir"))
-        unique = docker.unique_sizes()
+        try:
+            docker_fs = device(daemon.get("DockerRootDir"))
+        except (OSError, TypeError):
+            records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
+        unique = docker.unique_sizes() if records else {}
         for key, record in records:
             image_id = record["image_id"]
             found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": unique.get(image_id, 0),
@@ -205,6 +221,77 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
                 report["keys"].append(candidate["name"])
         report["enough"] = free() >= target_bytes
     return report
+
+
+def evictable(bound, docker, device, fs, info=None):
+    """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
+    guard = protected(bound.path)
+    return sum(candidate["estimate_bytes"] for candidate in candidates(bound, docker, device, info)
+               if candidate["fs"] == fs and not is_protected(candidate, guard))
+
+
+class Room:
+    """The room of a grant's image steps (protocol §4 "Disk reserves"): each step needs, on the filesystem it writes,
+    the line of the grant (the floor, the other live grants' unused reserves and claims there) plus what it adds.
+    Short of it, eviction frees that filesystem up to the line and no further, so what secures other grants is never
+    taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted."""
+
+    def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
+                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic):
+        self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
+        self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
+        self.stop, self.sleep, self.monotonic = stop, sleep, monotonic
+        self.evicted = _empty()
+
+    def line(self, path):
+        return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes)
+
+    def require(self, fs_name, path, extra=0, code="image_insufficient_disk"):
+        """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short; else
+        `code` with details {fs, available_bytes, required_bytes, evictable_bytes}."""
+        fs = self.device(path)
+        required = self.line(path) + extra
+        free = lambda: available(self.statvfs, path)  # noqa: E731
+        if free() < required:
+            report = evict(self.bound, self.docker, self.device, fs, free, required, self.project, stop=self.stop,
+                           sleep=self.sleep)
+            for field in ("count", "estimate_bytes", "freed_bytes"):
+                self.evicted[field] += report[field]
+            self.evicted["keys"] += report["keys"]
+        have = free()
+        if have < required:
+            raise ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
+                fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
+                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)})
+
+    def watch(self, stop, paths):
+        """`stop` with a watch on the filesystems of `paths`: every WATCH_SECONDS, DISK_FULL when one of them is
+        below the line."""
+        measured = []
+
+        def watched():
+            reason = stop()
+            if reason:
+                return reason
+            now = self.monotonic()
+            if measured and now - measured[-1] < WATCH_SECONDS:
+                return None
+            measured.append(now)
+            for path in paths:
+                if available(self.statvfs, path) < self.line(path):
+                    return DISK_FULL
+            return None
+        return watched
+
+    def take(self):
+        """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""
+        taken, self.evicted = self.evicted, _empty()
+        return {"count": taken["count"], "bytes": taken["freed_bytes"], "estimate_bytes": taken["estimate_bytes"],
+                "keys": taken["keys"]}
+
+
+def _empty():
+    return {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []}
 
 
 def event(report):

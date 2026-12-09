@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from progon_server import imagecontext, imagedisk, imageoci, imagestage, imagestore, store
+from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
 
 from tests.support import IMAGE, FakeClock, FakeDocker
@@ -429,6 +430,111 @@ class LifecycleTest(DiskCase):
         self.assertEqual(code, 0)
         self.assertEqual(document["image_store"]["removed"]["contexts"], 1)
         self.assertTrue(meta.is_file())
+
+
+class StepsTest(DiskCase):
+    """The image steps' line on the filesystem each step writes, its eviction there only, the watch of a running build,
+    export or import, and the check after an import."""
+
+    def setUp(self):
+        super().setUp()
+        self.frees = {DOCKER_FS: lambda: CAPACITY - self.docker.used(),
+                      STORE_FS: lambda: CAPACITY - directory_bytes(self.bound.path), ROOT_FS: lambda: CAPACITY}
+        self.clock = [0.0]
+
+    def statvfs(self, path):
+        return SimpleNamespace(f_bavail=self.frees[self.device(path)](), f_frsize=1)
+
+    def room(self, floor):
+        return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0])
+
+    def reserve(self, root, gid, fs, budget):
+        """A live grant of `root` whose reserve lies on `fs`."""
+        store.open_path(root, gid).touch()
+        store.write_json(self.bound.path / "reserves" / ("r-%s.json" % gid),
+                         {"grant_id": gid, "fs": fs, "budget_bytes": budget, "used_bytes": 0,
+                          "marker_path": str(store.open_path(root, gid))})
+
+    def test_each_step_evicts_and_measures_its_own_filesystem_and_stops_at_the_line(self):
+        self.key(1, 4000, 100)
+        self.key(3, 4000, 200)
+        tree = self.context(2, 3000, 50)
+        self.reserve(self.roots[1], "b" * 32, DOCKER_FS, 3000)  # the neighbour's unused reserve on the daemon's fs
+        room = self.room(CAPACITY - self.docker.used() - 3000 + 1)  # one byte short of the line on DOCKER_FS
+        room.require("docker", self.docker.info["DockerRootDir"])
+        self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
+        self.assertEqual(room.take()["count"], 1)
+
+    def test_a_step_short_of_its_line_is_refused_with_the_numbers_of_its_filesystem(self):
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 10 ** 6)
+        self.reserve(self.roots[1], "c" * 32, DOCKER_FS, 10 ** 8)  # another filesystem: not in this line
+        floor = 1000
+        with self.assertRaises(ProgonError) as raised:
+            self.room(floor).require("image_store", self.bound.path / "contexts", extra=CAPACITY)
+        details = raised.exception.details
+        self.assertEqual(raised.exception.code, "image_insufficient_disk")
+        self.assertEqual(details["fs"], "image_store")
+        self.assertEqual(details["required_bytes"], floor + 10 ** 6 + CAPACITY)
+        self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
+        self.assertEqual(details["evictable_bytes"], 0)
+
+    def test_the_watch_measures_every_two_seconds_and_stops_a_step_below_its_line(self):
+        room = self.room(0)
+        watched = room.watch(lambda: None, [self.docker.info["DockerRootDir"], self.bound.path])
+        self.assertIsNone(watched())
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)  # the store's fs now below the line
+        self.clock[0] = 1.0
+        self.assertIsNone(watched())  # not measured again within 2 s
+        self.clock[0] = 2.0
+        self.assertEqual(watched(), imagedisk.DISK_FULL)
+        self.assertEqual(room.watch(lambda: "cancelled", [self.bound.path])(), "cancelled")  # a stop comes first
+
+    def executor(self, room):
+        executor = object.__new__(imagestage._Executor)
+        executor.ctx = SimpleNamespace(root=self.roots[0], docker=self.docker, sleep=quick, now=lambda: 10 ** 6,
+                                       monotonic=lambda: self.clock[0],
+                                       image_daemon=SimpleNamespace(root_dir=lambda: self.docker.info["DockerRootDir"]))
+        executor.gid, executor.store, executor.room, executor.project = "a" * 32, self.bound, room, PROJECT
+        executor.folders, executor.resolved, executor.images = {"app": "sha256:" + "e" * 64}, {}, []
+        executor.stop = lambda: None
+        executor.logs = {"app": SimpleNamespace(write=lambda data: None)}
+        executor.at = executor.mark_done = lambda *args, **kwargs: None
+        return executor
+
+    def item(self, key):
+        return SimpleNamespace(folder="app", key=key, refs=[], neighbours={}, reach=None)
+
+    def test_a_build_its_export_and_its_import_stop_on_the_watch_and_the_import_is_checked_after(self):
+        executor = self.executor(self.room(0))
+        job = imagestage.BuildJob(executor, self.item(key_of(5)), "builder")
+        self.assertIsNone(job.stop())  # what the builder's exec, the export and daemon.load poll
+        self.reserve(self.roots[1], "b" * 32, DOCKER_FS, 2 * CAPACITY)
+        self.clock[0] = 5.0
+        self.assertEqual(job.stop(), imagedisk.DISK_FULL)
+        other, _ = self.key(1, 4000, 100)
+        with self.assertRaises(ProgonError) as raised:
+            job.after_import()  # below the line after the import, eviction cannot help
+        self.assertEqual(raised.exception.code, "image_disk_full")
+        self.assertEqual(self.keys_left(), [])  # it tried: the other key went, still short
+
+    def test_after_an_import_below_the_line_eviction_brings_it_back(self):
+        self.key(1, 4000, 100)
+        executor = self.executor(self.room(CAPACITY - 2000))
+        imagestage.BuildJob(executor, self.item(key_of(5)), "builder").after_import()
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(executor.room.take()["count"], 1)
+
+    def test_present_notes_the_use_so_the_other_key_goes_first(self):
+        key_a, id_a = self.key(1, 4000, 100)  # older
+        key_b, _ = self.key(3, 4000, 200)
+        executor = self.executor(self.room(0))
+        executor.present(self.item(key_a), id_a, "present", None)
+        self.assertEqual(self.bound.read_record(key_a)["used_at"], store.iso(10 ** 6))
+        self.assertEqual(self.bound.read_record(key_b)["used_at"], store.iso(200))  # no use without a present
+        self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual(self.keys_left(), [key_a])
 
 
 if __name__ == "__main__":

@@ -458,6 +458,7 @@ class FakeNative:
         self.docker = docker
         self.images = {}
         self.free_bytes = free_bytes
+        self.eviction_docker = None  # the daemon the image store's eviction asks; None: no eviction
         self.pull_exit = 0
         self.pull_stderr = b""
         # The registry: {reference: char, or (id char, manifest char)} of what a pull of the reference gets now:
@@ -553,6 +554,10 @@ class FakeNative:
 
     def disk_free(self, path):
         return self.free_bytes
+
+    def store_docker(self):
+        """The daemon the image store's eviction asks: None (no eviction) unless a test gives one."""
+        return self.eviction_docker
 
 
 def lock_is_held(root):

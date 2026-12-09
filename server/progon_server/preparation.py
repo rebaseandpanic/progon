@@ -478,8 +478,42 @@ def _admit(root, grant, native, ticks_of=process_start_ticks):
     free = native.disk_free(root)
     required = DISK_FLOOR_BYTES + grant.disk_bytes
     if free < required:
-        raise PreparationError("insufficient_disk", "Free disk is below the preparation floor plus the grant disk budget",
-                               EXIT_CAPACITY, details={"available_bytes": free, "required_bytes": required})
+        # the threshold stays as it was; short of it, what the image store keeps on this filesystem may go first
+        evictable = _evict_for(root, grant, native, required)
+        free = native.disk_free(root)
+        if free < required:
+            raise PreparationError("insufficient_disk",
+                                   "Free disk is below the preparation floor plus the grant disk budget", EXIT_CAPACITY,
+                                   details={"available_bytes": free, "required_bytes": required,
+                                            "evictable_bytes": evictable})
+
+
+def _evict_for(root, grant, native, required):
+    """Evict on the filesystem of the root until `required` bytes are free (imagedisk.evict), naming what went in a
+    grant event; returns what could still be evicted there. Nothing happens without a bound image store or a daemon
+    to ask (`native.store_docker()` None)."""
+    from progon_server import config as config_module, imagedisk, imagestore, store as core
+    from progon_server.errors import ProgonError
+    docker = native.store_docker()
+    if docker is None:
+        return 0
+    try:
+        path = imagestore.check_files(config_module.load(root))
+        anchor = imagestore.read_json(path / "anchor.json")
+        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+            return 0
+        bound = imagestore.Store(path, anchor["daemon_id"])
+        fs = imagedisk.device(root)
+        project = (core.read_grant(root, grant.gid) or {}).get("project")
+        report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
+                                 project)
+        if report["count"]:
+            record_event(root, grant.gid, "image_evicted", None, None,
+                         "evicted %d of the image store's entries for the preparation" % report["count"],
+                         details=imagedisk.event(report))
+        return imagedisk.evictable(bound, docker, imagedisk.device, fs)
+    except (imagestore.Unusable, OSError, ValueError, ProgonError):
+        return 0
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
@@ -635,6 +669,11 @@ class Native:
                     raise LoadFailed(str(message["error"]))
         finally:
             connection.close()
+
+    def store_docker(self):
+        """The daemon as the image store's eviction asks it (progon_server.docker.Docker)."""
+        from progon_server.docker import Docker
+        return Docker()
 
     def disk_free(self, path):
         stat = os.statvfs(path)

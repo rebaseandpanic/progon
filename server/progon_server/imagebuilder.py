@@ -44,7 +44,7 @@ import shutil
 import tarfile
 
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imageinputs, imageoci, imageready
-from . import imagestage, imagestore, store
+from . import imagedisk, imagestage, imagestore, store
 from .errors import ProgonError
 from .imagestore import Stopped
 
@@ -97,6 +97,13 @@ def build(ctx, job):
     except ProgonError as exc:
         failure = exc
         raise
+    except Stopped as exc:
+        if exc.reason != imagedisk.DISK_FULL:
+            raise
+        # a filesystem fell below the line: the attempt's failure, which the stages waiting for it share
+        failure = ProgonError("image_disk_full", "a filesystem the build writes fell below its line",
+                              {"folder": job.folder})
+        raise failure from None
     finally:
         _remove(ctx, made)
         _end_attempt(job, attempt, directory, failure)
@@ -499,6 +506,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
             raise ProgonError("docker_error", "the loaded image is %s, not the image the build wrote (%s)"
                               % (image_id, root), {"folder": job.folder, "reason": "image_mismatch",
                                                    "image_id": image_id, "manifest_digest": root})
+        job.after_import()  # the line on the daemon's filesystem, or image_disk_full and the image goes
         _check_stop(job)
         _check_attempt(job, attempt)
         daemon.tag(image_id, reference)
