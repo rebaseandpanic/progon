@@ -105,8 +105,8 @@ per-grant Docker API proxy through which a run starts its own containers.
 - **Project images.** A kind may name a Dockerfile in `.progon/images/<name>/`
   instead of a registry image: whichever VM the run gets builds it there under
   its key (the folders' content and the bases' digests), as the run's first
-  stage, and again only for a new key or when that VM no longer has the key's
-  image; later runs on that VM, of any project and any root on its Docker
+  stage, and again only for a new key or when that VM has no usable cache of
+  the key, its image with the record of it; later runs on that VM, of any project and any root on its Docker
   daemon, use it or wait for the build under way.
 - **Locally** progon only reads git, packs the snapshot, talks ssh and parses
   the downloaded reports.
