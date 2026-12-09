@@ -11,6 +11,10 @@ heredocs, global `ARG`s with their defaults. Each reference becomes a `Ref`:
            an external image (`COPY --from=nginx` without such a stage is `docker.io/library/nginx:latest`)
   mount    `RUN --mount=...,from=<ref>`: a stage named `AS`, else an external image
 
+Only FROM expands variables (the global `ARG`s with their defaults, the platform arguments); the frontend takes
+COPY --from and a mount's `from` as written and refuses a variable in them. COPY and ADD need at least a source and a
+destination after their flags.
+
 An external reference `progon.local/<name>` names a neighbour folder: only as a literal, without tag or digest. Every
 other external reference is normalized (`docker.io/library/`, an implicit `:latest`). A reference keeps where it was
 written (line and columns of its text) so that the builder's copy of the Dockerfile can be rewritten in place.
@@ -172,8 +176,8 @@ def _check_cycles(stages, refs):
 
 def parse_trigger(text, graph, stage):
     """The references of one ONBUILD trigger of a base image, run at the start of stage `stage` of `graph`: classified
-    against that Dockerfile's stages. A trigger has no build arguments of its own: a variable in its reference is
-    refused like an ARG without a default."""
+    against that Dockerfile's stages. Its references are taken as written, like those of COPY --from and a mount's
+    `from` in a Dockerfile."""
     parser = _Parser("\\", names=graph.stage_names(), stages=graph.stages, current=stage, trigger=text)
     logical = _Logical("\\")
     logical.add(None, text.strip(), 0)
@@ -345,8 +349,8 @@ class _Parser:
             raise invalid("dockerfile_syntax", logical.line, "%s comes before the first FROM" % keyword)
         elif keyword == "ARG":
             self.arg(logical)
-        elif keyword == "COPY":
-            self.copy(logical)
+        elif keyword in ("COPY", "ADD"):
+            self.copy(logical, keyword)
         elif keyword == "RUN":
             self.run(logical)
         elif keyword == "ONBUILD":
@@ -366,8 +370,8 @@ class _Parser:
         words = logical.text.split(None, 1)
         keyword = words[0].upper() if words else ""
         self.stage_args = {}
-        if keyword == "COPY":
-            self.copy(logical)
+        if keyword in ("COPY", "ADD"):
+            self.copy(logical, keyword)
         elif keyword == "RUN":
             self.run(logical)
         elif keyword not in INSTRUCTIONS or keyword in ("FROM", "ONBUILD", "MAINTAINER"):
@@ -421,14 +425,21 @@ class _Parser:
                 value = self.global_args.get(name, PLATFORM_ARGS.get(name))
             (self.global_args if self.stage_args is None else self.stage_args)[name] = value
 
-    def copy(self, logical):
-        for flag, offset in _tokens(logical.text)[1:]:
-            if not flag.startswith("--"):
-                break
+    def copy(self, logical, keyword):
+        """COPY or ADD: the reference of COPY --from, and at least a source and a destination after the flags."""
+        tokens = _tokens(logical.text)[1:]
+        position = 0
+        while position < len(tokens) and tokens[position][0].startswith("--"):
+            flag, offset = tokens[position]
+            position += 1
             name, _, value = flag[2:].partition("=")
-            if name.lower() == "from":
+            if keyword == "COPY" and name.lower() == "from":
                 start = offset + len("--from=")
                 self.refs.append(self.flag_ref("copy", value, logical, start, numeric=True))
+        rest = logical.text[tokens[position][1]:] if position < len(tokens) else ""
+        arguments = _exec_form(rest)
+        if (len(arguments) if arguments is not None else len(tokens) - position) < 2:
+            raise self.refusal("copy_arguments", logical.line, "%s needs a source and a destination" % keyword)
 
     def run(self, logical):
         for flag, offset in _tokens(logical.text)[1:]:
@@ -454,11 +465,22 @@ class _Parser:
     # -- references --
 
     def flag_ref(self, instruction, raw, logical, offset, numeric):
+        """The reference of COPY --from or of a mount's `from`, which the frontend takes as written: a variable that
+        COPY --from would expand, or a `$` of `from` anywhere but at its end, is refused."""
         if _unquote(raw) != raw:
             raw, offset = raw[1:-1], offset + 1
-        value, used = self.expand(raw, dict(self.stage_args or {}), logical.line)
+        if instruction == "copy":
+            value, used = self.expand(raw, {}, logical.line, strict=False)
+            if used:
+                raise self.refusal("copy_from_variable", logical.line,
+                                   "COPY --from does not expand variables: %s" % raw[:200])
+        elif "$" in raw[:-1]:
+            raise self.refusal("mount_from_variable", logical.line,
+                               "the from of RUN --mount does not expand variables: %s" % raw[:200])
+        else:
+            value = raw
         index = self.current if self.current is not None else len(self.stages) - 1
-        return self.classify(instruction, value, used, logical, offset, raw, index, self.names, numeric)
+        return self.classify(instruction, value, False, logical, offset, raw, index, self.names, numeric)
 
     def classify(self, instruction, value, used, logical, offset, raw, index, names, numeric):
         """A stage when the value names one of `names` (by index for COPY --from, else by AS name), else an external or

@@ -49,13 +49,11 @@
     "args.Dockerfile": {
       "stages": [
         {"index": 0, "name": "one", "base": 0, "line": 4, "onbuild": []},
-        {"index": 1, "name": null, "base": 3, "line": 8, "onbuild": []}
+        {"index": 1, "name": null, "base": 1, "line": 6, "onbuild": []}
       ],
       "refs": [
         {"instruction": "from", "kind": "external", "name": "docker.io/library/debian:bookworm-slim", "target": null, "stage": 0, "text": "debian:bookworm-slim", "line": 4, "start": 5, "end": 19},
-        {"instruction": "copy", "kind": "external", "name": "docker.io/library/debian:12", "target": null, "stage": 0, "text": "debian:12", "line": 6, "start": 12, "end": 22},
-        {"instruction": "copy", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 0, "text": "busybox", "line": 7, "start": 12, "end": 31},
-        {"instruction": "from", "kind": "external", "name": "docker.io/library/debian:latest", "target": null, "stage": 1, "text": "debian", "line": 8, "start": 5, "end": 10}
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/debian:latest", "target": null, "stage": 1, "text": "debian", "line": 6, "start": 5, "end": 10}
       ]
     },
     "continuation-heredoc.Dockerfile": {
@@ -122,7 +120,12 @@
     "refuse-no-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": null}},
     "refuse-heredoc-open.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-global-arg-without-default.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 2}},
-    "refuse-stage-arg-without-default.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 3}},
+    "refuse-copy-from-variable.Dockerfile": {"refusal": {"rule": "copy_from_variable", "line": 3}},
+    "refuse-copy-from-default.Dockerfile": {"refusal": {"rule": "copy_from_variable", "line": 4}},
+    "refuse-copy-from-fallback.Dockerfile": {"refusal": {"rule": "copy_from_variable", "line": 2}},
+    "refuse-mount-from-variable.Dockerfile": {"refusal": {"rule": "mount_from_variable", "line": 3}},
+    "refuse-copy-arguments.Dockerfile": {"refusal": {"rule": "copy_arguments", "line": 2}},
+    "refuse-add-arguments.Dockerfile": {"refusal": {"rule": "copy_arguments", "line": 2}},
     "refuse-copy-index.Dockerfile": {"refusal": {"rule": "stage_index", "line": 2}},
     "refuse-reference.Dockerfile": {"refusal": {"rule": "image_reference", "line": 1}},
     "refuse-local-tag.Dockerfile": {"refusal": {"rule": "local_reference", "line": 1}},
@@ -144,7 +147,9 @@
      "refs": [{"instruction": "mount", "kind": "local", "name": "cache", "target": null, "stage": 0, "text": "progon.local/cache", "line": null, "start": null, "end": null}]},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN make", "refs": []},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN <<EOF\nFROM nginx\nCOPY --from=redis /a /b\nEOF", "refs": []},
-    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=${IMAGE} /a /a", "refusal": {"rule": "arg_without_default"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=${IMAGE} /a /a", "refusal": {"rule": "copy_from_variable"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --mount=from=$IMAGE,target=/i true", "refusal": {"rule": "mount_from_variable"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY /only", "refusal": {"rule": "copy_arguments"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=progon.local/tools:1 /a /a", "refusal": {"rule": "local_reference"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network=host true", "refusal": {"rule": "network_host"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=1 /a /a", "refusal": {"rule": "stage_index"}},
