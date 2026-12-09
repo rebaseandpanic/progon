@@ -12,9 +12,10 @@ The candidates, per filesystem (the bytes are freed where they lie):
              stage touches it: the content's own times are fixed at 0)
 Nothing else is ever a candidate: no plain `image`, fixture or grant image, no other image of the daemon.
 
-Protected, never evicted (whichever root holds it): an image or tree a live `uses/` record of any root names (the
-final image of a grant from its hand-out to its release, the folders and inputs of a running stage), and a key whose
-build is held (its flock in `keys/`). A record whose open marker is gone protects nothing.
+Protected, never evicted (whichever root holds it): an image, root or tree a live `uses/` record of any root names
+(the final image of a grant from its hand-out to its release; the folders of a running stage and the inputs it pinned:
+its external bases' digests, its neighbours' key images and their roots `key:<key>`), and a key whose build is held
+(its flock in `keys/`). A record whose open marker is gone protects nothing.
 
 Eviction holds `evict.lock` exclusive, so no image is handed out meanwhile (a hand-out holds it shared: check the
 record, write `uses/`, check again). It takes the candidates in order (external images, then key images, then
@@ -76,7 +77,9 @@ def _marker_live(document):
 
 
 def protected(store_path):
-    """(images, trees) that the live `uses/` records of every root name."""
+    """(images, trees) that the live `uses/` records of every root name. `images` holds each record's `images` (a
+    final image's id) and its running stage's `inputs`: the digests of external images, the ids of neighbours' key
+    images and the names of `oci/` roots (`key:<key>`)."""
     images, trees = set(), set()
     directory = Path(store_path) / "uses"
     try:
@@ -87,7 +90,8 @@ def protected(store_path):
         document = imagestore.read_json(directory / name)
         if not _marker_live(document):
             continue
-        images.update(item for item in document.get("images") or [] if isinstance(item, str))
+        for field in ("images", "inputs"):
+            images.update(item for item in document.get(field) or [] if isinstance(item, str))
         trees.update(item for item in document.get("trees") or [] if isinstance(item, str))
     return images, trees
 
@@ -185,7 +189,8 @@ def _remove(bound, docker, candidate, guard):
         return True
     if candidate["kind"] == EXTERNAL:
         images, _ = guard
-        kept = [name for name in imageoci.roots(bound) if name[len("ext:"):] in images]
+        kept = [name for name in imageoci.roots(bound)
+                if name in images or (name.startswith("ext:") and name[len("ext:"):] in images)]
         return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=kept))
     path = imagecontext.content_path(bound, candidate["name"])
     if not path.is_dir():

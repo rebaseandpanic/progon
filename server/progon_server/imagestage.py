@@ -18,6 +18,12 @@ folder of the chain, neighbours first, is present, waited for (another stage bui
 bases materialized, its neighbours' images exported, the builder run (`ctx.image_builder`). The final image is handed
 out under the eviction lock (shared) and protected in `uses/` until the grant is released.
 
+What a build reads is pinned in the grant's line of `uses/` (`inputs`) before the stage relies on it, under the
+eviction lock (shared): the digest of each external base (written before it is materialized, so its root is protected
+the moment it is published; a pinned index's linux/amd64 image once it is known, checked before and after), the image
+of each folder that is a neighbour of another (as it is settled, under its key's lock) and its root `key:<key>` in
+`oci/` (before it is exported). No eviction of any root takes a pinned input; the pins go when the stage ends.
+
 One build of a key at a time, from any root of the daemon: the holder of `keys/<key>.lock` builds it, the others wait
 for the lock. A waiter that gets it finds the image (`waited`), or the failure of the attempt that ran while it waited
 (`attempts/<key>/<attempt>/outcome.json`: it ends with that error and that attempt's log, and does not build again),
@@ -451,6 +457,7 @@ class _Executor:
         self.logs = {name: Log(logs_dir(ctx.root, gid), name) for name in self.folders}
         self.stream = Log(logs_dir(ctx.root, gid), None)
         self.resolved = {}
+        self.needed = set()  # the keys of the chain that are a neighbour of another folder: their images are inputs
         self.images = []
         self.store = None
         self.room = None
@@ -568,6 +575,7 @@ class _Executor:
         graphs = self.graphs()
         builder = self.builder_id()
         keyed = self.keys(graphs, builder)
+        self.needed = {key for item in keyed.values() for key in item.neighbours.values()}
         final = self.request["final"]
         while True:
             image_id = self.store.ready_image(keyed[final].key, self.ctx.docker)
@@ -651,9 +659,12 @@ class _Executor:
     def settle(self, item, builder):
         """One folder of the chain, neighbours settled before: present, waited for or built."""
         started = self.ctx.monotonic()
+        needed = item.key in self.needed
         image_id = self.store.ready_image(item.key, self.ctx.docker)
         if image_id is not None:
-            return self.present(item, image_id, "present", started)
+            found = self.present(item, image_id, "present", started, pin=needed)
+            if found is not None:
+                return found  # else it was evicted before its pin: built here
         tree = self.folders[item.folder]
         while not imagecontext.content_path(self.store, tree).is_dir():
             self.at("awaiting_context", item.folder, need=[tree])
@@ -669,25 +680,56 @@ class _Executor:
                 self.waited = None
                 image_id = self.store.ready_image(item.key, self.ctx.docker)
                 if image_id is not None:
-                    return self.present(item, image_id, "waited", started, locked=True)
+                    found = self.present(item, image_id, "waited", started, locked=True, pin=needed)
+                    if found is not None:
+                        return found
                 self.shared_failure(item, seen)
                 self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
                 self.at("resolving", item.folder)
             for name in item.refs:
-                self.materialize(item.folder, self.resolved[name])
+                self.use_external(item.folder, name)
             for neighbour in item.neighbours.values():
-                if not imageoci.complete(self.store, imageoci.root_name("key", neighbour)):
-                    self.at("materializing", item.folder)
-                    self.stop_now()
-                    imageexternal.export_neighbour(self.store, self.daemon(), neighbour,
-                                                   floor_bytes=_floor_bytes(self.ctx), stop=self.watched(),
-                                                   sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
+                self.use_neighbour(item.folder, neighbour)
             self.at("building", item.folder)
             self.stop_now()
             image_id = self.ctx.image_builder.build(self.ctx, BuildJob(self, item, builder))
+            if needed and not self.pin([image_id], lambda: self.ready(item.key, image_id)):
+                raise ProgonError("docker_error", "the image built for %s is not its key's image" % item.folder,
+                                  {"folder": item.folder})
             self.images.append(self.entry(item, image_id, "built", started))
             self.mark_done(item.folder)
             return image_id
+
+    def use_external(self, folder, name):
+        """A base the folder's build reads, whole in `oci/` and pinned until the stage ends. The digest it was
+        resolved or pinned to is pinned first, so a root published under it is protected at once; the image that
+        stands for a pinned index, known once it is materialized, is pinned with a check before and after (evicted in
+        between, it is materialized again)."""
+        digest = self.resolved[name].manifest_digest
+        self.pin([digest])
+        while True:
+            self.materialize(folder, self.resolved[name])
+            image = self.resolved[name].image_digest
+            if image is None:
+                raise ProgonError("docker_error", "the image that stands for %s@%s is not known"
+                                  % (name, digest), {"folder": folder, "ref": name})
+            if self.pin([image], lambda: imageexternal.materialized(self.store, digest) is not None):
+                return
+
+    def use_neighbour(self, folder, key):
+        """A neighbour's image as the folder's build reads it: the root `key:<key>` of `oci/`, pinned before it is
+        exported (the neighbour's image itself was pinned when it was settled)."""
+        root = imageoci.root_name("key", key)
+        self.pin([root])
+        if not imageoci.complete(self.store, root):
+            self.at("materializing", folder)
+            self.stop_now()
+            imageexternal.export_neighbour(self.store, self.daemon(), key, floor_bytes=_floor_bytes(self.ctx),
+                                           stop=self.watched(), sleep=self.ctx.sleep, statvfs=self.ctx.statvfs,
+                                           room=self.room)
+
+    def ready(self, key, image_id):
+        return self.store.ready_image(key, self.ctx.docker) == image_id
 
     def materialize(self, folder, resolved):
         """The base `resolved` in `oci/`: pulled by its digest and exported unless it is there whole. Without its
@@ -710,12 +752,16 @@ class _Executor:
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
             resolved.registry_checked, image_digest=record["image_digest"])
 
-    def present(self, item, image_id, result, started, locked=False):
-        """A ready key: the grant's project and folder added to its record, its use noted."""
+    def present(self, item, image_id, result, started, locked=False, pin=False):
+        """A ready key: the grant's project and folder added to its record, its use noted. With `pin` (the image is
+        an input of another folder) it is pinned under the key's lock first; None when it is no longer the key's
+        image then."""
         self.at("present", item.folder)
         lock = contextlib.nullcontext() if locked else self.store.key_lock(item.key, stop=self.stop,
                                                                           sleep=self.ctx.sleep)
         with lock:
+            if pin and not self.pin([image_id], lambda: self.ready(item.key, image_id)):
+                return None
             record = self.store.read_record(item.key)
             if record is not None and record["image_id"] == image_id:
                 pairs = {tuple(pair) for pair in record.get("projects") or []}
@@ -755,17 +801,32 @@ class _Executor:
                 return False
         return True
 
-    def protect(self, trees, image_id=None):
-        """The grant's line in `uses/`: its folders while the stage runs, its final image until release."""
+    def pin(self, names, present=None):
+        """Pin the inputs `names` in the grant's line of `uses/` under the eviction lock (shared), so that no eviction
+        of any root takes them until the stage ends. With `present`: true when it holds before the pin is written and
+        again after (check, write, check again); false, and nothing written, when it does not hold before. Without
+        it the pin is written for what is about to be put there."""
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+            if present is not None and not present():
+                return False
+            self.protect(trees=True, inputs=names)
+            return present is None or present()
+
+    def protect(self, trees, image_id=None, inputs=()):
+        """The grant's line in `uses/`: its folders and the inputs pinned while the stage runs, its final image until
+        release."""
         if self.store is None:
             return
         path = uses_path(self.store.path, self.ctx.root, self.gid)
         document = imagestore.read_json(path)
-        kept = list(document.get("images") or []) if isinstance(document, dict) else []
+        document = document if isinstance(document, dict) else {}
+        kept = list(document.get("images") or [])
         if image_id is not None and image_id not in kept:
             kept.append(image_id)
+        pinned = list(document.get("inputs") or []) if trees else []
+        pinned += [name for name in dict.fromkeys(inputs) if name not in pinned]
         store.write_json(path, {"grant_id": self.gid, "root": str(self.ctx.root), "images": kept,
-                                "trees": sorted(self.folders.values()) if trees else [],
+                                "trees": sorted(self.folders.values()) if trees else [], "inputs": pinned,
                                 "marker_path": str(store.open_path(self.ctx.root, self.gid)),
                                 "updated_at": store.iso(self.ctx.now())})
 

@@ -140,10 +140,13 @@ same directory.
   reserves/<r>-<gid>.json    {grant_id, root, fs, budget_bytes, used_bytes, updated_at, marker_path}: the disk
                              budget of grant `<gid>` of root `<r>` (below) on the filesystem `fs` (§4 "Disk reserves")
   claims/<r>-<gid>.json      {grant_id, fs, bytes, marker_path}: space that grant was admitted on (§4)
-  uses/<r>-<gid>.json        {grant_id, root, images[], trees[], marker_path, updated_at}: what grant `<gid>` of the
-                             root `<r>` (the first 16 hex of the sha256 of its resolved path) holds: the folders of
-                             its running stage and its final image until its release; one whose `marker_path` (the
-                             grant's open marker) is gone holds nothing
+  uses/<r>-<gid>.json        {grant_id, root, images[], trees[], inputs[], marker_path, updated_at}: what grant
+                             `<gid>` of the root `<r>` (the first 16 hex of the sha256 of its resolved path) holds:
+                             its final image (`images`) until its release; the folders (`trees`) of its running
+                             stage and what that stage's builds read (`inputs`: the digests of its external bases,
+                             a pinned index's and its linux/amd64 image's, the ids of its neighbours' key images and
+                             the `oci/` roots `key:<key>` of those), both emptied when the stage ends; one whose
+                             `marker_path` (the grant's open marker) is gone holds nothing
   oci.lock                   flock of the `oci/` index
   oci/                       one OCI image layout of the images a builder reads by digest (below)
   attempts/<key>/<a>/        one build of the key (§5 "Building a folder"): `df/Dockerfile`, `policy.json`, `out/` and
@@ -488,7 +491,12 @@ stage builds is waited for (`waited` when it got ready, below); else its bases a
 registry cannot be reached and that is not stored whole is `image_registry_unavailable`), its neighbours' images
 exported, and it is built (`built`). A folder that fails ends the stage: its dependants are not built, and the error
 names it. Each key the stage uses gets the grant's project and folder in its record (`projects`) and its `used_at`.
-The final image is handed out under `evict.lock` (shared): its key checked, the grant's line in `uses/` written, the
+What a build reads is pinned in the grant's `uses/` line (`inputs`) under `evict.lock` (shared) before the stage
+relies on it, and stays pinned until the stage ends: an external base's digest before it is stored (its root is
+protected the moment it is published) and a pinned index's linux/amd64 image once stored, checked before and after
+(gone in between, it is stored again); the image of a folder that another one is built on, under its key's lock as
+it is settled (present, waited for or built), checked before and after; that image's root `key:<key>` before it is
+exported. The final image is handed out under `evict.lock` (shared): its key checked, the grant's line in `uses/` written, the
 key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
 
 One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
@@ -802,9 +810,10 @@ store's filesystem; its syntactic graph in `contexts/meta/` stays). A plain `ima
 other image of the daemon is never touched. Order: external images, then key images, then folders' content, the
 least recently used first within each (an external image by its manifest record, a key by its record's `used_at`, a
 folder by its graph), until the filesystem has the room asked for or nothing is left to try. Never evicted,
-whichever root of the daemon holds it: an image or folder a live `uses/` record names (a grant's final image from
-its hand-out to its release, even before `start`; a running stage's folders and inputs), and a key whose build is
-held. A record whose open marker is gone protects nothing. A hand-out holds `evict.lock` shared (check the key's
+whichever root of the daemon holds it: an image, `oci/` root or folder a live `uses/` record names (a grant's final
+image from its hand-out to its release, even before `start`; a running stage's folders and the inputs it pinned, §3
+`image-build`: an external image whose digest is pinned, a neighbour's key image and its root `key:<key>`), and a key
+whose build is held. A record whose open marker is gone protects nothing. A hand-out holds `evict.lock` shared (check the key's
 record and tag, write `uses/`, check again; a record changed meanwhile gives no id); eviction holds it exclusive and
 reads every root's `uses/` again before each removal; a key image the daemon refuses to remove (`image rm
 --no-prune`) is in use and the next candidate is taken. What an eviction did is counted (`evicted`), estimated

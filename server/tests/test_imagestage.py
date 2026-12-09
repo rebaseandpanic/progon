@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import buildkit, config, imagecontext, imageexternal, imageoci, imagestage, imagestore
+from progon_server import buildkit, config, imagecontext, imagedisk, imageexternal, imageoci, imagestage, imagestore
 from progon_server import preparation, store
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import FOUND, UNAVAILABLE, Answer
@@ -335,6 +335,55 @@ class ReadyKeyTest(Case):
         self.site.ok(self.site.call("release", *self.site.cred(grant)))
         self.assertFalse(path.exists())
         self.assertIsNone(self.record(grant))
+
+
+class InputPinTest(Case):
+    """What a running stage's builds read stays through an eviction run meanwhile by another root of the daemon on the
+    image store they share (protocol §4 "Eviction"), and may go once the stage ended. Only the stage writes `uses/`."""
+
+    def evict_elsewhere(self):
+        """Another root's eviction that never gets the room it wants: it takes everything nothing protects."""
+        return imagedisk.evict(self.store(), self.site.docker, lambda _path: 1, 1, lambda: 0, 1, "other")
+
+    def roots(self):
+        return set(imageoci.roots(self.store()))
+
+    def keys_left(self):
+        return sorted(tag.split(":", 1)[1] for tag in self.site.docker.images if tag.startswith("progon-image:"))
+
+    def test_an_external_base_stays_while_a_build_reads_it_and_may_go_once_the_stage_ended(self):
+        tagged = self.image(ALPINE)
+        index = Archive("docker.io/library/debian", layer=b"debian", pinned_index=True)  # its root: its amd64 child
+        pinned = "docker.io/library/debian@" + index.pin
+        self.daemon.archives[pinned] = index
+        for base, image in ((ALPINE, tagged), (pinned, index)):
+            with self.subTest(base=base):
+                root = "ext:" + image.digest
+                seen = []
+                self.builder.during = lambda job, root=root: seen.append((self.evict_elsewhere(), root in self.roots()))
+                answer = self.run_stage(self.grant(), {"app": "FROM %s\nRUN true\n" % base}, "app")
+                self.assertEqual(answer["state"], "succeeded")
+                self.assertEqual([kept for _, kept in seen], [True])
+                self.evict_elsewhere()
+                self.assertNotIn(root, self.roots())
+
+    def test_a_neighbours_image_and_root_stay_while_the_folder_built_on_it_runs_and_may_go_once_the_stage_ended(self):
+        self.image(ALPINE)
+        seen = {}
+
+        def during(job):
+            if job.folder == "app":
+                self.evict_elsewhere()
+                seen.update(keys=self.keys_left(), guard=imagedisk.protected(self.store().path)[0])
+        self.builder.during = during
+        answer = self.run_stage(self.grant(), CHAIN, "app")
+        self.assertEqual(answer["state"], "succeeded")
+        keys = {entry["folder"]: entry["key"] for entry in answer["outcome"]["images"]}
+        self.assertEqual(seen["keys"], [keys["base"]])  # the neighbour's image, which app is built on
+        self.assertIn("key:" + keys["base"], seen["guard"])  # its root in oci/, which app's build reads
+        self.assertNotIn("key:" + keys["base"], imagedisk.protected(self.store().path)[0])
+        self.evict_elsewhere()
+        self.assertEqual(self.keys_left(), [keys["app"]])  # the final image stays handed out; the neighbour went
 
 
 class ContextTest(Case):

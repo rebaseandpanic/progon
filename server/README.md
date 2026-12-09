@@ -51,8 +51,8 @@ A grant acquired with `--image-build` builds its project images before `start` w
 the stage (`state/image-stages/<gid>.json`) and starts its executor in a session of its own (`image-stage`), so a
 broken connection does not stop it; the client sends the folders the server lacks (`--context`), follows the stage
 with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads the full logs (`--log`) and may
-`--cancel`. A final key whose image is ready is present at once; the final image is protected in the image store's
-`uses/` until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
+`--cancel`. A final key whose image is ready is present at once; what the stage's builds read (external bases,
+neighbours' images) is pinned in the image store's `uses/` while the stage runs, the final image until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
 Each folder is built by `buildctl` in a container of its own, `pg-<12>-imgbuild`, capped by the grant and with
 no registry reachable; its image is loaded into the daemon and tagged `progon-image:<key>` only once its id is checked
 (protocol §5 "Building a folder"). `start` of that final image's id runs it without its ENTRYPOINT and HEALTHCHECK,
