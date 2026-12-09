@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -330,7 +331,14 @@ class ImageBuildTest(unittest.TestCase):
         return caught.exception.reason
 
     def resolved(self, path, kind, *args):
-        """The profile as `check`, a run in front or in the background and the parts of a group take it."""
+        """The profile as `check`, a run in front or in the background and the parts of a group take it: in a git
+        tree with the folder `ci` beside it, which they collect."""
+        if not shutil.which("git"):
+            self.skipTest("git is not installed in this environment")
+        if not (self.directory / ".git").exists():
+            subprocess.run(["git", "init", "-q", str(self.directory)], check=True)
+        (self.directory / "images" / "ci").mkdir(parents=True, exist_ok=True)
+        (self.directory / "images" / "ci" / "Dockerfile").write_text("FROM scratch\n")
         options, narrowing = cli._parse_run_args(["--profile", str(path), *args])
         config = Config([], None, None, "agent", self.directory, [], None, "environment")
         with contextlib.redirect_stdout(io.StringIO()):
