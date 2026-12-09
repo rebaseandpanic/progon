@@ -198,11 +198,11 @@ class ConcurrencyTest(LayoutCase):
         real = imageoci._write_blob
         written = set()
 
-        def write_blob(oci, incoming, tar, members, digest, size):
+        def write_blob(oci, incoming, tar, members, digest, size, *rest):
             if incoming.name not in written:
                 written.add(incoming.name)
                 both_writing.wait()  # each writer is between its claim and its publication
-            return real(oci, incoming, tar, members, digest, size)
+            return real(oci, incoming, tar, members, digest, size, *rest)
 
         errors = []
 
