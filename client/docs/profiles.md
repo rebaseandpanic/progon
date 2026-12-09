@@ -269,7 +269,8 @@ nothing is uploaded or started. The summary has a line per folder of the chain: 
 VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
 part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an
 image the VM had or another run built, that the build had not started its steps, or, for a log that did not
-arrive, the failure's code and its last lines; for a group, per part. `report.json` has the stage in
+arrive, the failure's code and its last lines; for a group, per part. Of a failed stage only the folder the failure
+names is `not built`; the VM reports no result of the others, so their log is headed `result not reported`. `report.json` has the stage in
 `meta.image_build` (model.md).
 
 The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,

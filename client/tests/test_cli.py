@@ -3615,6 +3615,23 @@ class ShowBuildLogTest(unittest.TestCase):
     def test_a_run_without_the_stage_says_so(self):
         self.assertIn("no image stage", self.run_with(None))
 
+    def test_a_child_that_failed_does_not_label_the_parent_it_was_built_on(self):
+        # a failed stage's outcome names no image: the parent built, the child failed, both with a log
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "message": "step 4 exited 2",
+                                              "details": {"folder": "ci", "step": 4, "tail": ["make: Error 2"]}}}
+        logs = [{"folder": "base", "size": 10, "kept": 10, "complete": True},
+                {"folder": "ci", "size": 9, "kept": 9, "complete": True}]
+        out = self.run_with(stage, logs, {"base": b"#5 DONE 1s\n", "ci": b"#4 ERROR\n"})
+        self.assertIn("== image base: result not reported (the stage failed) ==", out)
+        self.assertIn("== image ci: not built (image_build_failed) ==", out)
+        self.assertNotIn("image base: not built", out)
+        from progon.summary import summary_lines
+        report = model.read_report(self.config.runs_dir / "demo-unit-1" / "report.json")
+        lines = [l for l in summary_lines(report)[0] if l.startswith("image ")]
+        self.assertEqual(lines, ["image ci: image_build_failed at step 4, the last lines of its build:"])
+        meta = report["meta"]["image_build"]
+        self.assertEqual((meta["error"]["folder"], meta["images"]), ("ci", []))
+
 
 if __name__ == "__main__":
     unittest.main()
