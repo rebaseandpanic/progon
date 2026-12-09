@@ -40,11 +40,13 @@ def _json(document):
 class Image:
     """A `GET /images/get` archive of one image, written to `directory`."""
 
-    def __init__(self, directory, name, layers, extra_platform=False):
+    def __init__(self, directory, name, layers, extra_platform=False, platform=("linux", "amd64")):
         self.blobs = {}
         self.layers = [self._blob(layer) for layer in layers]
-        config = self._blob(_json({"os": "linux", "architecture": "amd64", "rootfs": {
-            "type": "layers", "diff_ids": [descriptor["digest"] for descriptor in self.layers]}}))
+        config = {"rootfs": {"type": "layers", "diff_ids": [descriptor["digest"] for descriptor in self.layers]}}
+        if platform is not None:  # (os, architecture) of the image config; None: a config that names none
+            config.update(os=platform[0], architecture=platform[1])
+        config = self._blob(_json(config))
         manifest = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST,
                           "config": dict(config, mediaType=OCI_CONFIG),
                           "layers": [dict(layer, mediaType=OCI_LAYER) for layer in self.layers]})
@@ -128,6 +130,20 @@ class AddTest(LayoutCase):
         image = self.image("multi", extra_platform=True)
         self.assertEqual(self.add(image)["digest"], image.digest)
         self.assert_resolves()
+
+    def test_an_image_for_another_platform_is_never_stored(self):
+        cases = {"arm64": ("linux", "arm64"), "a config without a platform": None}
+        for label, platform in cases.items():
+            with self.subTest(label):
+                image = self.image("other-" + label.replace(" ", "-"), platform=platform)
+                with self.assertRaises(imageoci.LayoutError):  # named explicitly
+                    imageoci.add(self.store, image.path, "ext:" + image.digest, manifest_digest=image.digest,
+                                 sleep=quick)
+                with self.assertRaises(imageoci.LayoutError):  # chosen from the archive's index
+                    self.add(image)
+                self.assertEqual(imageoci.roots(self.store), {})
+                blobs = self.oci / "blobs" / "sha256"
+                self.assertEqual(os.listdir(blobs) if blobs.exists() else [], [])
 
     def test_a_root_already_there_is_kept(self):
         image = self.image("alpha")

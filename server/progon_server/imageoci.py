@@ -342,13 +342,17 @@ def _archive_document(tar, members, digest):
 
 
 def _manifest_descriptor(tar, members, wanted):
-    """The descriptor of the image manifest to store: `wanted`, else the one linux/amd64 image of the archive."""
+    """The descriptor of the image manifest to store: `wanted`, else the one linux/amd64 image of the archive. Either
+    way its image config must say linux/amd64: a config that names no platform is refused too."""
     if wanted is not None:
         if DIGEST_PATTERN.fullmatch(wanted) is None:
             raise ValueError("a manifest digest is sha256:<64 hex>")
         document = _archive_document(tar, members, wanted)
         if not _is_image_manifest(document):
             raise LayoutError("the archive holds no image manifest %s" % wanted)
+        platform = _config_platform(tar, members, document)
+        if platform != PLATFORM:
+            raise LayoutError("image %s is for %s, not linux/amd64" % (wanted, _platform_text(platform)))
         return {"mediaType": document.get("mediaType") or MANIFEST_MEDIA_TYPES[0], "digest": wanted,
                 "size": members[wanted].size}
     member = next((m for m in tar.getmembers() if m.name.lstrip("./") == "index.json"), None)
@@ -381,7 +385,7 @@ def _platform_images(tar, members, descriptor):
         return found
     if media_type in MANIFEST_MEDIA_TYPES and digest in members:
         document = _archive_document(tar, members, digest)
-        if _is_image_manifest(document) and _config_platform(tar, members, document) in (None, PLATFORM):
+        if _is_image_manifest(document) and _config_platform(tar, members, document) == PLATFORM:
             return [{"mediaType": media_type, "digest": digest, "size": members[digest].size}]
     return []
 
@@ -392,10 +396,17 @@ def _is_image_manifest(document):
 
 
 def _config_platform(tar, members, manifest):
+    """{os, architecture} of the manifest's image config, None when the config is not in the archive or not readable."""
     config = _archive_document(tar, members, manifest["config"].get("digest"))
-    if not isinstance(config, dict) or "os" not in config:
+    if not isinstance(config, dict):
         return None
     return {"os": config.get("os"), "architecture": config.get("architecture")}
+
+
+def _platform_text(platform):
+    if platform is None:
+        return "no platform (its config is missing or unreadable)"
+    return "%s/%s" % (platform.get("os") or "no os", platform.get("architecture") or "no architecture")
 
 
 def _graph_of(tar, members, manifest):
