@@ -20,13 +20,20 @@ pull and without removing it.
 
 Each step needs the disk floor (`reserve.disk_mib`) free on the filesystem it writes: the daemon's for the pull,
 the image store's for the export (`image_insufficient_disk`).
+
+An export or a load watches the stop while it waits on the daemon (the upload, the answer's head, each read): a
+stop shuts the connection down within POLL_SECONDS, which ends the blocked call, and the step raises Stopped; what
+the daemon answers after that is never read.
 """
 
+import http.client
 import json
 import os
 import secrets
 import signal
+import socket
 import subprocess
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -276,34 +283,41 @@ class Daemon:
 
     def export(self, reference, target, stop=never):
         query = urllib.parse.urlencode({"names": reference, "platform": json.dumps(PLATFORM)})
-        try:
-            connection, response = self.client.open_stream("GET", EXPORT_API + "/images/get?" + query, None,
-                                                           "application/json", timeout=60)
-        except DaemonTransportError as exc:
-            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
-                              {"command": "images/get"}) from None
-        try:
-            if response.status >= 400:
-                raise ProgonError("docker_error", "the daemon refused the export of %s" % reference,
-                                  {"command": "images/get", "status": response.status,
-                                   "message": response.read(STDERR_LIMIT).decode("utf-8", "replace")})
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                while True:
-                    reason = stop()
-                    if reason:
-                        raise Stopped(reason)
-                    chunk = response.read(EXPORT_CHUNK)
-                    if not chunk:
-                        break
-                    handle.write(chunk)
-                handle.flush()
-                os.fsync(handle.fileno())
-        except OSError as exc:
-            raise ProgonError("docker_error", "the export of %s failed: %s" % (reference, exc),
-                              {"command": "images/get"}) from None
-        finally:
-            connection.close()
+        with _Watch(stop) as watch:
+            try:
+                connection, response = self.client.open_stream("GET", EXPORT_API + "/images/get?" + query, None,
+                                                               "application/json", timeout=60, opened=watch.attach)
+            except DaemonTransportError as exc:
+                watch.check()
+                raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                                  {"command": "images/get"}) from None
+            try:
+                watch.check()
+                if response.status >= 400:
+                    message = response.read(STDERR_LIMIT)
+                    watch.check()
+                    raise ProgonError("docker_error", "the daemon refused the export of %s" % reference,
+                                      {"command": "images/get", "status": response.status,
+                                       "message": message.decode("utf-8", "replace")})
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    while True:
+                        watch.check()
+                        try:
+                            chunk = response.read(EXPORT_CHUNK)
+                        finally:
+                            watch.check()
+                        if not chunk:
+                            break
+                        handle.write(chunk)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except (OSError, http.client.HTTPException) as exc:
+                watch.check()
+                raise ProgonError("docker_error", "the export of %s failed: %s" % (reference, exc),
+                                  {"command": "images/get"}) from None
+            finally:
+                connection.close()
 
     def remove(self, reference):
         """Untag the image name this materialization pulled; the daemon keeps content other names still use."""
@@ -318,7 +332,7 @@ class Daemon:
 
     def load(self, archive, stop=never):
         """`POST /images/load` of the image archive at `archive`, sent as it is read; the names the daemon says it
-        loaded. A stop ends the upload, and the load with it."""
+        loaded. A stop ends the upload, the wait for the daemon's answer and its reading, and the load with them."""
         stopped = []
 
         def chunks():
@@ -332,23 +346,28 @@ class Daemon:
                     if not chunk:
                         return
                     yield chunk
-        try:
-            connection, response = self.client.open_stream("POST", "/images/load?quiet=1", chunks(),
-                                                           "application/x-tar", timeout=600)
-        except DaemonTransportError as exc:
-            if stopped:
-                raise Stopped(stopped[0]) from None
-            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
-                              {"command": "images/load"}) from None
-        try:
-            body = response.read(LOAD_ANSWER_LIMIT)
-        except OSError as exc:
-            raise ProgonError("docker_error", "the load of the image failed: %s" % exc,
-                              {"command": "images/load"}) from None
-        finally:
-            connection.close()
-        if stopped:
-            raise Stopped(stopped[0])
+        with _Watch(stop) as watch:
+            try:
+                connection, response = self.client.open_stream("POST", "/images/load?quiet=1", chunks(),
+                                                               "application/x-tar", timeout=600, opened=watch.attach)
+            except DaemonTransportError as exc:
+                if stopped:
+                    raise Stopped(stopped[0]) from None
+                watch.check()
+                raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                                  {"command": "images/load"}) from None
+            try:
+                if stopped:
+                    raise Stopped(stopped[0])
+                watch.check()
+                body = response.read(LOAD_ANSWER_LIMIT)
+                watch.check()
+            except (OSError, http.client.HTTPException) as exc:
+                watch.check()
+                raise ProgonError("docker_error", "the load of the image failed: %s" % exc,
+                                  {"command": "images/load"}) from None
+            finally:
+                connection.close()
         text = body.decode("utf-8", "replace")
         if response.status >= 400:
             raise ProgonError("docker_error", "the daemon refused the image", {
@@ -394,6 +413,61 @@ class Daemon:
         if status >= 400:
             raise ProgonError("docker_error", "the daemon did not tag %s as %s" % (image_id, reference),
                               {"command": "images/tag", "status": status})
+
+
+class _Watch:
+    """While a call on the daemon may block: `stop` asked every POLL_SECONDS from a thread, and on a stop the
+    connection given to `attach` shut down, which ends a blocked send or read at once. `check()` raises
+    Stopped once the watch saw a stop."""
+
+    def __init__(self, stop):
+        self.stop = stop
+        self.reason = None
+        self._connection = None
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="progon-daemon-watch", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._done.set()
+        self._thread.join()
+        return False
+
+    def attach(self, connection):
+        with self._lock:
+            self._connection = connection
+            if self.reason:
+                _shut(connection)
+
+    def check(self):
+        with self._lock:
+            reason = self.reason
+        if reason:
+            raise Stopped(reason)
+
+    def _watch(self):
+        while not self._done.wait(POLL_SECONDS):
+            reason = self.stop()
+            if reason:
+                with self._lock:
+                    self.reason = reason
+                    if self._connection is not None:
+                        _shut(self._connection)
+                return
+
+
+def _shut(connection):
+    sock = getattr(connection, "sock", None)
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
 
 
 def _kill(process):

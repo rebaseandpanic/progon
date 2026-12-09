@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import tarfile
 import tempfile
 import threading
@@ -18,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon_server import imageexternal, imageoci, imagestore, preparation
+from progon_server.broker.docker_api import DaemonTransportError
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import UNAVAILABLE, Registry, resolve
 
@@ -547,6 +549,135 @@ class DockerCommandTest(unittest.TestCase):
             imageexternal.Daemon(binary=str(self.script), client=mock.Mock()).pull(
                 REFERENCE, stop=lambda: "cancelled" if time.monotonic() - started > 0.3 else None)
         self.assertLess(time.monotonic() - started, 2.0)
+
+
+class _Connection:
+    """One end of a socket pair standing for the daemon's socket; the other end, `peer`, is the daemon, which never
+    answers unless a test makes it."""
+
+    def __init__(self):
+        self.sock, self.peer = socket.socketpair()
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+        self.sock.close()
+
+
+class _Response:
+    """The answer whose head arrived: `first` is read at once, then every read waits on the socket, as the daemon's
+    stream does, until bytes come or the connection is shut down."""
+
+    def __init__(self, connection, first, on_first=None):
+        self.status = 200
+        self.connection = connection
+        self.first = first
+        self.on_first = on_first
+        self.reads = 0
+
+    def read(self, size=-1):
+        self.reads += 1
+        if self.first is not None:
+            data, self.first = self.first, None
+            if self.on_first:
+                self.on_first()
+            return data
+        return self.connection.sock.recv(size if size > 0 else 65536)
+
+
+class _BlockedDaemon:
+    """`open_stream` as DockerClient's: `opened(connection)` once connected; then either the head waits (`head=False`:
+    a recv until the connection is shut down, the RemoteDisconnected of http.client then) or a `_Response`."""
+
+    def __init__(self, head=True, first=b"", on_first=None):
+        self.head = head
+        self.first = first
+        self.on_first = on_first
+        self.connection = self.response = None
+        self.sent = b""
+
+    def open_stream(self, method, path, raw, content_type, timeout, opened=None):
+        self.connection = _Connection()
+        if opened is not None:
+            opened(self.connection)
+        for chunk in raw or ():
+            self.sent += chunk
+        if not self.head:
+            if self.connection.sock.recv(1) == b"":
+                self.connection.close()  # as DockerClient.open_stream closes a connection whose request failed
+                raise DaemonTransportError(method, path, ConnectionResetError("closed"), sent=True)
+        self.response = _Response(self.connection, self.first, self.on_first)
+        return self.connection, self.response
+
+
+class BlockedDaemonStopTest(unittest.TestCase):
+    """A stop while the daemon keeps an export or a load waiting ends it within the bound: the connection is shut
+    down, Stopped is raised, nothing after the stop is read."""
+
+    BOUND = 2.0
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.stop_event = threading.Event()
+
+    def stop(self):
+        return "cancelled" if self.stop_event.is_set() else None
+
+    def stop_later(self, seconds=0.3):
+        timer = threading.Timer(seconds, self.stop_event.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+
+    def test_an_export_whose_next_chunk_never_comes_ends_on_a_stop_and_reads_no_further_chunk(self):
+        client = _BlockedDaemon(first=b"first chunk", on_first=self.stop_later)
+        target = self.dir / "image.tar"
+        started = time.monotonic()
+        with self.assertRaises(imagestore.Stopped) as raised:
+            imageexternal.Daemon(client=client).export(REFERENCE, target, self.stop)
+        self.assertLess(time.monotonic() - started, self.BOUND)
+        self.assertEqual(raised.exception.reason, "cancelled")
+        reads = client.response.reads
+        self.assertEqual(reads, 2)  # the first chunk, then the read the stop ended
+        self.assertTrue(client.connection.closed)
+        self.assertEqual(target.read_bytes(), b"first chunk")  # the read the stop ended wrote nothing
+
+    def test_a_load_whose_answer_never_comes_ends_on_a_stop(self):
+        archive = self.dir / "image.tar"
+        archive.write_bytes(b"x" * 10)
+        client = _BlockedDaemon(head=False)
+        self.stop_later()
+        started = time.monotonic()
+        with self.assertRaises(imagestore.Stopped):
+            imageexternal.Daemon(client=client).load(str(archive), self.stop)
+        self.assertLess(time.monotonic() - started, self.BOUND)
+        self.assertEqual(client.sent, b"x" * 10)
+        self.assertTrue(client.connection.closed)
+
+    def test_a_load_whose_answer_stays_unread_ends_on_a_stop_and_its_late_answer_names_nothing(self):
+        archive = self.dir / "image.tar"
+        archive.write_bytes(b"x" * 10)
+        client = _BlockedDaemon(first=None)
+        self.stop_later()
+        started = time.monotonic()
+        with self.assertRaises(imagestore.Stopped):
+            imageexternal.Daemon(client=client).load(str(archive), self.stop)
+        self.assertLess(time.monotonic() - started, self.BOUND)
+        self.assertTrue(client.connection.closed)
+        with self.assertRaises(OSError):  # the daemon's late answer has nowhere to go
+            client.connection.peer.sendall(b'{"stream":"Loaded image: progon-tmp:1\\n"}\n' * 100000)
+        self.assertEqual(client.response.reads, 1)
+
+    def test_without_a_stop_an_export_reads_to_its_end(self):
+        client = _BlockedDaemon(first=b"all of it")
+        threading.Timer(0.3, client_close_peer, args=(client,)).start()
+        target = self.dir / "image.tar"
+        imageexternal.Daemon(client=client).export(REFERENCE, target, self.stop)
+        self.assertEqual(target.read_bytes(), b"all of it")
+
+
+def client_close_peer(client):
+    client.connection.peer.close()
 
 
 if __name__ == "__main__":
