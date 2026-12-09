@@ -6,8 +6,9 @@ The candidates, per filesystem (the bytes are freed where they lie):
              estimate is what that root alone reaches (imageoci.unique_sizes), its use the key record's `used_at` (a
              stage that builds on the key settles it first and notes that use), none when the key has no record
   external   a saved external image, root `ext:<digest>` of `oci/`, on the filesystem of the image store; its
-             estimate is what that root alone reaches (imageoci.unique_sizes), its use the time its manifest record
-             was last written
+             estimate is what that root alone reaches (imageoci.unique_sizes), its use the time of its manifest record
+             (a stage that resolves the base or reads it touches that record, the record of the image a pinned index
+             stands for too)
   key        a key image `progon-image:<key>` with its record, on the filesystem of the daemon's `DockerRootDir`; its
              estimate is the daemon's unique size of the image (Size − SharedSize), its use the record's `used_at`
   context    a received image folder `contexts/<x>/`, on the filesystem of the image store; its estimate is what
@@ -30,7 +31,9 @@ rm --no-prune` uses the image), and measures the filesystem after each removal: 
 from the estimate. It stops once the target is met or nothing is left to try.
 
 `inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
-of what is not protected, per filesystem.
+of what is not protected, per filesystem. Each room check of an image step writes it (a folder's, once the
+folder is received, not for each file), every eviction of a step after it, an acquire that claims and every `gc`
+pass too.
 
 The lifecycle (`gc`, run by `progon-server gc` under `evict.lock` exclusive, protection read under it):
   contexts/<x>/          removed once unused for `context_keep_seconds`; its graph in `contexts/meta/` stays
@@ -264,28 +267,35 @@ class Room:
     the line of the grant (the floor, the other live grants' unused reserves and claims there) plus what it adds.
     Short of it, eviction frees that filesystem up to the line and no further, so what secures other grants is never
     taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted;
-    `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch."""
+    `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch.
+    `evicting()` is a context manager held while an eviction runs (a stage reports it as its mode)."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
-                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time):
+                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
+                 evicting=contextlib.nullcontext):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
+        self.evicting = evicting
         self.evicted = _empty()
         self.shortage = None
 
     def line(self, path):
         return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes)
 
-    def require(self, fs_name, path, extra=0, code="image_insufficient_disk"):
+    def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
         """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short; else
-        `code` with details {fs, available_bytes, required_bytes, evictable_bytes}."""
+        `code` with details {fs, available_bytes, required_bytes, evictable_bytes}. The snapshot is written after an
+        eviction and, with `publish`, in any case: a step that checks its room many times (a folder, file by file)
+        passes `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
         required = self.line(path) + extra
         free = lambda: available(self.statvfs, path)  # noqa: E731
-        if free() < required:
-            report = evict(self.bound, self.docker, self.device, fs, free, required, self.project, stop=self.stop,
-                           sleep=self.sleep)
+        evicted = free() < required
+        if evicted:
+            with self.evicting():
+                report = evict(self.bound, self.docker, self.device, fs, free, required, self.project,
+                               stop=self.stop, sleep=self.sleep)
             for field in ("count", "estimate_bytes", "freed_bytes"):
                 self.evicted[field] += report[field]
             self.evicted["keys"] += report["keys"]
@@ -293,14 +303,19 @@ class Room:
                 # the grant's claim there is settled by what its eviction freed, as measured (diskledger.settle)
                 with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
                     diskledger.settle(self.bound.path, self.gid, fs, report["freed_bytes"])
-        # the snapshot `status` and admission read: what is evictable now, whether or not this step evicted
-        with contextlib.suppress(OSError, ValueError, ProgonError):
-            snapshot(self.bound, self.docker, self.device, self.clock())
+        if publish or evicted:
+            self.publish()
         have = free()
         if have < required:
             raise ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
                 fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
                                           "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)})
+
+    def publish(self):
+        """Write the snapshot `status` and admission read: what is evictable now; one that cannot be written is left
+        to the next writer."""
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            snapshot(self.bound, self.docker, self.device, self.clock())
 
     def after(self, places):
         """After a step wrote, before its result is published: each filesystem of `places` [(fs name, path)] at its

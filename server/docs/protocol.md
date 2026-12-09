@@ -458,8 +458,9 @@ A grant acquired with `--image-build` builds the project images of its run befor
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
   `mode`: `resolving` (the keys and the registries), `waiting` (another stage builds the key), `building` (`step` of
-  `steps`, `steps` null until known), `evicting`, `materializing` (a base pulled and stored, a neighbour exported),
-  `awaiting_context` (a folder the client must send: in `need`, also when its content was evicted while the key must
+  `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, §4 "Eviction";
+  then the mode it was in again; an eviction while `--context` receives a folder shows no mode), `materializing` (a
+  base pulled and stored, a neighbour exported), `awaiting_context` (a folder the client must send: in `need`, also when its content was evicted while the key must
   be built), `present`; `folder` the folder of the chain it is at, `elapsed` the seconds in this mode and folder.
   `log` is the stage's own log from `N`, at most 64 KiB: `offset` is where `data_b64` starts (past a dropped middle
   of a long log, the start of what is kept), the next call asks from `offset` plus its length.
@@ -773,9 +774,10 @@ roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
 writes no claim and is admitted as before. Each eviction for the grant's own steps makes its claim on that
 filesystem smaller by the bytes it freed as measured (not as estimated), and removes it at zero; the cleanup
-removes it with the reserve. The snapshot is written by every image step (whether it evicts or not), by an
-acquire that claims, and by every `gc` pass after the image store's lifecycle (a snapshot that cannot be written
-then is left to the next pass and changes nothing of the pass's answer), so the pass each `acquire` starts keeps it
+removes it with the reserve. The snapshot is written by every check an image step makes of its filesystems below
+(whether it evicts or not; receiving a folder writes it once, when the folder ends, not for each file), after every
+eviction of a step, by an acquire that claims, and by every `gc` pass after the image store's lifecycle (a
+snapshot that cannot be written then is left to the next pass and changes nothing of the pass's answer), so the pass each `acquire` starts keeps it
 fresh; `status` reads it and asks Docker nothing for it. An `acquire` refused only for disk (`transient_shortage`,
 `resources` `[disk_mib]`) while the snapshot of a bound image store is missing or older than 300 s is decided again
 on fresh measures: under `ledger.lock`, as for a grant that claims, the root's free space is measured and, when it
@@ -828,9 +830,10 @@ image store's filesystem), key images `progon-image:<key>` with their records (t
 in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any other image of the daemon is never
 touched. Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
-record's `used_at`, before any other when the key has no record, an external image by its manifest record, a key by
-its record's `used_at`, a folder by its graph), until the filesystem has the room asked for or nothing is left to
-try. Never evicted, whichever root of the daemon holds it: an image, `oci/` root or folder a live `uses/` record names
+record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
+record, which every stage that resolves the base or reads it touches, the record of the image a pinned index stands
+for too, a key by its record's `used_at`, a folder by its graph), until the filesystem has the room asked for or
+nothing is left to try. Never evicted, whichever root of the daemon holds it: an image, `oci/` root or folder a live `uses/` record names
 (a grant's final image from its hand-out to its release, even before `start`; a running stage's folders and the
 inputs it pinned, §3 `image-build`: an external image whose digest is pinned, a neighbour's key image and its root
 `key:<key>`), a key whose build is held and its root `key:<key>` (removed under the key's flock, tried without

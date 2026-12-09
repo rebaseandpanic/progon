@@ -13,8 +13,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import imagecontext, imagestore
+from progon_server import imagecontext, imagedisk, imagestore, store
 from progon_server.errors import ProgonError
+from tests.support import FakeClock, FakeDocker
+from tests.test_imageready import CountingDocker
 
 DOCKERFILE = b"FROM alpine:3.20\nCOPY src /src\n"
 Room = collections.namedtuple("Room", "f_bavail f_frsize")
@@ -176,6 +178,25 @@ class FolderRulesTest(Case):
         self.assertEqual((error.code, error.details["fs"], error.details["available_bytes"]),
                          ("image_insufficient_disk", "image_store", 40960))
         self.assertEqual(self.contexts(), ([], []))
+
+
+class GrantRoomTest(Case):
+    """With a grant's room (imagedisk.Room) each file is checked against the grant's line, and the image store's
+    snapshot of what is evictable (protocol §4 "Disk reserves") is written once for the folder, not for each file."""
+
+    def test_a_folder_of_many_files_writes_the_snapshot_once_and_asks_docker_once(self):
+        key = "1" * 64
+        self.store.write_record(key, {"key": key, "image_id": "sha256:" + "2" * 64, "projects": []})  # sized by Docker
+        docker = CountingDocker(FakeDocker(FakeClock()))
+        room = imagedisk.Room(self.store, docker, "a" * 32, "demo", 0, statvfs=lambda _path: PLENTY,
+                              device=lambda _path: 1, clock=lambda: 1_000_000)
+        files = dict({"src/f%03d" % n: b"file %d" % n for n in range(200)}, Dockerfile=DOCKERFILE)
+        data = archive(*(member(name, body) for name, body in sorted(files.items())))
+        tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(body).hexdigest())
+                                     for name, body in files.items()}, {})
+        self.assertEqual(self.receive(data, tree, room=room), {"tree": tree, "stored": True})
+        self.assertEqual(docker.calls, ["daemon_info", "unique_sizes"])  # what one snapshot asks
+        self.assertEqual(imagedisk.read_inventory(self.store.path)["measured_at"], store.iso(1_000_000))
 
 
 class TreeTest(Case):

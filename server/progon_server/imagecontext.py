@@ -25,7 +25,8 @@ While the folder streams the stage's session is kept alive: `heartbeat()` at the
 HEARTBEAT_SECONDS while bytes keep coming, and at the end; `stop()` is asked before each one, and a reason it gives
 (a cancel, the grant closing, the session lost) ends the transfer (imagestore.Stopped). Each file is written only
 while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) free beyond it
-(`image_insufficient_disk`).
+(`image_insufficient_disk`); with a grant's room (imagedisk.Room) above its line, evicting when short, and the
+image store's snapshot of what is evictable is written once for the folder, not for each file.
 """
 
 import hashlib
@@ -145,6 +146,8 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
     finally:
         if incoming.exists():
             _remove(incoming)
+        if room is not None:
+            room.publish()  # the step's snapshot, once for the folder (an eviction on the way wrote its own)
     pulse.beat()
     if counts is not None:
         counts.update(sent=reader.count, unpacked=unpacked, entries=len(files) + len(directories))
@@ -253,7 +256,7 @@ def _require_room(contexts, floor_bytes, size, statvfs, room=None):
     """Room for `size` more bytes above the floor; with a grant's `room` (imagedisk.Room), above its line, evicting
     when short."""
     if room is not None:
-        room.require("image_store", contexts, size)
+        room.require("image_store", contexts, size, publish=False)  # the snapshot once, when the folder ends
         return
     info = statvfs(contexts)
     available = info.f_bavail * info.f_frsize

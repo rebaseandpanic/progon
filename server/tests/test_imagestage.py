@@ -386,6 +386,45 @@ class InputPinTest(Case):
         self.assertEqual(self.keys_left(), [keys["app"]])  # the final image stays handed out; the neighbour went
 
 
+class ExternalUseTest(Case):
+    """A stored external base that a stage uses again, built on (a cold key) or only resolved (a ready key), counts as
+    used for eviction's order (protocol §4 "Eviction": an external image by its manifest record), whether it is
+    referenced by a tag or as a multi-platform index pinned by its digest."""
+
+    def ext_roots(self):
+        return {name for name in imageoci.roots(self.store()) if name.startswith("ext:")}
+
+    def evict_one_external(self):
+        """Another root's eviction on the image store's filesystem that needs one external image's room: the root it
+        took."""
+        before = self.ext_roots()
+        imagedisk.evict(self.store(), self.site.docker, lambda _path: 1, 1,
+                        lambda: 0 if self.ext_roots() == before else 1, 1, "other")
+        return before - self.ext_roots()
+
+    def stage(self, base, run):
+        grant = self.grant()
+        answer = self.run_stage(grant, {"app": "FROM %s\nRUN %s\n" % (base, run)}, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        self.site.clock.advance(100)
+        return answer["outcome"]["images"][0]["result"]
+
+    def test_a_reused_base_is_evicted_after_one_used_less_recently(self):
+        alpine = self.image(ALPINE)
+        index = Archive("docker.io/library/debian", layer=b"debian", pinned_index=True)  # its root: its amd64 child
+        pinned = "docker.io/library/debian@" + index.pin
+        self.daemon.archives[pinned] = index
+        self.stage(pinned, "first")  # the index stored
+        self.stage(ALPINE, "first")  # the tag stored after it
+        self.assertEqual(self.stage(pinned, "second"), "built")  # the stored index reused by a cold key
+        self.assertEqual(self.evict_one_external(), {"ext:" + alpine.digest})
+        self.stage(ALPINE, "third")  # the tag stored again
+        self.stage(pinned, "third")  # the index reused after it
+        self.assertEqual(self.stage(ALPINE, "third"), "present")  # the stored tag reused by a ready key
+        self.assertEqual(self.evict_one_external(), {"ext:" + index.digest})
+
+
 class NeighbourRootTest(Case):
     """The roots `key:<key>` that exporting a neighbour adds to `oci/` go by eviction and by gc, with the blobs only
     they reached (protocol §4 "Eviction", "Lifecycle"), each parent of a chain changed again and again."""
@@ -681,6 +720,37 @@ class ProgressTest(Case):
         self.assertIn(("building", "app", 3, 3), seen)
         current = self.poll(grant)["current"]
         self.assertEqual((current["mode"], current["folder"]), ("present", "app"))
+
+    def test_while_the_builds_room_evicts_the_mode_is_evicting_and_then_building_again(self):
+        self.image(ALPINE)
+        first = self.grant()
+        self.assertEqual(self.run_stage(first, {"app": "FROM %s\nRUN first\n" % ALPINE}, "app")["state"], "succeeded")
+        self.site.ok(self.site.call("release", *self.site.cred(first)))
+        unused = imagecontext.content_path(self.store(), self.sent["app"][1])  # an unused folder: evicted for room
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM %s\nRUN second\n" % ALPINE}, "app")
+        seen = []
+        case = self
+
+        class Filesystem:
+            """No room while the unused folder is there; each measure meanwhile polls the stage."""
+            f_frsize = 4096
+
+            @property
+            def f_bavail(self):
+                if not unused.is_dir():
+                    return PLENTY.f_bavail
+                current = case.poll(grant)["current"]
+                seen.append((current["mode"], current["folder"]))
+                return 0
+        self.room = Filesystem()
+        self.builder.during = lambda job: seen.append(tuple(self.poll(grant)["current"][name]
+                                                            for name in ("mode", "folder")))
+        self.execute(grant)
+        self.assertEqual(self.poll(grant)["state"], "succeeded")
+        self.assertFalse(unused.exists())
+        self.assertEqual(list(dict.fromkeys(seen)), [("building", "app"), ("evicting", "app")])
+        self.assertEqual(seen[-1], ("building", "app"))  # the build, after the eviction
 
     def test_a_wait_for_the_key_is_mode_waiting_on_that_folder(self):
         self.image(ALPINE)

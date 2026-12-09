@@ -17,7 +17,9 @@ ready), then a ready final key is `present` at once, before anything is pulled, 
 folder of the chain, neighbours first, is present, waited for (another stage builds its key) or built: its external
 bases materialized, its neighbours' images exported, the room of its build required on the daemon's and the image
 store's filesystems (imagedisk.Room: evicting first, so the watch a writing step then gets only keeps the line; the
-waits for locks before it ask the stop alone), the builder run (`ctx.image_builder`). The final image is handed
+waits for locks before it ask the stop alone), the builder run (`ctx.image_builder`). While a step's room evicts the
+stage is in mode `evicting` on its folder, then back in the mode it was in. A stored external base the stage resolves
+or reads has its use noted (the time of its manifest records, imagedisk's LRU). The final image is handed
 out under the eviction lock (shared) and protected in `uses/` until the grant is released.
 
 What a build reads is pinned in the grant's line of `uses/` (`inputs`) before the stage relies on it, under the
@@ -370,10 +372,10 @@ def _bind(ctx):
         raise imageready.refusal(exc.reason, exc.details) from None
 
 
-def _room(ctx, bound, gid, project, stop):
-    """The grant's room for its image steps (imagedisk.Room)."""
+def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
+    """The grant's room for its image steps (imagedisk.Room); `evicting` is held while its eviction runs."""
     return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
-                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now)
+                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting)
 
 
 def _floor_bytes(ctx):
@@ -576,7 +578,7 @@ class _Executor:
 
     def stage(self):
         self.store = _bind(self.ctx)
-        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop)
+        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting)
         self.protect(trees=True)
         graphs = self.graphs()
         builder = self.builder_id()
@@ -660,7 +662,17 @@ class _Executor:
         found = imageresolve.resolve(self.store, names, self.ctx.registry or imageresolve.Registry(),
                                      self.ctx.config.image_check_seconds, self.ctx.now(), stop=self.stop)
         self.resolved.update(found)
+        for resolved in found.values():  # a stored base the key is made of is used, whether or not it is built on
+            if resolved.image_digest is not None:
+                self.note_use(resolved.manifest_digest)
         return found
+
+    def note_use(self, digest):
+        """Note a use of the base resolved or pinned to `digest`: the time of its manifest record and, for a pinned
+        index, of the record of the image that stands for it, whose root eviction's LRU dates by it (imagedisk)."""
+        known = self.store.read_manifest(digest)
+        for name in dict.fromkeys([digest] + ([known["image_digest"]] if known is not None else [])):
+            imagedisk.touch(self.store.manifest_path(name), self.ctx.now())
 
     def settle(self, item, builder):
         """One folder of the chain, neighbours settled before: present, waited for or built."""
@@ -743,6 +755,7 @@ class _Executor:
         """The base `resolved` in `oci/`: pulled by its digest and exported unless it is there whole. Without its
         registry a base that is not there whole cannot be had: image_registry_unavailable."""
         if imageexternal.materialized(self.store, resolved.manifest_digest) is not None:
+            self.note_use(resolved.manifest_digest)  # there whole: reused
             return
         if not resolved.registry_checked:
             raise ProgonError("image_registry_unavailable", "the registry of %s cannot be reached and %s is not "
@@ -755,7 +768,7 @@ class _Executor:
             self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
             resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
             stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
-        imagedisk.touch(self.store.manifest_path(resolved.manifest_digest), self.ctx.now())  # its use
+        self.note_use(resolved.manifest_digest)
         self.resolved[resolved.ref] = imageresolve.Resolved(
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
             resolved.registry_checked, image_digest=record["image_digest"])
@@ -860,6 +873,16 @@ class _Executor:
             store.write_json(record_path(self.ctx.root, self.gid), record)
         if not same:
             self.stream.write(("%s: %s\n" % (folder, mode.replace("_", " "))).encode())
+
+    @contextlib.contextmanager
+    def evicting(self):
+        """While the room of a step evicts: mode `evicting` on the folder the stage is at, then the mode before."""
+        before = self.current()
+        self.at("evicting", before["folder"])
+        try:
+            yield
+        finally:
+            self.at(before["mode"], before["folder"], before["step"], before["steps"])
 
     def mark_done(self, folder):
         with grants.locked_grant(self.ctx, self.gid):
