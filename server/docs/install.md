@@ -30,18 +30,29 @@ one at a time), and by any credentialed command that finds its grant past a dead
 | cgroup v2 (recommended) | admission measures the containers of a grant through their cgroup; without it a starting grant counts with its whole budget, a later `running` one with its CPU floor (`cpu_floor`), an `exited` one with no CPU past the startup window | `docker info --format '{{.CgroupVersion}}'` → `2` |
 | outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the SSH user) | `docker pull --platform linux/amd64 <an image the projects use>` |
 
-Disk: workdirs live under the root, images in Docker's data root. Two checks read
-only the filesystem of the root; a separate Docker data filesystem is not measured:
+Disk: workdirs live under the root, images in Docker's data root, project images'
+inputs in the image store. Admission and ordinary image preparation read only the
+filesystem of the root; a separate Docker data filesystem is not measured by them:
 
 - admission (`acquire`): the disk budget must be below the static capacity (total
   minus `reserve.disk_mib`) and fit the room now (which counts what the image store
   could evict on the root's filesystem, protocol.md §4); fewer than 1000 free inodes also
   refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
-- image preparation (a pull or build that is not cached, an image archive a run loads
-  through the broker, before its body is read and while it is spooled): the root's filesystem must
-  have 5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
-  `details{available_bytes, required_bytes}`). With the default budget that is 9 GiB
-  free at the first run of an uncached image.
+- ordinary image preparation (a pull of `image` or a build that is not cached, `image_setup`,
+  a commit, an image archive a run loads through the broker, before its body is read): the
+  root's filesystem must have 5 GiB plus the grant's disk budget free. When it is short,
+  the image store's data on the root's filesystem is evicted first (protocol.md §4
+  "Eviction"); still short, `insufficient_disk` (exit 10,
+  `details{available_bytes, required_bytes, evictable_bytes}`). While a loaded archive
+  is spooled the same threshold is watched, and below it the load stops with
+  `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default
+  budget that is 9 GiB free at the first run of an uncached image.
+
+The steps of a project image's stage (`image_build`) measure each filesystem they write,
+the image store's and Docker's data root (`DockerRootDir`), separate or not: each must keep
+its line free, `reserve.disk_mib` plus the unused reserves and claims of the other live
+grants on it (protocol.md §4 "Disk reserves"), evicting there first; else
+`image_insufficient_disk`, or `image_disk_full` when a running step falls below it.
 
 Access to the Docker socket is root on the host: give SSH access to that user only
 to people and agents you trust with the VM. SSH access is the whole trust boundary,

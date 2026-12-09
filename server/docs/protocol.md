@@ -220,7 +220,8 @@ Materialization. An external image's bytes are fetched only when a build needs t
 that is not ready, or for an image whose config was never read. Under the root's preparation flock and then the
 image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
 daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
-with the disk floor free on the daemon's filesystem and the store's: `docker pull --platform
+with the grant's line free on the daemon's filesystem and the store's (§4 "Disk reserves", evicting there first when
+short): `docker pull --platform
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
 process killed within a second of a stop; the image it stands for read from the daemon (above: the digest itself,
 or a pinned index's linux/amd64 child); `GET /images/get` of that name to `externals/incoming/`, whose root must be
@@ -847,7 +848,10 @@ measured (`freed_bytes`, the filesystem's free space before and after each remov
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
 evictable_bytes}]} in the image store is the estimate of what is not protected, per filesystem.
 
-Lifecycle. `gc` (under `evict.lock` exclusive, the protection above read under it) removes: a folder's content
+Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
+writes nothing (not even a lock); a store not made or not bound yet is left alone (`removed: null`), and one that
+cannot be used or is another daemon's is left as it is with `image_store{error}` (§3 `gc`). On a bound store, `gc`
+(under `evict.lock` exclusive, the protection above read under it) removes: a folder's content
 unused for `context_keep_seconds` (its graph stays); a graph (`contexts/meta/`) and an external image's records
 (`externals/tags/`, `externals/manifests/`) unused for 90 days, except a manifest record whose `oci/` root is there or
 that a live grant names; a key's `keymeta/` 90 days after its record went (never while the record is there: a warm key
@@ -917,9 +921,10 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   leaves the daemon's own pull running maybe: it may move the tag after the reply; the run, started from the id it
   was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
-  root (`preparation_pending`), then the disk floor: the root's filesystem must have
-  5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
-  `details{available_bytes, required_bytes}`).
+  root (`preparation_pending`), then the ordinary steps' threshold (§4 "Disk reserves"): the root's filesystem must
+  have 5 GiB plus the grant's disk budget free; short of it, the image store's data on the root's filesystem is
+  evicted first (§4 "Eviction", a grant event `image_evicted`), and still short is `insufficient_disk` (exit 10,
+  `details{available_bytes, required_bytes, evictable_bytes}`).
 - Recovery only by the holder of that flock, of `running` jobs as follows and of `unknown` ones as in the
   next item. A build, commit
   or load runs inside the request holding the flock and records `holder: "inprocess"`
@@ -987,8 +992,9 @@ bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing 
 | `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
 
 A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
-is written only while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) free beyond it, else
-`image_insufficient_disk` (`details{fs: image_store, available_bytes, required_bytes, evictable_bytes}`).
+is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
+evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
+available_bytes, required_bytes, evictable_bytes}`).
 
 The canonical `tree` of a folder is `sha256:` and the hex sha256 of its records, sorted by path as UTF-8 bytes, each
 ending with a NUL byte:
