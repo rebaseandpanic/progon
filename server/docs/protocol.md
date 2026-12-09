@@ -414,7 +414,8 @@ image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `hea
 
 - `evictable_mib`: what eviction of the image store could free on the filesystem of this root, from the snapshot
   `inventory.json` while it is at most 300 s old by `measured_at`; 0 for an older, missing or unreadable snapshot.
-  `measured_at`: the snapshot's time, or null.
+  `measured_at`: the snapshot's time, or null. `room.disk_mib` counts it less the claims and other roots'
+  reserves (§4).
 
 A store not made or not bound yet is `ready`: the first `acquire --image-build` makes and binds it. A builder image
 missing from the VM is no reason: the image stage pulls it as a run with `buildkit` does.
@@ -749,6 +750,20 @@ gets at most 10 s per request, grants left past that are counted unmeasured. Dis
 unused part of disk budgets of live grants. Admission counts the grants of its own
 root only, and measures the filesystem of the root only. No server queue: the client polls
 `status`/`acquire` on all hosts and waits up to its `quota_wait_seconds`.
+
+Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
+filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
+entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
+reserve there of another root's grant (below), never less than 0. A grant that fits only with it gets a claim: under
+the image store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again
+(the latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written
+as its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
+roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
+and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
+writes no claim and is admitted as before. Each eviction for the grant's own steps makes its claim on that
+filesystem smaller by the bytes it freed as measured (not as estimated), and removes it at zero; the cleanup
+removes it with the reserve. The snapshot is written by every image step (whether it evicts or not) and by an
+acquire that claims; `status` reads it and asks Docker nothing for it.
 
 Disk reserves. Every grant of every root on the Docker daemon, with or without `--image-build`, publishes its disk
 budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,

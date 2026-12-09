@@ -68,7 +68,7 @@ def status_field(ctx):
                     reason = "image_store_not_containerd"
                 elif builder_failed(path, ctx.now()):
                     reason = "builder_failed"
-                evictable_mib, measured_at = _evictable(path, ctx.root, ctx.now())
+                evictable_mib, measured_at = evictable(path, ctx.root, ctx.now())
             except OSError:
                 reason = "check_unavailable"
     field = {"state": READY, "reason": None, "hint": None, "evictable_mib": evictable_mib, "measured_at": measured_at}
@@ -175,7 +175,7 @@ def builder_failed(path, now):
     return at is not None and now - at < BUILDER_FAILED_SECONDS
 
 
-def _evictable(path, root, now):
+def evictable(path, root, now):
     """(evictable MiB on the filesystem of the root, measured_at) from the store's inventory snapshot: nothing counts
     when it is missing, unreadable or older than INVENTORY_FRESH_SECONDS."""
     inventory = _read_json(os.path.join(path, INVENTORY_FILE))

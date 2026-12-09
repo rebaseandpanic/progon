@@ -365,7 +365,7 @@ def _bind(ctx):
 def _room(ctx, bound, gid, project, stop):
     """The grant's room for its image steps (imagedisk.Room)."""
     return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
-                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic)
+                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now)
 
 
 def _floor_bytes(ctx):

@@ -206,13 +206,32 @@ def usage_counts(grant, now, cpu_floor):
     return in_startup_window(grant, now) or floored(grant, now, cpu_floor)
 
 
-def room(sample, grants, reserve, now, cpu_floor):
+def evictable_mib(config, root, now):
+    """What eviction could free for this root's admission (protocol §4), in MiB: the evictable space on the root's
+    filesystem in the image store's snapshot (`inventory.json`, at most 300 s old; other filesystems never count),
+    less every live claim there and the unused reserves of the other roots' grants there. 0 without a usable store,
+    a fresh snapshot or a readable ledger; never below 0."""
+    from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
+    try:
+        path = diskledger.store_path(config)
+        if path is None:
+            return 0
+        evictable, _ = imageready.evictable(path, root, now)
+        if evictable <= 0:
+            return 0
+        return max(0, evictable - diskledger.held(path, diskledger.filesystem(root), root) / MIB)
+    except OSError:
+        return 0
+
+
+def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
     """Free room per resource after reserves, startup debt, the CPU floor of grants past it and unused disk budgets.
 
     A grant in its startup window owes its whole budget less what it measurably uses; a running one past it,
     `cpu_floor` of its granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
     max(measured, granted × cpu_floor); an exited one, no CPU past it. In the window an exited grant owes its CPU as
-    the others do: the grant's record follows its run container only, another of its containers may still run."""
+    the others do: the grant's record follows its run container only, another of its containers may still run.
+    Disk room adds `evictable_mib` (evictable_mib()), never less than 0."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -230,8 +249,14 @@ def room(sample, grants, reserve, now, cpu_floor):
     return {
         "cpu": round(sample.cpu_total - sample.cpu_busy - reserve.cpu - cpu_debt, 2),
         "memory_mib": math.floor(sample.memory_available_mib - reserve.memory_mib - memory_debt),
-        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim),
+        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim + max(0, evictable_mib)),
     }
+
+
+def claim_mib(sample, grants, reserve, now, cpu_floor, disk_mib):
+    """How much of a disk budget of `disk_mib` the room without evictable space does not hold: what the grant's
+    admission counts on eviction for (0 when it fits without)."""
+    return max(0, disk_mib - room(sample, grants, reserve, now, cpu_floor)["disk_mib"])
 
 
 RESOURCES = ("cpu", "memory_mib", "disk_mib")
@@ -251,7 +276,7 @@ def static_capacity(sample, reserve):
     }
 
 
-def admit(sample, grants, reserve, now, requested, cpu_floor):
+def admit(sample, grants, reserve, now, requested, cpu_floor, evictable_mib=0):
     """Raise `insufficient_capacity` unless `requested` {cpu, memory_mib, disk_mib} fits.
 
     A request above the static capacity is `exceeds_static_cap`; one equal to it is
@@ -259,7 +284,7 @@ def admit(sample, grants, reserve, now, requested, cpu_floor):
     Both are refused before the room is looked at: waiting cannot help. Anything else that
     does not fit the room now is `transient_shortage`.
     """
-    free = room(sample, grants, reserve, now, cpu_floor)
+    free = room(sample, grants, reserve, now, cpu_floor, evictable_mib)
     static = static_capacity(sample, reserve)
     above = [resource for resource in RESOURCES if requested[resource] > static[resource] + 1e-9]
     at_cap = [resource for resource in RESOURCES
@@ -275,10 +300,15 @@ def admit(sample, grants, reserve, now, requested, cpu_floor):
         if not short:
             return free
         kind, message = TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short)
+    raise refusal(kind, message, short, free, static, requested, grants)
+
+
+def refusal(kind, message, short, free, static, requested, grants):
+    """`insufficient_capacity` of `kind` with the room, the capacity, the request and the holders."""
     live = sorted((g for g in grants if g["state"] not in store.TERMINAL_STATES), key=lambda g: g["created_at"])
     holders = [{"grant_id": g["grant_id"], "task": g["task"], "cpu": g["cpu"], "memory_mib": g["memory_mib"]}
                for g in live[:MAX_HOLDERS]]
-    raise ProgonError("insufficient_capacity", message, {
+    return ProgonError("insufficient_capacity", message, {
         "kind": kind,
         "retryable": kind == TRANSIENT_SHORTAGE,
         "resources": short,

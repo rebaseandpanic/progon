@@ -5,6 +5,7 @@ States: offered -> running -> exited -> released; expired when the activation de
 """
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import math
@@ -14,7 +15,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, diskledger, drain, history, store, tree
+from . import admission, diskledger, drain, history, imagestore, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -27,6 +28,7 @@ STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
 FEATURES = ("export_paths", "token_stdin", "report", "stats")
+MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
@@ -158,8 +160,14 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
                 existing = _find_request(grants, owner, key_hash)
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
-                    admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build)
+                    now = ctx.now()
+                    admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
+                                    admission.evictable_mib(ctx.config, ctx.root, now))
+                    # Admitted only with the evictable space: that part is claimed under ledger.lock (_secure).
+                    secure = admission.claim_mib(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
+                                                 requested["disk_mib"]) > 0
+                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
+                                   (sample, grants) if secure else None)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             raise
@@ -232,12 +240,12 @@ def _replay(ctx, gid, fingerprint):
     return result
 
 
-def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build):
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
     try:
-        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build)
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
@@ -248,7 +256,7 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
         raise
 
 
-def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build):
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -300,11 +308,57 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     store.make_grant_files(ctx.root, gid)
     # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
     # reserve whenever it exists.
-    diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * 1024 * 1024, now=now)
+    if secure is None:
+        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
+    else:
+        _secure(ctx, gid, requested, *secure)
     store.write_grant(ctx.root, grant)
     result = _acquire_result(ctx, grant, token)
     result["replayed"] = False
     return result
+
+
+def _secure(ctx, gid, requested, sample, grants):
+    """The grant's reserve, and the claim of the evictable space its admission counted on (protocol §4), under
+    `ledger.lock`: the free space and the evictable space are measured again there (the latter writes the store's
+    snapshot), so two roots admitting at once never count on the same bytes. Short of them now, the acquire is
+    refused (`insufficient_capacity`, `transient_shortage`, `disk_mib`) before the grant's record."""
+    path = diskledger.store_path(ctx.config)
+    if path is not None and not path.is_dir():
+        path = None  # a store not made yet: no snapshot, nothing evictable, no lock to take
+    reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
+    with contextlib.ExitStack() as stack:
+        if path is not None:
+            stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
+        info = ctx.statvfs(ctx.root)
+        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB)
+        now = ctx.now()
+        need = admission.claim_mib(fresh, grants, reserve, now, floor, requested["disk_mib"])
+        if need > 0:
+            fs = diskledger.filesystem(ctx.root)
+            evictable = _measured_evictable(ctx, path, fs, now) if path is not None else 0
+            net = max(0, evictable - diskledger.held(path, fs, ctx.root)) if path is not None else 0
+            if need * MIB > net:
+                raise admission.refusal(
+                    admission.TRANSIENT_SHORTAGE, "not enough room on this host for disk_mib now", ["disk_mib"],
+                    admission.room(fresh, grants, reserve, now, floor, net / MIB),
+                    admission.static_capacity(fresh, reserve), requested, grants)
+            diskledger.claim(path, ctx.root, gid, fs, need * MIB)
+        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
+
+
+def _measured_evictable(ctx, path, fs, now):
+    """The evictable bytes on `fs` measured now (imagedisk.snapshot, which writes `inventory.json`); 0 when the store
+    is not bound or the daemon does not answer."""
+    from . import imagedisk  # imagedisk imports the image modules, some of which import this one
+    try:
+        anchor = imagestore.read_json(path / "anchor.json")
+        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+            return 0
+        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now)
+    except (imagestore.Unusable, OSError, ValueError, ProgonError):
+        return 0
+    return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)
 
 
 def _acquire_result(ctx, grant, token):
@@ -452,7 +506,8 @@ def status(ctx, owner):
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
-    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor),
+    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor,
+                                   admission.evictable_mib(ctx.config, ctx.root, ctx.now())),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx)}

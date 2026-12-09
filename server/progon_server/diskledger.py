@@ -7,7 +7,9 @@ disk, shared through the image store, whose roots run as one uid (install.md).
                            refreshed after each preparation step of the grant (what its workdir holds, as admission
                            counts it); removed by its cleanup.
   claims/<r>-<gid>.json    {grant_id, fs, bytes, marker_path}: space a grant was admitted on and that eviction must
-                           free for it, on `fs`.
+                           free for it, on `fs`. Written by `acquire` under `ledger.lock` when the grant fits only with
+                           the evictable space; smaller by what the grant's own eviction frees (measured), gone at
+                           zero; removed by its cleanup.
 
 A record whose `marker_path` (the grant's open marker, `state/grants/<gid>.open`) is gone holds nothing: its grant is
 closing or ended, or the record outlived a crash. A record that cannot be read holds nothing either.
@@ -139,6 +141,43 @@ def reserves(store_dir):
 def claims(store_dir):
     """Every live claim of the daemon's roots."""
     return _live(Path(store_dir) / CLAIMS)
+
+
+def held(store_dir, fs, root):
+    """What admission of a grant of `root` may not take of the evictable space on `fs`: every live claim there (of
+    any root) plus the unused part of every live reserve there of another root (the root's own grants are counted
+    by its admission already)."""
+    own = str(Path(root).resolve())
+    total = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
+    for document in reserves(store_dir):
+        if document["fs"] == fs and document.get("root") != own:
+            total += max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
+    return total
+
+
+def claim(store_dir, root, gid, fs, claimed_bytes):
+    """Write the grant's claim: `claimed_bytes` of evictable space on `fs` its admission counted on. Under
+    `ledger.lock`, with the grant's open marker there. A failed write raises."""
+    store.write_json(claim_path(store_dir, root, gid), {
+        "grant_id": gid, "fs": fs, "bytes": int(claimed_bytes), "marker_path": str(store.open_path(root, gid))})
+
+
+def settle(store_dir, gid, fs, freed_bytes):
+    """After the grant's own eviction freed `freed_bytes` on `fs` (measured, not estimated): its claim there is that
+    much smaller, and gone at zero. Under `ledger.lock`; a grant without a claim on `fs` has nothing to settle."""
+    if freed_bytes <= 0:
+        return
+    for path in sorted((Path(store_dir) / CLAIMS).glob("*-%s.json" % gid)):
+        document = _read(path)
+        if document is None or document["grant_id"] != gid or document["fs"] != fs:
+            continue
+        left = _count(document, "bytes") - int(freed_bytes)
+        if left <= 0:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path)
+        else:
+            document["bytes"] = left
+            store.write_json(path, document)
 
 
 def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES):

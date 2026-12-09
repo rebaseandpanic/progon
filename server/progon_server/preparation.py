@@ -507,7 +507,7 @@ def _evict_for(root, grant, native, required):
     """Evict on the filesystem of the root until `required` bytes are free (imagedisk.evict), naming what went in a
     grant event; returns what could still be evicted there. Nothing happens without a bound image store or a daemon
     to ask (`native.store_docker()` None)."""
-    from progon_server import config as config_module, imagedisk, imagestore, store as core
+    from progon_server import config as config_module, diskledger, imagedisk, imagestore, store as core
     from progon_server.errors import ProgonError
     docker = native.store_docker()
     if docker is None:
@@ -522,6 +522,9 @@ def _evict_for(root, grant, native, required):
         project = (core.read_grant(root, grant.gid) or {}).get("project")
         report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
                                  project)
+        if report["freed_bytes"]:
+            with bound.ledger_lock():  # the grant's claim there is settled by what was freed, as measured
+                diskledger.settle(bound.path, grant.gid, fs, report["freed_bytes"])
         if report["count"]:
             record_event(root, grant.gid, "image_evicted", None, None,
                          "evicted %d of the image store's entries for the preparation" % report["count"],

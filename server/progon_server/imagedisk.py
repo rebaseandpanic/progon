@@ -237,10 +237,10 @@ class Room:
     taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
-                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic):
+                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
-        self.stop, self.sleep, self.monotonic = stop, sleep, monotonic
+        self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicted = _empty()
 
     def line(self, path):
@@ -258,6 +258,13 @@ class Room:
             for field in ("count", "estimate_bytes", "freed_bytes"):
                 self.evicted[field] += report[field]
             self.evicted["keys"] += report["keys"]
+            if report["freed_bytes"]:
+                # the grant's claim there is settled by what its eviction freed, as measured (diskledger.settle)
+                with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+                    diskledger.settle(self.bound.path, self.gid, fs, report["freed_bytes"])
+        # the snapshot `status` and admission read: what is evictable now, whether or not this step evicted
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            snapshot(self.bound, self.docker, self.device, self.clock())
         have = free()
         if have < required:
             raise ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
