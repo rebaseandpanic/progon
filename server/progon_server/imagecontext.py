@@ -109,10 +109,10 @@ def read_meta(image_store, tree):
 # ---- receiving ------------------------------------------------------------------------------------------------------
 
 def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, clock=time.monotonic,
-            statvfs=os.statvfs, limits=LIMITS, counts=None):
+            statvfs=os.statvfs, limits=None, counts=None):
     """Receive one folder from `stream` (gzip tar) whose declared tree is `tree`: {tree, stored}, `stored` false when
     the folder was already there. `limits` (sent, unpacked, entries) are what this folder may take: a stage gives what
-    its other folders left of the sum. `counts`, a dict, receives what the stream carried: {sent, unpacked, entries}.
+    its other folders left of the sum; by default the module's limits as they are at the call. `counts`, a dict, receives what the stream carried: {sent, unpacked, entries}.
     Refusals as the module says; nothing of a refused or stopped folder is kept."""
     if not valid_tree(tree):
         raise invalid("tree_mismatch", message="the declared tree is not sha256: and 64 hex digits")
@@ -122,6 +122,7 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
     pulse = _Pulse(heartbeat, stop, clock)
     try:
         pulse.beat()
+        limits = limits or _limits()
         reader = _Reader(stream, pulse, limits[0])
         files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits)
         received = tree_of(files, directories)
@@ -184,10 +185,10 @@ class _Reader:
         return data
 
 
-def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=LIMITS):
+def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None):
     """Write the members to `top` as they come: ({path: (mode, hex sha256)}, {directory path: mode}, bytes of the
     files)."""
-    _, unpacked_limit, entry_limit = limits
+    _, unpacked_limit, entry_limit = limits or _limits()
     files, directories, seen, unpacked = {}, {}, set(), 0
     try:
         with tarfile.open(fileobj=reader, mode="r|gz") as archive:
@@ -241,6 +242,11 @@ def _member_path(member):
             return None
         raise invalid("malformed_archive", original)
     return path
+
+
+def _limits():
+    """(sent, unpacked, entries) of one folder as the module holds them now."""
+    return TRANSFER_LIMIT, UNPACKED_LIMIT, ENTRY_LIMIT
 
 
 def _require_room(contexts, floor_bytes, size, statvfs):
