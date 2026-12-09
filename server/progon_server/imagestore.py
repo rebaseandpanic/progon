@@ -468,4 +468,3 @@ def _valid_keymeta(key, document):
 def _require_key(key):
     if not valid_key(key):
         raise ValueError("a key is 64 lowercase hex digits")
-
