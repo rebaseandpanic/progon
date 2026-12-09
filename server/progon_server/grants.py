@@ -35,8 +35,11 @@ def _network_ipv6(ctx):
     return network_ipv6(ctx)
 
 
-def features(ctx):
-    return list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
+def features(ctx, grant=None):
+    """The optional capabilities `acquire` names: `image_build` for a grant whose acquire passed its check."""
+    from .imageready import FEATURE as IMAGE_BUILD  # imageready imports buildkit, which imports this module
+    return (list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
+            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else []))
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -106,17 +109,24 @@ def _budget(cpu, memory_mib, disk_mib):
 
 # ---- acquire ------------------------------------------------------------------
 
-def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
+def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build=False):
     validate_text("owner", owner)
     validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
     validate_text("project", project)
     validate_text("task", task)
     requested = _budget(cpu, memory_mib, disk_mib)
     key_hash = request_key_hash(owner, request_key)
-    fingerprint = sha256_hex(json.dumps({"project": project, "task": task, **requested}, sort_keys=True))
+    request = {"project": project, "task": task, **requested}
+    if image_build:
+        request["image_build"] = True  # absent otherwise: a request without the flag keeps its fingerprint
+    fingerprint = sha256_hex(json.dumps(request, sort_keys=True))
 
-    from . import release  # release depends on this module
+    from . import imageready, release  # release depends on this module, imageready through buildkit
     store.ensure_layout(ctx.root)
+    if image_build:
+        # Checked again here, whatever `status` said, before any lock and before a grant is made: the configuration,
+        # and the image store bound with the daemon (Docker is asked; a refusal makes no grant).
+        imageready.require(ctx)
     # Other grants' expiries and cleanups run in a detached gc pass, never in this request: a stuck cleanup must not
     # delay admission on the VM (what it frees is admitted by a later acquire).
     (ctx.spawn_gc or release.spawn_gc)(ctx)
@@ -148,7 +158,7 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
                     admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             raise
@@ -221,12 +231,12 @@ def _replay(ctx, gid, fingerprint):
     return result
 
 
-def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
     try:
-        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint)
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
@@ -236,7 +246,7 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
         raise
 
 
-def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -282,6 +292,8 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
         "events_dropped": False,
         "open_file": True,  # closed by removing state/grants/<gid>.open (store.close_grant)
     }
+    if image_build:
+        grant["image_build"] = True  # its acquire passed the check of `--image-build`: it may build project images
     record(ctx, grant, "acquired")
     store.make_grant_files(ctx.root, gid)
     store.write_grant(ctx.root, grant)
@@ -294,7 +306,7 @@ def _acquire_result(ctx, grant, token):
     # `features` names the optional protocol capabilities of this server (protocol §3), so a client knows before
     # `start` whether a key it would send is understood; a server without the field has none of them.
     return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
-            "activation_deadline": grant["activation_deadline"], "features": features(ctx)}
+            "activation_deadline": grant["activation_deadline"], "features": features(ctx, grant)}
 
 
 # ---- authentication, reconcile, deadlines ---------------------------------------
@@ -438,7 +450,12 @@ def status(ctx, owner):
     return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
-            "network_ipv6": _network_ipv6(ctx)}
+            "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx)}
+
+
+def _image_build(ctx):
+    from .imageready import status_field  # imageready imports buildkit, which imports this module
+    return status_field(ctx)
 
 
 def diagnostics(ctx, gid, token):

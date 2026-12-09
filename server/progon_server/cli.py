@@ -69,6 +69,8 @@ def build_parser():
     acquire.add_argument("--cpu", type=float, required=True)
     acquire.add_argument("--memory-mib", type=int, required=True)
     acquire.add_argument("--disk-mib", type=int, required=True)
+    acquire.add_argument("--image-build", action="store_true",
+                         help="the grant builds project images: refused unless this VM can (protocol §3)")
     image = commands.add_parser("image", parents=[common, credential])
     image.add_argument("--image", required=True)
     image.add_argument("--setup", action="store_true",
@@ -201,7 +203,7 @@ def dispatch(ctx, args, stdin, stdout):
         return stats.command(ctx, args.since, args.base, args.full)
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
-                              args.cpu, args.memory_mib, args.disk_mib)
+                              args.cpu, args.memory_mib, args.disk_mib, image_build=args.image_build)
     gid, token = args.grant, _token(args, stdin)
     args.parsed_token = token  # for _record_refusal: stdin is read once
     if command == "image":

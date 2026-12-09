@@ -24,6 +24,7 @@ root (protocol §2) and no root lock while one is held.
 """
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -108,9 +109,69 @@ def bind(config, docker):
     _prepare_directory(path)
     _check_format(path)
     daemon_id = _daemon_id(docker)
-    _check_anchor(path, daemon_id)
+    # An anchor that is there is checked first, the volume next, and only then is an absent anchor written: a store
+    # the daemon's roots do not share is never stamped as this daemon's.
+    anchored = os.path.lexists(path / "anchor.json")
+    if anchored:
+        _check_anchor(path, daemon_id)
     _check_volume(docker, path, daemon_id)
+    if not anchored:
+        anchor = {"daemon_id": daemon_id, "path": str(path)}
+        _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
+        _check_anchor(path, daemon_id)  # a concurrent first bind may have won: check what is there
     return Store(path, daemon_id)
+
+
+def check_files(config):
+    """What the store's files say without Docker and without writing: its path, else Unusable.
+
+    A store not made or not bound yet is no fault here (the first `bind` makes it); a store of another daemon shows
+    only in `bind`, which asks the daemon. An OSError other than a missing file is the caller's: the files could not
+    be read now.
+    """
+    path = Path(os.path.realpath(configured_path(config)))
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return path
+    _check_directory(path, info)
+    data = _read_existing(path / "format", 64)
+    if data is not None and data.strip() != b"%d" % FORMAT:
+        raise _unusable(path, "format", "the image store has another format",
+                        format=data.decode(errors="replace").strip()[:20])
+    raw = _read_existing(path / "anchor.json", RECORD_LIMIT)
+    if raw is not None:
+        try:
+            found = json.loads(raw)
+        except ValueError:
+            found = None
+        if not isinstance(found, dict) or not isinstance(found.get("daemon_id"), str) \
+                or not isinstance(found.get("path"), str):
+            raise _unusable(path, "anchor_unreadable", "the anchor of the image store is unreadable")
+        if found["path"] != str(path):
+            raise _conflict(path, "anchor_path", "the image store was made at another path",
+                            anchor_path=found["path"][:500])
+    return path
+
+
+def _read_existing(path, limit):
+    """The bytes of a file that may be absent (None); a file that is there but not a small regular one is unusable
+    in the caller's eyes (b"" then); an OSError of reading is raised."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return b""
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return b""
+        return os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
 
 
 def _prepare_directory(path):
@@ -119,6 +180,10 @@ def _prepare_directory(path):
         info = os.lstat(path)
     except OSError as exc:
         raise _unusable(path, "unavailable", "the image store directory cannot be made: %s" % exc.strerror)
+    _check_directory(path, info)
+
+
+def _check_directory(path, info):
     if not stat.S_ISDIR(info.st_mode):
         raise _unusable(path, "not_directory", "the image store is not a directory")
     if info.st_uid != os.getuid():
@@ -146,8 +211,6 @@ def _daemon_id(docker):
 
 
 def _check_anchor(path, daemon_id):
-    anchor = {"daemon_id": daemon_id, "path": str(path)}
-    _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
     found = _read_json(path / "anchor.json")
     if not isinstance(found, dict) or not isinstance(found.get("daemon_id"), str) \
             or not isinstance(found.get("path"), str):
