@@ -7,6 +7,7 @@ progress, collects the results and releases the grant (progon.server). A
 background run is `supervise` in a detached process.
 """
 
+import base64
 import math
 import re
 import os
@@ -477,6 +478,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     request = {"owner": spec["owner"], "request_key": spec["request_key"], "project": spec["project"],
                "task": spec["task"], "cpu": budget["cpu"], "memory_mib": budget["memory_mib"],
                "disk_mib": budget["disk_mib"]}
+    if plan.get("images"):
+        request["image_build"] = True  # only a VM that can build project images (server.acquire)
     asked = clock.monotonic()
     try:
         chosen, grant = server.acquire(servers, request, quota_wait, on_wait, interrupted, clock, choice)
@@ -723,15 +726,179 @@ def _fingerprint(mutation, adapter, run_dir, plan):
             mutant.pop("_place", None)
 
 
+IMAGE_LOG_DIR = "image"  # in the run directory: `<folder>.log`, the full build log of each folder of the stage
+IMAGE_STAGE_LOG = "server/image-stage.log"  # the stage's own log, as `image-build --poll` gives it
+IMAGE_STAGE_SLACK = 120  # past the stage's own limit, the seconds the client waits for its outcome before cancelling
+
+
+def elapsed_text(seconds):
+    """`42s`, `3m 05s`, `1h 02m`."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm %02ds" % divmod(seconds, 60)
+    return "%dh %02dm" % divmod(seconds // 60, 60)
+
+
+def image_activity(current):
+    """The activity line of `progon status` while the image stage is at `current` (the `current` of `--poll`)."""
+    if not isinstance(current, dict) or not current.get("folder"):
+        return "preparing the project image"
+    folder, mode = current["folder"], current.get("mode")
+    elapsed = elapsed_text(current.get("elapsed") or 0)
+    if mode == "building":
+        step, steps = current.get("step"), current.get("steps")
+        at = "step %s/%s, " % (step, steps) if step is not None and steps is not None else (
+            "step %s, " % step if step is not None else "")
+        return "building image %s (%s%s)" % (folder, at, elapsed)
+    if mode == "waiting":
+        return "waiting for image %s: built by another run on this VM (%s)" % (folder, elapsed)
+    if mode == "evicting":
+        return "freeing disk for image %s (%s)" % (folder, elapsed)
+    if mode == "present":
+        return "image %s: present" % folder
+    return "preparing image %s: %s (%s)" % (folder, mode or "starting", elapsed)
+
+
+def _append(path, data):
+    """Bytes appended to a file of the run directory; a failed write (a full disk) only loses the record."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as handle:
+            handle.write(data)
+    except OSError:
+        pass
+
+
+def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log):
+    """The project image's stage (protocol §3 "Image stage"): begin, the folders the server needs, polls until the
+    outcome, every folder's log read to the size the outcome names before the grant is released. Returns the final
+    image's id, or None when the stage failed (`outcome["error"]`). A server's refusal raises ServerError."""
+    wanted = plan["images"]
+    document = {key: wanted[key] for key in ("final", "timeout_seconds", "folders")}
+    trees = {folder["tree"] for folder in wanted["folders"]}
+    stored = Path(wanted["dir"])
+    emit("stage: image")
+    printer.phase = "image"
+
+    def send(need):
+        for tree in need or ():
+            if tree not in trees:
+                continue  # never one of this stage's folders: nothing of the run's to send
+            printer.activity = "sending image folder %s" % tree
+            with open(images.archive_path(stored, tree), "rb") as folder_archive:
+                grant.image_build_context(tree, folder_archive, interrupt=interrupted)
+
+    begun = grant.image_build_begin(document, interrupt=interrupted)
+    log("image stage %s: %s%s" % (begun.get("stage_id"), begun.get("state"), " (replayed)" if begun.get("replayed")
+                                                                              else ""))
+    send(begun.get("need"))
+    deadline = clock.monotonic() + int(wanted["timeout_seconds"]) + IMAGE_STAGE_SLACK
+    offset = 0
+    reply = {}
+    try:
+        while True:
+            if interrupted():
+                _cancel_stage(grant, log)
+                raise server.Interrupted()
+            if clock.monotonic() > deadline:
+                _cancel_stage(grant, log)
+                outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
+                                                   "(image_build_timeout_seconds=%d); it was cancelled"
+                                          % (IMAGE_STAGE_SLACK, int(wanted["timeout_seconds"])))
+                return None
+            reply = grant.image_build_poll(server.IMAGE_BUILD_POLL_MAX, offset, interrupt=interrupted)
+            chunk = reply.get("log") if isinstance(reply.get("log"), dict) else {}
+            if isinstance(chunk.get("data_b64"), str):
+                data = base64.b64decode(chunk["data_b64"])
+                _append(run_dir / IMAGE_STAGE_LOG, data)
+                offset = int(chunk.get("offset") or 0) + len(data)
+            if isinstance(reply.get("outcome"), dict):
+                break
+            printer.activity = image_activity(reply.get("current"))
+            store.write_json(run_dir / LIVE_STATE, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
+                                                    "phase": "image", "activity": printer.activity,
+                                                    "failures": [], "survivors": []})
+            printer.heartbeat(int(clock.monotonic() - started))
+            send(reply.get("need"))
+    finally:
+        # the stage's live state is for `progon status` while it goes on only
+        state_path = run_dir / LIVE_STATE
+        if state_path.exists():
+            state_path.unlink()
+    result = reply["outcome"]
+    outcome["image_stage"] = dict(result, state=reply.get("state"))
+    outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)
+    if reply.get("state") == "succeeded" and _IMAGE_ID.fullmatch(str(result.get("image_id") or "")):
+        log("image stage: %s" % result["image_id"])
+        return result["image_id"]
+    error = result.get("error") if isinstance(result.get("error"), dict) else {}
+    details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    where = ", ".join("%s %s" % (key, details[key]) for key in ("folder", "step") if details.get(key) is not None)
+    if not error:
+        reason = "the image stage ended %s without the final image's id" % reply.get("state")
+    else:
+        reason = "%s: %s%s" % (error.get("code"), server._one_line(error.get("message") or ""),
+                               " (%s)" % where if where else "")
+    outcome["error"] = _error("image", reason)
+    return None
+
+
+def _cancel_stage(grant, log):
+    try:
+        grant.image_build_cancel()
+    except server.ServerError as exc:
+        log("image stage cancel: %s" % exc.line())
+
+
+def _image_logs(grant, run_dir, sizes, interrupted, log):
+    """Each folder's full build log, read with `--log` up to the size the outcome names, into image/<folder>.log:
+    [{folder, size, kept, complete, error}]. A call that fails leaves what was read and says so."""
+    kept = []
+    for entry in sizes if isinstance(sizes, list) else ():
+        if not isinstance(entry, dict) or not isinstance(entry.get("folder"), str):
+            continue
+        folder, size = entry["folder"], int(entry.get("size") or 0)
+        path = run_dir / IMAGE_LOG_DIR / (folder + ".log")
+        record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+            while record["kept"] < size:
+                part = grant.image_build_log(folder, record["kept"], interrupt=interrupted)
+                data = base64.b64decode(part.get("data_b64") or "")
+                if not data:
+                    break  # the server has no more than this: the record says what came
+                _append(path, data)
+                record["kept"] += len(data)
+        except (server.ServerError, server.Interrupted) as exc:
+            record["error"] = exc.line() if isinstance(exc, server.ServerError) else "interrupted"
+            log("image log %s: %d of %d bytes kept: %s" % (folder, record["kept"], size, record["error"]))
+        except OSError as exc:
+            record["error"] = "cannot write %s: %s" % (path, exc)
+        if record["kept"] < size and record["error"] is None:
+            record["error"] = "the server gave %d of %d bytes" % (record["kept"], size)
+        kept.append(record)
+    return kept
+
+
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
     """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
 
-    `netrc` (bytes) goes to the server with `secret` and nowhere else: it is not logged or written locally.
+    The image of a kind with image_build comes from the image stage, before the sources go up; the tests' own
+    timeout_seconds is the runner's as it was, whatever the stage took. `netrc` (bytes) goes to the server with
+    `secret` and nowhere else: it is not logged or written locally.
     """
     stage = "image"
     try:
         runner = spec["runner"]
-        if spec["prepare_image"]:
+        if plan.get("images"):
+            image_id = _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log)
+            if image_id is None:
+                return
+            runner = dict(runner, image=image_id)
+        elif spec["prepare_image"]:
             reply = grant.image(runner["image"], setup=spec.get("image_setup"), network=runner["network"],
                                 interrupt=interrupted)
             outcome["image"] = image_meta(runner["image"], reply)

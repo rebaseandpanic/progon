@@ -78,6 +78,8 @@ TIMEOUTS = {"hello": 60, "status": 60, "acquire": 120, "image": 1800, "upload": 
             "image-build": 900}
 # An `image-build --poll --seconds S` waits up to S on the server: its call may take that long and this much more.
 IMAGE_BUILD_POLL_SLACK = 20
+IMAGE_BUILD_POLL_MAX = 25  # the longest S the server takes
+IMAGE_LOG_MAX_BYTES = 4 * 1024 * 1024  # the most one `image-build --log` answers
 # `report` after the summary holds the process at most this long (it never delays the summary).
 REPORT_MAX_SECONDS = TIMEOUTS["report"]
 WAIT_MAX_SECONDS = 300
@@ -471,6 +473,31 @@ class Grant:
         if not isinstance(reply.get("image_tag"), str) or not reply["image_tag"]:
             raise ServerError(self.server.label, "image", BAD_REPLY, "the reply of a build names no image_tag")
         return reply
+
+    def image_build_begin(self, document, interrupt=None):
+        """`image-build --begin` (protocol §3 "Image stage"): `stage_id, state, need, replayed`."""
+        return self._call("image-build", ["--begin"], stdin=json.dumps(document, sort_keys=True).encode(),
+                          interrupt=interrupt)
+
+    def image_build_context(self, tree, archive, interrupt=None):
+        """`image-build --context --tree T`: `archive`, a binary file, is the gzip tar of the folder of `tree`."""
+        return self._call("image-build", ["--context", "--tree", tree], stdin=archive, interrupt=interrupt)
+
+    def image_build_poll(self, seconds, log_offset, interrupt=None):
+        """`image-build --poll`: the stage's state, the folders it needs, where it is, its log from `log_offset`, and
+        `outcome` once it has ended. The call may wait `seconds` on the server."""
+        seconds = max(0, min(int(seconds), IMAGE_BUILD_POLL_MAX))
+        return self._call("image-build", ["--poll", "--seconds", str(seconds), "--log-offset", str(int(log_offset))],
+                          interrupt=interrupt, timeout=seconds + IMAGE_BUILD_POLL_SLACK)
+
+    def image_build_log(self, folder, offset, max_bytes=IMAGE_LOG_MAX_BYTES, interrupt=None):
+        """`image-build --log`: the bytes [offset, offset + max_bytes) of one folder's full build log."""
+        return self._call("image-build", ["--log", "--folder", folder, "--offset", str(int(offset)),
+                                          "--max-bytes", str(int(max_bytes))], interrupt=interrupt)
+
+    def image_build_cancel(self):
+        """`image-build --cancel`: the stage's executor stops within a second."""
+        return self._call("image-build", ["--cancel"])
 
     def upload(self, archive, interrupt=None):
         """`archive` is a binary file holding the tar.gz of the sources."""

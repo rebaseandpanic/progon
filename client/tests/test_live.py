@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from progon.diagnostics import digest_data
+from progon.orchestrate import image_activity
 from progon.live import (ProgressPrinter, Quiet, RateEstimator, broker_snapshot, format_remaining, live_files,
                          live_state, quiet_text, snapshot, status_text)
 from progon.server import EXIT_CREDENTIAL, EXIT_STATE, EXIT_USAGE, ServerError
@@ -16,6 +17,32 @@ FAILURES = "progon/failures.tsv"
 PHASE = "progon/phase.txt"
 ACTIVITY = "progon/activity.txt"
 STAGES = "progon/stages.tsv"
+
+
+class ImageActivityTest(unittest.TestCase):
+    """`progon status` during the image stage: one line of where the stage is, from the `current` of its poll."""
+
+    def status(self, current):
+        return status_text({"updated": "10:00:00", "phase": "image", "activity": image_activity(current)})
+
+    def test_each_mode_has_its_line(self):
+        cases = [
+            ({"folder": "ci", "mode": "building", "step": 3, "steps": 7, "elapsed": 62},
+             "building image ci (step 3/7, 1m 02s)"),
+            ({"folder": "ci", "mode": "building", "step": 3, "steps": None, "elapsed": 5},
+             "building image ci (step 3, 5s)"),
+            ({"folder": "base", "mode": "waiting", "elapsed": 3725},
+             "waiting for image base: built by another run on this VM (1h 02m)"),
+            ({"folder": "ci", "mode": "evicting", "elapsed": 9}, "freeing disk for image ci (9s)"),
+            ({"folder": "ci", "mode": "present", "elapsed": 0}, "image ci: present"),
+        ]
+        for current, line in cases:
+            with self.subTest(mode=current["mode"], steps=current.get("steps")):
+                self.assertEqual(self.status(current), "as of 10:00:00 UTC: stage image; " + line)
+
+    def test_an_unknown_number_of_steps_never_shows_a_total(self):
+        line = image_activity({"folder": "ci", "mode": "building", "step": 1, "steps": None, "elapsed": 1})
+        self.assertNotIn("/", line)
 
 
 class ProgressPrinterTest(unittest.TestCase):

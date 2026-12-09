@@ -600,6 +600,175 @@ CPU_JOURNAL = ("cgroup\tv2\n"
                "final\t1700000021\t9100000\t210\t80\t6000000\t4000000\t2000000\n").encode()
 
 
+IMAGE_ID = "sha256:" + "c" * 64
+FINAL_TREE, BASE_TREE = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+LONG_LOG = bytes(range(256)) * (4 * 4096 + 1)  # a snapshot longer than one `--log` answer (4 MiB)
+
+
+def poll(state="running", need=(), current=None, log=b"", at=0, outcome=None):
+    reply = {"stage_id": "s-1", "state": state, "need": list(need), "current": current,
+             "log": {"offset": at, "data_b64": base64.b64encode(log).decode()}}
+    if outcome is not None:
+        reply["outcome"] = outcome
+    return reply
+
+
+class ImageStageServer(FakeServer):
+    """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock; `--log`
+    answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`."""
+
+    def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=()):
+        super().__init__(clock, replies)
+        self.polls, self.logs, self.need, self.poll_seconds, self.lost = list(polls), logs, need, poll_seconds, lost
+        self.stage = []  # (action, argv, timeout) of every image-build call, in order
+        self.live_states = []  # live-state.json as each poll found it
+        self.run_dir = None
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] != "image-build":
+            return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+        data = None if stdin is None else stdin if isinstance(stdin, bytes) else stdin.read()
+        action = next(a for a in ("--begin", "--context", "--poll", "--log", "--cancel") if a in argv)
+        self.calls.append((host, "image-build " + action))
+        self.argvs.append(list(argv))
+        self.stage.append((action, list(argv), timeout, data))
+        if action == "--begin":
+            return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
+        if action == "--context":
+            return ok(tree=argv[argv.index("--tree") + 1], stored=True)
+        if action == "--poll":
+            path = self.run_dir / "live-state.json"
+            self.live_states.append(json.loads(path.read_text()) if path.is_file() else None)
+            self.clock.now += self.poll_seconds
+            return ok(**self.polls.pop(0))
+        if action == "--log":
+            folder = argv[argv.index("--folder") + 1]
+            if folder in self.lost:
+                return 255, b"", b"ssh: connection reset"
+            start, size = int(argv[argv.index("--offset") + 1]), int(argv[argv.index("--max-bytes") + 1])
+            whole = self.logs[folder]
+            return ok(folder=folder, offset=start, size=len(whole), complete=True,
+                      data_b64=base64.b64encode(whole[start:start + size]).decode())
+        return ok(stage_id="s-1", state="failed", cancelled=True)
+
+    def actions(self):
+        """The commands of h1 with each image-build call by its action, without the reads of the run's wait loop."""
+        return [c for h, c in self.calls if h == "u@h1" and c not in ("live", "diagnostics", "wait")]
+
+
+SUCCEEDED = {"images": [{"folder": "base", "key": "k" * 64, "image_id": "sha256:" + "b" * 64, "result": "built",
+                         "seconds": 400},
+                        {"folder": "ci", "key": "j" * 64, "image_id": IMAGE_ID, "result": "built", "seconds": 600}],
+             "image_id": IMAGE_ID, "seconds": 1000,
+             "logs": [{"folder": "base", "size": len(LONG_LOG), "complete": True},
+                      {"folder": "ci", "size": 12, "complete": True}]}
+
+
+class ImageStageFlowTest(RunFlowCase):
+    """A kind with image_build: the stage on the grant's VM before the sources go up, the run started from the image
+    id the stage answered, every folder's log read whole before the release."""
+
+    def setUp(self):
+        super().setUp()
+        stored = self.run_dir / "images"
+        stored.mkdir()
+        for tree in (FINAL_TREE, BASE_TREE):
+            (stored / (tree[len("sha256:"):] + ".tar.gz")).write_bytes(b"archive of " + tree.encode())
+        folders = [{"name": "ci", "tree": FINAL_TREE, "bytes": 10, "entries": 1},
+                   {"name": "base", "tree": BASE_TREE, "bytes": 10, "entries": 1}]
+        store.write_json(self.run_dir / "plan.json",
+                         dict(PLAN, images={"final": "ci", "timeout_seconds": 1800, "folders": folders,
+                                            "dir": str(stored)}))
+        self.spec = dict(SPEC, runner=dict(RUNNER, image=None))
+
+    def fake(self, polls, logs=None, **more):
+        fake = ImageStageServer(self.clock, default_replies(), polls,
+                                logs if logs is not None else {"base": LONG_LOG, "ci": b"ci build log"}, **more)
+        fake.run_dir = self.run_dir
+        return fake
+
+    def green_polls(self):
+        return [poll(need=[BASE_TREE], current={"folder": "base", "mode": "awaiting_context", "elapsed": 1},
+                     log=b"resolving\n"),
+                poll(current={"folder": "base", "mode": "building", "step": 2, "steps": 5, "elapsed": 12},
+                     log=b"step 2\n", at=10),
+                poll(state="succeeded", outcome=SUCCEEDED, log=b"done\n", at=17)]
+
+    def test_the_stage_comes_before_the_upload_and_the_run_starts_from_its_image_id(self):
+        fake = self.fake(self.green_polls())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.actions(),
+                         ["status", "acquire", "image-build --begin", "image-build --context", "image-build --poll",
+                          "image-build --context", "image-build --poll", "image-build --poll", "image-build --log",
+                          "image-build --log", "image-build --log", "upload", "start", "results", "release"])
+        self.assertIn("--image-build", fake.argvs[fake.commands().index("acquire")])
+        runner = json.loads(fake.stdin["start"])
+        self.assertEqual(runner["image"], IMAGE_ID)  # the id, never a tag
+        # 1000 s of stage leave the tests' own limit as it was
+        self.assertEqual(runner["timeout_seconds"], RUNNER["timeout_seconds"])
+        begin = json.loads(fake.stage[0][3])
+        self.assertEqual((begin["final"], begin["timeout_seconds"], [f["tree"] for f in begin["folders"]]),
+                         ("ci", 1800, [FINAL_TREE, BASE_TREE]))
+        contexts = [(argv[argv.index("--tree") + 1], data) for action, argv, _, data in fake.stage
+                    if action == "--context"]
+        self.assertEqual(contexts, [(BASE_TREE, b"archive of " + BASE_TREE.encode())] * 2)  # only the folder needed
+
+    def test_a_poll_waits_25_seconds_on_the_server_and_45_on_the_network(self):
+        fake = self.fake(self.green_polls())
+        self.run_with(fake, self.spec)
+        polls = [(argv, timeout) for action, argv, timeout, _ in fake.stage if action == "--poll"]
+        self.assertEqual(len(polls), 3)
+        for argv, timeout in polls:
+            self.assertEqual((argv[argv.index("--seconds") + 1], timeout), ("25", 45))
+        offsets = [argv[argv.index("--log-offset") + 1] for argv, _ in polls]
+        self.assertEqual(offsets, ["0", "10", "17"])  # each from where the last log piece ended
+
+    def test_a_log_longer_than_one_answer_is_kept_whole_before_the_release(self):
+        fake = self.fake(self.green_polls())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+        self.assertEqual((self.run_dir / "server" / "image-stage.log").read_bytes(), b"resolving\nstep 2\ndone\n")
+        actions = fake.actions()
+        self.assertLess(max(i for i, c in enumerate(actions) if c == "image-build --log"), actions.index("release"))
+
+    def test_a_failed_stage_sends_no_sources_and_starts_nothing_but_keeps_its_logs(self):
+        failed = {"error": {"code": "image_build_failed", "message": "step 3 exited 1",
+                            "details": {"folder": "base", "step": 3, "tail": ["boom"]}},
+                  "logs": [{"folder": "base", "size": 12, "complete": True}]}
+        fake = self.fake([poll(current={"folder": "base", "mode": "building", "step": 3, "steps": None}),
+                          poll(state="failed", outcome=failed)], logs={"base": b"base log end"}, need=())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertIn("image_build_failed", stage["reason"])
+        self.assertIn("folder base, step 3", stage["reason"])
+        self.assertNotIn("upload", fake.commands())
+        self.assertNotIn("start", fake.commands())
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), b"base log end")
+        self.assertEqual(fake.actions()[-1], "release")
+
+    def test_a_log_read_lost_on_the_network_is_marked_incomplete_and_the_run_goes_on(self):
+        fake = self.fake(self.green_polls(), lost=("base",))
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("start", fake.commands())
+        self.assertIn("image log base: 0 of %d bytes kept: vm1 image-build: ssh_failed" % len(LONG_LOG),
+                      (self.run_dir / CALLS_LOG).read_text())
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+
+    def test_the_live_state_during_the_stage_names_where_it_is(self):
+        fake = self.fake(self.green_polls())
+        self.run_with(fake, self.spec)
+        # the first poll finds the state of none before it; the next ones the line of the poll before
+        self.assertEqual([s and (s["phase"], s["activity"]) for s in fake.live_states],
+                         [None, ("image", "preparing image base: awaiting_context (1s)"),
+                          ("image", "building image base (step 2/5, 12s)")])
+        self.assertFalse((self.run_dir / "live-state.json").exists())
+
+
 class RunnerCpuTest(RunFlowCase):
     """meta.runner_cpu as the run's report.json keeps it, and a journal the project damaged changes nothing else."""
 
