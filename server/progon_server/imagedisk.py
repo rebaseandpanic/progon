@@ -8,7 +8,8 @@ The candidates, per filesystem (the bytes are freed where they lie):
   key        a key image `progon-image:<key>` with its record, on the filesystem of the daemon's `DockerRootDir`; its
              estimate is the daemon's unique size of the image (Size − SharedSize), its use the record's `used_at`
   context    a received image folder `contexts/<x>/`, on the filesystem of the image store; its estimate is what
-             the directory holds, its use the time it was last changed
+             the directory holds, its use the time its syntactic graph `contexts/meta/<x>.json` was last used (a
+             stage touches it: the content's own times are fixed at 0)
 Nothing else is ever a candidate: no plain `image`, fixture or grant image, no other image of the daemon.
 
 Protected, never evicted (whichever root holds it): an image or tree a live `uses/` record of any root names (the
@@ -24,6 +25,15 @@ once the target is met or nothing is left to try.
 
 `inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
 of what is not protected, per filesystem.
+
+The lifecycle (`gc`, run by `progon-server gc` under `evict.lock` exclusive, protection read under it):
+  contexts/<x>/          removed once unused for `context_keep_seconds`; its graph in `contexts/meta/` stays
+  contexts/meta/<x>.json, externals/tags/*, externals/manifests/*  removed once unused for COMPACT_KEEP_SECONDS
+                         (a manifest record while its `oci/` root is there, or a live grant names it, stays)
+  keymeta/<key>.json     kept while the key's record is there, whatever its age; without a record, removed once
+                         COMPACT_KEEP_SECONDS have passed since the record went (eviction touches it then)
+  attempts/<key>/<a>/    removed once no build of the key runs (its flock is free) and nothing reads it: an attempt
+                         that is not the key's current one at once, the current one once no stage of any root runs
 """
 
 import contextlib
@@ -38,6 +48,13 @@ from . import imagecontext, imageoci, imagestore, store
 EXTERNAL, KEY, CONTEXT = "external", "key", "context"
 ORDER = {EXTERNAL: 0, KEY: 1, CONTEXT: 2}
 INVENTORY_FILE = "inventory.json"
+COMPACT_KEEP_SECONDS = 90 * 24 * 3600
+
+
+def touch(path, now=None):
+    """Note a use of a file whose time says when it was last used; a missing or unwritable one is left."""
+    with contextlib.suppress(OSError):
+        os.utime(path, None if now is None else (now, now))
 
 
 def _marker_live(document):
@@ -112,7 +129,7 @@ def candidates(bound, docker, device, info=None):
         if entry.is_dir() and imagecontext.valid_tree(tree):
             from .tree import directory_bytes
             found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
-                          "used": _mtime(entry), "image_id": None, "projects": []})
+                          "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
     found.sort(key=lambda item: (ORDER[item["kind"]], item["used"], item["name"]))
     return found
 
@@ -147,7 +164,8 @@ def _remove(bound, docker, candidate, guard):
             if not docker.untag_image(imagestore.image_reference(key)):
                 return False  # the daemon uses it
             with contextlib.suppress(FileNotFoundError):
-                os.unlink(bound.record_path(key))  # its keymeta stays
+                os.unlink(bound.record_path(key))
+            touch(bound.keymeta_path(key))  # its keymeta stays COMPACT_KEEP_SECONDS from now
         return True
     if candidate["kind"] == EXTERNAL:
         images, _ = guard
@@ -193,6 +211,91 @@ def event(report):
     """The grant's event of an eviction: counts, bytes as estimated and as freed, the keys it may name."""
     return {"evicted": report["count"], "estimate_bytes": report["estimate_bytes"],
             "freed_bytes": report["freed_bytes"], "keys": list(report["keys"])}
+
+
+# ---- the lifecycle --------------------------------------------------------------------------------------------------
+
+def _stages_run(store_path):
+    """Whether a stage of any root runs: a live `uses/` record that names folders."""
+    directory = Path(store_path) / "uses"
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return False
+    for name in names:
+        document = imagestore.read_json(directory / name)
+        if _marker_live(document) and document.get("trees"):
+            return True
+    return False
+
+
+def _old(path, now, keep):
+    try:
+        return now - os.stat(path).st_mtime > keep
+    except FileNotFoundError:
+        return False
+
+
+def _unlink(path, counts, name):
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+        counts[name] += 1
+
+
+def _files(directory, suffix):
+    return sorted(directory.glob("*" + suffix)) if directory.is_dir() else []
+
+
+def gc(bound, now, context_keep_seconds, stop=imagestore.never, sleep=time.sleep):
+    """The lifecycle of what the feature keeps (module docstring): {contexts, meta, externals, keymeta, attempts}
+    removed."""
+    counts = {"contexts": 0, "meta": 0, "externals": 0, "keymeta": 0, "attempts": 0}
+    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
+        images, trees = protected(bound.path)
+        contexts = bound.path / "contexts"
+        for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+            tree = imagecontext.TREE_PREFIX + entry.name
+            if not (entry.is_dir() and imagecontext.valid_tree(tree)) or tree in trees:
+                continue
+            if now - _mtime(imagecontext.meta_path(bound, tree)) > context_keep_seconds:
+                shutil.rmtree(entry, ignore_errors=True)
+                counts["contexts"] += 1
+        for path in _files(contexts / "meta", ".json"):
+            if imagecontext.TREE_PREFIX + path.name[:-len(".json")] not in trees \
+                    and _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "meta")
+        for path in _files(bound.path / "externals" / "tags", ".json"):
+            if _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "externals")
+        saved = set(imageoci.roots(bound)) if (bound.path / "oci").is_dir() else set()
+        for path in _files(bound.path / "externals" / "manifests", ".json"):
+            digest = "sha256:" + path.name[:-len(".json")]
+            if digest not in images and "ext:" + digest not in saved and _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "externals")
+        for path in _files(bound.path / "keymeta", ".json"):
+            key = path.name[:-len(".json")]
+            if not imagestore.valid_key(key) or not _old(path, now, COMPACT_KEEP_SECONDS):
+                continue
+            with bound.try_key_lock(key) as held:
+                if held and not bound.record_path(key).exists():
+                    _unlink(path, counts, "keymeta")
+        running = _stages_run(bound.path)
+        attempts = bound.path / "attempts"
+        for directory in sorted(attempts.iterdir()) if attempts.is_dir() else []:
+            key = directory.name
+            if not imagestore.valid_key(key):
+                continue
+            with bound.try_key_lock(key) as held:
+                if not held:
+                    continue  # a build of the key runs
+                current = bound.read_attempt(key)
+                for attempt in sorted(directory.iterdir()):
+                    if attempt.name != current or not running:
+                        shutil.rmtree(attempt, ignore_errors=True)
+                        counts["attempts"] += 1
+                with contextlib.suppress(OSError):
+                    directory.rmdir()  # only once it is empty
+    return counts
 
 
 def read_inventory(store_path):

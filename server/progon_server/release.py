@@ -558,7 +558,25 @@ def gc(ctx):
         errors.setdefault(None, _as_error(exc).code)
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
-                        "removed_months": removed_months}}
+                        "removed_months": removed_months},
+            "image_store": _gc_image_store(ctx, now)}
+
+
+def _gc_image_store(ctx, now):
+    """The lifecycle of the image store the daemon's roots share (imagedisk.gc): {removed} or {error}. A store not
+    made or not bound yet has nothing to remove; one that cannot be used is left as it is."""
+    from . import imagedisk, imagestore
+    try:
+        path = imagestore.check_files(ctx.config)
+        anchor = imagestore.read_json(path / "anchor.json")
+        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+            return {"removed": None}
+        bound = imagestore.Store(path, anchor["daemon_id"])
+        return {"removed": imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)}
+    except imagestore.Unusable as exc:
+        return {"error": exc.reason}
+    except (OSError, ValueError, ProgonError):
+        return {"error": "image_store_unavailable"}
 
 
 def _sync_history(ctx, gid, errors):

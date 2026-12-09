@@ -99,7 +99,11 @@ class DiskCase(unittest.TestCase):
         path = imagecontext.content_path(self.bound, tree)
         path.mkdir(parents=True)
         (path / "Dockerfile").write_bytes(b"x" * size)
-        os.utime(path, (used_at, used_at))
+        os.utime(path, (0, 0))  # as received: the content's times are fixed
+        meta = imagecontext.meta_path(self.bound, tree)
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text('{"tree": "%s", "graph": {}}' % tree)
+        os.utime(meta, (used_at, used_at))  # its use, as a stage notes it
         return tree
 
     def use(self, root, gid, images=(), trees=(), live=True):
@@ -181,8 +185,6 @@ class OrderTest(DiskCase):
         self.external("ext", 50)
         tree = self.context(2, 300, 70)
         meta = imagecontext.meta_path(self.bound, tree)
-        meta.parent.mkdir(parents=True, exist_ok=True)
-        meta.write_text("{}")
         report = self.evict(DOCKER_FS, CAPACITY * 2)
         self.assertFalse(report["enough"])
         self.evict(STORE_FS, CAPACITY * 2)
@@ -299,6 +301,134 @@ class NamesTest(DiskCase):
         event = imagedisk.event(report)
         self.assertEqual((event["evicted"], event["keys"]), (2, [own]))
         self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (8000, 8000))
+
+
+DAY = 24 * 3600
+NOW = 1000 * DAY
+KEEP = 7 * DAY
+
+
+class LifecycleTest(DiskCase):
+    """What gc keeps and removes of the feature's data, and that eviction leaves what lets a folder be present."""
+
+    def aged(self, path, days, content="{}"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        os.utime(path, (NOW - days * DAY, NOW - days * DAY))
+        return path
+
+    def gc(self):
+        return imagedisk.gc(self.bound, NOW, KEEP, sleep=quick)
+
+    def test_after_edits_and_moved_bases_a_shortage_frees_contexts_and_oci_roots_and_keeps_the_graphs(self):
+        trees = [self.context(n, 2000, NOW - n) for n in (2, 3, 4)]  # one folder, three edits
+        digests = [self.external("base-%d" % n, NOW - n) for n in (1, 2)]  # a floating base that moved
+        report = self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 5)
+        self.assertEqual(imageoci.roots(self.bound), {})
+        for tree in trees:
+            self.assertFalse(imagecontext.content_path(self.bound, tree).exists())
+            self.assertTrue(imagecontext.meta_path(self.bound, tree).is_file())  # `--need` asks for no graph again
+        for digest in digests:
+            self.assertTrue(self.bound.manifest_path(digest).is_file())  # what the image was made of stays
+        self.assertEqual(directory_bytes(self.bound.path / "contexts") - directory_bytes(
+            self.bound.path / "contexts" / "meta"), 0)
+
+    def test_graphs_and_external_records_live_89_days_unused_and_not_91(self):
+        young = self.aged(self.bound.path / "contexts" / "meta" / ("%064x.json" % 1), 89)
+        old = self.aged(self.bound.path / "contexts" / "meta" / ("%064x.json" % 2), 91)
+        tag_young = self.aged(self.bound.path / "externals" / "tags" / ("%064x.json" % 3), 89)
+        tag_old = self.aged(self.bound.path / "externals" / "tags" / ("%064x.json" % 4), 91)
+        manifest_young = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 5), 89)
+        manifest_old = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 6), 91)
+        counts = self.gc()
+        self.assertEqual((counts["meta"], counts["externals"]), (1, 2))
+        for path in (young, tag_young, manifest_young):
+            self.assertTrue(path.is_file(), path)
+        for path in (old, tag_old, manifest_old):
+            self.assertFalse(path.exists(), path)
+
+    def test_a_saved_or_used_externals_record_stays_past_91_days(self):
+        digest = self.external("base", NOW)
+        os.utime(self.bound.manifest_path(digest), (NOW - 200 * DAY, NOW - 200 * DAY))
+        used = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 7), 200)
+        self.use(self.roots[0], "a" * 32, images=["sha256:" + "%064x" % 7])
+        self.gc()
+        self.assertTrue(self.bound.manifest_path(digest).is_file())
+        self.assertTrue(used.is_file())
+
+    def test_keymeta_of_a_live_record_never_expires_and_without_a_record_lives_90_days(self):
+        warm, _ = self.key(1, 4000, NOW - 300 * DAY)  # a warm key with ONBUILD triggers in its keymeta
+        warm_meta = self.aged(self.bound.keymeta_path(warm), 300, '{"onbuild": ["RUN make"]}')
+        young = self.aged(self.bound.keymeta_path(key_of(3)), 89)
+        old = self.aged(self.bound.keymeta_path(key_of(4)), 91)
+        counts = self.gc()
+        self.assertEqual(counts["keymeta"], 1)
+        self.assertTrue(warm_meta.is_file())
+        self.assertTrue(young.is_file())
+        self.assertFalse(old.exists())
+        self.assertEqual(self.bound.ready_image(warm, self.docker), self.bound.read_record(warm)["image_id"])
+
+    def test_an_evicted_keys_keymeta_lives_90_days_from_its_eviction(self):
+        key, _ = self.key(1, 4000, NOW - 300 * DAY)
+        meta = self.aged(self.bound.keymeta_path(key), 300)
+        self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertIsNone(self.bound.read_record(key))
+        self.assertGreater(os.stat(meta).st_mtime, NOW)  # touched at the eviction, now
+        self.gc()
+        self.assertTrue(meta.is_file())
+
+    def test_contexts_unused_past_context_keep_seconds_go_and_their_graphs_stay(self):
+        old = self.context(2, 300, NOW - KEEP - 1)
+        fresh = self.context(3, 300, NOW - KEEP + 60)
+        running = self.context(4, 300, NOW - KEEP - 1)
+        self.use(self.roots[1], "b" * 32, trees=[running])  # a stage of another root runs on it
+        counts = self.gc()
+        self.assertEqual(counts["contexts"], 1)
+        self.assertFalse(imagecontext.content_path(self.bound, old).exists())
+        self.assertTrue(imagecontext.meta_path(self.bound, old).is_file())
+        self.assertTrue(imagecontext.content_path(self.bound, fresh).is_dir())
+        self.assertTrue(imagecontext.content_path(self.bound, running).is_dir())
+
+    def attempt(self, key, name, current=False):
+        directory = self.bound.attempt_dir(key, name)
+        directory.mkdir(parents=True)
+        (directory / "build.log").write_text("log")
+        if current:
+            self.bound.write_attempt(key, name)
+        return directory
+
+    def test_attempts_go_after_their_end_and_their_readers(self):
+        key = key_of(1)
+        superseded = self.attempt(key, "1" * 16)
+        current = self.attempt(key, "2" * 16, current=True)
+        self.use(self.roots[0], "a" * 32, trees=["sha256:" + "e" * 64])  # a stage runs and may wait for the key
+        with self.bound.key_lock(key):  # the build runs: nothing of the key is touched
+            self.assertEqual(self.gc()["attempts"], 0)
+        self.assertEqual(self.gc()["attempts"], 1)
+        self.assertFalse(superseded.exists())
+        self.assertTrue(current.is_dir())  # its log and outcome are what a waiting stage reads
+        store.open_path(self.roots[0], "a" * 32).unlink()  # no stage runs any more
+        self.assertEqual(self.gc()["attempts"], 1)
+        self.assertFalse((self.bound.path / "attempts" / key).exists())
+
+    def test_gc_of_the_server_runs_the_lifecycle_of_a_bound_store(self):
+        from tests.support import Site
+        site = Site(self)
+        site.image_store.chmod(0o700)
+        (site.image_store / "format").write_text("1\n")
+        (site.image_store / "anchor.json").write_text(
+            '{"daemon_id": "%s", "path": "%s"}' % (site.docker.info["ID"], site.image_store))
+        bound = imagestore.Store(site.image_store, site.docker.info["ID"])
+        tree = imagecontext.TREE_PREFIX + "%064x" % 9
+        imagecontext.content_path(bound, tree).mkdir(parents=True)
+        meta = self.aged(imagecontext.meta_path(bound, tree), 0)
+        moment = site.clock() - KEEP - 60
+        os.utime(meta, (moment, moment))
+        code, document, _ = site.call("gc")
+        self.assertEqual(code, 0)
+        self.assertEqual(document["image_store"]["removed"]["contexts"], 1)
+        self.assertTrue(meta.is_file())
 
 
 if __name__ == "__main__":

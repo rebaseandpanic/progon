@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imagekey, imageoci, imageready, imageresolve
-from . import imagestore, store
+from . import imagedisk, imagestore, store
 from .errors import ProgonError
 
 FORMAT = 1
@@ -580,6 +580,8 @@ class _Executor:
             graphs = {name: imagecontext.read_meta(self.store, tree) for name, tree in self.folders.items()}
             missing = [name for name, graph in graphs.items() if graph is None]
             if not missing:
+                for tree in self.folders.values():  # each folder's use: its graph's time (imagedisk)
+                    imagedisk.touch(imagecontext.meta_path(self.store, tree), self.ctx.now())
                 return graphs
             self.at("awaiting_context", missing[0])
             self.pause()
@@ -691,6 +693,7 @@ class _Executor:
             self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
             resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
             stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs)
+        imagedisk.touch(self.store.manifest_path(resolved.manifest_digest), self.ctx.now())  # its use
         self.resolved[resolved.ref] = imageresolve.Resolved(
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
             resolved.registry_checked, image_digest=record["image_digest"])
