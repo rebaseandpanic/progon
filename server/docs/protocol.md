@@ -776,6 +776,15 @@ built, before the key that depends on it. Refused as `image_build_invalid`:
 | `stage_cycle` | a stage needs itself, through its references or its base's triggers |
 | any rule of the Dockerfile's own | a trigger the parser refuses, with `details{base, stage}` |
 
+The key of a folder's image is the hex sha256 of the compact JSON (sorted keys, no spaces, ASCII) of
+`{format: 1, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
+<manifest digest>}, neighbours: {<folder>: <key>}}`: `refs` every external image the build reaches (the frontend and
+the references of its bases' triggers included), `neighbours` every neighbour folder it reaches. Keys are computed
+from the bottom of the chain up, from the trees, the registry's metadata and `keymeta`, without a folder's content
+or an ancestor's image; a neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions
+of its last stage. A folder edited changes its key and the keys of the folders that reach it, and only those; one
+folder used by two projects has one key.
+
 ## 6. Broker
 
 Per grant, started by `start` when `broker: true`, a process in its own session,
