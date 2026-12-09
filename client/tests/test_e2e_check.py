@@ -868,6 +868,28 @@ class SummaryLinesTest(unittest.TestCase):
         self.assertEqual([p for p in problems if p.startswith("summary:")],
                          ["summary: no line says 'may be affected by memory kills'"])
 
+    def test_a_line_the_row_expects_absent_is_in_no_line_of_the_summary_whole(self):
+        # the tail of a failed build the summary shows: its last 20 lines, line 12 to line 30 and the step's last one
+        tail = "".join("  | #9 e2e-failing-step line %d\n" % n for n in range(12, 31)) + "  | #9 e2e-failing-step 42\n"
+        head = "progon demo unit: INFRASTRUCTURE FAILURE (vm1, 1s)\nimage fail-build: image_build_failed at step 3\n"
+        expected = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=[], versions=[],
+                       summary_absent_lines=["e2e-failing-step line 1"])
+        cases = {
+            "a tail that ends before it": (tail, []),
+            "the whole output, its first line in it": (
+                "  | #9 e2e-failing-step line 1\n" + tail,
+                ["summary: a line is 'e2e-failing-step line 1', which the row expects absent: "
+                 "'| #9 e2e-failing-step line 1'"]),
+            "the line without a step number": (
+                "  | e2e-failing-step line 1  \n" + tail,
+                ["summary: a line is 'e2e-failing-step line 1', which the row expects absent: "
+                 "'| e2e-failing-step line 1'"]),
+        }
+        for case, (lines, problems) in cases.items():
+            with self.subTest(case):
+                found = check.compare(expected, report(), exit_code=2, summary=head + lines, found_versions={})
+                self.assertEqual([p for p in found if p.startswith("summary:")], problems)
+
 
 class NativePlanTest(unittest.TestCase):
     """`plan_native`: M of the report against the plan the tool itself wrote during the run."""
@@ -1774,7 +1796,12 @@ class StepsTest(unittest.TestCase):
             "image ids of no run followed": ("", "same_image_ids = true\n", "same_vm_as"),
             "a pair that is not true": ("", "pair = 1\n", "`pair`"),
             "a build log that is not texts": ("", 'build_log = "image base"\n', "`build_log`"),
-            "an attempt token that is not a text": ("", 'failed_stages = ["image"]\nattempt_token = 1\n',
+            "build log lines that are not texts": ("", 'build_log_lines = ["== image base ==", ""]\n',
+                                                   "`build_log_lines`"),
+            "absent summary lines that are not a list": ("", 'summary_absent_lines = "line 1"\n',
+                                                         "`summary_absent_lines`"),
+            "an absent summary line that is blank": ("", 'summary_absent_lines = ["  "]\n', "`summary_absent_lines`"),
+            "an attempt token that is not a text":("", 'failed_stages = ["image"]\nattempt_token = 1\n',
                                                     "`attempt_token`"),
             "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
             "an attempt token of a build that does not fail": ("", 'attempt_token = "attempt-token"\n',
@@ -1972,6 +1999,32 @@ class StepsTest(unittest.TestCase):
                                   and not line.startswith("       run ")], problems)
                 shown = [argv[argv.index("show") + 1:] for argv, _ in self.calls if "show" in argv]
                 self.assertEqual(shown, [["r1", "--build-log"], ["r2", "--build-log"]])
+
+    def test_a_build_log_line_the_row_names_is_a_whole_line_of_the_log(self):
+        heading = "== image fail-build: not built (image_build_failed) ==\n"
+        step = "#9 [3/3] RUN i=1; while [ \"$i\" -le 30 ]; do echo \"e2e-failing-step line $i\"; done; exit 3\n"
+        output = ["#9 e2e-failing-step line %d\n" % n for n in range(1, 31)] + ["#9 e2e-failing-step 42\n"]
+        end = "#9 ERROR: process did not complete successfully: exit code: 3\n"
+        wanted = row(build_log_lines=["== image fail-build: not built (image_build_failed) ==",
+                                      "e2e-failing-step line 1", "e2e-failing-step 42"])
+        cases = {
+            "the whole log": ((0, heading + step + "".join(output) + end), []),
+            "a line with whitespace after it": ((0, heading + step + "#9 e2e-failing-step line 1  \n"
+                                                 + "".join(output[1:]) + end), []),
+            "a log cut to its last lines": ((0, heading + "".join(output[11:]) + end),
+                                            ["build_log_lines: no line is 'e2e-failing-step line 1'"]),
+            "the text only a part of a line": ((0, heading + "#9 e2e-failing-step line 1 of 30\n"
+                                                + "".join(output[1:]) + end),
+                                               ["build_log_lines: no line is 'e2e-failing-step line 1'"]),
+            "a show that fails": ((2, "progon: no such run r1\n"),
+                                  ["build_log_lines: `progon show --build-log` exited 2: progon: no such run r1"]),
+            "no show": (None, ["build_log_lines: `progon show --build-log` was not run for this run"]),
+        }
+        for case, (shown, problems) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(check.compare_build_log(wanted, shown), problems)
+        self.assertEqual(check.shown_build_log(wanted, "r1", lambda run_id: (0, run_id)), (0, "r1"))
+        self.assertIsNone(check.shown_build_log(row(), "r1", lambda run_id: (0, run_id)))
 
     def test_a_pair_of_a_failed_build_shows_one_build_attempt_in_both_runs(self):
         failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[], pair=True,

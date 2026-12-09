@@ -94,7 +94,10 @@ within 1800 s, or that ends first, is a mismatch and its waiter does not start. 
 builder. A pair's waiter covers no VM.
 
 `build_log` (texts): `progon show <run> --build-log` of each run of the row (both runs of a pair) must succeed and
-hold each text as a part of one of its lines.
+hold each text as a part of one of its lines. `build_log_lines` (texts) wants each text as a whole line of it, so
+`e2e-failing-step line 1` is not `e2e-failing-step line 15`: a line is compared without the whitespace around it, and
+also without the step number `#<n> ` it starts with, as buildkit numbers a step's output in the log (protocol §5;
+the number depends on the build's steps, so a row names the line without it).
 
 `attempt_token` (a text; a row whose `failed_stages` names `image`) tells one attempt at building a key from another
 where the key and the failure are the same: the failing step prints a value of its own on every attempt after that
@@ -213,6 +216,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `measured`, `plan_size` | N, the mutants of the plan measured (Killed, Survived, Timeout, NoCoverage, one result per mutant), and M, the plan's size: a number or `{ min, max }` |
 | `pending_reasons` | bounds of the Pending mutants per reason: `{ signal = 1, "not reached" = { min = 1 } }`; with a counter or no data the numbers are not known, a mismatch |
 | `summary_lines` | texts the summary must hold, each a part of one of its lines: what a person sees (the runner's memory reading, a warning) |
+| `summary_absent_lines` | whole lines the summary must not have: a line is compared without the whitespace around it, without the `\| ` before a line of a failed build's tail, and also without the step number `#<n> ` it then starts with; `e2e-failing-step line 1` is absent where the tail ends before it, even with `e2e-failing-step line 15` there |
 | `plan_native` | `true`: M of the report equals the plan the tool itself wrote during the run, read from its raw files (Cosmic Ray's session, gomutants' `N found`, Stryker.NET's first HTML report, mutmut's .meta, StrykerJS's plan event); a mutmut .meta the run's end cut while mutmut rewrote it (empty or not whole JSON) leaves the tool's plan unknown, and M of the report must be unknown too |
 | `unbound` | the kills during the mutations no evidence binds to a mutant's attempt that the run must report: `oom` (`unbound_oom`, a kernel OOM kill), `signal` (`unbound_signal`), as the summary warns of them |
 | `reclassified` | the mutants the sample's fault hits (an id pattern, or `file:line`): only they may be `Pending` for memory or a signal where the tool says `Killed`, `Timeout` or `RuntimeError` |
@@ -220,6 +224,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `[[row.edit]]` | `file`, `text`: a file of the project's tree written whole and committed before the row's step starts ("Steps on one VM and pairs") |
 | `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build ("Steps on one VM and pairs") |
 | `build_log` | texts each a part of a line of `progon show <run> --build-log` of every run of the row |
+| `build_log_lines` | texts each a whole line of that build log, compared without the whitespace around it and also without its step number `#<n> ` ("Steps on one VM and pairs") |
 | `attempt_token`, `new_attempt` | the text before the token a failing build step prints on each attempt: one token in each run's build log and summary, the same in both runs of a pair; `new_attempt = true`, another token than the run the row follows ("Steps on one VM and pairs") |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
