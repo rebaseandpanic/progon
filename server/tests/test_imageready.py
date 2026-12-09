@@ -41,10 +41,10 @@ class ReadyCase(unittest.TestCase):
     def field(self):
         return self.status()["image_build"]
 
-    def acquire(self, key="request-1", image_build=True):
+    def acquire(self, key="request-1", image_build=True, task="unit"):
         flags = ["--image-build"] if image_build else []
         code, document, _ = self.site.call("acquire", "--owner", "alice", "--request-key", key, "--project", "demo",
-                                           "--task", "unit", "--cpu", "2", "--memory-mib", "2048", "--disk-mib",
+                                           "--task", task, "--cpu", "2", "--memory-mib", "2048", "--disk-mib",
                                            "1024", *flags)
         return code, document
 
@@ -250,10 +250,9 @@ class AcquireTest(ReadyCase):
 
     def test_a_replay_with_another_request_is_an_idempotency_conflict_whatever_readiness_is_now(self):
         self.acquire()
-        self.write_health(False, 30)
-        code, document = self.acquire(image_build=False)  # the same key, another request
-        self.assertEqual(document["error"]["code"], "idempotency_conflict")
-        self.assertNotEqual(code, 0)
+        self.write_health(False, 30)  # the VM cannot build any more
+        code, document = self.acquire(task="integration")  # the same key and --image-build, another task
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
 
     def test_a_daemon_other_than_the_anchor_is_refused_without_a_grant(self):
         self.acquire()
