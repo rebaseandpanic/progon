@@ -1,10 +1,11 @@
 """Whether this VM can build project images: `status.image_build` and the check of `acquire --image-build` (protocol §3).
 
 `status` answers from what it can read without Docker: the configuration, the host's subordinate id files and the
-image store's files (its directory, `format`, `anchor.json`, `health.json`, `inventory.json`). `acquire
---image-build` reads the configuration again and binds the store with the daemon (`imagestore.bind`): the first one
-binds it, every later one checks the daemon against the anchor. A builder image absent from the VM is no unreadiness:
-the stage pulls it as a run with `buildkit` does.
+image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `health.json`, `inventory.json`).
+`acquire --image-build` reads the configuration again, asks the daemon whether it keeps images in containerd (and
+records the answer in `daemon.json` of an existing store, for `status`), and binds the store with the daemon
+(`imagestore.bind`): the first one binds it, every later one checks the daemon against the anchor. A builder image
+absent from the VM is no unreadiness: the stage pulls it as a run with `buildkit` does.
 """
 
 import json
@@ -20,6 +21,7 @@ UNKNOWN = "unknown"  # a reason that passes: retry later
 BUILDER_FAILED_SECONDS = 600  # how long a failed start of the builder keeps the VM from building
 INVENTORY_FRESH_SECONDS = 300  # an older snapshot of what can be evicted counts nothing
 HEALTH_FILE = "health.json"
+DAEMON_FILE = "daemon.json"  # {image_store: containerd|classic, checked_at}: what the latest acquire saw
 INVENTORY_FILE = "inventory.json"
 FILE_LIMIT = 1024 * 1024
 
@@ -33,6 +35,8 @@ HINTS = {
     "runner_is_root": (UNAVAILABLE, "runner_uid and runner_gid must not be 0 (install.md §3)"),
     "image_store_unusable": (UNAVAILABLE, "the image store must be a directory of the server user that no one else "
                                           "may write, in format 1 (install.md §3, image_store)"),
+    "image_store_not_containerd": (UNAVAILABLE, "the Docker daemon must keep its images in the containerd image "
+                                                "store (install.md §1)"),
     "image_store_conflict": (UNAVAILABLE, "every root on this Docker daemon must name the same image store, one made "
                                           "for this daemon (install.md §3, image_store)"),
     "builder_failed": (UNKNOWN, "the builder failed to start within the last %d s; it is tried again after that "
@@ -57,7 +61,9 @@ def status_field(ctx):
             reason = "check_unavailable"
         else:
             try:
-                if builder_failed(path, ctx.now()):
+                if recorded_classic(path):
+                    reason = "image_store_not_containerd"
+                elif builder_failed(path, ctx.now()):
                     reason = "builder_failed"
                 evictable_mib, measured_at = _evictable(path, ctx.root, ctx.now())
             except OSError:
@@ -90,7 +96,12 @@ def require(ctx):
     if reason is not None:
         raise refusal(reason)
     try:
-        bound = imagestore.bind(ctx.config, ctx.docker)
+        info = ctx.docker.daemon_info()
+        containerd = imagestore.containerd_image_store(info)
+        _record_image_store(ctx, containerd)
+        if not containerd:
+            raise refusal("image_store_not_containerd")
+        bound = imagestore.bind(ctx.config, ctx.docker, info)
     except imagestore.Unusable as exc:
         raise refusal(exc.reason, exc.details)
     except ProgonError as exc:
@@ -104,6 +115,31 @@ def require(ctx):
     if failed:
         raise refusal("builder_failed")
     return bound
+
+
+def _record_image_store(ctx, containerd):
+    """Record in an existing store which image store the daemon has, so that `status` can say it without Docker. A
+    store that is not there or cannot serve is left as it is (its own reason shows in `bind`)."""
+    try:
+        path = imagestore.check_files(ctx.config)
+        if not os.path.isdir(path):
+            return
+        value = "containerd" if containerd else "classic"
+        found = _read_json(os.path.join(path, DAEMON_FILE))
+        if isinstance(found, dict) and found.get("image_store") == value:
+            return
+        store.write_json(os.path.join(path, DAEMON_FILE), {"image_store": value, "checked_at": store.iso(ctx.now())})
+    except imagestore.Unusable:
+        return
+    except OSError:
+        raise refusal("check_unavailable")
+
+
+def recorded_classic(path):
+    """Whether the latest `acquire --image-build` found the daemon without the containerd image store. An OSError of
+    reading the record is raised."""
+    found = _read_json(os.path.join(path, DAEMON_FILE))
+    return isinstance(found, dict) and found.get("image_store") == "classic"
 
 
 def refusal(reason, details=None):

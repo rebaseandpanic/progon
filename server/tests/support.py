@@ -93,7 +93,9 @@ class FakeDocker:
         self.copies = []  # (cid, directory, {name: AccountFile}) of every `docker cp` into a container
         self.copy_timeouts = []  # ("read" or "write", path, timeout) of every `docker cp`
         self.copy_seconds = 0  # what each `docker cp` takes of the clock
-        self.info = {"ID": "daemon-" + "f" * 12, "DockerRootDir": "/var/lib/docker"}  # `GET /info` of the daemon
+        # `GET /info` of the daemon: a containerd image store, which project image builds need
+        self.info = {"ID": "daemon-" + "f" * 12, "DockerRootDir": "/var/lib/docker",
+                     "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]}
 
     def daemon_info(self):
         return json.loads(json.dumps(self.info))

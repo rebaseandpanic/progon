@@ -52,6 +52,11 @@ WAIT_INTERVAL = 1.0  # seconds between two tries of a held flock: a stop is seen
 UNUSABLE = "image_store_unusable"
 CONFLICT = "image_store_conflict"
 
+# `DriverStatus` of `GET /info` names this driver type when the daemon keeps images in containerd. Only that store
+# exports an image (`GET /images/get`) with the manifest its registry serves; the classic one writes a new manifest,
+# whose digest is not the one a build is pinned to.
+CONTAINERD_DRIVER_TYPE = "io.containerd.snapshotter.v1"
+
 
 class Unusable(Exception):
     """The store cannot serve this daemon: `reason` is UNUSABLE or CONFLICT, `details` names the path and the cause."""
@@ -98,17 +103,25 @@ def image_reference(key):
 
 # ---- binding -------------------------------------------------------------------------------------------------------
 
-def bind(config, docker):
+def containerd_image_store(info):
+    """Whether the daemon of `GET /info` (`info`) keeps its images in the containerd image store."""
+    driver_status = info.get("DriverStatus") if isinstance(info, dict) else None
+    return any(isinstance(pair, list) and pair == ["driver-type", CONTAINERD_DRIVER_TYPE]
+               for pair in driver_status or ())
+
+
+def bind(config, docker, info=None):
     """The store of this daemon, bound on first use: its directory made and its format, anchor and volume written.
 
-    Unusable when the directory is not the server user's alone, has another format, or belongs to another daemon,
-    and when the daemon's roots already share another directory. Docker's own failures (`docker_unavailable`,
-    `docker_error`) are the caller's: they say nothing about the store.
+    `info` is the daemon's `GET /info` when the caller already has it. Unusable when the directory is not the server
+    user's alone, has another format, or belongs to another daemon, and when the daemon's roots already share another
+    directory. Docker's own failures (`docker_unavailable`, `docker_error`) are the caller's: they say nothing about
+    the store.
     """
     path = Path(os.path.realpath(configured_path(config)))
     _prepare_directory(path)
     _check_format(path)
-    daemon_id = _daemon_id(docker)
+    daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
     # An anchor that is there is checked first, the volume next, and only then is an absent anchor written: a store
     # the daemon's roots do not share is never stamped as this daemon's.
     anchored = os.path.lexists(path / "anchor.json")
@@ -202,8 +215,7 @@ def _check_format(path):
                         format=(data or b"").decode(errors="replace").strip()[:20])
 
 
-def _daemon_id(docker):
-    info = docker.daemon_info()
+def _daemon_id(info):
     daemon_id = info.get("ID") if isinstance(info, dict) else None
     if not isinstance(daemon_id, str) or not daemon_id.strip():
         raise ProgonError("docker_error", "the Docker daemon reports no ID", {"command": "info"})

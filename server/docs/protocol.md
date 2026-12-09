@@ -112,6 +112,10 @@ same directory.
 <image_store>/               owned by the server's uid, writable by nobody else (made 0700 when absent)
   format                     `1`; another value is a store of another format: never read or changed
   anchor.json                {daemon_id, path}: the daemon (`ID` of `GET /info`) the store serves and its own path
+  daemon.json                {image_store: containerd|classic, checked_at}: the daemon's image store, as the latest
+                             `acquire --image-build` saw it (§3)
+  health.json                {builder{ok, at, message}}: the latest start of a builder (§3)
+  inventory.json             {measured_at, filesystems[{st_dev, evictable_bytes}]}: what eviction could free (§3)
   keys/<key>.json            the record of a key image: {key, image_id, ...}
   keys/<key>.lock            flock held by the build of the key
   keymeta/<key>.json         {key, config_digest, onbuild[], ...}: what the key's result is made of; kept when its
@@ -304,7 +308,7 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 
 Whether this VM can build project images (images from a project's Dockerfile, §2 "Image store"). `status.image_build`
 is read without Docker and without writing: from `server.toml`, the host's `/etc/subuid` and `/etc/subgid`, and the
-image store's files (its directory, `format`, `anchor.json`, `health.json`, `inventory.json`); the rest of `status`
+image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `health.json`, `inventory.json`); the rest of `status`
 (the room's sample) is as without it.
 
 - `state`: `ready`; `unavailable` (the operator must change something); `unknown` (a reason that passes: retry later).
@@ -316,6 +320,7 @@ image store's files (its directory, `format`, `anchor.json`, `health.json`, `inv
   | `runner_is_root` | `unavailable` | `runner_uid` or `runner_gid` is 0 |
   | `no_subordinate_ids` | `unavailable` | `/etc/subuid` or `/etc/subgid` allots the runner user fewer than 65536 ids |
   | `image_store_unusable` | `unavailable` | the image store cannot serve (§2: owner, mode, format, unreadable anchor) |
+  | `image_store_not_containerd` | `unavailable` | the Docker daemon keeps its images in the classic image store, not in containerd (`DriverStatus` of `GET /info` has no `driver-type` `io.containerd.snapshotter.v1`): its image export writes a new manifest, so a base image pinned to its registry's manifest digest cannot be put in `oci/`. `status` knows it from `daemon.json`, which the latest `acquire --image-build` wrote in an existing store |
   | `image_store_conflict` | `unavailable` | its anchor names another path; at `acquire` also another daemon, or the daemon's roots share another store |
   | `builder_failed` | `unknown` | a builder start failed less than 600 s ago (`health.json`) |
   | `check_unavailable` | `unknown` | `status`: a file of the image store could not be read (other than a missing one); `acquire`: Docker gave no answer |
@@ -327,8 +332,10 @@ image store's files (its directory, `format`, `anchor.json`, `health.json`, `inv
 A store not made or not bound yet is `ready`: the first `acquire --image-build` makes and binds it. A builder image
 missing from the VM is no reason: the image stage pulls it as a run with `buildkit` does.
 
-`acquire --image-build` does not trust `status`: it reads `server.toml` and the id files again and binds the image
-store with the daemon (`GET /info`, the volume, `anchor.json`; every later acquire checks the daemon against the
+`acquire --image-build` does not trust `status`: it reads `server.toml` and the id files again, asks the daemon
+(`GET /info`) whether it keeps images in containerd, records the answer in `daemon.json` of an existing store that can
+serve (`{image_store: containerd|classic, checked_at}`; a store not made yet is not made for it) and refuses a
+classic one before any binding, then binds the image store with the daemon (the volume, `anchor.json`; every later acquire checks the daemon against the
 anchor), before it takes any lock and before a grant is made. A refusal is `image_builder_unavailable` (exit 10,
 `details{reason, hint}`, with `cause` and `path` for a store reason) and makes no grant; the reasons are those of the
 table. A grant so acquired names `image_build` in `features` (in a replay too, which must repeat the flag: it is part

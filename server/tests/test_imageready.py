@@ -274,5 +274,53 @@ class StoreOrderTest(ReadyCase):
         self.assertEqual((code, document["error"]["details"]["reason"]), (10, reason))
 
 
+CLASSIC_DRIVER_STATUS = [["Backing Filesystem", "extfs"], ["Supports d_type", "true"], ["Using metacopy", "false"],
+                         ["Native Overlay Diff", "true"], ["userxattr", "false"]]
+
+
+class ContainerdImageStoreTest(ReadyCase):
+    """Project image builds need the daemon's containerd image store: the classic one exports a rewritten manifest."""
+
+    def use_classic_store(self):
+        self.site.docker.info["DriverStatus"] = [list(pair) for pair in CLASSIC_DRIVER_STATUS]
+
+    def test_a_classic_image_store_is_refused_without_a_grant_or_a_binding(self):
+        self.use_classic_store()
+        code, document = self.acquire()
+        self.assertEqual((code, document["error"]["code"]), (10, "image_builder_unavailable"))
+        self.assertEqual(document["error"]["details"]["reason"], "image_store_not_containerd")
+        self.assertIn("install.md", document["error"]["details"]["hint"])
+        self.assertEqual(len(store.list_grant_ids(self.site.root)), 0)
+        self.assertFalse((self.store_path() / "anchor.json").exists())
+        self.assertEqual(self.site.docker.inspect_volume(imagestore.VOLUME), None)
+
+    def test_a_containerd_image_store_is_ready(self):
+        code, document = self.acquire()
+        self.assertEqual(code, 0)
+        self.assertIn("image_build", document["features"])
+        self.assertEqual(self.field()["state"], "ready")
+
+    def test_status_names_the_classic_store_a_refused_acquire_saw(self):
+        self.assertEqual(self.field()["state"], "ready")  # nothing recorded yet: status asks no daemon
+        self.use_classic_store()
+        self.acquire()
+        self.assert_not_ready(self.field(), "unavailable", "image_store_not_containerd")
+
+    def test_status_is_ready_again_once_an_acquire_sees_containerd(self):
+        self.use_classic_store()
+        self.acquire()
+        self.site.docker.info["DriverStatus"] = [["driver-type", "io.containerd.snapshotter.v1"]]
+        code, _ = self.acquire(key="request-2")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.field()["state"], "ready")
+
+    def test_a_store_not_made_yet_is_not_made_by_a_refusal(self):
+        shutil.rmtree(self.store_path())
+        self.use_classic_store()
+        self.acquire()
+        self.assertFalse(self.store_path().exists())
+        self.assertEqual(self.field()["state"], "ready")
+
+
 if __name__ == "__main__":
     unittest.main()
