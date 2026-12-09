@@ -1760,11 +1760,12 @@ def start_background(config, run_dir):
                                    start_new_session=True, cwd=str(run_dir))
     finally:
         log.close()
+    # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
+    # Recorded before the image is sent: a supervisor that dies before taking it is then a lost run for `wait`.
+    store.advance_state(run_dir, "starting", pid=process.pid, pid_identity=store.process_identity(process.pid))
     if image is not None:
         with process.stdin:
             process.stdin.write(image[1])
-    # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
-    store.advance_state(run_dir, "starting", pid=process.pid, pid_identity=store.process_identity(process.pid))
     return process.pid
 
 

@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build dist/progon.pyz: the progon package as one zipapp (python3 -m zipapp), entry progon.cli:main.
+# Build dist/progon.pyz: the progon package as one zipapp (python3 -m zipapp), entry scripts/pyz-main.py (it installs
+# the archive's image, then exits with progon.cli.main's status).
 # Usage: scripts/build-pyz.sh [OUTPUT]   (from anywhere; default <checkout>/dist/progon.pyz)
 set -eu
 

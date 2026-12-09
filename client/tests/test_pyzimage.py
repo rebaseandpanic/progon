@@ -41,10 +41,18 @@ import json, linecache
 from importlib import resources
 import progon.acceptance
 docs = resources.files("progon").joinpath("docs", "profiles.md").read_text(encoding="utf-8")
+import importlib
+importlib.invalidate_caches()  # as any code may: zipimport then reads the file now at the path
+try:
+    import progon.added_later
+    added = "imported"
+except ModuleNotFoundError as exc:
+    added = exc.name
 print(json.dumps({
     "replaced_module": hasattr(progon.acceptance, "REPLACED"),
     "docs_head": docs.splitlines()[0],
     "source_line": linecache.getline(progon.acceptance.__file__, 1, progon.acceptance.__dict__),
+    "added_later": added,
 }))
 """
 
@@ -81,16 +89,17 @@ orchestrate.start_background(Config(), Path(sys.argv[2]))
 
 
 def replacement(original, path):
-    """Write to `path` another build of the pyz `original`: entries moved, build `replaced`, a module and a help topic
-    changed."""
+    """Write to `path` another build of the pyz `original`: entries moved, build `replaced`, a module (its first line)
+    and a help topic changed, a module added."""
     with zipfile.ZipFile(original) as source, zipfile.ZipFile(path, "w") as target:
         target.writestr("progon/aaa_padding.txt", "x" * 4096)
+        target.writestr("progon/added_later.py", "ADDED = True\n")
         for info in source.infolist():
             data = source.read(info.filename)
             if info.filename == "progon/_build.py":
                 data = b'BUILD = "replaced"\nBUILT = "2000-01-01"\n'
             elif info.filename == "progon/acceptance.py":
-                data += b"\nREPLACED = True\n"
+                data = b"REPLACED = True\n" + data
             elif info.filename == "progon/docs/profiles.md":
                 data = b"REPLACED\n" + data
             target.writestr(info, data)
@@ -150,7 +159,12 @@ class ReplacedPyzTest(unittest.TestCase):
         result = json.loads(self.run_replaced(LATER))
         self.assertFalse(result["replaced_module"])
         self.assertNotEqual(result["docs_head"], "REPLACED")
-        self.assertTrue(result["source_line"].strip())  # a traceback through the module shows its source
+        # a traceback through the module shows the starting build's source
+        with zipfile.ZipFile(self.built) as built:
+            first = built.read("progon/acceptance.py").decode().splitlines(keepends=True)[0]
+        self.assertEqual(result["source_line"], first)
+        # a module only the replacement has is missing, not loaded from the file now at the path
+        self.assertEqual(result["added_later"], "progon.added_later")
 
     def test_a_background_run_started_after_the_replacement_runs_the_starting_build(self):
         run_dir = self.work / "run"
@@ -163,7 +177,9 @@ class ReplacedPyzTest(unittest.TestCase):
         supervisor = subprocess.run(argv[:-2] + ["version"], input=stdin_file.read_bytes(), capture_output=True,
                                     timeout=60)
         self.assertEqual(supervisor.returncode, 0, supervisor.stderr.decode(errors="replace"))
-        self.assertTrue(supervisor.stdout.decode().split()[1].endswith("+unknown"), supervisor.stdout)
+        line = supervisor.stdout.decode()
+        self.assertTrue(line.split()[1].endswith("+unknown"), line)
+        self.assertIn("pyz %s)" % self.pyz, line)  # still a pyz installation: progon update replaces that file
         # the same file run again now is the replacement: the supervisor did not take its build from the path
         again = subprocess.run([sys.executable, "-I", str(self.pyz), "version"], capture_output=True, timeout=60)
         self.assertTrue(again.stdout.decode().split()[1].endswith("+replaced"), again.stdout)

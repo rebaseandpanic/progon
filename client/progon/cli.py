@@ -1841,7 +1841,8 @@ def _where_text(state):
 
 def running_pyz():
     """The progon.pyz this progon runs from, or None when it runs from files (a package, a checkout)."""
-    archive = getattr(sys.modules[__package__].__loader__, "archive", None)  # set by zipimport only
+    # `archive`: only zipimport and progon.pyzimage's loader (a pyz's own) have it
+    archive = getattr(sys.modules[__package__].__loader__, "archive", None)
     return Path(archive) if archive else None
 
 

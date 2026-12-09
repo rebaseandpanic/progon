@@ -21,7 +21,6 @@ from importlib import util
 from importlib.resources.abc import TraversableResources
 
 PACKAGE = "progon"
-SELF = PACKAGE + "/pyzimage.py"
 
 # `python -I -c SUPERVISOR_BOOT <archive> <progon arguments>...` with the archive's bytes on its stdin: runs progon
 # from that image (stdin is /dev/null afterwards, as for any supervisor).
@@ -73,14 +72,15 @@ class ImageLoader:
     def _found(self, fullname):
         entry = self._entry(fullname)
         if entry is None:
-            raise ImportError("%s is not in %s" % (fullname, self.archive), name=fullname)
+            raise ModuleNotFoundError("No module named %r in %s" % (fullname, self.archive), name=fullname)
         return entry
 
     def find_spec(self, fullname, path=None, target=None):
-        entry = self._entry(fullname)
-        if entry is None:
+        if fullname != PACKAGE and not fullname.startswith(PACKAGE + "."):
             return None
-        name, package = entry
+        # The image is the only source of the package: a module it lacks is missing, never looked up in the
+        # archive's path, where another build may lie now.
+        name, package = self._found(fullname)
         return util.spec_from_file_location(fullname, "%s/%s" % (self.archive, name), loader=self,
                                             submodule_search_locations=[] if package else None)
 

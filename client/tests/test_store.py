@@ -151,6 +151,32 @@ class StartBackgroundTest(unittest.TestCase):
         self.assertEqual(self.spawn(child_first=False), 4242)
         self.assertEqual(store.read_state(self.run_dir), {"status": "starting", "pid": 4242, "pid_identity": "proc:7"})
 
+    def test_a_supervisor_that_dies_before_taking_the_pyz_image_is_recorded_for_wait(self):
+        # From a pyz the supervisor gets the archive's image on its stdin; one that ends first breaks the pipe. The
+        # run must still name it, so that `wait` finds a vanished supervisor instead of a run prepared forever.
+        class BrokenStdin:
+            def write(self, data):
+                raise BrokenPipeError(32, "Broken pipe")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class Supervisor:
+            pid = 4242
+
+            def __init__(self, *args, **kwargs):
+                self.stdin = BrokenStdin()
+
+        with mock.patch.object(orchestrate.subprocess, "Popen", Supervisor), \
+                mock.patch("progon.pyzimage.running_image", return_value=("/opt/progon.pyz", b"image")), \
+                mock.patch("progon.store.process_identity", return_value="proc:7"):
+            with self.assertRaises(BrokenPipeError):
+                orchestrate.start_background(Config(), self.run_dir)
+        self.assertEqual(store.read_state(self.run_dir), {"status": "starting", "pid": 4242, "pid_identity": "proc:7"})
+
 
 class ProcessIdentityTest(unittest.TestCase):
     """A recorded pid is the run's process only while that pid's process is the one that started then."""
