@@ -152,7 +152,7 @@ class AddTest(LayoutCase):
 
 
 class ConcurrencyTest(LayoutCase):
-    """R009: one guarantee under one `oci.lock`: the index always resolves."""
+    """One guarantee under one `oci.lock`: the index always resolves."""
 
     def test_two_roots_adding_different_images_at_once_are_both_in_the_index(self):
         images = [self.image("alpha", SHARED_LAYER), self.image("beta", SHARED_LAYER)]
@@ -255,7 +255,7 @@ class ConcurrencyTest(LayoutCase):
         self.assertEqual(outcome["descriptor"]["digest"], image.digest)
 
 
-# The writer as its own process, killed at one step of its write (R010): `os._exit` leaves its flock free and its
+# The writer as its own process, killed at one step of its write: `os._exit` leaves its flock free and its
 # files behind, as a crash does.
 CRASH = """
 import os, sys
@@ -280,7 +280,7 @@ imageoci.add(bound, archive, "ext:crash")
 
 
 class RecoveryTest(LayoutCase):
-    """R010: a writer that dies at any step leaves no index naming a missing blob; the next holder cleans up."""
+    """A writer that dies at any step leaves no index naming a missing blob; the next holder cleans up."""
 
     def crash_at(self, step, image):
         completed = subprocess.run([sys.executable, "-c", CRASH, str(self.store.path), str(image.path), step],
@@ -340,7 +340,7 @@ class RecoveryTest(LayoutCase):
 
 
 class UniqueSizeTest(LayoutCase):
-    """R011: what evicting a root frees excludes the blobs another root reaches."""
+    """What evicting a root frees excludes the blobs another root reaches."""
 
     def test_a_shared_layer_counts_for_neither_root(self):
         first, second = self.image("first", SHARED_LAYER), self.image("second", SHARED_LAYER)
