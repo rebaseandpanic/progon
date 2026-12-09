@@ -1512,8 +1512,8 @@ class TwoRootsTest(unittest.TestCase):
         (self.runs / run_id / "live-state.json").write_text(json.dumps(
             {"updated": "12:00:00", "phase": phase, "activity": activity, "failures": [], "survivors": []}))
 
-    def image_report(self, run_id, vm, *images):
-        data = report(MIXED, vm=vm, run_id=run_id)
+    def image_report(self, run_id, vm, *images, kind="unit"):
+        data = report(MIXED, vm=vm, run_id=run_id, kind=kind)
         data["meta"]["image_build"] = chain(*images)
         return data
 
@@ -1784,9 +1784,9 @@ class StepsTest(unittest.TestCase):
             seen.append(((app / "hello.txt").read_text(), (base / "Dockerfile").read_text(), subject, status))
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
         self.finished("r2", self.image_report("r2", "vm1", ("base", "present", BASE),
-                                              ("app", "built", "sha256:" + "c" * 64)), 1)
+                                              ("app", "built", "sha256:" + "c" * 64), kind="child"), 1)
         self.finished("r3", self.image_report("r3", "vm1", ("base", "built", "sha256:" + "d" * 64),
-                                              ("app", "built", "sha256:" + "e" * 64)), 1)
+                                              ("app", "built", "sha256:" + "e" * 64), kind="parent"), 1)
         rows = [row(failed=1, images={"base": "built", "app": "built"}),
                 row(kind="child", failed=1, same_vm_as="demo unit", images={"base": "present", "app": "built"},
                     edit=[{"file": ".progon/images/app/hello.txt", "text": "2\n"}]),
@@ -1817,7 +1817,8 @@ class StepsTest(unittest.TestCase):
         # the failed build ran on the grant's VM: the next run of the key goes there and builds it again (a run
         # stopped before any VM, the quota's, is a mismatch with no start: SetTest)
         self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)
-        self.finished("r2", self.image_report("r2", "vm1", ("base", "built", BASE), ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "built", BASE), ("app", "built", APP),
+                                              kind="again"), 1)
         failed = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[],
                      images={"base": "absent", "app": "absent"})
         code, lines = self.run_set([failed, row(kind="again", failed=1, same_vm_as="demo unit",
@@ -1867,7 +1868,8 @@ class StepsTest(unittest.TestCase):
 
     def test_a_step_with_another_image_id_than_the_run_it_follows_fails(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
-        self.finished("r2", self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "built", BASE)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "built", BASE),
+                                              kind="again"), 1)
         code, lines = self.run_set([row(failed=1), row(kind="again", failed=1, same_vm_as="demo unit",
                                                        same_image_ids=True)], self.fake(self.started("r1", "r2")))
         self.assertEqual(code, 1)
