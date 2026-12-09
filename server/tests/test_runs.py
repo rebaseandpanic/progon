@@ -1431,7 +1431,7 @@ class StageImageStartTest(StageCase):
                 if info["Config"]["Labels"].get("progon.role") == "run"]
 
     def test_a_stage_image_without_sh_is_image_unusable_and_its_container_goes(self):
-        """R040, SC-019: the class "no interpreter" is told apart from other failures of the start."""
+        """The class "no interpreter" is told apart from other failures of the start."""
         self.site.docker.run_start_stderr = self.NO_SH
         code, document, _ = self.site.start(self.grant_, image=self.image_id)
         self.assertEqual((code, document["error"]["code"]), (4, "image_unusable"))

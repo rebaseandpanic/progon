@@ -1,6 +1,6 @@
 """The client's copy of the Dockerfile parser against the corpus progon-server's parser is held to: the same
 Dockerfiles in `fixtures/dockerfile/` and the same expectations, so `progon check` classifies and refuses as the
-server does (R047)."""
+server does."""
 
 import json
 import unittest

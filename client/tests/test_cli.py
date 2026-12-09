@@ -3412,7 +3412,7 @@ test_timeout_seconds = 300
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
 class ImageDescriptionRefusalTest(unittest.TestCase):
-    """R048, SC-007, US-9: every refusal of the local list, by `progon check` and by the start of a run, before any VM
+    """Every refusal of the local list, by `progon check` and by the start of a run, before any VM
     is asked: exit 64, the code, the rule (or the profile key) and the hint, no transport made."""
 
     def setUp(self):

@@ -74,7 +74,7 @@ class Case(unittest.TestCase):
 
 
 class SelectionTest(Case):
-    """R043: FR-007, FR-003, FR-006 for one folder."""
+    """One folder: the files it takes, what it may hold and its limits."""
 
     def test_the_files_a_snapshot_would_take_and_no_empty_directory(self):
         (self.folder / ".gitignore").write_text("*.log\nsecret.env\n")
@@ -154,7 +154,7 @@ class SelectionTest(Case):
 
 
 class ContentRuleTest(Case):
-    """R043: a breach of FR-006 is refused with its rule and path."""
+    """A breach of a content rule is refused with its rule and path."""
 
     def test_a_symlink(self):
         os.symlink("Dockerfile", self.folder / "link")
@@ -202,7 +202,7 @@ class ContentRuleTest(Case):
 
 
 class TreeTest(Case):
-    """R044: protocol §5 "Image folders", INV-1."""
+    """The canonical tree of protocol §5 "Image folders": the same content gives the same tree."""
 
     def fixed(self):
         self.write("bin/run.sh", "#!/bin/sh\necho run\n", mode=0o755)
@@ -291,7 +291,7 @@ class Resolved(Case):
 
 
 class FixationTest(Resolved):
-    """R045, FR-007: the folders are read once before any VM; the run in front, in the background and every part of
+    """The folders are read once before any VM; the run in front, in the background and every part of
     a group take that one content, and the sources' snapshot has none of it."""
 
     def dockerfile_in(self, directory, tree):
@@ -326,7 +326,7 @@ class FixationTest(Resolved):
 
 
 class ChainTotalTest(Resolved):
-    """R112, FR-006: the limits hold for all the folders of the image together, each counted once."""
+    """The limits hold for all the folders of the image together, each counted once."""
 
     def setUp(self):
         super().setUp()

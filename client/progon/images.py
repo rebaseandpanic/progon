@@ -48,7 +48,7 @@ CHUNK = 1024 * 1024
 SPOOL_BYTES = 8 * 1024 * 1024  # a file larger than this is held in a temporary file between its read and the archive
 DEFAULT_DIRECTORY_MODE = 0o755
 DOCKERFILE_LIMIT = 1024 * 1024
-CHAIN_DEPTH = 8  # folders of one chain, the final one included (FR-004)
+CHAIN_DEPTH = 8  # folders of one chain, the final one included
 FOLDERS_LIMIT = 64  # folders of one image
 CODE = "image_build_invalid"
 HINT = "the rules of an image folder: \"Building the runner image\" in `progon help profiles`"
@@ -173,7 +173,7 @@ def _changed(name, path):
 
 
 def check_total(folders):
-    """Refuse the folders of one image when together they pass a limit of the content (FR-006): the rule and the
+    """Refuse the folders of one image when together they pass a limit of the content: the rule and the
     folder at which the sum passes it."""
     sent = unpacked = entries = 0
     for folder in folders:

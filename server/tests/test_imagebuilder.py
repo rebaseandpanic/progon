@@ -149,7 +149,7 @@ class Builder(StageCase):
 
 
 class StreamTest(unittest.TestCase):
-    """US-8, US-12: buildctl's rawjson stream as the folder's log and the stage's step."""
+    """buildctl's rawjson stream as the folder's log and the stage's step."""
 
     def stream(self, data, restore=lambda text: text):
         self.lines, self.steps = [], []
@@ -214,7 +214,7 @@ class StreamTest(unittest.TestCase):
 
 class AttemptTest(Builder):
     def test_the_attempts_container_is_the_builder_capped_by_the_grant_that_builds_on_a_network_of_its_own(self):
-        """R035: limits of the grant that builds (the second, after the first one's build failed), its own network,
+        """Limits of the grant that builds (the second, after the first one's build failed), its own network,
         the grant's labels, read-only inputs, nothing of the host's credentials."""
         self.image(ALPINE)
         folders = {"app": "FROM %s\nRUN true\n" % ALPINE}
@@ -267,7 +267,7 @@ class AttemptTest(Builder):
         self.assert_no_attempt_objects()
 
     def test_buildctl_is_given_the_rewritten_dockerfile_the_deny_policy_and_only_synthetic_or_trigger_contexts(self):
-        """R102 and R033 (the policy of every folder of the chain): the collisions of names with stages."""
+        """The policy of every folder of the chain: the collisions of names with stages."""
         self.image(ALPINE, onbuild=["COPY --from=%s /bin/busybox /busybox" % "busybox:1.36.1"])
         self.image(BUSYBOX)
         base = ("FROM %s AS alpine\nRUN true\nFROM alpine:3.20\nCOPY --from=0 /a /a\nCOPY --from=alpine /b /b\n"
@@ -298,7 +298,7 @@ class AttemptTest(Builder):
         self.assertIn("busybox:1.36.1", [c.split("=", 1)[0] for c in self.attempts[0]["contexts"]])
 
     def test_the_image_is_tagged_once_its_id_is_the_archives_root_and_a_stale_tag_is_replaced(self):
-        """R037 (success) and R106: the archive's root loaded under a temporary name, checked, tagged; a tag of the
+        """Success: the archive's root loaded under a temporary name, checked, tagged; a tag of the
         key that was there before without a record is not adopted. The child gets the parent through the daemon."""
         self.image(ALPINE, layer=b"marker alpine")
         alpine_layer = (b"marker alpine" * 16)
@@ -341,7 +341,7 @@ class AttemptTest(Builder):
 
 
 class FailureTest(Builder):
-    """R037, R033: every failure leaves nothing under the key."""
+    """Every failure leaves nothing under the key."""
 
     FOLDERS = {"app": "FROM %s\nRUN true\n" % ALPINE}
 
@@ -403,7 +403,7 @@ class FailureTest(Builder):
         self.assertNotIn("tag", [call[0] for call in self.daemon.calls])
 
     def test_the_tail_is_the_end_of_the_log_in_short_lines(self):
-        """R036: at most 20 lines of at most 200 characters, from the end."""
+        """At most 20 lines of at most 200 characters, from the end."""
         failing = "sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751"  # the failing step
         long_line = rawjson_log(failing, "x" * 500 + "\n")
         lines = FAILED_STEP.split(b"\n")
@@ -421,7 +421,7 @@ class FailureTest(Builder):
 
 class HealthTest(Builder):
     def test_a_builder_that_does_not_start_is_recorded_and_the_next_start_clears_it(self):
-        """R116: health.json through the real path; `status` says builder_failed, then ready."""
+        """health.json through the real path; `status` says builder_failed, then ready."""
         self.image(ALPINE)
         first, second = self.grant(), self.grant()
         self.site.docker.image_builder_exit_code = 1

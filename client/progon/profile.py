@@ -495,7 +495,7 @@ def load_profile(file, kind):
 
 
 def _resolve_image(check, kind, defaults, own):
-    """FR-014, in place on the two tables: a kind's `image_build` replaces an inherited `image` and the reverse; both in
+    """In place on the two tables: a kind's `image_build` replaces an inherited `image` and the reverse; both in
     one table conflict; `image_build_timeout_seconds` goes with the `image_build` it is inherited with, and dropped
     when the kind's `image` replaces that one; one with no `image_build` to apply to is refused."""
     for table, values in (("defaults", defaults), ("kind." + kind, own)):

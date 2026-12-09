@@ -312,7 +312,7 @@ test_timeout_seconds = 300
 
 
 class ImageBuildTest(unittest.TestCase):
-    """FR-001, FR-002, FR-014, SC-018: the keys of a kind built from a folder of .progon/images/."""
+    """The keys of a kind built from a folder of .progon/images/."""
 
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp())
@@ -345,7 +345,7 @@ class ImageBuildTest(unittest.TestCase):
             return cli._resolve(config, "demo", kind, options, narrowing)[0]
 
     def test_a_folder_name_is_one_path_component_and_one_docker_reference_component(self):
-        """R041: FR-001, `[a-z0-9]+([._-][a-z0-9]+)*`, 1..64 characters."""
+        """The name: `[a-z0-9]+([._-][a-z0-9]+)*`, 1..64 characters."""
         for name in ("a", "x" * 64, "go-1.27", "a_b.c-d", "0"):
             with self.subTest(name=name):
                 profile = load_profile(self.write(unit='image_build = "%s"' % name), "unit")
@@ -355,7 +355,7 @@ class ImageBuildTest(unittest.TestCase):
                 self.assertIn("kind.unit.image_build", self.refused(self.write(unit='image_build = "%s"' % name)))
 
     def test_the_build_time_limit_has_its_bounds_and_its_default(self):
-        """R041: FR-002, an integer 60..86400, 5400 by default, only with image_build."""
+        """The time limit: an integer 60..86400, 5400 by default, only with image_build."""
         self.assertEqual(load_profile(self.write(unit='image_build = "ci"'), "unit").image_build_timeout_seconds, 5400)
         for value in (60, 86400):
             with self.subTest(value=value):
@@ -374,7 +374,7 @@ class ImageBuildTest(unittest.TestCase):
         self.assertIn("kind.unit.image", self.refused(self.write()))
 
     def test_a_kind_s_image_build_replaces_the_inherited_image(self):
-        """R042 (a), SC-018: the kind builds, the others take the image of [defaults]."""
+        """The kind builds, the others take the image of [defaults]."""
         path = self.write(defaults='image = "golang:1.27"', unit='image_build = "ci"')
         for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
             with self.subTest(args=args):
@@ -385,7 +385,7 @@ class ImageBuildTest(unittest.TestCase):
         self.assertEqual(load_profile(path, "lint").image, "golang:1.27")
 
     def test_a_kind_s_image_replaces_the_inherited_image_build_and_its_time_limit(self):
-        """R042 (b): the inherited time limit goes with the image_build it came with, and is no refusal."""
+        """The inherited time limit goes with the image_build it came with, and is no refusal."""
         path = self.write(defaults='image_build = "ci"\nimage_build_timeout_seconds = 600',
                           unit='image = "golang:1.27"')
         for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
@@ -396,12 +396,12 @@ class ImageBuildTest(unittest.TestCase):
                 self.assertEqual((lint.image, lint.image_build, lint.image_build_timeout_seconds), (None, "ci", 600))
 
     def test_both_in_one_table_conflict(self):
-        """R042: a conflict is both keys in one table, never one inherited."""
+        """A conflict is both keys in one table, never one inherited."""
         self.assertIn("kind.unit.image_build", self.refused(self.write(unit='image = "a:1"\nimage_build = "ci"')))
         self.assertIn("defaults.image_build", self.refused(self.write(defaults='image = "a:1"\nimage_build = "ci"')))
 
     def test_an_image_setup_or_prepare_image_off_with_image_build_is_refused_where_it_comes_from(self):
-        """R042: the refusal names the table the key came from and the table of image_build."""
+        """The refusal names the table the key came from and the table of image_build."""
         cases = (
             (dict(defaults='image_setup = ["apt-get install -y make"]', unit='image_build = "ci"'),
              "defaults.image_setup", "image_build of kind.unit"),
