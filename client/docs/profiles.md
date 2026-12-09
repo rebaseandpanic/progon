@@ -264,7 +264,15 @@ for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whol
 is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
 that could not be read whole is noted in `server/calls.log` and in the summary. A stage that fails ends the run at
 stage `image` with its code, the folder and the step, and the summary adds the last 20 lines of its build output;
-nothing is uploaded or started. Past `image_build_timeout_seconds` the line says which limit ran out: `image
+nothing is uploaded or started. A stage that fails for a resource of its VM, `image_builder_unavailable` (the builder failed to start
+after the grant was made), `image_insufficient_disk` (the disk was short even after eviction) or `image_disk_full`,
+moves the run on: the grant is released, that VM is left out, and the same call acquires on the rest of the pool
+(within what is left of `--quota-wait`); the summary notes `vm1: image_insufficient_disk on docker (free 812 MiB,
+needed 5632 MiB, evictable 0 MiB); ran on vm2`. An acquire the VM refuses for disk goes to the next VM the same way.
+A failure of the project's description (`image_build_invalid`, `image_base_not_found`, `image_build_failed`) or a
+closed grant (`image_grant_closed`) is never tried on another VM, nor is a grant whose release failed. With no VM
+left, the run fails at stage `image` with the last failure, `tried on every VM that could take it:` each VM with its
+numbers, and why the rest of the pool took no grant. Past `image_build_timeout_seconds` the line says which limit ran out: `image
 <folder>: image_build_timeout (the build took longer than image_build_timeout_seconds)`, or `... while it waited for
 another run's build of the image (...; that build goes on)` with what that build had logged so far. Ctrl-C or
 `progon cancel` during the stage cancels it on the VM, reads the logs it has to its end, then releases the grant

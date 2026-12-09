@@ -890,6 +890,8 @@ class ImageStageFailureFlowTest(ImageStageCase):
         self.assertNotIn("upload", actions)
 
     def test_a_builder_refusal(self):
+        # one VM: a builder failure moves a run to the next VM (NextVmTest), and there is none here
+        self.config = Config(["u@h1"], ROOT, None, "agent", self.home, [], None, "environment")
         self.check({"code": "image_builder_unavailable", "message": "the builder is gone",
                     "details": {"folder": "base"}})
 
@@ -906,6 +908,201 @@ class ImageStageFailureFlowTest(ImageStageCase):
         _, ordinary = self.run_with(FakeServer(self.clock, default_replies()), SPEC)
         self.assertLessEqual(set(ordinary["meta"]) - {"image"}, set(staged["meta"]))
         self.assertEqual(set(staged["meta"]) - set(ordinary["meta"]), {"image_build"})
+
+
+class PoolStageServer(ImageStageServer):
+    """ImageStageServer of a pool: each host its own polls (`by_host`), its own acquire replies (`acquires`), and the
+    image-build calls of every host recorded."""
+
+    def __init__(self, clock, replies, by_host, logs, acquires=None):
+        super().__init__(clock, replies, [], logs, need=())
+        self.by_host = {host: list(polls) for host, polls in by_host.items()}
+        self.acquires = {host: list(answers) for host, answers in (acquires or {}).items()}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        name = host.split("@")[-1]
+        if argv[2] == "image-build" and "--poll" in argv:
+            self.polls = self.by_host[name]
+        if argv[2] == "acquire" and self.acquires.get(name):
+            self.records.append((host, "acquire", list(argv), None))
+            self.calls.append((host, "acquire"))
+            self.argvs.append(list(argv))
+            answers = self.acquires[name]
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+        return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+
+    def on(self, host):
+        """The commands of `host`, without the reads of the run's wait loop."""
+        return [c for h, c in self.calls if h == "u@" + host and c not in ("live", "diagnostics", "wait")]
+
+
+def grant_reply(n):
+    return ok(grant_id="g-%d" % n, token="tok-SECRET-%d" % n, workdir=ROOT + "/runs/g-%d" % n, activation_deadline="d")
+
+
+MIB = 1024 * 1024
+# The failures of the stage that are a resource of the VM, as the server gives them, and the line the client makes.
+SHORT_OF_DISK = {"code": "image_insufficient_disk", "message": "the docker filesystem has 812 MiB above the line",
+                 "details": {"fs": "docker", "available_bytes": 812 * MIB, "required_bytes": 5632 * MIB,
+                             "evictable_bytes": 0, "folder": "base"}}
+VM_RESOURCE_FAILURES = {
+    "image_insufficient_disk": (SHORT_OF_DISK, "image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB, "
+                                               "evictable 0 MiB)"),
+    "image_disk_full": ({"code": "image_disk_full", "message": "a filesystem the build writes fell below its line",
+                         "details": {"folder": "base"}},
+                        "image_disk_full (a filesystem the build writes fell below its line)"),
+    "image_builder_unavailable": ({"code": "image_builder_unavailable", "message": "the builder did not start",
+                                   "details": {"folder": "base", "reason": "builder_failed"}},
+                                  "image_builder_unavailable (the builder did not start)"),
+}
+# Failures of the project's description, and a closed grant: never tried on another VM.
+DESCRIPTION_FAILURES = {
+    "image_build_invalid": {"rule": "from_platform", "line": 1},
+    "image_base_not_found": {"folder": "base", "base": "example.invalid/none:1"},
+    "image_build_failed": {"folder": "base", "step": 3},
+    "image_grant_closed": {"folder": "base", "reason": "released"},
+}
+
+
+class NextVmTest(ImageStageCase):
+    """A stage that fails for a resource of its VM releases the grant, leaves the VM out and acquires on the next VM
+    in the same call; a failure of the description is never tried elsewhere; with no VM left the run ends naming
+    every VM it was tried on, with the numbers each gave."""
+
+    LOGS = {"base": b"base log\n", "ci": b"ci build log"}
+
+    def green_polls(self):
+        """The stage of ImageStageCase, its logs as long as LOGS."""
+        logs = [{"folder": "base", "size": len(self.LOGS["base"]), "complete": True},
+                {"folder": "ci", "size": len(self.LOGS["ci"]), "complete": True}]
+        polls = super().green_polls()
+        polls[-1] = dict(polls[-1], outcome=dict(SUCCEEDED, logs=logs))
+        return polls
+
+    def failed_stage(self, error):
+        return [poll(state="failed", outcome={"error": error,
+                                              "logs": [{"folder": "base", "size": 9, "complete": True}]})]
+
+    def pool(self, by_host, acquires=None, hosts=("h1", "h2")):
+        self.config = Config(["u@" + h for h in hosts], ROOT, None, "agent", self.home, [], None, "environment")
+        replies = default_replies()
+        # every VM with the same room: the first in the configuration is asked first
+        replies["status"] = ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[])
+        fake = PoolStageServer(self.clock, replies, by_host, self.LOGS,
+                               acquires or {"h1": [grant_reply(1)], "h2": [grant_reply(2)], "h3": [grant_reply(3)]})
+        fake.run_dir = self.run_dir
+        return fake
+
+    def moves_on(self, code):
+        error, line = VM_RESOURCE_FAILURES[code]
+        fake = self.pool({"h1": self.failed_stage(error), "h2": self.green_polls()})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        # vm1 first: its stage, its log read, its release; it is not asked again, not even for its room
+        self.assertEqual(fake.on("h1"), ["status", "acquire", "image-build --begin", "image-build --poll",
+                                         "image-build --log", "release"])
+        self.assertEqual(fake.on("h2")[-4:], ["upload", "start", "results", "release"])
+        ordered = [(h, c) for h, c in fake.calls if c in ("acquire", "release")]
+        self.assertEqual(ordered, [("u@h1", "acquire"), ("u@h1", "release"), ("u@h2", "acquire"),
+                                   ("u@h2", "release")])  # release, leave out, then the next acquire
+        self.assertEqual(json.loads(fake.stdin["start"])["image"], IMAGE_ID)
+        self.assertIn("vm1: %s; ran on vm2" % line, report["meta"]["vm_notes"])
+        self.assertIn("vm1: %s; its grant is released, the run goes to the next VM" % line,
+                      (self.run_dir / CALLS_LOG).read_text())
+        self.assertIn("run demo-unit-1: vm1: %s; trying the next VM" % line, self.lines)
+
+    def test_a_disk_short_after_eviction_moves_the_run_to_the_next_vm_with_its_numbers(self):
+        self.moves_on("image_insufficient_disk")
+
+    def test_a_disk_full_during_the_build_moves_the_run_to_the_next_vm(self):
+        self.moves_on("image_disk_full")
+
+    def test_a_builder_that_failed_after_the_acquire_moves_the_run_to_the_next_vm(self):
+        self.moves_on("image_builder_unavailable")
+
+    def stays(self, code):
+        error = {"code": code, "message": "m", "details": DESCRIPTION_FAILURES[code]}
+        fake = self.pool({"h1": self.failed_stage(error), "h2": self.green_polls()})
+        status, report = self.run_with(fake, self.spec)
+        self.assertNotEqual(status, EXIT_GREEN)
+        self.assertEqual(fake.on("h2"), ["status"])  # asked for its room only, before the choice
+        self.assertEqual(fake.on("h1")[-1], "release")
+        self.assertEqual([c for _, c in fake.calls].count("acquire"), 1)
+        self.assertTrue(self.failed(report)["reason"].startswith(code + ":"))
+        self.assertNotIn("tried on every VM", self.failed(report)["reason"])
+        self.assertFalse([n for n in report["meta"].get("vm_notes") or [] if code in n])
+
+    def test_an_invalid_dockerfile_is_not_tried_on_another_vm(self):
+        self.stays("image_build_invalid")
+
+    def test_a_missing_base_is_not_tried_on_another_vm(self):
+        self.stays("image_base_not_found")
+
+    def test_a_failed_build_step_is_not_tried_on_another_vm(self):
+        self.stays("image_build_failed")
+
+    def test_a_closed_grant_is_not_tried_on_another_vm(self):
+        self.stays("image_grant_closed")
+
+    def test_an_acquire_refused_for_disk_goes_to_the_next_vm_in_the_same_call(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "retryable": True, "resources": ["disk_mib"],
+            "room": {"cpu": 8, "memory_mib": 16384, "disk_mib": 1024}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                  "disk_mib": 494880},
+            "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+        fake = self.pool({"h1": [], "h2": self.green_polls()}, acquires={"h1": [refused], "h2": [grant_reply(2)]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        self.assertEqual(fake.on("h1"), ["status", "acquire"])  # no grant there: nothing to release
+        self.assertEqual(fake.on("h2")[:2], ["status", "acquire"])
+        self.assertIn("start", fake.on("h2"))
+
+    def test_an_exhausted_pool_ends_with_every_vm_and_its_numbers(self):
+        second = {"code": "image_insufficient_disk", "message": "short",
+                  "details": {"fs": "image_store", "available_bytes": 100 * MIB, "required_bytes": 6144 * MIB,
+                              "evictable_bytes": 2048 * MIB}}
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": self.failed_stage(second)})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertEqual([c for _, c in fake.calls].count("acquire"), 2)
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1", "u@h2"])
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertTrue(stage["reason"].startswith("image_insufficient_disk: short"))
+        self.assertIn("tried on every VM that could take it: vm1: image_insufficient_disk on docker (free 812 MiB, "
+                      "needed 5632 MiB, evictable 0 MiB), vm2: image_insufficient_disk on image_store (free 100 MiB, "
+                      "needed 6144 MiB, evictable 2048 MiB)", stage["reason"])
+        self.assertEqual(report["meta"]["image_build"]["error"]["code"], "image_insufficient_disk")
+
+    def test_when_the_rest_of_the_pool_takes_no_grant_the_run_ends_with_both(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "retryable": True, "resources": ["memory_mib"],
+            "room": {"cpu": 8, "memory_mib": 1024, "disk_mib": 100000}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                    "disk_mib": 494880},
+            "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": []},
+                         acquires={"h1": [grant_reply(1)], "h2": [refused]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        reason = self.failed(report)["reason"]
+        self.assertIn("tried on every VM that could take it: vm1: image_insufficient_disk on docker (free 812 MiB, "
+                      "needed 5632 MiB, evictable 0 MiB)", reason)
+        self.assertIn("no other VM took it: refused: insufficient_capacity (vm2: transient_shortage)", reason)
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1"])
+
+    def test_a_vm_left_out_is_not_asked_again_and_the_third_takes_the_run(self):
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK),
+                          "h2": self.failed_stage(VM_RESOURCE_FAILURES["image_disk_full"][0]),
+                          "h3": self.green_polls()}, hosts=("h1", "h2", "h3"))
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        acquires = [h for h, c in fake.calls if c == "acquire"]
+        self.assertEqual(acquires, ["u@h1", "u@h2", "u@h3"])
+        statuses = [h for h, c in fake.calls if c == "status"]
+        self.assertEqual(statuses.count("u@h1"), 1)  # left out: not even asked for its room again
+        self.assertEqual(report["meta"]["vm_notes"][:2],
+                         ["vm1: %s; ran on vm3" % VM_RESOURCE_FAILURES["image_insufficient_disk"][1],
+                          "vm2: %s; ran on vm3" % VM_RESOURCE_FAILURES["image_disk_full"][1]])
 
 
 CANCELLED_OUTCOME = {"error": {"code": "image_grant_closed", "message": "the image stage was cancelled",

@@ -438,7 +438,13 @@ def _server_error(stage, exc):
 def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
     """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest, delivery):
     delivery the grant, the seconds waited for quota and the owner's base for its outcome after the summary, or
-    None."""
+    None.
+
+    An image stage that fails for a resource of its VM (server.VM_RESOURCE_CODES: the builder, the disk after
+    eviction) moves the run on: its grant is released, that VM is left out, and the same call acquires on the rest of
+    the pool, within what is left of the quota wait. A failure of the description or a closed grant ends the run as
+    before, and so does a grant whose release failed (it still holds that VM). With no VM left, the run ends with the
+    last such failure, naming every VM it was tried on with the numbers each gave and why the rest took no grant."""
     if terminate["requested"]:
         # cancelled before any grant was asked for (while earlier debts were settled): none is
         outcome = new_outcome()
@@ -459,9 +465,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             pass
 
     servers = server.servers_from(config, transport, log, reach.HostMemory(config.home))
-    choice = server.Choice()
     printer = ProgressPrinter(emit, plan["interval"])
-    outcome = new_outcome()
     interrupted = lambda: terminate["requested"]  # noqa: E731
     quota_wait = spec["quota_wait_seconds"]
     if quota_wait:
@@ -482,61 +486,115 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     if plan.get("images"):
         request["image_build"] = True  # only a VM that can build project images (server.acquire)
     asked = clock.monotonic()
-    try:
-        chosen, grant = server.acquire(servers, request, quota_wait, on_wait, interrupted, clock, choice)
-    except server.Refused as exc:
-        if exc.capacity_line:
-            log("refused: " + exc.capacity_line)
-        outcome["refusal"] = exc.refusal
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    except server.Interrupted:
-        outcome["run_state"] = "interrupted"
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    except server.ServerError as exc:
-        outcome["error"] = _server_error("quota", exc)
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    # The wait for quota: from the search's start to the reply of the grant the run takes, every attempt and VM.
-    # The grant (with the token of its latest reply) outlives its release and debt for the outcome after the summary;
-    # a reclaimed or a debt's grant never gets one.
-    delivery = None
-    if grant.takes_report and spec.get("owner_base"):
-        delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
-                    "base": spec["owner_base"], "log": log}
-    # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
-    debt = hold(chosen, grant)
-    reclaims = {}
-    try:
-        reclaims = _start_reclaims(choice, request, log, hold)
-        outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
-        emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
-        store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
-        printer.activity = "grant ready; preparing the runner (image, sources)"
-        outcome["broker"] = bool(spec["runner"].get("broker"))
-        _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
-    finally:
-        outcome["cleanup"] = _release(grant, emit, clock)
-        if outcome["cleanup"].startswith(RELEASE_FAILED):
-            record = debt.owe() if debt is not None else None
-            outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label, "kept": record is not None,
-                                       "expires": debts.latest_end(record) if record is not None else None,
-                                       "lease_known": bool(record and record.get("lease"))}
-        elif debt is not None:
-            debt.settle()
+
+    def attempt(pool, wait):
+        """Acquire on `pool`, run and release: ((outcome, activity, broker digest, delivery), the VM or None when
+        no grant was made)."""
+        choice = server.Choice()
+        outcome = new_outcome()
         try:
-            # After the release: it records the last state of every container it removes, OOM kills included, so
-            # this read is the whole request, also after a failed start (protocol §diagnostics allows it after release).
-            _final_diagnostics(grant, run_dir, outcome, log)
-        except Exception as exc:  # noqa: BLE001 - the release is done and recorded; a lost read is no verdict
-            outcome["diagnostics_error"] = type(exc).__name__
-            log("diagnostics not kept: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
-        for thread, _ in reclaims.values():
-            thread.join(RECLAIM_WAIT_SECONDS)
-        outcome["notes"] = vm_notes(choice, chosen.label, {label: result for label, (_, result) in reclaims.items()},
-                                    log)
-    return outcome, printer.activity, printer.broker, delivery
+            chosen, grant = server.acquire(pool, request, wait, on_wait, interrupted, clock, choice)
+        except server.Refused as exc:
+            if exc.capacity_line:
+                log("refused: " + exc.capacity_line)
+            outcome["refusal"] = exc.refusal
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        except server.Interrupted:
+            outcome["run_state"] = "interrupted"
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        except server.ServerError as exc:
+            outcome["error"] = _server_error("quota", exc)
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        # The wait for quota: from the search's start to the reply of the grant the run takes, every attempt and VM.
+        # The grant (with the token of its latest reply) outlives its release and debt for the outcome after the
+        # summary; a reclaimed or a debt's grant never gets one.
+        delivery = None
+        if grant.takes_report and spec.get("owner_base"):
+            delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
+                        "base": spec["owner_base"], "log": log}
+        # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
+        debt = hold(chosen, grant)
+        reclaims = {}
+        try:
+            reclaims = _start_reclaims(choice, request, log, hold)
+            outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
+            emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
+            store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
+            printer.activity = "grant ready; preparing the runner (image, sources)"
+            outcome["broker"] = bool(spec["runner"].get("broker"))
+            _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
+        finally:
+            outcome["cleanup"] = _release(grant, emit, clock)
+            if outcome["cleanup"].startswith(RELEASE_FAILED):
+                record = debt.owe() if debt is not None else None
+                outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label,
+                                           "kept": record is not None,
+                                           "expires": debts.latest_end(record) if record is not None else None,
+                                           "lease_known": bool(record and record.get("lease"))}
+            elif debt is not None:
+                debt.settle()
+            try:
+                # After the release: it records the last state of every container it removes, OOM kills included,
+                # so this read is the whole request, also after a failed start (protocol §diagnostics allows it after
+                # release).
+                _final_diagnostics(grant, run_dir, outcome, log)
+            except Exception as exc:  # noqa: BLE001 - the release is done and recorded; a lost read is no verdict
+                outcome["diagnostics_error"] = type(exc).__name__
+                log("diagnostics not kept: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
+            for thread, _ in reclaims.values():
+                thread.join(RECLAIM_WAIT_SECONDS)
+            outcome["notes"] = vm_notes(choice, chosen.label,
+                                        {label: result for label, (_, result) in reclaims.items()}, log)
+        return (outcome, printer.activity, printer.broker, delivery), chosen
+
+    # The VMs whose image stage lacked a resource of their own, {label: line with the numbers}, in the order met: the
+    # grant there is released and the same call acquires on the others; `last` is what that VM's grant came to.
+    left_out = {}
+    last = None
+    while True:
+        pool = [srv for srv in servers if srv.label not in left_out]
+        if last is not None and not pool:
+            return _left_out(last, left_out, None)
+        wait = quota_wait if last is None else max(0, quota_wait - int(clock.monotonic() - asked))
+        result, chosen = attempt(pool, wait)
+        outcome = result[0]
+        if last is not None and chosen is None:
+            if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
+                outcome["notes"] = list(left_out.values()) + outcome["notes"]
+                return result
+            other = _refusal_stage(outcome["refusal"], None)["reason"] if outcome["refusal"] else \
+                outcome["error"]["reason"]
+            return _left_out(last, left_out, other, outcome["notes"])
+        failure = outcome.get("image_failure")
+        if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
+                and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
+            line = server.resource_text(chosen.label, failure)
+            left_out[chosen.label] = line
+            log("%s; its grant is released, the run goes to the next VM" % line)
+            emit("run %s: %s; trying the next VM" % (plan["run_id"], line))
+            last = result
+            continue
+        if left_out:
+            outcome["notes"] = ["%s; ran on %s" % (line, chosen.label) for line in left_out.values()] + \
+                outcome["notes"]
+        return result
+
+
+def _left_out(last, left_out, other, notes=()):
+    """What a run comes to when no VM is left to try after the VM resource of its image stage was short on each it
+    ran on: the outcome of the last such grant, its error naming every VM it was tried on with the numbers each gave
+    (`tried`), and, when the rest of the pool took no grant, why (`others`)."""
+    outcome = last[0]
+    error = dict(outcome["error"] or _error("image", "the image stage failed"))
+    error["tried"] = list(left_out.values())
+    if other:
+        error["others"] = other
+    outcome["error"] = error
+    outcome["notes"] = list(outcome["notes"]) + list(notes)
+    return last
 
 
 def _reclaimed_notes(choice, request, ran_on, log, hold=None):
@@ -924,6 +982,8 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         return result["image_id"]
     error = result.get("error") if isinstance(result.get("error"), dict) else {}
     details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    if error:
+        outcome["image_failure"] = {"code": error.get("code"), "message": error.get("message"), "details": details}
     where = ", ".join("%s %s" % (key, details[key]) for key in ("folder", "step") if details.get(key) is not None)
     if not error:
         reason = "the image stage ended %s without the final image's id" % reply.get("state")
@@ -1028,6 +1088,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         outcome["run_state"] = "interrupted"
         return
     except server.ServerError as exc:
+        if stage == "image":
+            outcome["image_failure"] = {"code": exc.code, "message": exc.message, "details": exc.details}
         outcome["error"] = _server_error("image" if stage == "image" or _is_image_code(exc.code) else stage, exc)
         return
     except archive.ArchiveError as exc:
@@ -1519,7 +1581,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         stage["cancelled"] = True
         stages.append(stage)
     elif error:
-        stages.append(model.new_stage(error["stage"], "fail", error["reason"][:REASON_MAX], calls))
+        stages.append(model.new_stage(error["stage"], "fail", _error_reason(error), calls))
     elif not runner_stages and script.missing_tools(results):
         # an image built from the project's folder without a utility the runner runs: it stopped before any stage
         stages.append(model.new_stage("image", "fail", script.missing_tools_reason(script.missing_tools(results)),
@@ -1956,6 +2018,22 @@ def _vm_part(vm, info):
     """One VM's part of a refusal line, at most VM_REASON_MAX characters: a long one is shortened on its own."""
     text = _vm_reason(vm, info)
     return text if len(text) <= VM_REASON_MAX else text[:VM_REASON_MAX - 3] + "..."
+
+
+def _bounded(text):
+    return text if len(text) <= VM_REASON_MAX else text[:VM_REASON_MAX - 3] + "..."
+
+
+def _error_reason(error):
+    """An error's line, at most REASON_MAX characters; then, for a run its image stage took to every VM that could
+    take it, each of those VMs with its own reason, and why the rest of the pool took none, each bounded by itself:
+    the line keeps every VM."""
+    reason = error["reason"][:REASON_MAX]
+    if error.get("tried"):
+        reason += "; tried on every VM that could take it: " + ", ".join(_bounded(line) for line in error["tried"])
+    if error.get("others"):
+        reason += "; no other VM took it: " + error["others"]
+    return reason
 
 
 def _refusal_stage(refusal, log):

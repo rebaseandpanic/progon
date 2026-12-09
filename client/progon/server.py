@@ -70,6 +70,11 @@ BUILDER_UNKNOWN = "unknown"
 BUILDER_OUTDATED = "outdated"
 # The reasons of `status.image_build` that pass (protocol §3): the refusal of `acquire --image-build` has no state.
 BUILDER_TEMPORARY = ("builder_failed", "check_unavailable")
+# Failures of the image stage that are the VM's own resources (protocol §3, "Image stage"): the builder failed to start
+# after the acquire, or the disk was short even after eviction. The grant is released and the same call goes to the
+# next VM; a failure of the project's description or a closed grant is never tried elsewhere.
+VM_RESOURCE_CODES = (IMAGE_BUILDER_UNAVAILABLE, "image_insufficient_disk", "image_disk_full")
+MIB = 1024 * 1024
 
 CONNECT_TIMEOUT = 10
 # Local limits of one call, in seconds: the server bounds its own work, these only end a hung connection.
@@ -741,6 +746,34 @@ def builder_text(label, reason):
             label, named, _one_line(hint) if hint else "set it up as progon-server install.md says")
     return "%s: cannot build project images now%s, a passing reason; %s" % (
         label, named, _one_line(hint) if hint else "retry later")
+
+
+def vm_resource(failure):
+    """Whether a failure of the image stage is one of the VM's own resources (its builder, its disk after eviction):
+    then the run goes to the next VM. A refusal of the description or a closed grant is never tried elsewhere."""
+    return isinstance(failure, dict) and failure.get("code") in VM_RESOURCE_CODES
+
+
+def _mib(value):
+    """Bytes as whole MiB, `?` for anything but a number."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "?"
+    return "%d MiB" % (value // MIB)
+
+
+def resource_text(label, failure):
+    """One VM's line on the resource its image stage lacked, with the numbers the VM gave for the filesystem:
+    `vm1: image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB, evictable 0 MiB)`; a failure without
+    numbers keeps its message: `vm1: image_disk_full (a filesystem the build writes fell below its line)`."""
+    details = failure.get("details") if isinstance(failure.get("details"), dict) else {}
+    fs = details.get("fs")
+    text = "%s: %s%s" % (label, failure.get("code"), " on %s" % fs if isinstance(fs, str) and fs else "")
+    numbers = [(name, details[key]) for name, key in (("free", "available_bytes"), ("needed", "required_bytes"),
+                                                      ("evictable", "evictable_bytes")) if key in details]
+    if numbers:
+        return text + " (%s)" % ", ".join("%s %s" % (name, _mib(value)) for name, value in numbers)
+    message = failure.get("message")
+    return text + (" (%s)" % _one_line(message) if isinstance(message, str) and message else "")
 
 
 def _capacity_reason(details):

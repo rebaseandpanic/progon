@@ -76,7 +76,9 @@ kept)`) and listed in `meta.image_build.log_incomplete`; `report.json` keeps the
 tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
 before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build
 project images: none ready is `image_builder_unavailable` with each VM's reason (an older progon-server, a builder
-not set up, a passing reason). The full rules: "Building the runner image" in
+not set up, a passing reason). A stage that fails for its VM's builder or disk (`image_builder_unavailable`,
+`image_insufficient_disk`, `image_disk_full`) releases the grant and goes to the next VM in the same call; a failure
+of the description is never tried elsewhere; with no VM left the failure names each VM with its disk numbers. The full rules: "Building the runner image" in
 `progon help profiles`.
 
 Go:
