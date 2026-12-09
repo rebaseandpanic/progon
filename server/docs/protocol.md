@@ -124,6 +124,7 @@ same directory.
                              external reference, `<h>` the sha256 of its normalized name (below)
   externals/manifests/<x>.json  {config_digest, onbuild[], size}: what the image of manifest `sha256:<x>` is made of,
                              known once its config has been read; both outlive the image's bytes
+  externals/incoming/<r>.tar an image's export while it is added to `oci/`; never read
   contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
   contexts/meta/<x>.json     {tree, graph}: that folder's syntactic graph; kept when the folder is evicted
   contexts/incoming/<r>/     a folder while it is received; never read
@@ -180,6 +181,17 @@ An image of the daemon is never an external image. Of several references the wor
 `image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
 when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
 ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
+
+Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key
+that is not ready, or for an image whose config was never read. Under the root's preparation flock (its wait ends
+when the stage stops), with the disk floor free on the daemon's filesystem and the store's: `docker pull --platform
+linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
+process killed within a second of a stop; `GET /images/get` of that name to `externals/incoming/`; removal of that
+name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
+touched); the export added to `oci/` as the root `ext:<manifest digest>`; then `externals/manifests/<x>.json` from
+the image's config, which must be the one the registry named. A neighbour's image `progon-image:<key>` is exported
+into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry answers with
+`manifest unknown` is `image_base_not_found`; any other failure of it `image_registry_unavailable`.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
 from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive
