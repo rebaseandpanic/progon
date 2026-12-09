@@ -100,13 +100,17 @@ class FakeDaemon:
         self.export_error = None  # raised by an export instead of writing it
         self.remove_errors = []  # raised by the next removals, one each, the name kept
         self.during_pull = None  # callable run while a pull is in progress
+        self.during_has = None  # callable run once has_image has looked, before it answers
 
     def root_dir(self):
         return self.root
 
     def has_image(self, reference):
         self.calls.append(("has", reference))
-        return reference in self.present
+        found = reference in self.present
+        if self.during_has is not None:
+            self.during_has()
+        return found
 
     def manifests(self, reference):
         self.calls.append(("manifests", reference))
@@ -122,6 +126,8 @@ class FakeDaemon:
         self.calls.append(("export", reference))
         if self.export_error is not None:
             raise self.export_error
+        if reference not in self.present:
+            raise ProgonError("docker_error", "no such image: %s" % reference, {"command": "images/get"})
         Path(target).write_bytes(self.archives[reference].data)
 
     def remove(self, reference):
@@ -222,6 +228,7 @@ class MaterializeTest(Case):
     def test_a_neighbours_image_is_exported_as_its_key_without_pull_or_removal(self):
         key = "a" * 64
         self.daemon.archives[imagestore.image_reference(key)] = self.image
+        self.daemon.present.add(imagestore.image_reference(key))
         imageexternal.export_neighbour(self.store, self.daemon, key, floor_bytes=0, statvfs=lambda _path: PLENTY)
         self.assertEqual(self.daemon.calls, [("export", imagestore.image_reference(key))])
         self.assertEqual(self.root_names(), ["key:" + key])
@@ -297,8 +304,10 @@ class TwoRootsTest(Case):
     """Two roots of one daemon materializing the same image."""
 
     def test_a_second_root_waits_for_the_first_and_takes_its_result_without_a_pull(self):
-        pulling, second_waits, waited = threading.Event(), threading.Event(), []
-        results, errors = {}, []
+        """The race: the second root looks for the name while the first holds its pulled copy, the first removes the
+        name, and only then does the second export. Without the image's lock the second takes the first's copy for an
+        earlier one and its export fails; with it, the second never looks until the first is done."""
+        arrived, removed, waited, results, errors = threading.Event(), threading.Event(), [], {}, []
 
         def run(name, root, sleep):
             try:
@@ -306,22 +315,30 @@ class TwoRootsTest(Case):
             except BaseException as exc:  # reported by the assertions below
                 errors.append(exc)
 
-        def during_pull():  # the first root holds its pulled copy until the second root has come
-            pulling.set()
-            waited.append(second_waits.wait(10))
-
         def second_sleep(_seconds):  # the second root waits for the image's lock
-            second_waits.set()
+            arrived.set()
             time.sleep(0.01)
 
-        # Without the image's lock the second root would find the first's copy, take it for an earlier one, and export
-        # it after the first removed it.
-        self.daemon.during_pull = during_pull
+        second = threading.Thread(target=run, args=("second", self.dir / "root-2", second_sleep), name="second")
+
+        def during_pull():  # the first root has pulled: the second root comes now
+            second.start()
+            waited.append(arrived.wait(10))
+
+        def during_has():  # the second root has looked: it answers only once the first removed the name
+            if threading.current_thread() is second:
+                arrived.set()
+                removed.wait(10)
+
+        real_remove = self.daemon.remove
+
+        def remove(reference):
+            real_remove(reference)
+            removed.set()
+
+        self.daemon.during_pull, self.daemon.during_has, self.daemon.remove = during_pull, during_has, remove
         first = threading.Thread(target=run, args=("first", self.dir / "root-1", lambda _seconds: None))
         first.start()
-        self.assertTrue(pulling.wait(10))
-        second = threading.Thread(target=run, args=("second", self.dir / "root-2", second_sleep))
-        second.start()
         first.join(20)
         second.join(20)
         self.assertEqual((errors, waited), ([], [True]))
