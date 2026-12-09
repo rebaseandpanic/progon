@@ -191,6 +191,8 @@ HEAD and whether it was dirty.
 |---|---|---|---|
 | `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
 | `image` | string | required | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `image_build` | string | — | instead of `image`: the name of a folder `.progon/images/<name>/` whose Dockerfile builds the runner image on the VM ("Building the runner image" below); one path component that is also a component of a Docker reference, `[a-z0-9]+([._-][a-z0-9]+)*`, 1 to 64 characters. A kind has `image` or `image_build`; a kind's own one replaces the other inherited from `[defaults]` |
+| `image_build_timeout_seconds` | integer | 5400 | only with `image_build`: the longest the folder's build may take, 60 to 86400; inherited only with the `image_build` it is set with |
 | `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it, or when its tag was not checked with the registry within `image_check_seconds` (`image`; without `image_setup` a cached image checked within that time, or pinned by digest, is answered at once, without waiting for another run's image preparation; a check waits for it). The run starts from the image id the VM answered; when the registry cannot be asked, the image the VM has is used and the summary says `registry not checked`. `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
 | `memory_mib` | int | 2048 | runner memory |
@@ -235,6 +237,59 @@ or a build through the broker that does not fit what is left of it
 (`budget_exceeded`, `build_budget_exceeded`); the runner and the fixtures use
 their full share, so a run that builds images or starts its own containers
 declares that room.
+
+### Building the runner image
+
+`image_build = "<name>"` takes the runner image from the folder `.progon/images/<name>/` of the profile's
+directory instead of a registry: the folder (its Dockerfile and what it copies) goes to the VM, the VM builds its last
+stage for linux/amd64, and the run starts from that image. The build is the run's first step; one folder's image is
+kept on a VM and built again only when the folder changes.
+
+Inheritance (the same for `progon check`, a run in front or with `--background`, and the parts of a group):
+
+- `image_build` in a kind replaces an `image` of `[defaults]`, and an `image` in a kind replaces an `image_build` of
+  `[defaults]`: with `image = "golang:1.27"` in `[defaults]` and `image_build = "ci"` in `[kind.unit]`, `unit` builds
+  `ci` and every other kind runs in `golang:1.27`;
+- `image` and `image_build` in one table are refused;
+- `image_build_timeout_seconds` goes with its `image_build`: a kind's `image` drops one inherited from `[defaults]`;
+  one with no `image_build` to apply to is refused;
+- `image_setup` and `prepare_image = false` are about a pulled image: with an `image_build` they are refused, and the
+  refusal names the table each key came from (`[defaults]` or the kind).
+
+The image and its Dockerfile:
+
+- the image's PATH has a POSIX `sh` and the utilities of progon's runner script, at least `mkdir`, `date`, `cut`,
+  `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`, `kill`; `git` for `--since`; `git` or `patch` for a baseline; with
+  `broker = true` glibc (the broker's Docker CLI) or a `docker` of its own; and what the kind's adapter needs (its
+  section below);
+- everything the tests need is readable and executable by any uid; tools go to system paths and `ENV PATH`, not to a
+  home directory (a run's HOME is `/work/home`); the runner has no supplementary groups;
+- nothing under `/work`: the project's sources come to `/work/repo` with every run. A `VOLUME` outside `/work`
+  becomes a volume of the run, filled from the image; one under `/work` is the same directory of the run's work
+  directory;
+- the build context is the folder alone; ignored untracked files are not in it; keep secrets out of it: the folder
+  goes to the VM whole;
+- the last stage is built; every `ARG` needs its default;
+- `USER`, `WORKDIR`, `ENTRYPOINT`, `CMD` and `HEALTHCHECK` do not apply to a run (an initialization done by an
+  entrypoint goes into the kind's `prepare`); no setuid files or capabilities; no `RUN --network=host` nor
+  `--security=insecure`; linux/amd64 only;
+- the build has the network, a run only as its kind says (often none): install what the tests download into the image;
+- pin what `RUN` downloads and a remote `ADD` (`ARG` with the version, `ADD --checksum`): an update then comes from a
+  change of the folder;
+- base images come from a registry the VMs can pull from, or `progon.local/<name>` for another folder's image.
+
+A minimal folder, `.progon/images/ci/Dockerfile`:
+
+```dockerfile
+FROM python:3.12-bookworm
+ARG RUFF_VERSION=0.6.9
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+RUN python3 -m pip install --no-cache-dir "ruff==${RUFF_VERSION}"
+```
+
+A Dockerfile from CI or a devcontainer moves as a folder of its own: copy it and the files it copies into
+`.progon/images/<name>/`, make the stage the run needs the last one, give every `ARG` a default, and move what its
+entrypoint initializes into `prepare`.
 
 ### Project files
 

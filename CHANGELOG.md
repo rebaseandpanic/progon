@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: profile keys `image_build` (a folder of `.progon/images/` whose Dockerfile builds the runner image) and `image_build_timeout_seconds` (60..86400, default 5400); a kind's own `image` or `image_build` replaces the other from `[defaults]`, both in one table conflict, an inherited time limit goes with its `image_build`, and `image_setup` or `prepare_image = false` with `image_build` is refused naming the table it came from (progon-164)
+
 ### 0.21.0 - 2026-12-08
 
 - Added: `progon stats [--full] [--json] [--since P]` asks every VM at once (each within 15 s, with this machine's base) what the pool did in a window (`<N>h`, `<N>d`, `<N>w` or `YYYY-MM-DD`, default `7d`): at most 6 lines of runs and each VM's share, waits, verdict shares and yours, with the marks of VMs that gave no answer; `--full` and `--json` add the aggregates by project, kind and base and the grants; exit 0 with any VM's answer, 2 with none, 64 for a wrong argument (progon-136)

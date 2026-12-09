@@ -54,6 +54,16 @@ registry cannot be asked, the image the VM has, and the line says `registry not 
 (`prepare_image = false` only for an image put on the VMs by hand that is in no registry);
 `network = "grant"` is needed for anything that downloads packages.
 
+A runner image no registry has: `image_build = "<name>"` in place of `image` builds the folder
+`.progon/images/<name>/` (a Dockerfile, its last stage, linux/amd64) on the VM before the run
+(`image_build_timeout_seconds`, 60..86400, default 5400). A kind's own `image` or `image_build` replaces the other
+from `[defaults]`; both in one table, or `image_setup` / `prepare_image = false` with `image_build`, are refused.
+The image needs `sh` and the runner's utilities (`mkdir`, `date`, `cut`, `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`,
+`kill`; `git` for `--since`, `git` or `patch` for a baseline) in PATH, tools in system paths readable by any uid,
+nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folder; `USER`, `WORKDIR`, `ENTRYPOINT`,
+`CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The full rules: "Building the runner image"
+in `progon help profiles`.
+
 Go:
 
 ```toml
