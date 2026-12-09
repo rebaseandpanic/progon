@@ -226,7 +226,8 @@ class StatusWithoutDockerTest(ReadyCase):
     def test_a_fresh_snapshot_neither_makes_a_vm_ready_nor_grows_the_room(self):
         self.site = Site(self, toml=SERVER_TOML)
         before = self.status()["room"]
-        self.write_inventory(10, 900 * MIB)
+        # on another filesystem than the root's: what the root's own adds to the room is admission's (test_admission)
+        self.write_inventory(10, 900 * MIB, device=os.stat(self.site.root).st_dev + 1)
         status = self.status()
         self.assertEqual(status["image_build"]["state"], "unavailable")
         self.assertEqual(status["room"], before)
