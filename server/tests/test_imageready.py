@@ -192,6 +192,8 @@ class StatusWithoutDockerTest(ReadyCase):
             "fields of other types": [{"st_dev": [device], "evictable_bytes": 900 * MIB},
                                       {"st_dev": device, "evictable_bytes": "900"},
                                       {"st_dev": device, "evictable_bytes": True}],
+            "st_dev a float equal to the device": [{"st_dev": float(device), "evictable_bytes": 900 * MIB}],
+            "st_dev true": [{"st_dev": True, "evictable_bytes": 900 * MIB}],
         }
         for label, filesystems in shapes.items():
             with self.subTest(label):

@@ -192,7 +192,10 @@ def _evictable(path, root, now):
         return 0, measured_at
     device = os.stat(root).st_dev
     for entry in filesystems:
-        if isinstance(entry, dict) and entry.get("st_dev") == device:
+        if not isinstance(entry, dict):
+            continue
+        st_dev = entry.get("st_dev")
+        if isinstance(st_dev, int) and not isinstance(st_dev, bool) and st_dev == device:
             evictable = entry.get("evictable_bytes")
             if isinstance(evictable, int) and not isinstance(evictable, bool) and evictable > 0:
                 return evictable // (1024 * 1024), measured_at
