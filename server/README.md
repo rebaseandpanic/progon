@@ -61,6 +61,17 @@ no registry reachable; its image is loaded into the daemon and tagged `progon-im
 (protocol §5 "Building a folder"). `start` of that final image's id runs it without its ENTRYPOINT and HEALTHCHECK,
 each VOLUME a volume of the grant or, under `/work`, the same directory of the work directory (protocol §3 `start`).
 
+Project images belong to the Docker daemon, not to a root: every root on the daemon, run by one uid, shares the image
+store (`image_store` in `server.toml`, default `$HOME/.local/state/progon-image-store` of the server user; bound to
+the daemon by the first `acquire --image-build`), which holds the key records and locks, the received folders, the
+external images and neighbours a build reads in one OCI layout, and the disk reserve of every live grant of those
+roots (protocol §2 "Image store", §4 "Disk reserves"). `status` says in `image_build{state, reason, hint,
+evictable_mib, measured_at}` whether the VM can build project images, and its room counts what the store could
+evict. Short of disk, the image steps and the ordinary preparation steps evict the feature's data (neighbour roots,
+external images, key images, folders' content), least recently used first, never what a live grant of any root
+uses; `gc` drops what has gone unused (protocol §4 "Eviction"). Through the broker the repository `progon-image`
+does not exist (protocol §6).
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

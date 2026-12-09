@@ -52,6 +52,32 @@ trusted users, not a determined attacker with a shell on the VM.
   (`server/progon_server/broker/policy.py`). The broker's socket is mode 0660,
   of the server's uid and primary group, so other users of the VM cannot
   drive a grant's broker (`server/progon_server/broker/serve.py`).
+- **Project image builds.** A kind with `image_build` runs the project's
+  Dockerfile on the VM: the same trust as `image_setup` and a run's BuildKit
+  daemon. Each folder is built by a rootless BuildKit daemon in a container of
+  its own, `pg-<12>-imgbuild`, run as the runner's uid and gid from
+  `server.toml` (never 0) with the runner user's subordinate ids, so a `RUN`
+  step as root is the runner's uid on the host, never the host's root. The
+  container has the CPU and memory of the grant that builds, a pids limit, all
+  capabilities dropped but `SETUID` and `SETGID`, and the relaxed confinement
+  rootless BuildKit needs (seccomp and AppArmor unconfined); buildkitd starts
+  without insecure entitlements, and a Dockerfile with `RUN --network=host` or
+  `--security=insecure`, in any spelling, is refused before any step. The build
+  gets its folder, its rewritten Dockerfile, a source policy and the image
+  store's OCI layout, read-only, and nothing else: no credential of the VM, of
+  the run (its netrc) or of the project, no other file of the VM. The policy
+  denies it every registry: the base images it names are pulled by the server,
+  by digest, with the host's registry credentials, and handed to it from the
+  layout (`server/progon_server/imagebuilder.py`, `buildkit.py`,
+  `imageexternal.py`, `dockerfile.py`).
+  The builder's container is on a bridge network of its own
+  (`pg-<12>-imgbuild`): its steps reach the outside, but not the host's network
+  namespace nor any other grant's network; addresses of the host are reachable
+  through that network's gateway, as they are from a grant's network.
+  The folder goes to the VM whole, whatever a `.dockerignore` says: keep secrets
+  out of it. The image store that the roots on one Docker daemon share must be a
+  directory of the server's user that nobody else may write, else the VM builds
+  no project images (`image_store_unusable`, `server/docs/install.md`).
 - **Project images through the broker.** The images an image stage builds are
   named `progon-image:<key>` on the daemon and shared by every project's runs
   that build the same folder. Through the broker, that repository does not

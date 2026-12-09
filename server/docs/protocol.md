@@ -19,10 +19,14 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
 - A started grant has a lease: `timeout_seconds` of the runner spec plus
   `lease_grace_seconds`; a grant past its lease (or, before `start`, past its activation
   deadline) is stopped and cleaned up by the next command that opens it or the next gc
-  pass (`gc`, `drain --status`, the detached pass `acquire` starts), so a killed client does not leak one. On an
-  idle VM nothing runs until then. Before `start`, `upload`, `secret`, `image` and
-  `start` itself refresh the activation deadline, so a slow pull or upload does not lose
+  pass (`gc`, `drain --status`, the detached pass `acquire` starts, and `status` while the image store's snapshot
+  is stale, §4), so a killed client does not leak one. On an
+  idle VM nothing runs until then. Before `start`, `upload`, `secret`, `image`, the heartbeats of `image-build` and
+  `start` itself refresh the activation deadline, so a slow pull, build or upload does not lose
   the grant.
+- A grant acquired with `--image-build` builds the project's images from the folders of `.progon/images/` before
+  `start` (`image-build`, §3 "Image stage"; §5 "Image folders", "Building a folder"). Its images are shared by every
+  root on the Docker daemon through the image store (§2 "Image store") and evicted when disk is short (§4).
 - The run container is created hardened (dropped capabilities, `no-new-privileges`, pids
   limit, labels, the runner uid, its ID recorded before start); after a crash the server
   reconciles by labels.
