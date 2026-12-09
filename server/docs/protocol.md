@@ -797,11 +797,11 @@ its workdir holds, as admission counts it) is rewritten after each preparation s
 record (an acquire that fails before its record removes it too; a replay writes none). A record whose `marker_path`
 (the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
-must leave free on the filesystem they write the line: the preparation floor plus the unused part
-(`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live claim
-there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The ordinary
-preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the floor plus the grant's
-own budget on the root's filesystem, whatever the other reserves.
+must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
+part (`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live
+claim there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The
+ordinary preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the preparation floor
+(5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
 
 Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
 plus the file about to be written), materializing an external image (the daemon's `DockerRootDir` and the image
