@@ -1653,6 +1653,8 @@ REFUSAL_ADVICE = {
     server.DRAINING: "the VMs are drained for maintenance; retry later, or wait for them with --quota-wait S "
                      "(quota_wait_seconds in the profile)",
     server.NO_SERVER: "no VM answered; check vm.hosts, vm.root, SSH access and vm.env_script",
+    server.IMAGE_BUILDER_UNAVAILABLE: "no VM can build the project image now, for the reason named with "
+                                      "each; kinds without image_build run there as before",
 }
 
 
@@ -1661,6 +1663,8 @@ def _vm_reason(vm, info):
     info = info if isinstance(info, dict) else {}
     if info.get("reason") == server.DRAINING:
         return server.draining_text(vm, info)
+    if info.get("reason") == server.IMAGE_BUILDER_UNAVAILABLE:
+        return server.builder_text(vm, info)
     if info.get("reason") == server.UNREACHABLE and isinstance(info.get("next_probe"), (int, float)):
         return "%s: unreachable, skipped until %s UTC" % (vm, reach.clock_text(info["next_probe"]))
     return "%s: %s" % (vm, info.get("kind") or info.get("reason", "?"))

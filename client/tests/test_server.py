@@ -31,9 +31,15 @@ def fail(code, exit_code, details=None, stream=False):
     return (exit_code, b"", body) if stream else (exit_code, body, b"")
 
 
-def status(cpu, memory_mib, disk_mib=100000, capacity=None, draining=None):
+def status(cpu, memory_mib, disk_mib=100000, capacity=None, draining=None, **more):
     return ok(room={"cpu": cpu, "memory_mib": memory_mib, "disk_mib": disk_mib}, active_grants=0, own=[],
-              capacity=capacity or {"cpu": 14, "memory_mib": 61440, "disk_mib": 400000}, draining=draining)
+              capacity=capacity or {"cpu": 14, "memory_mib": 61440, "disk_mib": 400000}, draining=draining, **more)
+
+
+def builder(state, reason=None, hint=None, evictable_mib=0):
+    """`status.image_build` of protocol §3."""
+    return {"state": state, "reason": reason, "hint": hint, "evictable_mib": evictable_mib,
+            "measured_at": "2026-12-09T10:00:00Z" if evictable_mib else None}
 
 
 def drained(reason="docker upgrade"):
@@ -484,6 +490,102 @@ class ReclaimTest(unittest.TestCase):
         result, _ = self.reclaim({("h1", "acquire"): ok(grant_id="g1", token="t", replayed=True),
                                   ("h1", "release"): fail("cleanup_pending", 10)})
         self.assertEqual(result, {"outcome": server.RECLAIM_FAILED, "replayed": True, "code": "cleanup_pending"})
+
+
+class ImageBuildChoiceTest(unittest.TestCase):
+    """A kind with image_build goes only to a VM whose status says it can build project images (protocol §3
+    `status.image_build`), and asks it with `--image-build`; other kinds choose among all VMs as before."""
+
+    BUILDING = dict(REQUEST, image_build=True)
+    HINT = "set buildkit_image in server.toml (install.md)"
+
+    def mixed_pool(self):
+        """An old server (no field), one not set up, one whose check passes, and a ready one with the least room."""
+        return FakeTransport({
+            ("h1", "status"): status(14, 60000),
+            ("h2", "status"): status(14, 60000,
+                                      image_build=builder("unavailable", "buildkit_image_missing", self.HINT)),
+            ("h3", "status"): status(14, 60000, image_build=builder("unknown", "builder_failed", "retry later")),
+            ("h4", "status"): status(4, 8192, image_build=builder("ready")),
+            ("h1", "acquire"): ok(grant_id="g1", token="t"), ("h2", "acquire"): ok(grant_id="g2", token="t"),
+            ("h3", "acquire"): ok(grant_id="g3", token="t"), ("h4", "acquire"): ok(grant_id="g4", token="t")})
+
+    def acquires(self, transport):
+        return [(host, argv[5:]) for host, argv, _ in transport.calls if argv[2] == "acquire"]
+
+    def test_only_the_ready_vm_gets_the_acquire_and_with_the_flag(self):
+        transport = self.mixed_pool()
+        chosen, grant = acquire(servers(transport, 4), self.BUILDING)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm4", "g4"))
+        self.assertEqual([host for host, _ in self.acquires(transport)], ["h4"])
+        self.assertEqual(self.acquires(transport)[0][1][-1], "--image-build")
+
+    def test_a_kind_without_image_build_takes_any_vm_and_sends_no_flag(self):
+        transport = self.mixed_pool()
+        chosen, _ = acquire(servers(transport, 4), REQUEST)
+        self.assertEqual(chosen.label, "vm1")  # the most room, though its server cannot build
+        self.assertNotIn("--image-build", self.acquires(transport)[0][1])
+
+    def test_room_with_evictable_space_is_taken_as_the_server_gives_it(self):
+        # vm1's disk room is just the request, and most of it is what eviction could free: the client chooses by
+        # the room as given (the server counts the evictable in it), more memory first, never less the evictable
+        tight = status(8, 16384, disk_mib=REQUEST["disk_mib"],
+                       image_build=builder("ready", evictable_mib=REQUEST["disk_mib"]))
+        transport = FakeTransport({("h1", "status"): tight,
+                                   ("h2", "status"): status(8, 8192, image_build=builder("ready")),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t"),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), self.BUILDING)
+        self.assertEqual(chosen.label, "vm1")
+
+    def test_no_ready_vm_is_refused_before_any_acquire_with_each_vm_s_reason(self):
+        transport = self.mixed_pool()
+        transport.replies[("h4", "status")] = [status(4, 8192, image_build=builder("unknown", "check_unavailable"))]
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 4), self.BUILDING, quota_wait_seconds=0)
+        self.assertEqual(self.acquires(transport), [])
+        refusal = caught.exception.refusal
+        self.assertEqual(refusal["code"], "image_builder_unavailable")
+        seen = {vm: (r["reason"], r["state"], r["builder_reason"]) for vm, r in refusal["vm_reasons"].items()}
+        self.assertEqual(seen,
+                         {"vm1": ("image_builder_unavailable", "outdated", None),
+                          "vm2": ("image_builder_unavailable", "unavailable", "buildkit_image_missing"),
+                          "vm3": ("image_builder_unavailable", "unknown", "builder_failed"),
+                          "vm4": ("image_builder_unavailable", "unknown", "check_unavailable")})
+        self.assertEqual(refusal["vm_reasons"]["vm2"]["hint"], self.HINT)  # what to set up, from the server
+        self.assertEqual(refusal["never_fits"], False)
+
+    def test_a_pool_that_cannot_build_for_good_ends_a_quota_wait_at_once(self):
+        transport = FakeTransport({
+            ("h1", "status"): status(14, 60000),
+            ("h2", "status"): status(14, 60000, image_build=builder("unavailable", "runner_is_root", self.HINT))})
+        clock = Clock()
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport), self.BUILDING, quota_wait_seconds=600, clock=clock)
+        self.assertEqual((caught.exception.refusal["code"], clock.now), ("image_builder_unavailable", 1000.0))
+
+    def test_a_passing_reason_keeps_the_quota_wait_until_the_vm_is_ready(self):
+        transport = FakeTransport({
+            ("h1", "status"): [status(8, 16384, image_build=builder("unknown", "builder_failed")),
+                               status(8, 16384, image_build=builder("ready"))],
+            ("h1", "acquire"): ok(grant_id="g1", token="t")})
+        clock = Clock()
+        chosen, _ = acquire(servers(transport, 1), self.BUILDING, quota_wait_seconds=600, clock=clock)
+        self.assertEqual(chosen.label, "vm1")
+        # not asked while its reason lasted: the acquire comes after the second status
+        self.assertEqual(transport.commands(), [("h1", "status"), ("h1", "status"), ("h1", "acquire")])
+        self.assertGreater(clock.now, 1000.0)
+
+    def test_the_server_s_own_refusal_of_the_build_moves_on_to_the_next_ready_vm(self):
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384, image_build=builder("ready")),
+            ("h2", "status"): status(4, 8192, image_build=builder("ready")),
+            ("h1", "acquire"): fail("image_builder_unavailable", 10,
+                                    {"reason": "image_store_not_containerd", "hint": "use containerd"}),
+            ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), self.BUILDING)
+        self.assertEqual(chosen.label, "vm2")
+        self.assertEqual([host for host, _ in self.acquires(transport)], ["h1", "h2"])
 
 
 class DrainTest(unittest.TestCase):

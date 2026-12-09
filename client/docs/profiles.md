@@ -247,6 +247,13 @@ kept on a VM under a key and built again only when the key changes: the folder's
 external images resolve to, the keys of the folders it names, the VM's builder and the key's format. An image
 of that key the VM no longer has is built again under the same key.
 
+Such a kind goes only to a VM whose progon-server says it can build project images now (`status`): an older
+progon-server (update it), one whose builder is not set up (its reason and what to set up, install.md) and one whose
+reason passes (a builder that failed to start, a check it could not make) are passed over, and the VM is chosen among
+the rest by the usual rule. With none ready the run is refused before any grant, `image_builder_unavailable` with
+each VM's reason; a passing reason keeps a quota wait going (`--quota-wait`), the others end it at once. Kinds without
+`image_build` go to every VM as before.
+
 The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,
 `[[source]]`, `dest` and `exclude` say, and must lie in a git working tree. It sends what a snapshot would take from
 it: tracked files (ignored ones too) and untracked files that are not ignored; never `.git`, `.owner`, `.mcp.json`,

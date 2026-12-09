@@ -65,7 +65,9 @@ nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folde
 tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid files; at most 128 MiB compressed,
 512 MiB, 10000 entries); it is never part of the sources' snapshot. Another folder is named as
 `progon.local/<name>` (a literal, no tag; no cycle; at most 8 deep). `progon check <project> <kind>` checks all of it
-before any VM (`image_build_invalid`, the rule, the place, a hint). The full rules: "Building the runner image" in
+before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build
+project images: none ready is `image_builder_unavailable` with each VM's reason (an older progon-server, a builder
+not set up, a passing reason). The full rules: "Building the runner image" in
 `progon help profiles`.
 
 Go:
