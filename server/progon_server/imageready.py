@@ -182,8 +182,11 @@ def _evictable(path, root, now):
         return 0, None
     if not 0 <= now - moment <= INVENTORY_FRESH_SECONDS:
         return 0, measured_at
+    filesystems = inventory.get("filesystems")
+    if not isinstance(filesystems, list):  # a snapshot of another shape counts nothing
+        return 0, measured_at
     device = os.stat(root).st_dev
-    for entry in inventory.get("filesystems") or ():
+    for entry in filesystems:
         if isinstance(entry, dict) and entry.get("st_dev") == device:
             evictable = entry.get("evictable_bytes")
             if isinstance(evictable, int) and not isinstance(evictable, bool) and evictable > 0:

@@ -182,6 +182,24 @@ class StatusWithoutDockerTest(ReadyCase):
         field = self.field()
         self.assertEqual((field["state"], field["evictable_mib"], field["measured_at"]), ("ready", 0, None))
 
+    def test_a_fresh_snapshot_of_another_shape_counts_nothing(self):
+        device = os.stat(self.site.root).st_dev
+        shapes = {
+            "filesystems a number": 5,
+            "filesystems a string": "sda1",
+            "filesystems an object": {"st_dev": device, "evictable_bytes": 900 * MIB},
+            "items of other types": [1, "sda1", None, [device, 900 * MIB]],
+            "fields of other types": [{"st_dev": [device], "evictable_bytes": 900 * MIB},
+                                      {"st_dev": device, "evictable_bytes": "900"},
+                                      {"st_dev": device, "evictable_bytes": True}],
+        }
+        for label, filesystems in shapes.items():
+            with self.subTest(label):
+                document = {"measured_at": store.iso(START - 10), "filesystems": filesystems}
+                (self.store_path() / "inventory.json").write_text(json.dumps(document))
+                field = self.status()["image_build"]  # an answer, not an internal error
+                self.assertEqual((field["state"], field["evictable_mib"]), ("ready", 0))
+
     def test_evictable_space_of_another_filesystem_counts_nothing(self):
         self.write_inventory(10, 900 * MIB, device=os.stat(self.site.root).st_dev + 1)
         self.assertEqual(self.field()["evictable_mib"], 0)
