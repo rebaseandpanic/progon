@@ -8,6 +8,7 @@ own; the clock is the test's: only the test moves it, and the executors' sleeps 
 
 import base64
 import json
+import os
 import threading
 import time
 import types
@@ -57,6 +58,10 @@ class LeadCase(Builder):
 
     def begin(self, grant, folders, final, timeout=600, send=True):
         answer = super().begin(grant, folders, final, timeout=timeout, send=send)
+        # the folders sent are fresh on the test's clock, which gc compares them with (a later acquire runs gc)
+        moment = self.site.clock()
+        for meta in (self.site.image_store / "contexts" / "meta").glob("*.json"):
+            os.utime(meta, (moment, moment))
         self.every.update(self.sent)
         self.sent = dict(self.every)  # buildctl finds the folder of an attempt among every folder sent
         return answer

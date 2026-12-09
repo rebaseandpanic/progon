@@ -564,14 +564,14 @@ def gc(ctx):
 
 def _gc_image_store(ctx, now):
     """The lifecycle of the image store the daemon's roots share (imagedisk.gc): {removed} or {error}. A store not
-    made or not bound yet has nothing to remove; one that cannot be used is left as it is."""
+    made or not bound yet has nothing to remove; one that cannot be used, or is another daemon's, is left as it is:
+    nothing is written in it, not even a lock."""
     from . import imagedisk, imagestore
     try:
-        path = imagestore.check_files(ctx.config)
-        anchor = imagestore.read_json(path / "anchor.json")
-        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+        path, daemon_id, anchored, _ = imagestore.check_binding(ctx.config, ctx.docker)
+        if not anchored:
             return {"removed": None}
-        bound = imagestore.Store(path, anchor["daemon_id"])
+        bound = imagestore.Store(path, daemon_id)
         return {"removed": imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)}
     except imagestore.Unusable as exc:
         return {"error": exc.reason}
