@@ -90,9 +90,12 @@ class LayoutCase(unittest.TestCase):
         (self.directory / "store").mkdir()
         self.store = imagestore.Store(self.directory / "store", "daemon-" + "f" * 12)
         self.oci = self.directory / "store" / "oci"
+        self.images = {}  # every fixture image of the test, by its manifest digest: the oracle of assert_resolves
 
     def image(self, name, *layers, **options):
-        return Image(self.directory, name, list(layers) + [("%s own layer " % name).encode() * 32], **options)
+        image = Image(self.directory, name, list(layers) + [("%s own layer " % name).encode() * 32], **options)
+        self.images[image.digest] = image
+        return image
 
     def add(self, image, root=None):
         return imageoci.add(self.store, image.path, root or imageoci.root_name("ext", image.digest), sleep=quick)
@@ -101,13 +104,16 @@ class LayoutCase(unittest.TestCase):
         return set(os.listdir(self.oci / "blobs" / "sha256"))
 
     def assert_resolves(self):
-        """Each root of the index and everything it reaches is a blob with its digest's content."""
+        """Each root of the index is a fixture image's manifest, and every blob that image is made of (as the fixture
+        built it: manifest, config, layers) is on disk with its digest's content."""
         index = json.loads((self.oci / "index.json").read_text())
         for descriptor in index["manifests"]:
-            for digest in imageoci._reachable(self.oci, descriptor):
+            image = self.images.get(descriptor["digest"])
+            self.assertIsNotNone(image, "root %s is no image of the test" % descriptor["digest"])
+            for digest in image.digests:
                 path = self.oci / "blobs" / "sha256" / digest.split(":", 1)[1]
                 self.assertTrue(path.is_file(), "%s of the index has no blob" % digest)
-                self.assertEqual(_digest(path.read_bytes()), digest)
+                self.assertEqual(path.read_bytes(), image.blobs[digest])
 
     def assert_readable(self, image):
         for digest, data in image.blobs.items():
@@ -258,17 +264,33 @@ class ConcurrencyTest(LayoutCase):
         self.assert_readable(image)
         self.assertEqual(list(imageoci.roots(self.store)), ["ext:" + image.digest])
 
-    def test_the_index_is_written_only_under_the_lock(self):
+    def test_the_root_is_published_only_under_the_lock(self):
         image = self.image("locked")
-        with self.store.oci_lock():
-            outcome = {}
+        written, go_on = threading.Event(), threading.Event()
+        real = imageoci._write_blob
+        remaining = [len(image.digests)]
+
+        def write_blob(*args):
+            result = real(*args)
+            remaining[0] -= 1
+            if remaining[0] == 0:  # its blobs are written; its publication comes next
+                written.set()
+                go_on.wait(10)
+            return result
+
+        outcome = {}
+        with mock.patch.object(imageoci, "_write_blob", write_blob):
             thread = threading.Thread(target=lambda: outcome.setdefault("descriptor", self.add(image)))
             thread.start()
-            thread.join(0.5)
-            self.assertTrue(thread.is_alive())
-            self.assertFalse((self.oci / "index.json").exists())
-        thread.join(10)
+            self.assertTrue(written.wait(10))
+            with self.store.oci_lock():  # taken between the writes and the publication
+                go_on.set()
+                thread.join(0.5)
+                self.assertTrue(thread.is_alive(), "the root was published without oci.lock")
+                self.assertFalse((self.oci / "index.json").exists())
+            thread.join(10)
         self.assertEqual(outcome["descriptor"]["digest"], image.digest)
+        self.assert_resolves()
 
 
 # The writer as its own process, killed at one step of its write: `os._exit` leaves its flock free and its
