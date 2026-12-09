@@ -33,7 +33,8 @@ a step starts, its `edit` (files of the tree written whole) is committed in the 
 those edits make. A step expects each image folder's result (`images`) and may expect the image ids of the run it
 follows (`same_image_ids`). A `pair` row runs twice at once from one root: the builder, and once its live state shows
 it building, the waiter alone on its VM; `build_log` checks `progon show <run> --build-log` of every run of a row,
-`build_log_lines` its whole lines, `summary_absent_lines` whole lines no summary of the row may have.
+`build_log_lines` its whole lines, `summary_absent_lines` whole lines no summary of the row may have,
+`summary_tail_max` how many lines of a failed build's output its summary may show at most.
 `image_reference` and `no_image_build` check the image a run used and that it built none (meta of report.json).
 `attempt_token` reads the token of a failed build's attempt from each run's build log and summary: one in both runs of
 a pair (the waiter joined the builder's attempt), and, with `new_attempt`, another than the run the row follows (the
@@ -107,9 +108,10 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
             "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines", "image_reference",
-            "no_image_build"}
+            "no_image_build", "summary_tail_max"}
 # The keys that expect an image stage, which `no_image_build` says the run has none of.
-IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "attempt_token")
+IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "attempt_token",
+                    "summary_tail_max")
 # The token of a build attempt (`attempt_token`): the word right after the row's text on a line, letters and digits
 # first, then also `.`, `_`, `:` and `-` (a uuid, a number); the step's command, where the text is followed by the
 # shell that makes the token (`$(...)`, a quote), gives none.
@@ -208,8 +210,9 @@ def _check_steps(row, workspace, here):
     """The keys of a row in a sequence: `edit` and `same_image_ids` on a row that follows another (`same_vm_as`),
     `edit` in a project with a scenario tree; `images` a table of folder results; `pair` true; `build_log` and
     `build_log_lines` texts;
-    `attempt_token` a text, on a row whose image stage fails; `new_attempt` true, with `attempt_token` and
-    `same_vm_as`; `image_reference` a text; `no_image_build` true, without a key that expects an image stage."""
+    `attempt_token` a text and `summary_tail_max` a count of 1 or more, each on a row whose image stage fails;
+    `new_attempt` true, with `attempt_token` and `same_vm_as`; `image_reference` a text; `no_image_build` true,
+    without a key that expects an image stage."""
     if "edit" in row:
         edits = row["edit"]
         if not isinstance(edits, list) or not edits:
@@ -241,6 +244,13 @@ def _check_steps(row, workspace, here):
             raise SetError("%s: `attempt_token` is the text before a build attempt's token on its line" % here)
         if "image" not in row.get("failed_stages", []):
             raise SetError("%s: `attempt_token` is read from a failed build's summary tail and build log: the row's "
+                           "`failed_stages` must name `image`" % here)
+    if "summary_tail_max" in row:
+        if not _count(row["summary_tail_max"]) or row["summary_tail_max"] < 1:
+            raise SetError("%s: `summary_tail_max` is the most lines of a failed build's output its summary shows, "
+                           "a whole number of 1 or more" % here)
+        if "image" not in row.get("failed_stages", []):
+            raise SetError("%s: `summary_tail_max` counts the lines of a failed build in the summary: the row's "
                            "`failed_stages` must name `image`" % here)
     if "new_attempt" in row and not ("same_vm_as" in row and "attempt_token" in row):
         raise SetError("%s: `new_attempt` compares the row's attempt token with the run it follows: it needs "
@@ -600,6 +610,8 @@ def compare(row, report, exit_code, summary, found_versions):
         said = next((line for line in (summary or "").splitlines() if unwanted in line_forms(line, tail=True)), None)
         if said is not None:
             problems.append("summary: a line is %r, which the row expects absent: %r" % (unwanted, said.strip()))
+    if "summary_tail_max" in row:
+        problems += compare_summary_tail(row["summary_tail_max"], summary)
     label = summary_label(summary)
     if label != row["verdict"]:
         problems.append("verdict: expected %s, got %s" % (row["verdict"], label))
@@ -792,6 +804,36 @@ def line_forms(line, tail=False):
         text = text[len(TAIL_MARK):]
     numbered = STEP_NUMBER.match(text)
     return {text, text[numbered.end():]} if numbered else {text}
+
+
+# A failed build in the summary (client/progon/summary.py, image_failure_lines): the line `image <folder>: <code> ...,
+# the last lines of its build:`, then each of those lines after `  | `; the block ends at the first line without it.
+TAIL_HEAD = ", the last lines of its build:"
+TAIL_LINE = re.compile(r"\s*\| ")
+
+
+def build_tails(summary):
+    """The lines of each failed build's output the summary shows, a list per block (an empty one for a heading with no
+    line after it), in the order of the summary."""
+    tails, current = [], None
+    for line in (summary or "").splitlines():
+        if current is not None and TAIL_LINE.match(line):
+            current.append(line)
+            continue
+        current = None
+        if line.startswith("image ") and line.rstrip().endswith(TAIL_HEAD):
+            current = []
+            tails.append(current)
+    return tails
+
+
+def compare_summary_tail(most, summary):
+    """`summary_tail_max`: the summary shows the last lines of a failed build, and no more of them than `most`."""
+    tails = build_tails(summary)
+    if not tails:
+        return ["summary_tail_max: the summary shows no lines of a failed build (no line ends with %r)" % TAIL_HEAD]
+    return ["summary_tail_max: the summary shows %d lines of a failed build, at most %d expected" % (len(tail), most)
+            for tail in tails if len(tail) > most]
 
 
 def shown_build_log(row, run_id, show):

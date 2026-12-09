@@ -23,7 +23,7 @@ sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
 from progon import model  # noqa: E402
-from progon.summary import mutation_line, partial_line  # noqa: E402
+from progon.summary import image_failure_lines, mutation_line, partial_line  # noqa: E402
 
 SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
 
@@ -889,6 +889,37 @@ class SummaryLinesTest(unittest.TestCase):
             with self.subTest(case):
                 found = check.compare(expected, report(), exit_code=2, summary=head + lines, found_versions={})
                 self.assertEqual([p for p in found if p.startswith("summary:")], problems)
+
+    def test_the_summary_shows_no_more_lines_of_a_failed_build_than_the_row_allows(self):
+        # the failing step's output, 30 numbered lines, its attempt token and its last line, then what the build
+        # writes after it; the summary renders the tail of the failed stage as progon does (image_failure_lines)
+        output = (["#9 e2e-failing-step line %d" % n for n in range(1, 31)]
+                  + ["#9 attempt-token %s" % ATTEMPT, "#9 e2e-failing-step 42",
+                     "#9 ERROR: process did not complete successfully: exit code: 3", "error: failed to solve"])
+
+        def summary(tail):
+            image_build = {"final": "fail-build", "error": {"code": "image_build_failed", "folder": "fail-build",
+                                                            "step": 3, "tail": tail}}
+            return "\n".join(["progon demo unit: INFRASTRUCTURE FAILURE (vm1, 1s)",
+                              *image_failure_lines(image_build, "r1")]) + "\n"
+        expected = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[],
+                       summary_tail_max=20, summary_absent_lines=["e2e-failing-step line 1", "e2e-failing-step line 12"])
+        cases = {
+            "the last 20 lines": (summary(output[-20:]), []),
+            "the last 21 lines, none of the step's first twelve among them": (
+                summary(output[-21:]),
+                ["summary_tail_max: the summary shows 21 lines of a failed build, at most 20 expected"]),
+            "a failed stage's own log lines after the build's tail": (
+                summary(output[-20:]) + "infrastructure failure: stage=image reason=x\n  | a call\n  | another\n", []),
+            "no lines of the build": (
+                summary([]),
+                ["summary_tail_max: the summary shows no lines of a failed build (no line ends with "
+                 "', the last lines of its build:')"]),
+        }
+        for case, (text, problems) in cases.items():
+            with self.subTest(case):
+                found = check.compare(expected, report(), exit_code=2, summary=text, found_versions={})
+                self.assertEqual([p for p in found if p.startswith("summary")], problems)
 
 
 class NativePlanTest(unittest.TestCase):
@@ -1813,6 +1844,12 @@ class StepsTest(unittest.TestCase):
             "an empty attempt token": ("", 'failed_stages = ["image"]\nattempt_token = " "\n', "`attempt_token`"),
             "an attempt token of a build that does not fail": ("", 'attempt_token = "attempt-token"\n',
                                                                "`failed_stages` must name `image`"),
+            "a summary tail of no line": ("", 'failed_stages = ["image"]\nsummary_tail_max = 0\n',
+                                          "`summary_tail_max`"),
+            "a summary tail that is not a number": ("", 'failed_stages = ["image"]\nsummary_tail_max = "20"\n',
+                                                    "`summary_tail_max`"),
+            "a summary tail of a build that does not fail": ("", "summary_tail_max = 20\n",
+                                                             "`failed_stages` must name `image`"),
             "a new attempt that is not true": ("", follow + 'failed_stages = ["image"]\nattempt_token = "a"\n'
                                                'new_attempt = 1\n', "`new_attempt`"),
             "a new attempt without a token": ("", follow + "new_attempt = true\n", "`new_attempt`"),
