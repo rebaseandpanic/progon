@@ -142,6 +142,8 @@ same directory.
                              grant's open marker) is gone holds nothing
   oci.lock                   flock of the `oci/` index
   oci/                       one OCI image layout of the images a builder reads by digest (below)
+  attempts/<key>/<a>/        one build of the key (§5 "Building a folder"): `df/Dockerfile`, `policy.json` and `out/`;
+                             removed when the build ends
 ```
 
 Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
@@ -882,6 +884,50 @@ from the bottom of the chain up, from the trees, the registry's metadata and `ke
 or an ancestor's image; a neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions
 of its last stage. A folder edited changes its key and the keys of the folders that reach it, and only those; one
 folder used by two projects has one key.
+
+### Building a folder
+
+The stage that holds the key's flock builds the folder in one attempt `<a>` (16 hex digits):
+
+- Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
+  `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
+  is not changed. Each image the build reaches is a named context of the image store's layout,
+  `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
+  root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's
+  ONBUILD trigger is named as the trigger writes it, unless a stage has that name. The source policy
+  `attempts/<key>/<a>/policy.json` denies `docker-image://*`: the builder reaches no registry.
+- The container `pg-<12>-imgbuild`, created by the server like the grant's BuildKit daemon (§6): the builder image
+  (`buildkit_image` derived for the runner) as the runner, the same confinement, capped by the `cpu` and `memory_mib`
+  of the grant whose stage builds (memory without swap), on its own network `pg-<12>-imgbuild`, labelled
+  `progon.grant`, `progon.owner`, `progon.role=image-build`, `progon.image.attempt=<a>` and
+  `progon.image.keyhash=<sha256 of the key>`. buildkitd listens on the container's loopback, TCP 1234. Mounted:
+  the folder (`contexts/<x>/`), the Dockerfile's directory, the policy and `oci/` read-only, `attempts/<key>/<a>/out/`
+  writable; nothing else of the host (no registry credentials, no other network). A start that fails within 30 s is
+  `image_builder_unavailable` (exit 10, `details.reason` `builder_failed`) and is recorded in `health.json`, so
+  `status` says `builder_failed`; the next start that succeeds records that it did.
+- The build: `buildctl build --frontend dockerfile.v0` with `--opt platform=linux/amd64` and
+  `--opt label:progon.image.format=1`, run with `docker exec` in that container as the server's uid and gid. buildctl
+  is the client that reads the folder, the Dockerfile and `oci/` and sends them to buildkitd, so only it needs the
+  image store's files; buildkitd and every RUN step stay the runner's, in the runner's user namespace. Its
+  `--progress rawjson` output is the folder's log as plain lines (`#<n> <step>`, what a step prints, `#<n> DONE`,
+  `#<n> ERROR: ...`, and the lines buildctl prints at its end), with every synthetic name given back as written; the
+  numbered step started last (`[<i>/<n>]`) is the stage's `step` of `steps`.
+- Failures. A source the policy denied is `image_build_invalid` with `details{rule: source_denied, ref, folder}` (an
+  image the Dockerfile reaches that the server's parser did not see); a refusal before any numbered step started (the
+  frontend) is `image_build_invalid` with `details{rule: frontend_refused, message}`; a failed step is
+  `image_build_failed` with `details{step, steps, instruction, error}`; any other failure `image_build_failed`. An
+  image for another platform than linux/amd64 (set by `ARG` or `--platform`) is `image_build_failed` with
+  `details{reason: platform, platform}`.
+- The import. The build writes an image archive (`type=docker`) to `out/`; it must hold one image, for linux/amd64. It
+  is loaded (`POST /images/load`) under a temporary name `progon-attempt:<a>`, and the loaded image's `Id` must be
+  the digest of the archive's root manifest (how the containerd image store names an image), else `docker_error`
+  with `details.reason` `image_mismatch`. Only then is it tagged `progon-image:<key>`, replacing whatever that name
+  named (a tag without a record is never adopted), the temporary name removed, and `keymeta/<key>.json` and the
+  record `keys/<key>.json` {key, image_id, projects, built_at, used_at, build_seconds} written.
+
+However an attempt ends, its container, network and directory are removed (what cannot be removed carries the
+grant's labels and goes with the grant); one that failed or was stopped leaves no image under the key, no record, no
+keymeta and no temporary name.
 
 ## 6. Broker
 

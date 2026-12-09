@@ -42,6 +42,8 @@ EXPORT_CHUNK = 1024 * 1024
 EXPORT_API = "/v1.48"  # the first API version whose `images/get` takes a platform
 PLATFORM = {"os": "linux", "architecture": "amd64"}
 NOT_FOUND = ("manifest unknown", "no such manifest", "no matching manifest")
+LOADED = "Loaded image: "  # how the answer of `POST /images/load` names an image it loaded by name
+LOAD_ANSWER_LIMIT = 1024 * 1024
 
 
 def pinned(reference, digest):
@@ -313,6 +315,85 @@ class Daemon:
         if status >= 400 and status != 404:
             raise ProgonError("remove_failed", "the daemon kept %s" % reference, {"image": reference,
                                                                                    "status": status})
+
+    def load(self, archive, stop=never):
+        """`POST /images/load` of the image archive at `archive`, sent as it is read; the names the daemon says it
+        loaded. A stop ends the upload, and the load with it."""
+        stopped = []
+
+        def chunks():
+            with open(archive, "rb") as handle:
+                while True:
+                    reason = stop()
+                    if reason:
+                        stopped.append(reason)
+                        return
+                    chunk = handle.read(EXPORT_CHUNK)
+                    if not chunk:
+                        return
+                    yield chunk
+        try:
+            connection, response = self.client.open_stream("POST", "/images/load?quiet=1", chunks(),
+                                                           "application/x-tar", timeout=600)
+        except DaemonTransportError as exc:
+            if stopped:
+                raise Stopped(stopped[0]) from None
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "images/load"}) from None
+        try:
+            body = response.read(LOAD_ANSWER_LIMIT)
+        except OSError as exc:
+            raise ProgonError("docker_error", "the load of the image failed: %s" % exc,
+                              {"command": "images/load"}) from None
+        finally:
+            connection.close()
+        if stopped:
+            raise Stopped(stopped[0])
+        text = body.decode("utf-8", "replace")
+        if response.status >= 400:
+            raise ProgonError("docker_error", "the daemon refused the image", {
+                "command": "images/load", "status": response.status, "message": text[-STDERR_LIMIT:]})
+        names = []
+        for line in text.splitlines():
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(message, dict):
+                continue
+            if message.get("error") or message.get("errorDetail"):
+                raise ProgonError("docker_error", "the daemon refused the image", {
+                    "command": "images/load", "message": str(message.get("error") or message.get("errorDetail"))
+                    [-STDERR_LIMIT:]})
+            stream = message.get("stream")
+            if isinstance(stream, str) and stream.startswith(LOADED):
+                names.append(stream[len(LOADED):].strip())
+        return names
+
+    def image_id(self, reference):
+        """The `Id` of the image `reference`, None when the daemon has no such name."""
+        try:
+            info = self.client.get_or_none("/images/%s/json" % quote(reference))
+        except DaemonTransportError as exc:
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "images/json"}) from None
+        except DockerError as exc:
+            raise ProgonError("docker_error", "the daemon cannot inspect %s: %s" % (reference, exc),
+                              {"command": "images/json"}) from None
+        return info.get("Id") if isinstance(info, dict) else None
+
+    def tag(self, image_id, reference):
+        """Name the image `image_id` `reference` (`repository:tag`), in place of what that name named."""
+        repository, _, tag = reference.rpartition(":")
+        query = urllib.parse.urlencode({"repo": repository, "tag": tag})
+        try:
+            status, _ = self.client.call("POST", "/images/%s/tag?%s" % (quote(image_id), query))
+        except DaemonTransportError as exc:
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "images/tag"}) from None
+        if status >= 400:
+            raise ProgonError("docker_error", "the daemon did not tag %s as %s" % (image_id, reference),
+                              {"command": "images/tag", "status": status})
 
 
 def _kill(process):

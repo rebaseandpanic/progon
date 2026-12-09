@@ -1,0 +1,13 @@
+{"vertexes":[{"digest":"sha256:739b2ec83d8ee08c2849914fe6d8e1dda9360eeb5a28fa6a69566b3600a81b70","inputs":["sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751"],"name":"[3/4] RUN echo never"},{"digest":"sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751","inputs":["sha256:cf910fd480bc7a91cc53ab29a593a9777396fac77048c1e7991d7d1134a0e5fc"],"name":"[2/4] RUN echo failing-step \u003e\u00262; exit 3"},{"digest":"sha256:cf910fd480bc7a91cc53ab29a593a9777396fac77048c1e7991d7d1134a0e5fc","inputs":["sha256:9c91846cbaccd1080124398ed57a9c79924002901012236b4a9a2f302196b67c"],"name":"[1/4] RUN echo before"},{"digest":"sha256:9c91846cbaccd1080124398ed57a9c79924002901012236b4a9a2f302196b67c","name":"[context progon.invalid/x0] OCI load from client"}]}
+{"vertexes":[{"digest":"sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751","inputs":["sha256:cf910fd480bc7a91cc53ab29a593a9777396fac77048c1e7991d7d1134a0e5fc"],"name":"[2/4] RUN echo failing-step \u003e\u00262; exit 3","started":"2026-12-09T00:09:36.917380647Z"}]}
+{"logs":[{"vertex":"sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751","stream":2,"data":"ZmFpbGluZy1zdGVwCg==","timestamp":"2026-12-09T00:09:36.95247581Z"}]}
+{"vertexes":[{"digest":"sha256:957f87bae226111f974bf079d72ba99ab08a012727db6e2eddca01db8f587751","inputs":["sha256:cf910fd480bc7a91cc53ab29a593a9777396fac77048c1e7991d7d1134a0e5fc"],"name":"[2/4] RUN echo failing-step \u003e\u00262; exit 3","started":"2026-12-09T00:09:36.917380647Z","completed":"2026-12-09T00:09:36.958532805Z","error":"process \"/bin/sh -c echo failing-step \u003e\u00262; exit 3\" did not complete successfully: exit code: 3"}]}
+Dockerfile:3
+--------------------
+   1 |     FROM progon.invalid/x0
+   2 |     RUN echo before
+   3 | >>> RUN echo failing-step >&2; exit 3
+   4 |     RUN echo never
+   5 |     
+--------------------
+error: failed to solve: process "/bin/sh -c echo failing-step >&2; exit 3" did not complete successfully: exit code: 3

@@ -79,6 +79,10 @@ class FakeDocker:
         self.pulls = []  # (reference, platform) of every `docker pull`
         self.reclaims = []  # container ids of reclaim helpers that ran
         self.buildkit_exit_code = None  # set: a buildkitd container exits with it at start
+        self.image_builder_exit_code = None  # set: an image build's container exits with it at start
+        self.execs = []  # (container id, user, command) of every `docker exec`
+        # `docker exec`: handler(cid, command, output, stopped) -> exit code or None (stopped); None: exit 0
+        self.exec_handler = None
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
         self.removed_by_id = []  # ids of every `docker image rm <id>`
@@ -259,6 +263,12 @@ class FakeDocker:
             self.reclaims.append(cid)
             self.finish(cid, 0)
             self.logs_data[cid] = b"ok"
+        if labels.get("progon.role") == "image-build":
+            if self.image_builder_exit_code is not None:
+                self.finish(cid, self.image_builder_exit_code)
+                self.logs_data[cid] = b"rootlesskit: permission denied"
+            else:
+                self.logs_data[cid] = b'level=info msg="running server on 127.0.0.1:1234"\n'
         if labels.get("progon.role") == "buildkit":
             if self.buildkit_exit_code is not None:
                 self.finish(cid, self.buildkit_exit_code)
@@ -276,6 +286,25 @@ class FakeDocker:
             return False
         self.finish(cid, 137)
         return True
+
+    def exec_stream(self, cid, user, command, output, stopped, poll_seconds=0.2):
+        if not self.containers.get(cid, {}).get("State", {}).get("Running"):
+            raise ProgonError("docker_error", "docker exec failed", {"command": "exec"})
+        self.execs.append((cid, user, list(command)))
+        if self.exec_handler is None:
+            return 0
+        return self.exec_handler(cid, command, output, stopped)
+
+    def mounts(self, cid):
+        """{target: (source, read-only)} of the `--mount` arguments a container was created with."""
+        name = self.containers[cid]["Name"].lstrip("/")
+        arguments = next(args for args in reversed(self.created) if args[args.index("--name") + 1] == name)
+        found = {}
+        for flag, value in zip(arguments, arguments[1:]):
+            if flag == "--mount":
+                fields = dict(item.partition("=")[::2] for item in value.split(","))
+                found[fields["dst"]] = (fields["src"], "readonly" in fields)
+        return found
 
     def remove_container(self, cid):
         self.containers.pop(cid, None)

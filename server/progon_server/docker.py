@@ -251,6 +251,41 @@ class Docker:
             raise ProgonError("docker_error", "docker stop failed", {"command": "stop", "status": status})
         return True
 
+    def exec_stream(self, cid, user, command, output, stopped, poll_seconds=0.2):
+        """Run `command` in the running container `cid` as `user` (`uid:gid`); its stdout and stderr, merged, go to
+        `output(bytes)` as they come. The exit code, or None once `stopped()` says so: `docker exec` is then killed,
+        and what it started in the container goes when the container is removed."""
+        argv = [self.binary, "exec", "--user", user, cid, *command]
+        try:
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as exc:
+            raise ProgonError("docker_unavailable", "docker cannot be executed: %s" % exc.strerror,
+                              {"command": "exec"})
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    if stopped():
+                        return None
+                    if not selector.select(poll_seconds):
+                        continue
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    output(chunk)
+            while True:
+                try:
+                    return process.wait(timeout=poll_seconds)
+                except subprocess.TimeoutExpired:
+                    if stopped():
+                        return None
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+
     def remove_container(self, cid):
         completed = self.run(["rm", "-f", "-v", cid], timeout=60, check=False)
         if completed.returncode != 0 and self.inspect_container(cid) is not None:

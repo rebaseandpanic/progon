@@ -111,6 +111,11 @@ class FakeDaemon:
         self.remove_errors = []  # raised by the next removals, one each, the name kept
         self.during_pull = None  # callable run while a pull is in progress
         self.during_has = None  # callable run once has_image has looked, before it answers
+        self.ids = {}  # name → image id, of the images loaded and tagged
+        self.loaded = {}  # image id → the archive bytes it was loaded from
+        self.docker = None  # a FakeDocker whose `images` follow the names of loaded images, as one daemon's would
+        self.load_error = None  # raised by a load instead of loading
+        self.loaded_id = None  # the id a load gives instead of the archive's root (a daemon that names it otherwise)
 
     def root_dir(self):
         return self.root
@@ -145,6 +150,56 @@ class FakeDaemon:
         if self.remove_errors:
             raise self.remove_errors.pop(0)
         self.present.discard(reference)
+        self.ids.pop(reference, None)
+        if self.docker is not None:
+            self.docker.images.pop(reference, None)
+
+    def load(self, archive, stop=imagestore.never):
+        """Loads only an image archive as the daemon of a containerd image store takes it: `index.json` whose one
+        root is an image manifest, `manifest.json` naming it, `oci-layout`; its id is the root's digest."""
+        self.calls.append(("load", archive))
+        if self.load_error is not None:
+            raise self.load_error
+        data = Path(archive).read_bytes()
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            names = {member.name.lstrip("./"): member for member in tar.getmembers()}
+            if not {"index.json", "manifest.json", "oci-layout"} <= set(names):
+                raise ProgonError("docker_error", "the daemon refused the image: not an image archive",
+                                  {"command": "images/load"})
+            index = json.loads(tar.extractfile(names["index.json"]).read())
+            manifest = json.loads(tar.extractfile(names["manifest.json"]).read())
+        roots = [entry for entry in index["manifests"] if entry.get("mediaType") == OCI_MANIFEST]
+        if len(roots) != 1 or len(manifest) != 1:
+            raise ProgonError("docker_error", "the daemon refused the image", {"command": "images/load"})
+        image_id = self.loaded_id or roots[0]["digest"]
+        self.loaded[image_id] = data
+        loaded = []
+        for name in manifest[0].get("RepoTags") or []:
+            self._name(name, image_id)
+            loaded.append(name)
+        return loaded
+
+    def image_id(self, reference):
+        self.calls.append(("image_id", reference))
+        return self.ids.get(reference)
+
+    def tag(self, image_id, reference):
+        self.calls.append(("tag", image_id, reference))
+        self._name(reference, image_id)
+
+    def _name(self, reference, image_id):
+        self.ids[reference] = image_id
+        self.present.add(reference)
+        self.archives[reference] = Loaded(self.loaded[image_id])
+        if self.docker is not None:
+            self.docker.images[reference] = {"Id": image_id, "Config": {"Env": []}}
+
+
+class Loaded:
+    """What the daemon exports of an image it loaded: the archive it was loaded from."""
+
+    def __init__(self, data):
+        self.data = data
 
 
 class Case(unittest.TestCase):

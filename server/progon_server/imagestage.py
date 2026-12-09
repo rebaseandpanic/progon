@@ -737,14 +737,16 @@ class _Executor:
 
 class BuildJob:
     """What the builder (`ctx.image_builder.build(ctx, job)`, returning the image id) is given for one folder:
-    the bound store, the grant's snapshot, the folder, its key and tree, the resolved references (`refs` {name:
-    manifest digest}, `resolved` {name: imageresolve.Resolved}) and neighbours ({folder: key}), the builder's id; and
+    the bound store, the grant's snapshot, the folder, its key and tree, what its build reaches (`reach`,
+    imagegraph.Reach), the resolved references (`refs` {name: manifest digest}, `resolved` {name:
+    imageresolve.Resolved}) and neighbours ({folder: key}), the builder's id; and
     `log(bytes)`, `progress(step, steps)` (steps None until known) and `stop()` (a reason, or None)."""
 
     def __init__(self, executor, item, builder):
         self.store, self.grant = executor.store, store.read_grant(executor.ctx.root, executor.gid)
         self.folder, self.key, self.tree = item.folder, item.key, executor.folders[item.folder]
         self.refs, self.neighbours = dict(item.refs), dict(item.neighbours)
+        self.reach = item.reach
         self.resolved = {name: executor.resolved[name] for name in item.refs}
         self.builder = builder
         self.project = executor.project
