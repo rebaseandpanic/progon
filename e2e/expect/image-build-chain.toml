@@ -5,7 +5,8 @@
 # child: chain-child's file edited: only the child is built again, the parent is present.
 # parent: chain-parent's file edited: the parent's key changes, and with it the child's: both built.
 # broken: chain-parent's Dockerfile gets a step that fails: the run fails at stage image, its summary names the
-#   parent's folder and the step, the tail has the step's output, the build log has the parent's log; no test runs.
+#   parent's folder and the step (2, as BuildKit numbers it: the COPY is `[1/3]`, the failing RUN `[2/3]`, the base, a
+#   named context, not counted), the tail has the step's output, the build log has the parent's log; no test runs.
 project = "image-build-chain"
 
 [workspace]
@@ -55,7 +56,7 @@ exit = 2
 failed_stages = ["image"]
 stages = { test = "absent" }
 images = { chain-parent = "absent", chain-child = "absent" }
-summary_lines = ["image chain-parent: image_build_failed at step 3, the last lines of its build:", "e2e-broken-parent 42"]
+summary_lines = ["image chain-parent: image_build_failed at step 2, the last lines of its build:", "e2e-broken-parent 42"]
 build_log = ["== image chain-parent: not built (image_build_failed) ==", "e2e-broken-parent 42"]
 [[row.edit]]
 file = ".progon/images/chain-parent/Dockerfile"
