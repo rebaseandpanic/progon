@@ -40,15 +40,18 @@ def _json(document):
 class Image:
     """A `GET /images/get` archive of one image, written to `directory`."""
 
-    def __init__(self, directory, name, layers, extra_platform=False, platform=("linux", "amd64")):
+    def __init__(self, directory, name, layers, extra_platform=False, platform=("linux", "amd64"),
+                 config_digest=None):
         self.blobs = {}
         self.layers = [self._blob(layer) for layer in layers]
         config = {"rootfs": {"type": "layers", "diff_ids": [descriptor["digest"] for descriptor in self.layers]}}
         if platform is not None:  # (os, architecture) of the image config; None: a config that names none
             config.update(os=platform[0], architecture=platform[1])
-        config = self._blob(_json(config))
+        config = dict(self._blob(_json(config)), mediaType=OCI_CONFIG)
+        if config_digest is not None:  # the manifest names its config by something else than its digest
+            config["digest"] = config_digest
         manifest = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST,
-                          "config": dict(config, mediaType=OCI_CONFIG),
+                          "config": config,
                           "layers": [dict(layer, mediaType=OCI_LAYER) for layer in self.layers]})
         self.manifest = self._blob(manifest)
         self.digests = set(self.blobs)
@@ -150,6 +153,18 @@ class AddTest(LayoutCase):
                 self.assertEqual(imageoci.roots(self.store), {})
                 blobs = self.oci / "blobs" / "sha256"
                 self.assertEqual(os.listdir(blobs) if blobs.exists() else [], [])
+
+    def test_a_config_digest_that_is_not_a_sha256_string_is_refused(self):
+        cases = {"an object": {"algorithm": "sha256"}, "an array": ["sha256:" + "0" * 64]}
+        for label, digest in cases.items():
+            with self.subTest(label):
+                image = self.image("config-" + label.replace(" ", "-"), config_digest=digest)
+                with self.assertRaises(imageoci.LayoutError):  # named explicitly
+                    imageoci.add(self.store, image.path, "ext:" + image.digest, manifest_digest=image.digest,
+                                 sleep=quick)
+                with self.assertRaises(imageoci.LayoutError):  # chosen from the archive's index
+                    self.add(image)
+                self.assertEqual(imageoci.roots(self.store), {})
 
     def test_a_root_already_there_is_kept(self):
         image = self.image("alpha")

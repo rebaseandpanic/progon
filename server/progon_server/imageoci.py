@@ -398,8 +398,12 @@ def _is_image_manifest(document):
 
 
 def _config_platform(tar, members, manifest):
-    """{os, architecture} of the manifest's image config, None when the config is not in the archive or not readable."""
-    config = _archive_document(tar, members, manifest["config"].get("digest"))
+    """{os, architecture} of the manifest's image config, None when the config is not in the archive or not readable.
+    A config digest that is not sha256:<64 hex> is a LayoutError."""
+    digest = manifest["config"].get("digest")
+    if not isinstance(digest, str) or DIGEST_PATTERN.fullmatch(digest) is None:
+        raise LayoutError("the image config of a manifest has no sha256 digest")
+    config = _archive_document(tar, members, digest)
     if not isinstance(config, dict):
         return None
     return {"os": config.get("os"), "architecture": config.get("architecture")}
