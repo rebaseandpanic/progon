@@ -1,0 +1,19 @@
+# A kind with image_build over e2e/projects/image-build (e2e/.progon/images/{base,app}).
+# unit: the first run of a set builds both folders of the chain on its VM (a new file in base each set: a key no VM
+#   has), then checks/image.sh passes in the image: one test, exit 0. This file is the scaffold of the row's
+#   expectations; the rows of an image already present, waited for, or refused at stage `image` follow it, each on the
+#   VM of the row it follows (`same_vm_as`).
+project = "image-build"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "base"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["dash"]
+summary_lines = ["image base: built ", "image app: built "]

@@ -1,0 +1,15 @@
+# e2e: a kind with image_build, e2e/projects/image-build. The row runs this profile in its scenario tree
+# (e2e/.work/image-build: the project, this file at .progon/image-build.toml and the image folders beside it), never
+# a copy: `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+image_build = "app"
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+
+[kind.unit.selection]
+default = ["checks/*.sh"]

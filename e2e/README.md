@@ -44,7 +44,7 @@ before a client release over the pool, before a server release with `--each-vm` 
 | `e2e/matrix.toml` | the rows of the set, `project kind [args]`: the set refuses to run while a row here has no expectation, or an expectation is not listed, or a row is listed twice |
 | `e2e/.progon/<name>.toml` | the profile of a project: one `[[source]]` at `dest = "."` (so `--since` works); its `prepare` raises the test libraries to their latest versions where the project pins them and prints `e2e-version: <tool> <version>` lines, each from a command that must succeed |
 | `e2e/expect/<name>.toml` | its expectations, one `[[row]]` per kind and arguments |
-| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`) |
+| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`), `image-build` (a kind with `image_build`: its image built from `e2e/.progon/images/{base,app}`, a chain of two folders whose Dockerfiles use a cache mount, heredocs, `COPY --chmod`, `COPY --from` by index, stage and external image, a mount of an external image and an ONBUILD trigger) |
 | `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a workspace of two crates that do not compile; PHP: `php-phpunit`, `php-pest`, `php-broken`, a test file that does not parse, `php-fatal`, a test that stops PHP) |
 | `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the logs |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
@@ -148,7 +148,14 @@ Written from the tests' design, before the project's first run, never copied fro
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,
-with one line replaced after it, so `--since HEAD` and the default diff select exactly that change. `[source]` (`url`, `commit`): an external
+with one line replaced after it, so `--since HEAD` and the default diff select exactly that change. With `nonce`
+(an image folder) instead of the line, the copy is the row's scenario tree: the profile goes to
+`.progon/<project>.toml` in it with the image folders beside it, the folder `nonce` names gets a new file, and all
+is committed; the row runs that profile in place, never a pinned copy, so its image's key is one no VM has.
+`same_vm_as` (a row's `project kind [args]`): the row starts once that row has ended, alone on the VM it ran on
+(`PROGON_VM_HOSTS`), so it finds what the first left there (an image present, a build to wait for); it counts for no
+VM's coverage. A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
+stage of the runner is its run, and covers no VM. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
 are the latest.
 

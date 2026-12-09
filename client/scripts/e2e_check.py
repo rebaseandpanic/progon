@@ -32,6 +32,7 @@ import subprocess
 import sys
 import time
 import tomllib
+import uuid
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -68,13 +69,13 @@ STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", 
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
 SOURCE_KEYS = {"url", "commit"}
-WORKSPACE_KEYS = {"copy", "file", "line", "text"}
+WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
             "scope", "scope_names", "killed_names", "stages", "functions", "suite_min_passed", "test", "baseline", "console",
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
-            "plan_native", "summary_lines", "fingerprinted"}
+            "plan_native", "summary_lines", "fingerprinted", "same_vm_as"}
 # A row on a run that dies (client/docs/model.md, "Cause of death", "Partial results"): the values it expects.
 COMPLETENESS = ("complete", "partial", "counter", "none")
 PENDING_REASONS = ("not reached", "result lost", "memory", "signal")
@@ -159,6 +160,10 @@ def parse_expectations(document, where):
     workspace = document.get("workspace")
     if workspace is not None:
         _check_keys(workspace, WORKSPACE_KEYS, where + ": workspace")
+        if "nonce" in workspace and not (isinstance(workspace["nonce"], str) and workspace["nonce"]):
+            raise SetError("%s: workspace.nonce is the image folder that gets a new file each set" % where)
+        if "nonce" not in workspace and not {"file", "line", "text"} <= set(workspace):
+            raise SetError("%s: a workspace needs `file`, `line` and `text`, or `nonce`" % where)
     if source is not None and workspace is not None:
         raise SetError("%s: a project has a source or a workspace, not both" % where)
     rows = document.get("row")
@@ -183,6 +188,8 @@ def parse_expectations(document, where):
             raise SetError("%s: `stable` must be true or false" % here)
         if "selection" in row and not isinstance(row["selection"], str):
             raise SetError("%s: `selection` must be a string" % here)
+        if "same_vm_as" in row and not isinstance(row["same_vm_as"], str):
+            raise SetError("%s: `same_vm_as` is the `project kind [args]` of the row it follows" % here)
         for function, where in row.get("functions", {}).items():
             if not isinstance(where, str) or not re.fullmatch(r".+:\d+-\d+", where):
                 raise SetError("%s: functions.%s must be `file:first-last`" % (here, function))
@@ -290,6 +297,13 @@ def load(names, directory=None, profiles=None, matrix=None, adapters=None):
     problems += ["an expectation row twice: %s" % k for k, n in keys.items() if n > 1]
     problems += ["in %s, no expectation row: %s" % (matrix.name, k) for k in listed if k not in keys]
     problems += ["an expectation row not in %s: %s" % (matrix.name, k) for k in keys if k not in listed]
+    for project, row, *_ in all_rows:
+        after = row.get("same_vm_as")
+        if after is not None and (after not in keys or after == row_key(project, row)
+                                  or not after.startswith(project + " ") or "same_vm_as" in next(
+                                      r[1] for r in all_rows if row_key(r[0], r[1]) == after)):
+            problems.append("%s: same_vm_as %r names no other row of the project that runs first"
+                            % (row_key(project, row), after))
     if problems:
         raise SetError("the set is not whole:\n  " + "\n  ".join(problems))
     if adapters is None:
@@ -1334,9 +1348,19 @@ def identity(row, project, run_id, report, state, adapter, source, hosts=None):
                                                                        ", ".join(labels)))
     if state.get("status") != "finished":
         problems.append("run: its state is %s, not finished" % state.get("status"))
-    if not started(report):
+    if not started(report) and not image_refused(row, report):
         problems.append("runner: no grant or no stage of the runner: the run did not reach a VM's runner")
     return problems
+
+
+def image_refused(row, report):
+    """A run its row expects to be refused at stage `image` (`failed_stages` names it) that was: a failed `image`
+    stage and no stage of the runner. Its run is the row's; it covers no VM (`started`)."""
+    if "image" not in row.get("failed_stages", []):
+        return False
+    stages = (report or {}).get("stages", [])
+    return (any(s.get("name") == "image" and s.get("status") == "fail" for s in stages)
+            and not any(s.get("name") in RUNNER_STAGES for s in stages))
 
 
 def started(report):
@@ -1347,7 +1371,9 @@ def started(report):
 
 def vm_coverage(results, hosts):
     """A mismatch per configured VM (vm1, vm2, ...) on which no row's runner started."""
-    ran = {((r["report"] or {}).get("meta") or {}).get("vm") for r in results if started(r["report"])}
+    # a linked row ran alone on the VM of the row it follows: its `vm` is of that one host, never of the pool
+    ran = {((r["report"] or {}).get("meta") or {}).get("vm") for r in results
+           if started(r["report"]) and not r.get("linked")}
     return ["vm%d (%s): no row of the set ran on it" % (number, host)
             for number, host in enumerate(hosts, 1) if "vm%d" % number not in ran]
 
@@ -1495,25 +1521,43 @@ def prepare_source(project, source):
     _git("-C", str(target), "clean", "-qfdx")
 
 
-def prepare_workspace(project, workspace):
+def prepare_workspace(project, workspace, profile=None):
     """A git repository in e2e/.work/<project>: the files of `copy` committed as its base on `main`, then line `line`
     of `file` replaced by `text` in the working tree: the one change a `--since HEAD` row and a row without arguments
-    (the diff since the fork point of main, the base) select."""
+    (the diff since the fork point of main, the base) select.
+
+    With `nonce` the repository is the row's scenario tree: the profile and the image folders beside it
+    (`.progon/<project>.toml`, `.progon/images/`) are committed in it too, the folder `nonce` names with a file of
+    its own, new each time, so the image's key is one no VM has. Returns the profile in the tree (the row runs it in
+    place: image folders are read beside the profile, from git), else None."""
     target = E2E / ".work" / project
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(REPO / workspace["copy"], target, ignore=shutil.ignore_patterns("__pycache__", "node_modules",
                                                                                      "bin", "obj"))
+    scenario = None
+    if "nonce" in workspace:
+        scenario = target / ".progon" / Path(profile).name
+        scenario.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(profile, scenario)
+        shutil.copytree(Path(profile).parent / "images", scenario.parent / "images")
+        folder = scenario.parent / "images" / workspace["nonce"]
+        if not folder.is_dir():
+            raise SetError("%s: workspace.nonce names no image folder %s" % (project, folder))
+        (folder / "e2e-nonce.txt").write_text(uuid.uuid4().hex + "\n")
     _git("-C", str(target), "init", "--quiet", "--initial-branch=main")  # the base of a row's default diff
     _git("-C", str(target), "add", "-A")
     _git("-C", str(target), "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "--quiet", "-m",
          "base")
+    if "file" not in workspace:
+        return scenario
     path = target / workspace["file"]
     lines = path.read_text().splitlines(keepends=True)
     if not 1 <= workspace["line"] <= len(lines):
         raise SetError("%s: workspace line %d is not in %s" % (project, workspace["line"], workspace["file"]))
     lines[workspace["line"] - 1] = workspace["text"] + "\n"
     path.write_text("".join(lines))
+    return scenario
 
 
 def start(project, row, profile, env, run=subprocess.run):
@@ -1620,36 +1664,24 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
             prepare_source(project, source)
             sources.add(project)
         if workspace is not None and project not in workspaces:
-            prepare_workspace(project, workspace)
+            scenario = prepare_workspace(project, workspace, profile)
             workspaces.add(project)
+            if scenario is not None:
+                pinned[profile] = (scenario, [])  # run in its tree, no copy: its image folders are beside it
         if profile not in pinned:
             target = work / "profiles" / Path(profile).name
             pinned[profile] = (target, pin_images(profile, target, resolve))
         with Path(profile).open("rb") as handle:
             adapter = _effective_adapter(tomllib.load(handle), row["kind"])
         prepared.append((project, row, adapter, source, pinned[profile]))
-    started_rows = []
-    try:
-        for index, (project, row, adapter, source, (target, images)) in enumerate(prepared):
-            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) >= parallel:
-                sleep(ENDED_POLL_SECONDS)
-            if index:
-                sleep(START_GAP_SECONDS)
-            run_id = start(project, row, target, env, run)
-            started_rows.append((project, row, run_id, adapter, source, images))
-        ids = [r[2] for r in started_rows]
-        if len(set(ids)) != len(ids):
-            raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
-    except SetError:
-        # the runs already started would hold their grants until their timeouts: cancel them
-        for run_id in dict.fromkeys(r[2] for r in started_rows):
-            run([sys.executable, str(PROGON), "cancel", run_id], env=env, cwd=str(REPO), capture_output=True,
-                text=True)
-        raise
-    out("e2e: %d run(s) started, VM root %s, VMs %s: %s" % (len(ids), config.root, " ".join(config.hosts),
-                                                            " ".join(ids)))
+    first = [p for p in prepared if "same_vm_as" not in p[1]]
+    linked = [p for p in prepared if "same_vm_as" in p[1]]
     log = work / log_name
     log.parent.mkdir(parents=True, exist_ok=True)
+    started_rows = _start_rows([(p, env) for p in first], config, run, parallel, sleep, ended)
+    ids = [r[2] for r in started_rows]
+    out("e2e: %d run(s) started, VM root %s, VMs %s: %s" % (len(ids), config.root, " ".join(config.hosts),
+                                                            " ".join(ids)))
     with log.open("w") as handle:  # every summary, for the record; the table below is what counts
         run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
             stderr=subprocess.STDOUT)
@@ -1658,6 +1690,8 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
         result = collect(config.runs_dir, project, row, run_id, adapter, source, config.hosts)
         result["images"] = images
         results.append(result)
+    if linked:
+        results += _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended)
     for line in table(results):
         out(line)
     set_problems = vm_coverage(results, config.hosts) if whole else []
@@ -1669,6 +1703,62 @@ def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=N
         len(results) - bad - known, len(results), ", %d known" % known if known else "",
         ", %d mismatch" % bad if bad else "", log))
     return 1 if bad or set_problems else 0
+
+
+def _start_rows(entries, config, run, parallel, sleep, ended):
+    """Start each (prepared row, environment), at most `parallel` going at once; the started rows. On a SetError the
+    runs already started are cancelled (they would hold their grants until their timeouts)."""
+    started_rows = []
+    try:
+        for index, ((project, row, adapter, source, (target, images)), env) in enumerate(entries):
+            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) >= parallel:
+                sleep(ENDED_POLL_SECONDS)
+            if index:
+                sleep(START_GAP_SECONDS)
+            run_id = start(project, row, target, env, run)
+            started_rows.append((project, row, run_id, adapter, source, images))
+        ids = [r[2] for r in started_rows]
+        if len(set(ids)) != len(ids):
+            raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
+    except SetError:
+        for run_id in dict.fromkeys(r[2] for r in started_rows):
+            run([sys.executable, str(PROGON), "cancel", run_id], env=dict(entries[0][1]) if entries else None,
+                cwd=str(REPO), capture_output=True, text=True)
+        raise
+    return started_rows
+
+
+def _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended):
+    """The rows that follow another row (`same_vm_as`), once it has ended: each alone on the VM that row ran on
+    (PROGON_VM_HOSTS), so what the first left there (an image, a cache) is what the second finds. A row whose first
+    did not reach a VM is a mismatch, not run."""
+    by_key = {row_key(r["project"], r["row"]): r for r in results}
+    entries, missed = [], []
+    for prepared in linked:
+        project, row = prepared[0], prepared[1]
+        first = by_key.get(row["same_vm_as"]) or {}
+        label = ((first.get("report") or {}).get("meta") or {}).get("vm") or ""
+        number = int(label[2:]) if re.fullmatch(r"vm\d+", label) else 0
+        if not started(first.get("report")) or not 1 <= number <= len(config.hosts):
+            missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
+                           "versions": [], "known": [], "linked": True, "images": prepared[4][1],
+                           "problems": ["linked: %s did not run on a VM; this row follows it there"
+                                        % row["same_vm_as"]]})
+            continue
+        entries.append((prepared, dict(env, PROGON_VM_HOSTS=config.hosts[number - 1])))
+    found = []
+    if entries:
+        started_rows = _start_rows(entries, config, run, parallel, sleep, ended)
+        ids = [r[2] for r in started_rows]
+        out("e2e: %d linked run(s) started: %s" % (len(ids), " ".join(ids)))
+        with log.open("a") as handle:
+            run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
+                stderr=subprocess.STDOUT)
+        for (project, row, run_id, adapter, source, images), (_, alone) in zip(started_rows, entries):
+            result = collect(config.runs_dir, project, row, run_id, adapter, source, [alone["PROGON_VM_HOSTS"]])
+            result.update(images=images, linked=True)
+            found.append(result)
+    return found + missed
 
 
 def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve=resolve_digest, parallel=PARALLEL):

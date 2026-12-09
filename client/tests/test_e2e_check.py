@@ -1088,6 +1088,40 @@ class IdentityTest(unittest.TestCase):
         self.assertEqual(check.vm_coverage([reached, refused], ["u@h1", "u@h2"]),
                          ["vm2 (u@h2): no row of the set ran on it"])
 
+    IMAGE_FAILED = [{"name": "image", "status": "fail"}]
+
+    def runner_problems(self, expected, stages):
+        problems = check.identity(expected, "demo", "r1", report(MIXED, stages=stages), self.STATE, "go", None,
+                                  ["u@h1", "u@h2"])
+        return [p for p in problems if p.startswith("runner:")]
+
+    def test_a_refusal_at_stage_image_is_the_run_of_a_row_that_expects_it(self):
+        self.assertEqual(self.runner_problems(row(failed_stages=["image"]), self.IMAGE_FAILED), [])
+
+    def test_a_refusal_at_stage_image_fails_a_row_that_expected_tests(self):
+        for expected in (row(), row(failed_stages=["test"])):
+            with self.subTest(expected.get("failed_stages")):
+                self.assertEqual(len(self.runner_problems(expected, self.IMAGE_FAILED)), 1)
+
+    def test_a_row_expecting_the_refusal_still_needs_a_failed_image_stage(self):
+        cases = {
+            "no stage at all": [{"name": "quota", "status": "fail"}],
+            "stage image ok, no runner": [{"name": "image", "status": "ok"}],
+        }
+        for case, stages in cases.items():
+            with self.subTest(case):
+                self.assertEqual(len(self.runner_problems(row(failed_stages=["image"]), stages)), 1)
+
+    def test_a_refusal_at_stage_image_covers_no_vm_even_when_expected(self):
+        refused = {"report": report(MIXED, vm="vm2", stages=self.IMAGE_FAILED), "row": row(failed_stages=["image"])}
+        reached = {"report": report(MIXED, vm="vm1")}
+        self.assertEqual(check.vm_coverage([reached, refused], ["u@h1", "u@h2"]),
+                         ["vm2 (u@h2): no row of the set ran on it"])
+
+    def test_a_linked_row_covers_no_vm(self):
+        linked = {"report": report(MIXED, vm="vm1"), "linked": True}
+        self.assertEqual(check.vm_coverage([linked], ["u@h1"]), ["vm1 (u@h1): no row of the set ran on it"])
+
 
 class SetTest(unittest.TestCase):
     """The set: whole or refused, and the flow with progon and the registry replaced at the edge."""
@@ -1162,6 +1196,73 @@ class SetTest(unittest.TestCase):
                 self.listed("a unit", "b unit")
                 with self.assertRaises(check.SetError):
                     self.load()
+
+    def test_a_linked_row_follows_another_row_of_its_project(self):
+        self.project("a", rows=self.ROWS + '[[row]]\nkind = "again"\nverdict = "GREEN"\nexit = 0\n'
+                                           'versions = ["go"]\nsame_vm_as = "a unit"\n')
+        self.project("b", adapter="shell")
+        self.listed("a unit", "a again", "b unit")
+        self.assertEqual([r[1].get("same_vm_as") for r in self.load(["a"])], [None, "a unit"])
+
+    def test_a_link_to_no_row_that_runs_first_does_not_run(self):
+        second = '[[row]]\nkind = "again"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\nsame_vm_as = "%s"\n'
+        cases = {
+            "an unknown row": (self.ROWS + second % "a other", "a again"),
+            "itself": (self.ROWS + second % "a again", "a again"),
+            "a row of another project": (self.ROWS + second % "b unit", "a again"),
+            "a row that is linked too": (self.ROWS.replace("exit = 1\n", 'exit = 1\nsame_vm_as = "a again"\n')
+                                         + second % "a unit", "a again"),
+        }
+        for case, (rows, key) in cases.items():
+            with self.subTest(case):
+                self.project("a", rows=rows)
+                self.project("b", adapter="shell")
+                self.listed("a unit", key, "b unit")
+                with self.assertRaises(check.SetError) as raised:
+                    self.load()
+                self.assertIn("same_vm_as", str(raised.exception))
+
+    def test_a_workspace_names_its_change_or_its_nonce(self):
+        cases = {
+            "neither": '[workspace]\ncopy = "p"\n',
+            "a nonce that is not a folder name": '[workspace]\ncopy = "p"\nnonce = 1\n',
+            "a line without its file": '[workspace]\ncopy = "p"\nline = 1\ntext = "x"\n',
+        }
+        for case, workspace in cases.items():
+            with self.subTest(case):
+                with self.assertRaises(check.SetError):
+                    check.parse_expectations(check.tomllib.loads('project = "a"\n' + workspace + self.ROWS), "a")
+        found = check.parse_expectations(check.tomllib.loads('project = "a"\n[workspace]\ncopy = "p"\n'
+                                                             'nonce = "base"\n' + self.ROWS), "a")
+        self.assertEqual(found[0][3], {"copy": "p", "nonce": "base"})
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_nonce_workspace_is_the_scenario_tree_with_a_new_key_each_time(self):
+        (self.root / "proj" / "checks").mkdir(parents=True)
+        (self.root / "proj" / "checks" / "a.sh").write_text("exit 0\n")
+        profiles = self.root / "e2e" / ".progon"
+        for folder in ("base", "app"):
+            (profiles / "images" / folder).mkdir(parents=True)
+            (profiles / "images" / folder / "Dockerfile").write_text("FROM scratch\n")
+        (profiles / "ib.toml").write_text('schema = 1\nroot = ".."\n')
+        nonces = []
+        with mock.patch.object(check, "E2E", self.root / "e2e"), mock.patch.object(check, "REPO", self.root):
+            for _ in range(2):
+                scenario = check.prepare_workspace("ib", {"copy": "proj", "nonce": "base"}, profiles / "ib.toml")
+                tree = self.root / "e2e" / ".work" / "ib"
+                self.assertEqual(scenario, tree / ".progon" / "ib.toml")
+                listed = check.subprocess.run(["git", "-C", str(tree), "ls-files"], capture_output=True,
+                                              text=True, check=True).stdout.split()
+                self.assertEqual(sorted(listed), [".progon/ib.toml", ".progon/images/app/Dockerfile",
+                                                  ".progon/images/base/Dockerfile", ".progon/images/base/e2e-nonce.txt",
+                                                  "checks/a.sh"])
+                status = check.subprocess.run(["git", "-C", str(tree), "status", "--porcelain"], capture_output=True,
+                                              text=True, check=True).stdout
+                self.assertEqual(status, "")
+                nonces.append((tree / ".progon" / "images" / "base" / "e2e-nonce.txt").read_text())
+            with self.assertRaises(check.SetError):
+                check.prepare_workspace("ib", {"copy": "proj", "nonce": "none"}, profiles / "ib.toml")
+        self.assertNotEqual(nonces[0], nonces[1])
 
     # -- the flow ------------------------------------------------------------------------------------------------
 
@@ -1288,6 +1389,24 @@ class SetTest(unittest.TestCase):
         self.run_set([row()], self.started("r1"), whole=False)
         start = next(argv for argv, _ in self.calls if "--profile" in argv)
         self.assertIn("--fresh", start)
+
+    def test_a_linked_row_starts_after_its_first_has_ended_alone_on_its_vm(self):
+        self.finished("r1", report(MIXED, vm="vm2", run_id="r1"), 1)
+        self.finished("r2", report(MIXED, vm="vm1", run_id="r2", kind="again"), 1)
+        code, lines = self.run_set([row(), row(kind="again", same_vm_as="demo unit")], self.started("r1", "r2"),
+                                   whole=False)
+        self.assertEqual(code, 0, lines)
+        steps = [("start" if "--profile" in argv else argv[2], env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
+        self.assertEqual(steps, [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None)])
+        self.assertTrue(any(line.startswith("ok   demo · again") for line in lines), lines)
+
+    def test_a_linked_row_whose_first_reached_no_vm_is_a_mismatch_and_does_not_start(self):
+        self.finished("r1", report(MIXED, vm="vm2", run_id="r1", stages=[{"name": "quota", "status": "fail"}]), 2)
+        code, lines = self.run_set([row(), row(kind="again", same_vm_as="demo unit")], self.started("r1"),
+                                   whole=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(sum(1 for argv, _ in self.calls if "--profile" in argv), 1)
+        self.assertIn("       linked: demo unit did not run on a VM; this row follows it there", lines)
 
     def test_a_run_file_that_cannot_be_read_is_its_rows_mismatch_and_the_table_is_whole(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)

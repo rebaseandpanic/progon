@@ -31,6 +31,7 @@ rows = [
     "ext-php-pest-type-coverage unit",
     "ext-python-more-itertools unit",
     "go unit",
+    "image-build unit",
     "go-work root",
     "go-work sub",
     "go-work tags",
