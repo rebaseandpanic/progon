@@ -689,6 +689,10 @@ class SshTransportTest(unittest.TestCase):
                                                   timeout=30)
         self.assertEqual((code, out), (0, b'{"cpu": 2}'))
 
+    def test_an_interrupt_during_a_call_that_answered_is_raised_all_the_same(self):
+        with self.assertRaises(server.Interrupted):
+            SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "status"], interrupt=lambda: True)
+
     def test_without_ssh_or_scp_on_path_the_call_is_a_configuration_error(self):
         bare = dict(self.env, PATH=str(self.directory / "empty"))
         with self.assertRaises(ProgonError) as caught:

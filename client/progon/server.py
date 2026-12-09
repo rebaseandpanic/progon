@@ -274,6 +274,8 @@ class SshTransport:
                 out, err = process.communicate(input=data, timeout=1)
                 if feeder is not None:
                     feeder.join(timeout=5)  # ssh read all of its input: the feeder is at its end
+                if interrupt is not None and interrupt():
+                    raise Interrupted()  # the call ended, but an interrupt came during it: it stops the caller too
                 return process.returncode, out or b"", err or b""
             except subprocess.TimeoutExpired:
                 data = None  # communicate() keeps feeding the input given first; a retry must not pass it again

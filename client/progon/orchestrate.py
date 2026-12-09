@@ -790,8 +790,11 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
     Interrupted for the caller, which releases the grant: nothing is packed, uploaded or started."""
     follow = {"offset": 0}
     try:
-        return _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
-                                follow)
+        image_id = _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
+                                    follow)
+        if interrupted():
+            raise server.Interrupted()  # one a call that answered hid: the same way out
+        return image_id
     except server.Interrupted:
         outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
@@ -818,6 +821,8 @@ def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
     if "image_stage" not in outcome:
         log("image stage: no outcome within %d s of its cancel" % IMAGE_STOP_SECONDS)
         return
+    if outcome.get("image_logs") is not None and not any(entry["error"] for entry in outcome["image_logs"]):
+        return  # every log was read whole before the interrupt was seen
     outcome["image_logs"] = _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), None, log,
                                         timeout=IMAGE_CALL_SECONDS)
 
@@ -998,6 +1003,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
                 log("image %s: %s" % (spec["runner"]["image"], "pulled" if reply.get("pulled") else "present"))
             log(image_line(outcome["image"]))
         stage = "quota"
+        if interrupted():
+            raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
         with tempfile.TemporaryFile() as tar:
             archive.pack(run_dir / "src", tar)
             tar.seek(0)

@@ -619,7 +619,8 @@ class ImageStageServer(FakeServer):
     """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock (a poll
     `("reset", s)` fails as SSH does after s seconds, `("hang",)` gets no answer until its network timeout); `--log`
     answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`.
-    `interrupt_on` (action, n): the n-th call of that action is interrupted (SIGTERM, then the call's interrupt)."""
+    `interrupt_on` (action, n): the n-th call of that action is interrupted (SIGTERM, then the call's interrupt);
+    (action, n, "answered"): SIGTERM comes during it, but the call answers as one that ended first does."""
 
     def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=(), chunk=None):
         super().__init__(clock, replies)
@@ -650,9 +651,10 @@ class ImageStageServer(FakeServer):
         self.argvs.append(list(argv))
         self.stage.append((action, list(argv), timeout, data))
         self.seen[action] = self.seen.get(action, 0) + 1
-        if self.interrupt_on == (action, self.seen[action]):
+        if self.interrupt_on is not None and self.interrupt_on[:2] == (action, self.seen[action]):
             os.kill(os.getpid(), signal.SIGTERM)
-            if interrupt is not None and interrupt():
+            answered = len(self.interrupt_on) > 2 and self.interrupt_on[2] == "answered"
+            if not answered and interrupt is not None and interrupt():
                 raise Interrupted()
         if action == "--begin":
             return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
@@ -957,6 +959,26 @@ class ImageStageInterruptTest(ImageStageCase):
         self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
         self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"step 1\ncancelled\n")
         self.assertEqual(fake.stage[-2][1][fake.stage[-2][1].index("--log-offset") + 1], "7")  # read on from its end
+
+    def test_an_interrupt_the_last_log_read_answered_is_not_lost(self):
+        outcome = dict(SUCCEEDED, logs=[{"folder": "base", "size": 8, "complete": True},
+                                        {"folder": "ci", "size": 6, "complete": True}])
+        polls = self.green_polls()[:-1] + [poll(state="succeeded", outcome=outcome, log=b"done\n", at=17)]
+        fake = self.fake(polls, logs={"base": b"base log", "ci": b"ci log"}, poll_seconds=5)
+        fake.interrupt_on = ("--log", 2, "answered")  # the stage's last call, answered whole with the flag set
+        with mock.patch.object(orchestrate.archive, "pack", wraps=archive.pack) as pack:
+            code, report = self.run_with(fake, self.spec)
+        pack.assert_not_called()
+        actions = fake.actions()
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(actions.count("image-build --log"), 2)
+        self.assertEqual(actions.count("image-build --cancel"), 1)
+        self.assertLess(actions.index("image-build --log"), actions.index("image-build --cancel"))
+        self.assertEqual(actions[-1], "release")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci log")
+        self.assertEqual(self.failed(report)["name"], "image")
 
     def test_an_interrupt_while_a_log_is_read_after_a_stage_that_succeeded(self):
         _, after, meta = self.interrupted_at("--log", 1, self.green_polls(),
