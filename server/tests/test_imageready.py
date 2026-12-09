@@ -66,7 +66,7 @@ class ReadyCase(unittest.TestCase):
 
 
 class StatusReasonsTest(ReadyCase):
-    """FR-011: each reason of unreadiness, its state and a hint naming install.md; ready when nothing is missing."""
+    """Each reason of unreadiness, its state and a hint naming install.md; ready when nothing is missing."""
 
     def test_a_vm_with_everything_is_ready(self):
         field = self.field()
