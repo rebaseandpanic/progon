@@ -3395,5 +3395,146 @@ class NarrowingThroughTheCommandLineTest(unittest.TestCase):
             self.assertEqual(main_(["check"], "./billing/...", "-run=TestBilling")[0], 0)
             self.assertEqual((main_([], "./billing/...", "-run=TestBilling")[0], len(prepared)), (EXIT_INFRASTRUCTURE, 1))
 
+
+IMAGE_PROFILE = """\
+schema = 1
+root = ".."
+[defaults]
+adapter = "go"
+cpu = 1
+memory_mib = 1024
+timeout_seconds = 900
+test_timeout_seconds = 300
+[kind.unit]
+%s
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class ImageDescriptionRefusalTest(unittest.TestCase):
+    """R048, SC-007, US-9: every refusal of the local list, by `progon check` and by the start of a run, before any VM
+    is asked: exit 64, the code, the rule (or the profile key) and the hint, no transport made."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        (self.repo / "go.mod").write_text("module example.com/demo\n")
+        self.profile = self.repo / ".progon" / "demo.toml"
+        self.profile.parent.mkdir()
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.root / "none.toml"), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_OWNER": "agent", "PROGON_VM_HOSTS": "tester@vm.invalid", "PROGON_VM_ROOT": "/srv/progon"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def folder(self, name, dockerfile="FROM alpine:3.20\n"):
+        folder = self.profile.parent / "images" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        if dockerfile is not None:
+            (folder / "Dockerfile").write_text(dockerfile)
+        return folder
+
+    def outcome(self, *command):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("progon.server.SshTransport") as ssh, mock.patch("progon.server.local_transport") as local, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([*command, "--profile", str(self.profile)])
+        self.assertEqual((ssh.call_count, local.call_count), (0, 0))  # no VM was asked
+        return code, out.getvalue() + err.getvalue()
+
+    def assertRefused(self, fragments):
+        for command in (("check", "demo", "unit"), ("demo", "unit")):
+            with self.subTest(command=command):
+                code, text = self.outcome(*command)
+                self.assertEqual(code, EXIT_USAGE, text)
+                for fragment in fragments:
+                    self.assertIn(fragment, text)
+
+    def assertFolderRefused(self, rule, place):
+        self.assertRefused(["image_build_invalid", "rule %s" % rule, place, "Building the runner image"])
+
+    def kind(self, keys):
+        self.profile.write_text(IMAGE_PROFILE % keys)
+
+    def test_a_valid_description_passes_check(self):
+        self.kind('image_build = "ci"')
+        self.folder("ci", "FROM progon.local/base\n")
+        self.folder("base")
+        code, text = self.outcome("check", "demo", "unit")
+        self.assertEqual(code, 0, text)
+        self.assertIn("image_build ci: 2 folders, tree sha256:", text)
+
+    def test_the_profile_keys(self):
+        self.folder("ci")
+        for keys, key in (('image_build = "Bad"', "kind.unit.image_build"),
+                          ('image = "alpine:3.20"\nimage_build = "ci"', "kind.unit.image_build"),
+                          ('image_build = "ci"\nimage_setup = ["true"]', "kind.unit.image_setup"),
+                          ('image_build = "ci"\nprepare_image = false', "kind.unit.prepare_image"),
+                          ('image_build = "ci"\nimage_build_timeout_seconds = 59', "image_build_timeout_seconds"),
+                          ('image_build = "ci"\nimage_build_timeout_seconds = 86401', "image_build_timeout_seconds"),
+                          ('image = "alpine:3.20"\nimage_build_timeout_seconds = 600', "image_build_timeout_seconds")):
+            with self.subTest(keys=keys):
+                self.kind(keys)
+                self.assertRefused(["configuration error", key])
+
+    def test_no_folder_and_no_dockerfile(self):
+        self.kind('image_build = "ci"')
+        self.assertFolderRefused("folder_missing", "ci")
+        self.folder("ci", dockerfile=None)
+        (self.profile.parent / "images" / "ci" / "README").write_text("r")
+        self.assertFolderRefused("dockerfile_missing", "Dockerfile")
+
+    def test_a_folder_outside_a_git_working_tree(self):
+        outside = self.root / "plain" / ".progon"
+        outside.mkdir(parents=True)
+        self.profile = outside / "demo.toml"
+        self.kind('image_build = "ci"')
+        self.folder("ci")
+        self.assertFolderRefused("not_in_git", "ci")
+
+    def test_the_references_to_neighbour_folders(self):
+        self.kind('image_build = "ci"')
+        for dockerfile, rule, place in (("FROM progon.local/absent\n", "folder_missing", "Dockerfile line 1"),
+                                        ("FROM progon.local/base:1\n", "local_reference", "Dockerfile line 1"),
+                                        ("ARG L=progon.local/base\nFROM $L\n", "local_reference_variable",
+                                         "Dockerfile line 2")):
+            with self.subTest(rule=rule):
+                self.folder("ci", dockerfile)
+                self.assertFolderRefused(rule, place)
+
+    def test_a_chain_that_reaches_a_folder_again(self):
+        self.kind('image_build = "ci"')
+        self.folder("ci", "FROM progon.local/base\n")
+        self.folder("base", "FROM progon.local/ci\n")
+        self.assertFolderRefused("chain_cycle", "ci -> base -> ci")
+
+    def test_a_chain_deeper_than_eight_folders(self):
+        self.kind('image_build = "f0"')
+        for index in range(8):
+            self.folder("f%d" % index, "FROM progon.local/f%d\n" % (index + 1))
+        self.folder("f8")
+        self.assertFolderRefused("chain_depth", "f0 -> f1")
+        self.folder("f7")  # eight folders: the deepest chain there may be
+        code, text = self.outcome("check", "demo", "unit")
+        self.assertEqual(code, 0, text)
+
+    def test_a_dockerfile_the_parser_refuses(self):
+        self.kind('image_build = "ci"')
+        for dockerfile, rule, place in (("RUN true\n", "dockerfile_syntax", "Dockerfile"),
+                                        ("FROM --platform=linux/arm64 alpine\n", "platform", "Dockerfile line 1"),
+                                        ("FROM alpine\nCOPY --from=3 /a /b\n", "stage_index", "Dockerfile line 2"),
+                                        ("ARG BASE\nFROM $BASE\n", "arg_without_default", "Dockerfile line")):
+            with self.subTest(rule=rule):
+                self.folder("ci", dockerfile)
+                self.assertFolderRefused(rule, place)
+
+    def test_the_content_of_a_folder(self):
+        self.kind('image_build = "ci"')
+        os.symlink("Dockerfile", self.folder("ci") / "link")
+        self.assertFolderRefused("link", "link")
+
 if __name__ == "__main__":
     unittest.main()

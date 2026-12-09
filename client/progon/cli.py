@@ -157,6 +157,11 @@ def _resolve(config, project, kind, options, narrowing):
     from .snapshot import refuse_secret, secret_of
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
+    if profile.image_build:
+        # The image's folders, read once here, before any VM: `check`, the run and every part of a group take them
+        from . import images
+        profile.image_description = images.describe(profile.file, profile.image_build,
+                                                     profile.image_build_timeout_seconds, secret)
     # The runner gives prepare steps the narrowing as a UTF-8 file of one argument per line (PROGON_NARROWING). A
     # refused argument is named by its place, never shown: it may be a value that should not reach a log.
     for number, token in enumerate(narrowing, 1):
@@ -456,6 +461,15 @@ def _run_split(config, profile, adapter, selections, works, options, stop_cancel
             signal.signal(sig, handler)
 
 
+def _image_text(profile):
+    if not profile.image_build:
+        return "image %s" % profile.image
+    folders = profile.image_description.folders
+    plural = "" if len(folders) == 1 else "s"
+    return "image_build %s: %d folder%s, tree %s" % (profile.image_build, len(folders), plural,
+                                                     folders[profile.image_build].tree)
+
+
 def cmd_check(config, project, kind, args):
     options, narrowing = _parse_run_args(args)
     try:
@@ -466,8 +480,9 @@ def cmd_check(config, project, kind, args):
               % (kind, project, exc))
         return 0
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
-    _emit("profile %s: kind %s is valid (adapter %s, image %s, selection: %s)"
-          % (profile.file, kind, adapter.name, profile.image, adapter.describe_selection(selection) or "default"))
+    _emit("profile %s: kind %s is valid (adapter %s, %s, selection: %s)"
+          % (profile.file, kind, adapter.name, _image_text(profile),
+             adapter.describe_selection(selection) or "default"))
     if _mode_line(since):
         _emit(_mode_line(since))
     for line in plan.lines:

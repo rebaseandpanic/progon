@@ -171,6 +171,8 @@ class Fixture:
 class KindProfile:
     """One test kind of one project, fully resolved and validated."""
 
+    image_description = None  # with image_build: the fixed folders of its image (images.Description), once resolved
+
     def __init__(self, project, kind, file, root, sources, max_snapshot_mib, limits, values):
         self.project = project
         self.kind = kind

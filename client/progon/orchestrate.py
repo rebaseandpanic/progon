@@ -19,8 +19,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, memory, model, policy, reach,
-               script, server, state, store)
+from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, images, memory, model, policy,
+               reach, script, server, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -95,6 +95,13 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE, secret)
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
+        image_folders = None
+        if profile.image_build:
+            # the folders fixed when the profile was resolved, written once: a group's parts share the group's copy
+            description = profile.image_description or images.describe(
+                profile.file, profile.image_build, profile.image_build_timeout_seconds, secret)
+            stored = images.write(description, Path(config.groups_dir) / group["id"] if group else run_dir)
+            image_folders = dict(description.document(), dir=str(stored))
         state_files = state.files(adapter, profile, selection)
         state_dir = state.directory(config.home, profile.project, profile.kind)
         sources = [state_dir]
@@ -173,6 +180,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         }
         if group:
             plan["group"] = group
+        if image_folders is not None:
+            plan["images"] = image_folders
         if run_options.get("work"):
             plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
         if snapshot_files is not None:

@@ -1,6 +1,7 @@
 """The folders of project images (`.progon/images/<name>/`): what is taken, the refusals, the canonical tree and the
 normalized archive."""
 
+import contextlib
 import hashlib
 import io
 import os
@@ -12,7 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import images
+from progon import cli, images, orchestrate, store
+from progon.config import Config
 from progon.errors import EXIT_USAGE, ProgonError
 from progon.snapshot import Secret, snapshot_files
 
@@ -258,6 +260,113 @@ class TreeTest(Case):
                     files[member.name] = (member.mode, hashlib.sha256(data).hexdigest())
         self.assertEqual(images.tree_of(files, directories), folder.tree)
 
+
+
+BUILD_PROFILE = """\
+schema = 1
+root = ".."
+[defaults]
+adapter = "go"
+cpu = 1
+memory_mib = 1024
+timeout_seconds = 900
+test_timeout_seconds = 300
+[kind.unit]
+image_build = "ci"
+image_build_timeout_seconds = 600
+"""
+
+
+class Resolved(Case):
+    def setUp(self):
+        super().setUp()
+        self.profile.write_text(BUILD_PROFILE)
+        self.write("go.mod", "module example.com/demo\n", root=self.repo)
+        self.config = Config([], None, None, "agent", self.directory / "home", [], None, "environment")
+
+    def resolve(self):
+        options, narrowing = cli._parse_run_args(["--profile", str(self.profile)])
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli._resolve(self.config, "demo", "unit", options, narrowing)
+
+
+class FixationTest(Resolved):
+    """R045, FR-007: the folders are read once before any VM; the run in front, in the background and every part of
+    a group take that one content, and the sources' snapshot has none of it."""
+
+    def dockerfile_in(self, directory, tree):
+        with tarfile.open(images.archive_path(directory, tree), mode="r:gz") as archive:
+            return archive.extractfile("Dockerfile").read()
+
+    def test_a_change_after_the_folders_are_fixed_reaches_no_run_nor_part(self):
+        profile, adapter, selection, _ = self.resolve()
+        fixed = profile.image_description.folders["ci"].tree
+        self.write("Dockerfile", "FROM changed\n")  # after the fixation: no run of this command sees it
+        self.write("added.txt", "a")
+        in_front = orchestrate.prepare(self.config, profile, adapter, selection, {})
+        behind = orchestrate.prepare(self.config, profile, adapter, selection, {"background": True})
+        group = {"id": "demo-unit-g1", "parts": 2}
+        (self.config.groups_dir / group["id"]).mkdir(parents=True)
+        parts = [orchestrate.prepare(self.config, profile, adapter, selection, {"background": True},
+                                     run_id="demo-unit-g1-p%d" % number, group=dict(group, part=number))
+                 for number in (1, 2)]
+        plans = [store.read_json(run_dir / "plan.json")["images"] for run_dir in [in_front, behind] + parts]
+        for plan in plans:
+            self.assertEqual((plan["final"], plan["timeout_seconds"]), ("ci", 600))
+            self.assertEqual([folder["tree"] for folder in plan["folders"]], [fixed])
+            self.assertEqual(self.dockerfile_in(plan["dir"], fixed), b"FROM scratch\n")
+        self.assertEqual([plan["dir"] for plan in plans],
+                         [str(in_front / "images"), str(behind / "images")]
+                         + [str(self.config.groups_dir / group["id"] / "images")] * 2)
+        for run_dir in parts:
+            self.assertFalse((run_dir / "images").exists())  # the parts share the group's one copy
+        for run_dir in [in_front, behind] + parts:
+            self.assertFalse((run_dir / "src" / ".progon" / "images").exists())
+            self.assertTrue((run_dir / "src" / "go.mod").is_file())
+
+
+class ChainTotalTest(Resolved):
+    """R112, FR-006: the limits hold for all the folders of the image together, each counted once."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("Dockerfile", "FROM progon.local/a\nCOPY --from=progon.local/b /x /y\n")
+        for name in ("a", "b"):
+            self.write("Dockerfile", "FROM progon.local/base\n", root=self.folder.parent / name)
+        self.write("Dockerfile", "FROM scratch\n", root=self.folder.parent / "base")
+
+    def describe(self):
+        return images.describe(self.profile, "ci", 600)
+
+    def test_a_folder_two_others_name_is_counted_once(self):
+        description = self.describe()
+        self.assertEqual(list(description.folders), ["ci", "a", "base", "b"])
+        self.assertEqual(sum(folder.entries for folder in description.folders.values()), 4)
+
+    def test_at_the_limit_it_passes_and_one_more_is_refused_by_check_and_run_alike(self):
+        with mock.patch.object(images, "ENTRY_LIMIT", 4):
+            self.describe()
+            self.resolve()
+            self.write("more.txt", "m", root=self.folder.parent / "base")
+            for attempt in (self.describe, self.resolve):
+                with self.subTest(attempt=attempt.__name__), self.assertRaises(ProgonError) as caught:
+                    attempt()
+                self.assertEqual(caught.exception.exit_code, EXIT_USAGE)
+                self.assertIn("rule member_count_limit", caught.exception.reason)
+
+    def test_each_folder_below_the_limit_the_sum_above_it_is_refused(self):
+        sizes = {name: folder.unpacked for name, folder in self.describe().folders.items()}
+        with mock.patch.object(images, "UNPACKED_LIMIT", sum(sizes.values())):
+            self.describe()
+        with mock.patch.object(images, "UNPACKED_LIMIT", sum(sizes.values()) - 1):
+            with self.assertRaises(ProgonError) as caught:
+                self.describe()
+            self.assertIn("rule unpacked_limit", caught.exception.reason)
+        sent = sum(folder.bytes for folder in self.describe().folders.values())
+        with mock.patch.object(images, "TRANSFER_LIMIT", sent - 1):
+            with self.assertRaises(ProgonError) as caught:
+                self.describe()
+            self.assertIn("rule transfer_limit", caught.exception.reason)
 
 if __name__ == "__main__":
     unittest.main()

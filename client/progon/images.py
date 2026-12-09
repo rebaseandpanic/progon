@@ -13,18 +13,26 @@ and into its `tree` from that one read, so the working tree is never read again 
 a run in front or in the background, the parts of a group) sees the same content. The archive is a gzip tar with
 every time 0 and every owner 0 and nameless, its members sorted by path: the same files, names and modes make the
 same bytes. The canonical `tree` is the one of protocol §5 "Image folders".
+
+`describe` takes the folder of a kind's `image_build` and every folder its Dockerfiles name as `progon.local/<name>`,
+each read once however many name it, and refuses before any VM is asked what the server would refuse of the
+description: a Dockerfile its parser refuses (`dockerfile`, the client's copy of the server's), a neighbour that is
+not there, a chain that reaches a folder again or is deeper than CHAIN_DEPTH folders, the content limits of all the
+folders together. `write` puts the fixed folders into a run's or a group's directory once, for every use after.
+Every refusal is a configuration error (exit 64) that names the code, the rule, the place and the hint.
 """
 
 import gzip
 import hashlib
 import io
+import json
 import os
 import stat
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from . import links
+from . import dockerfile, links
 from .errors import ProgonError
 from .snapshot import _inside_work_tree, excluded, list_files
 
@@ -39,14 +47,22 @@ ENTRY_LIMIT = 10000
 CHUNK = 1024 * 1024
 SPOOL_BYTES = 8 * 1024 * 1024  # a file larger than this is held in a temporary file between its read and the archive
 DEFAULT_DIRECTORY_MODE = 0o755
+DOCKERFILE_LIMIT = 1024 * 1024
+CHAIN_DEPTH = 8  # folders of one chain, the final one included (FR-004)
+FOLDERS_LIMIT = 64  # folders of one image
+CODE = "image_build_invalid"
+HINT = "the rules of an image folder: \"Building the runner image\" in `progon help profiles`"
+STORE = "images"  # the folders of a run or a group, in its directory
+STORE_FILE = "images.json"
 
 
 class Folder:
     """One folder, fixed: `name`, `path` (where it was read), `tree`, `archive` (the gzip tar, bytes), `bytes` (of the
     archive), `entries` (files and directories sent), `unpacked` (bytes of its files) and `files` {path: mode}."""
 
-    def __init__(self, name, path, tree, archive, entries, unpacked, files):
+    def __init__(self, name, path, tree, archive, entries, unpacked, files, dockerfile_text=None):
         self.name = name
+        self.dockerfile = dockerfile_text  # the text of its Dockerfile, from the one read
         self.path = path
         self.tree = tree
         self.archive = archive
@@ -62,7 +78,8 @@ def directory_of(profile_file):
 
 
 def refused(name, rule, path, message):
-    return ProgonError("config", "image folder %s: %s (%s: %s)" % (name, message, rule, path))
+    """A refusal of the description: the folder, the place, the message, the code and rule, the hint."""
+    return ProgonError("config", "image folder %s: %s: %s (%s, rule %s); %s" % (name, path, message, CODE, rule, HINT))
 
 
 def tree_of(files, directories):
@@ -98,7 +115,7 @@ def collect(profile_file, name, secret=None):
     if secret is not None:
         secret.refresh()
     chosen = [entry for entry in list_files(top) if not excluded(entry, [])]
-    files, directories, unpacked = {}, {}, 0
+    files, directories, unpacked, text = {}, {}, 0, None
     with links.Tree(top) as tree, _Archive() as archive:
         for entry in chosen:
             parts = PurePosixPath(entry).parts
@@ -123,7 +140,10 @@ def collect(profile_file, name, secret=None):
                 fd = tree.open(parts)
             except links.Changed:
                 raise _changed(name, entry) from None
-            mode, digest, size = archive.file(entry, fd, secret, name, UNPACKED_LIMIT - unpacked)
+            mode, digest, size, data = archive.file(entry, fd, secret, name, UNPACKED_LIMIT - unpacked,
+                                                    keep=entry == DOCKERFILE)
+            if data is not None:
+                text = _dockerfile_text(name, data)
             unpacked += size
             files[entry] = (mode, digest)
             if len(files) + len(directories) > ENTRY_LIMIT:
@@ -134,7 +154,18 @@ def collect(profile_file, name, secret=None):
     if len(data) > TRANSFER_LIMIT:
         raise refused(name, "transfer_limit", str(top), "the folders are larger than %d bytes to send" % TRANSFER_LIMIT)
     return Folder(name, top, tree_of(files, directories), data, len(files) + len(directories), unpacked,
-                  {path: mode for path, (mode, _) in files.items()})
+                  {path: mode for path, (mode, _) in files.items()}, text)
+
+
+def _dockerfile_text(name, data):
+    """The Dockerfile's text as the server reads it: at most DOCKERFILE_LIMIT bytes of UTF-8."""
+    if len(data) > DOCKERFILE_LIMIT:
+        raise refused(name, "dockerfile_too_large", DOCKERFILE, "the Dockerfile is larger than %d bytes"
+                      % DOCKERFILE_LIMIT)
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise refused(name, "dockerfile_syntax", DOCKERFILE, "the Dockerfile is not UTF-8") from None
 
 
 def _changed(name, path):
@@ -155,6 +186,79 @@ def check_total(folders):
             if total > limit:
                 raise refused(folder.name, rule, str(folder.path), "the folders of the image together have more "
                                                                    "than %d %s" % (limit, what))
+
+
+class Description:
+    """The folders of one image, fixed: `final` (the kind's `image_build`), `folders` {name: Folder} in the order
+    they are reached (the final one first), `graphs` {name: dockerfile.Graph}, `timeout_seconds`."""
+
+    def __init__(self, final, folders, graphs, timeout_seconds):
+        self.final, self.folders, self.graphs, self.timeout_seconds = final, folders, graphs, timeout_seconds
+
+    def document(self):
+        """What `image-build --begin` is asked (protocol §3 "Image stage")."""
+        return {"final": self.final, "timeout_seconds": self.timeout_seconds,
+                "folders": [{"name": f.name, "tree": f.tree, "bytes": f.bytes, "entries": f.entries}
+                            for f in self.folders.values()]}
+
+
+def describe(profile_file, final, timeout_seconds, secret=None):
+    """The Description of the image of `image_build = final`: its folder and every neighbour its chain names, each
+    collected once, every Dockerfile parsed; refused before any VM is asked."""
+    folders, graphs = {}, {}
+
+    def visit(name, path, origin):
+        if name in path:
+            raise refused(path[0], "chain_cycle", " -> ".join(path + [name]),
+                          "the image folder %s reaches itself" % name)
+        if len(path) >= CHAIN_DEPTH:
+            raise refused(path[0], "chain_depth", " -> ".join(path + [name]), "the chain of image folders is deeper "
+                                                                              "than %d" % CHAIN_DEPTH)
+        if name not in folders:
+            if origin is not None and not (directory_of(profile_file) / name).is_dir():
+                folder, line = origin
+                raise refused(folder, "folder_missing", "%s line %s" % (DOCKERFILE, line),
+                              "progon.local/%s names no folder .progon/images/%s/" % (name, name))
+            if len(folders) >= FOLDERS_LIMIT:
+                raise refused(path[0], "folder_count_limit", name, "an image has at most %d folders" % FOLDERS_LIMIT)
+            folders[name] = collect(profile_file, name, secret)
+            graphs[name] = _graph(folders[name])
+        for ref in graphs[name].refs:
+            if ref.kind == dockerfile.LOCAL:
+                visit(ref.name, path + [name], (name, ref.line))
+
+    visit(final, [], None)
+    check_total(folders.values())
+    return Description(final, folders, graphs, timeout_seconds)
+
+
+def _graph(folder):
+    try:
+        return dockerfile.parse(folder.dockerfile)
+    except dockerfile.DockerfileError as exc:
+        line = exc.details.get("line")
+        place = DOCKERFILE if line is None else "%s line %d" % (DOCKERFILE, line)
+        raise refused(folder.name, exc.details["rule"], place, exc.message) from None
+
+
+def write(description, directory):
+    """Put the fixed folders into `directory`/images/ once: one `<hex of tree>.tar.gz` per folder and `images.json`
+    (the `--begin` document). A directory that has them already is left as it is. Returns that directory."""
+    target = Path(directory) / STORE
+    if (target / STORE_FILE).is_file():
+        return target
+    target.mkdir(mode=0o700, exist_ok=True)
+    for folder in description.folders.values():
+        (target / (folder.tree[len(TREE_PREFIX):] + ".tar.gz")).write_bytes(folder.archive)
+    temporary = target / (STORE_FILE + ".tmp")
+    temporary.write_text(json.dumps(description.document(), sort_keys=True), encoding="utf-8")
+    os.replace(temporary, target / STORE_FILE)
+    return target
+
+
+def archive_path(directory, tree):
+    """The archive of the folder of `tree` that `write` put into `directory` (its `images/`)."""
+    return Path(directory) / (tree[len(TREE_PREFIX):] + ".tar.gz")
 
 
 class _Archive:
@@ -183,9 +287,9 @@ class _Archive:
     def directory(self, path, mode):
         self.tar.addfile(self._info(path, tarfile.DIRTYPE, mode))
 
-    def file(self, path, fd, secret, name, room):
+    def file(self, path, fd, secret, name, room, keep=False):
         """Read the open regular file `fd` (closed here) once: its bytes into the archive and its digest from that
-        read. Returns (mode, hex sha256, size)."""
+        read. Returns (mode, hex sha256, size, its bytes when `keep` else None)."""
         with os.fdopen(fd, "rb") as source, tempfile.SpooledTemporaryFile(SPOOL_BYTES) as spool:
             info = os.fstat(source.fileno())
             if secret is not None and secret.matches(info):
@@ -202,9 +306,11 @@ class _Archive:
                 sha.update(chunk)
                 spool.write(chunk)
             spool.seek(0)
+            data = spool.read() if keep else None
+            spool.seek(0)
             mode = info.st_mode & 0o777
             self.tar.addfile(self._info(path, tarfile.REGTYPE, mode, size), spool)
-        return mode, sha.hexdigest(), size
+        return mode, sha.hexdigest(), size, data
 
     def close(self):
         self.tar.close()

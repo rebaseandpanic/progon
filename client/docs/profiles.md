@@ -252,8 +252,22 @@ it: tracked files (ignored ones too) and untracked files that are not ignored; n
 with its mode. Only regular files and directories: a symlink, a device or fifo, a setuid or setgid file, a folder
 without a `Dockerfile` at its top, or the folders of one image together past 128 MiB compressed, 512 MiB of files or
 10000 entries are refused with the rule and the path, exit 64. Each file is read once, before any VM is asked: a
-file changed afterwards waits for the next run. The folder's identity (`tree`) is its paths, file contents and modes
+file changed afterwards waits for the next command. The folder's identity (`tree`) is its paths, file contents and modes
 (directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
+
+A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
+written as a literal, without a tag or digest; that folder is built first and goes with this one. A chain reaches no
+folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
+sent and counted once. `progon check` and the start of every run refuse before any VM is asked, exit 64, with the
+code `image_build_invalid`, the rule, the place and a hint: a missing folder or `Dockerfile`, a folder outside git, a
+`progon.local` reference to a missing folder, with a tag or through a variable, a cycle or a chain too deep, a
+Dockerfile its parser refuses (syntax, an `ARG` without a default in a reference, a `COPY --from` index past the
+stages, a reference that is no image reference, `RUN --network=host`, `--security=insecure`, a literal `--platform`
+other than `linux/amd64`), and the content rules above; what only a base image shows (its ONBUILD triggers, a
+frontend that refuses the Dockerfile) comes from the VM with the same code before any step runs. The folders are
+read once, by that check: a run in front, one with `--background` and every part of a group take that one copy (kept
+in the run's or the group's directory). `progon check` names the image as `image_build <name>: <n> folders, tree
+sha256:<hex>`.
 
 Inheritance (the same for `progon check`, a run in front or with `--background`, and the parts of a group):
 

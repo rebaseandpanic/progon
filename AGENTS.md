@@ -24,7 +24,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
-  `diagnostics`, `errors`, `help`, `images` (the folders of `.progon/images/`: selection, `tree`, archive), `stats` (`progon stats`: the poll of the VMs,
+  `diagnostics`, `errors`, `help`, `images` (the folders of `.progon/images/`: selection, `tree`, archive, the chain),
+  `dockerfile` (the client's copy of the server's Dockerfile parser, held to it by one corpus in both `tests/fixtures/dockerfile/`), `stats` (`progon stats`: the poll of the VMs,
   the pool, its output), `install` (how progon runs: pyz, package,
   checkout, and how each updates).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
