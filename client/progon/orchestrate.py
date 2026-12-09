@@ -1243,6 +1243,9 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"]["vm_notes"] = list(outcome["notes"])
     if outcome and outcome.get("image"):
         report["meta"]["image"] = dict(outcome["image"])
+    if outcome and outcome.get("image_stage") is not None:
+        report["meta"]["image_build"] = model.new_image_build((plan.get("images") or {}).get("final"),
+                                                              outcome["image_stage"], outcome.get("image_logs"))
     _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
     _died_without_results(report, run_dir / "results", adapter)
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and

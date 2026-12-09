@@ -617,9 +617,12 @@ class ImageStageServer(FakeServer):
     """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock; `--log`
     answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`."""
 
-    def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=()):
+    def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=(), chunk=None):
         super().__init__(clock, replies)
-        self.polls, self.logs, self.need, self.poll_seconds, self.lost = list(polls), logs, need, poll_seconds, lost
+        self.polls, self.logs, self.need, self.poll_seconds = list(polls), logs, need, poll_seconds
+        # {folder: answers of `--log` before the connection breaks}; a folder alone breaks at once
+        self.lost = dict(lost) if isinstance(lost, dict) else dict.fromkeys(lost, 0)
+        self.chunk = chunk  # at most this many bytes in one `--log` answer
         self.stage = []  # (action, argv, timeout) of every image-build call, in order
         self.live_states = []  # live-state.json as each poll found it
         self.run_dir = None
@@ -644,8 +647,11 @@ class ImageStageServer(FakeServer):
         if action == "--log":
             folder = argv[argv.index("--folder") + 1]
             if folder in self.lost:
-                return 255, b"", b"ssh: connection reset"
+                if self.lost[folder] <= 0:
+                    return 255, b"", b"ssh: connection reset"
+                self.lost[folder] -= 1
             start, size = int(argv[argv.index("--offset") + 1]), int(argv[argv.index("--max-bytes") + 1])
+            size = min(size, self.chunk or size)
             whole = self.logs[folder]
             return ok(folder=folder, offset=start, size=len(whole), complete=True,
                       data_b64=base64.b64encode(whole[start:start + size]).decode())
@@ -664,9 +670,8 @@ SUCCEEDED = {"images": [{"folder": "base", "key": "k" * 64, "image_id": "sha256:
                       {"folder": "ci", "size": 12, "complete": True}]}
 
 
-class ImageStageFlowTest(RunFlowCase):
-    """A kind with image_build: the stage on the grant's VM before the sources go up, the run started from the image
-    id the stage answered, every folder's log read whole before the release."""
+class ImageStageCase(RunFlowCase):
+    """The layout of a run of a kind with image_build: its two folders stored, the runner without an image."""
 
     def setUp(self):
         super().setUp()
@@ -693,6 +698,11 @@ class ImageStageFlowTest(RunFlowCase):
                 poll(current={"folder": "base", "mode": "building", "step": 2, "steps": 5, "elapsed": 12},
                      log=b"step 2\n", at=10),
                 poll(state="succeeded", outcome=SUCCEEDED, log=b"done\n", at=17)]
+
+
+class ImageStageFlowTest(ImageStageCase):
+    """A kind with image_build: the stage on the grant's VM before the sources go up, the run started from the image
+    id the stage answered, every folder's log read whole before the release."""
 
     def test_the_stage_comes_before_the_upload_and_the_run_starts_from_its_image_id(self):
         fake = self.fake(self.green_polls())
@@ -767,6 +777,56 @@ class ImageStageFlowTest(RunFlowCase):
                          [None, ("image", "preparing image base: awaiting_context (1s)"),
                           ("image", "building image base (step 2/5, 12s)")])
         self.assertFalse((self.run_dir / "live-state.json").exists())
+
+
+class ImageStageFailureFlowTest(ImageStageCase):
+    """A failed stage of two folders whose logs come in short pieces, the connection lost while the second is read:
+    what came is kept, the failure's code stays as the server gave it, and the release comes after the reads."""
+
+    def failing(self, error):
+        logs = {"base": b"base " * 20, "ci": b"ci build output " * 4}
+        outcome = {"error": error, "logs": [{"folder": "base", "size": len(logs["base"]), "complete": True},
+                                            {"folder": "ci", "size": len(logs["ci"]), "complete": True}]}
+        fake = self.fake([poll(current={"folder": "base", "mode": "waiting", "elapsed": 3}),
+                          poll(state="failed", outcome=outcome)], logs=logs, need=(), chunk=7, lost={"ci": 2})
+        code, report = self.run_with(fake, self.spec)
+        return fake, code, report, logs
+
+    def check(self, error):
+        fake, code, report, logs = self.failing(error)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(self.failed(report)["reason"].startswith(error["code"] + ":"))  # the break changes no code
+        meta = report["meta"]["image_build"]
+        self.assertEqual((meta["error"]["code"], meta["log_incomplete"]), (error["code"], ["ci"]))
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), logs["base"])
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), logs["ci"][:14])  # two answers of 7
+        from progon.summary import build_log_lines, summary_lines
+        self.assertIn("image ci: the full build log did not arrive (14 of %d bytes kept)" % len(logs["ci"]),
+                      summary_lines(report)[0])
+        shown = "\n".join(build_log_lines(self.run_dir, report))
+        self.assertIn(logs["base"].decode(), shown)
+        self.assertIn(logs["ci"][:14].decode(), shown)
+        actions = fake.actions()
+        self.assertLess(max(i for i, c in enumerate(actions) if c == "image-build --log"), actions.index("release"))
+        self.assertNotIn("upload", actions)
+
+    def test_a_builder_refusal(self):
+        self.check({"code": "image_builder_unavailable", "message": "the builder is gone",
+                    "details": {"folder": "base"}})
+
+    def test_a_wait_past_the_time_limit(self):
+        self.check({"code": "image_build_timeout", "message": "waited too long",
+                    "details": {"folder": "base", "mode": "wait", "started_steps": 0}})
+
+    def test_the_meta_of_a_stage_run_only_adds_its_own_field(self):
+        _, staged = self.run_with(self.fake(self.green_polls()), self.spec)
+        self.run_dir = self.home / "runs" / "demo-unit-2"  # the same run without the stage, in a directory of its own
+        (self.run_dir / "src").mkdir(parents=True)
+        (self.run_dir / "src" / "a.go").write_text("package p\n")
+        store.write_json(self.run_dir / "plan.json", PLAN)
+        _, ordinary = self.run_with(FakeServer(self.clock, default_replies()), SPEC)
+        self.assertLessEqual(set(ordinary["meta"]) - {"image"}, set(staged["meta"]))
+        self.assertEqual(set(staged["meta"]) - set(ordinary["meta"]), {"image_build"})
 
 
 class RunnerCpuTest(RunFlowCase):

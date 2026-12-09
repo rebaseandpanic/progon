@@ -151,5 +151,44 @@ class OldReportCompletenessTest(unittest.TestCase):
         self.assertEqual(self.read(mutation)["completeness"], "counter")
 
 
+class ImageBuildMetaTest(unittest.TestCase):
+    """meta.image_build: each image of the stage and the stage's own time, only added to meta."""
+
+    def test_the_fields_of_each_image_and_of_the_stage(self):
+        stage = {"state": "succeeded", "seconds": 640, "image_id": "sha256:" + "c" * 64,
+                 "images": [{"folder": "base", "key": "a" * 64, "image_id": "sha256:" + "b" * 64, "result": "built",
+                             "seconds": 600, "registry_checked": True, "evicted": {"count": 0}}]}
+        logs = [{"folder": "base", "size": 10, "kept": 10, "complete": True, "error": None},
+                {"folder": "ci", "size": 10, "kept": 4, "complete": True, "error": "vm1 image-build: ssh_failed (x)"}]
+        meta = model.new_image_build("ci", stage, logs)
+        self.assertEqual(set(meta), {"final", "state", "seconds", "images", "error", "logs", "log_incomplete"})
+        self.assertEqual((meta["final"], meta["state"], meta["seconds"], meta["error"]), ("ci", "succeeded", 640, None))
+        self.assertEqual(meta["images"], [{"folder": "base", "key": "a" * 64, "result": "built", "seconds": 600,
+                                           "image_id": "sha256:" + "b" * 64, "registry_checked": True}])
+        self.assertEqual(meta["logs"], [{"folder": "base", "size": 10, "kept": 10, "complete": True},
+                                        {"folder": "ci", "size": 10, "kept": 4, "complete": True}])
+        self.assertEqual(meta["log_incomplete"], ["ci"])
+
+    def test_a_failure_keeps_its_code_place_and_bounded_tail(self):
+        stage = {"state": "failed", "error": {"code": "image_build_timeout", "message": "m", "details": {
+            "folder": "base", "step": 2, "mode": "build", "tail": ["y" * 500] * 30}}}
+        error = model.new_image_build("ci", stage, [])["error"]
+        self.assertEqual((error["code"], error["folder"], error["step"], error["mode"]),
+                         ("image_build_timeout", "base", 2, "build"))
+        self.assertEqual(len(error["tail"]), 20)
+        self.assertEqual(max(len(line) for line in error["tail"]), 200)
+
+    def test_it_is_written_and_read_with_the_report_and_changes_no_other_field(self):
+        plain = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        data = model.new_report({"run_id": "demo-unit-1", "project": "demo", "kind": "unit"})
+        data["meta"]["image_build"] = model.new_image_build("ci", {"state": "succeeded", "images": []}, [])
+        path = Path(tempfile.mkdtemp()) / "report.json"
+        self.addCleanup(shutil.rmtree, path.parent)
+        model.write_report(path, data)
+        read = model.read_report(path)
+        self.assertEqual(read["meta"]["image_build"]["final"], "ci")
+        self.assertEqual({k: v for k, v in read["meta"].items() if k != "image_build"}, plain["meta"])
+
+
 if __name__ == "__main__":
     unittest.main()

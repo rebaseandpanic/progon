@@ -182,6 +182,14 @@ def summary_lines(group, parts):
         lines.append(images[0][1])
     else:
         lines += ["part %d: %s" % (number, text) for number, text in images]
+    # the project image's folders each part used: likewise one set of lines, or each part's own
+    from .summary import image_build_lines
+    built = [(part.number, image_build_lines(part.report["meta"]["image_build"])) for part in parts
+             if (part.report or {}).get("meta", {}).get("image_build")]
+    if built and len({tuple(texts) for _, texts in built}) == 1 and len(built) == len(parts):
+        lines += built[0][1]
+    else:
+        lines += ["part %d: %s" % (number, text) for number, texts in built for text in texts]
     # the tool version each part ran (parts may install different releases): likewise one line or one per part
     tools = [(part.number, "tool: %s %s" % (part.report["meta"]["tool"]["name"], part.report["meta"]["tool"]["version"]))
              for part in parts if (part.report or {}).get("meta", {}).get("tool")]

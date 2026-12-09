@@ -1018,5 +1018,49 @@ class SkippedLinesTest(unittest.TestCase):
         self.assertEqual(skipped_lines(report(passing(2))), ["no skipped tests"])
 
 
+def image_build(stage, logs=()):
+    return model.new_image_build("ci", stage, [dict({"error": None}, **log) for log in logs])
+
+
+class ImageBuildSummaryTest(unittest.TestCase):
+    """The image stage in the summary: a line per folder of the chain, the block of a failed build."""
+
+    def lines(self, stage, logs=(), stages=()):
+        data = report(passing(1), stages=stages)
+        data["meta"]["image_build"] = image_build(stage, logs)
+        return summary_lines(data)[0]
+
+    def test_each_folder_of_the_chain_has_its_own_line(self):
+        stage = {"state": "succeeded", "seconds": 700, "images": [
+            {"folder": "base", "key": "a" * 64, "result": "built", "seconds": 600, "registry_checked": True},
+            {"folder": "tools", "key": "b" * 64, "result": "waited", "seconds": 42, "registry_checked": True},
+            {"folder": "ci", "key": "c" * 64, "result": "present", "seconds": 0, "registry_checked": False}]}
+        lines = [l for l in self.lines(stage) if l.startswith("image ")]
+        self.assertEqual(lines, ["image base: built aaaaaaaaaaaa in 600s", "image tools: waited bbbbbbbbbbbb 42s",
+                                 "image ci: present cccccccccccc, registry not checked"])
+
+    def test_a_failed_build_names_the_folder_the_step_and_at_most_20_lines_of_its_output(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "message": "step 3 exited 1",
+                                              "details": {"folder": "base", "step": 3,
+                                                          "tail": ["line %d " % n + "x" * 300 for n in range(25)]}}}
+        lines = self.lines(stage, [{"folder": "base", "size": 9, "kept": 9, "complete": True}],
+                          stages=[model.new_stage("image", "fail", "image_build_failed: step 3 exited 1")])
+        self.assertIn("image base: image_build_failed at step 3, the last lines of its build:", lines)
+        tail = [l for l in lines if l.startswith("  | ")]
+        self.assertEqual(len(tail), 20)
+        self.assertTrue(tail[0].startswith("  | line 5 "))
+        self.assertTrue(all(len(l) <= 200 + 4 for l in tail))
+        self.assertIn("build log: progon show demo-unit-1 --build-log", lines)
+
+    def test_a_log_that_did_not_arrive_whole_is_said(self):
+        stage = {"state": "failed",
+                 "error": {"code": "image_build_timeout", "details": {"folder": "ci", "mode": "wait"}}}
+        lines = self.lines(stage, [{"folder": "ci", "size": 100, "kept": 40, "complete": True}])
+        self.assertIn("image ci: the full build log did not arrive (40 of 100 bytes kept)", lines)
+
+    def test_a_run_without_the_stage_has_none_of_these_lines(self):
+        self.assertFalse([l for l in summary_lines(report(passing(1)))[0] if l.startswith(("image ", "build log"))])
+
+
 if __name__ == "__main__":
     unittest.main()

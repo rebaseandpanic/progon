@@ -301,3 +301,37 @@ def read_report(path):
     if mutation is not None and "completeness" not in mutation:
         mutation["completeness"] = completeness(mutation)
     return report
+
+
+IMAGE_RESULTS = ("built", "present", "waited")
+IMAGE_TAIL_LINES = 20  # the failure's last lines of build output the report keeps, each at most IMAGE_TAIL_CHARS
+IMAGE_TAIL_CHARS = 200
+
+
+def new_image_build(final, stage, logs):
+    """meta.image_build: the project image's stage of a kind with image_build, from its outcome (protocol §3 "Image
+    stage") and the logs the client read. `images`: each folder of the chain, neighbours first, `{folder, key,
+    result, seconds, image_id, registry_checked}`; `seconds` the whole stage; `error` of a failed stage `{code,
+    message, folder, step, mode, tail}`; `logs` `{folder, size, kept, complete}` and `log_incomplete` the folders
+    whose full log did not arrive whole."""
+    stage = stage if isinstance(stage, dict) else {}
+    images = []
+    for image in stage.get("images") or []:
+        if not isinstance(image, dict) or not isinstance(image.get("folder"), str):
+            continue
+        images.append({"folder": image["folder"], "key": image.get("key"),
+                       "result": image.get("result") if image.get("result") in IMAGE_RESULTS else None,
+                       "seconds": image.get("seconds"), "image_id": image.get("image_id"),
+                       "registry_checked": image.get("registry_checked")})
+    error = None
+    if isinstance(stage.get("error"), dict):
+        raw = stage["error"]
+        details = raw.get("details") if isinstance(raw.get("details"), dict) else {}
+        tail = [str(line)[:IMAGE_TAIL_CHARS] for line in (details.get("tail") or []) if isinstance(line, str)]
+        error = {"code": raw.get("code"), "message": raw.get("message"), "folder": details.get("folder"),
+                 "step": details.get("step"), "mode": details.get("mode"), "tail": tail[-IMAGE_TAIL_LINES:]}
+    kept = [{"folder": log["folder"], "size": log["size"], "kept": log["kept"], "complete": log["complete"]}
+            for log in logs or []]
+    incomplete = [log["folder"] for log in logs or [] if log.get("error") or log["kept"] < log["size"]]
+    return {"final": final, "state": stage.get("state"), "seconds": stage.get("seconds"), "images": images,
+            "error": error, "logs": kept, "log_incomplete": incomplete}

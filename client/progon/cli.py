@@ -494,7 +494,7 @@ def cmd_check(config, project, kind, args):
 
 
 SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--all", "--accepted", "--timeouts",
-              "--errors")
+              "--errors", "--build-log")
 # The views that take one value after them: a filter, which may also come after `--`.
 SHOW_VALUE_VIEWS = ("--skipped", "--survived", "--timeouts", "--errors")
 
@@ -824,6 +824,11 @@ def cmd_show(config, args):
         return _show_timeouts(report.get("mutation"), selector, as_json)
     if "--errors" in selector.views:
         return _show_errors(report.get("mutation"), selector, as_json)
+    if selector.only("--build-log"):
+        from .summary import build_log_lines
+        for line in build_log_lines(run_dir, report):
+            _emit(line)
+        return 0
     if selector.only("--infra"):
         from .summary import infra_lines
         if as_json:
@@ -998,6 +1003,17 @@ def _show_group(config, group_dir, selector, as_json):
         view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
         show = _show_timeouts if "--timeouts" in selector.views else _show_errors
         return show(group.merged_mutation(parts), selector, as_json, view)
+    if selector.only("--build-log"):
+        from .summary import build_log_lines
+        # each part built or took its own image on its own VM: per part, named
+        for part in parts:
+            if part.report is None:
+                _emit("part %d %s: no report (%s)" % (part.number, part.run_id, part.status))
+                continue
+            _emit("part %d %s:" % (part.number, part.run_id))
+            for line in build_log_lines(part.run_dir, part.report):
+                _emit("  " + line)
+        return 0
     if selector.only("--infra"):
         from .summary import infra_lines
         # each part's own: memory and exports are per part, never summed

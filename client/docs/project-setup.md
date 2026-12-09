@@ -67,7 +67,9 @@ tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid 
 512 MiB, 10000 entries); it is never part of the sources' snapshot. Another folder is named as
 `progon.local/<name>` (a literal, no tag; no cycle; at most 8 deep). The build is stage `image` of the run
 on its VM, before the sources (`progon status`: `building image <folder> (step i/n, …)`); its logs land in
-`image/<folder>.log` of the run directory; the tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
+`image/<folder>.log` of the run directory, printed by `progon show <run> --build-log`; the summary has a line per
+folder (`image <folder>: built <key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the
+folder, the step and its last lines; the tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
 before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build
 project images: none ready is `image_builder_unavailable` with each VM's reason (an older progon-server, a builder
 not set up, a passing reason). The full rules: "Building the runner image" in

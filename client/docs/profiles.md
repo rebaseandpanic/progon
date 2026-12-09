@@ -262,8 +262,15 @@ goes on, `progon status` says where it is: `building image <folder> (step <i>/<n
 number of steps is known), `waiting for image <folder>: built by another run on this VM (<elapsed>)`, `freeing disk
 for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whole build log is read before the grant
 is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
-that could not be read whole is noted in `server/calls.log`. A stage that fails ends the run at stage `image` with its
-code, the folder and the step; nothing is uploaded or started.
+that could not be read whole is noted in `server/calls.log` and in the summary. A stage that fails ends the run at
+stage `image` with its code, the folder and the step, and the summary adds the last 20 lines of its build output;
+nothing is uploaded or started. The summary has a line per folder of the chain: `image <folder>: built <key12> in
+<N>s`, `image <folder>: present <key12>` or `image <folder>: waited <key12> <N>s` (`, registry not checked` when the
+VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
+part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an
+image the VM had or another run built, that the build had not started its steps, or, for a log that did not
+arrive, the failure's code and its last lines; for a group, per part. `report.json` has the stage in
+`meta.image_build` (model.md).
 
 The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,
 `[[source]]`, `dest` and `exclude` say, and must lie in a git working tree. It sends what a snapshot would take from

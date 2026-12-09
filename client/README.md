@@ -18,9 +18,10 @@ progon <project> mutation --full [--baseline]       # everything; --baseline reu
 progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, each its own request, as one group
 progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
-                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>] | --build-log] [--json]
+                   [-- <value>]
 progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] |
-                     --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]   # a value that starts with -
+                     --timeouts [<file>] | --errors [<file>] | --infra | --build-log] [--json] [-- <value>]   # a value that starts with -
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions

@@ -44,7 +44,14 @@ A small, complete example (a Go mutation run with a fixture):
 (the files a `--since` change touched), `vm_notes` (the summary lines about
 skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, a split's group summary as
 `WARNING: part <N>: ...`),
-`ignored_tests` (how many tests the profile's test policy ignored), `image` (the image the run used: `reference`, the
+`ignored_tests` (how many tests the profile's test policy ignored), `image_build` (a kind with `image_build`, once
+its image stage gave an outcome: `final`, the kind's folder; `state` `succeeded` or `failed`; `seconds`, the whole
+stage; `images`, each folder of the chain, neighbours first, `{folder, key, result, seconds, image_id,
+registry_checked}` with `result` `built`, `present` (the VM had it) or `waited` (another run on the VM built it);
+`error` of a failed stage, else null, `{code, message, folder, step, mode, tail}` with at most 20 lines of at most 200
+characters; `logs`, `{folder, size, kept, complete}` of each folder's build log read into `image/<folder>.log` of the
+run directory; `log_incomplete`, the folders whose log did not arrive whole; the summary's `image <folder>: ...`
+lines), `image` (the image the run used: `reference`, the
 profile's; `id`, the image the server answered, which the run started from (with `image_setup` the image built from the
 base); `digest`, the registry digest of that image (with `image_setup`, of the base)
 `name@sha256:...`, null for an image without one or from a server before digests; `checked_at`, when the server last
