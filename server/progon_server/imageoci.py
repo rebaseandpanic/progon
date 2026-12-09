@@ -81,8 +81,9 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
         _ensure_layout(oci)
         with contextlib.ExitStack() as stack:
             with bound.oci_lock(stop=stop, sleep=sleep):
+                index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
-                existing = _find_root(_read_index(oci), root)
+                existing = _find_root(index, root)
                 if existing is not None:
                     return existing
                 # registered under the lock, the only place recovery runs: a starting writer is never taken for a
@@ -93,11 +94,11 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
             for digest in missing:
                 _write_blob(oci, incoming, tar, members, digest, needed[digest])
             with bound.oci_lock(stop=stop, sleep=sleep):
+                index = _read_index(oci)
                 _recover(oci, keep=writer)
                 absent = [digest for digest in needed if not _blob_path(oci, digest).exists()]
                 if absent:
                     raise LayoutError("blobs of the image are missing after their write: %s" % ", ".join(absent[:3]))
-                index = _read_index(oci)
                 existing = _find_root(index, root)
                 if existing is not None:
                     return existing
@@ -177,8 +178,8 @@ def remove_roots(bound, roots, protected=(), stop=imagestore.never, sleep=time.s
     oci = layout_path(bound)
     _ensure_layout(oci)
     with bound.oci_lock(stop=stop, sleep=sleep):
+        index = _read_index(oci)  # read whole before anything is recovered
         _recover(oci)
-        index = _read_index(oci)
         going = {root for root in roots if root not in set(protected)}
         kept, removed = [], []
         for descriptor in index["manifests"]:
@@ -196,8 +197,9 @@ def collect(bound, stop=imagestore.never, sleep=time.sleep):
     oci = layout_path(bound)
     _ensure_layout(oci)
     with bound.oci_lock(stop=stop, sleep=sleep):
+        index = _read_index(oci)  # read whole before anything is recovered
         _recover(oci)
-        _sweep(oci, _read_index(oci))
+        _sweep(oci, index)
 
 
 def roots(bound):
@@ -455,14 +457,17 @@ def _blob_path(oci, digest):
 
 
 def _read_index(oci):
-    """The index: empty when it is missing. One that cannot be read whole (larger than DOCUMENT_LIMIT, not JSON, not
-    an index) is a LayoutError: nothing is added, removed or swept on it, since what it names is unknown."""
+    """The index: empty when it is missing. One that cannot be read whole (unreadable, larger than DOCUMENT_LIMIT, not
+    JSON, not an index, a root that is not a descriptor of a manifest or index by its sha256 digest) is a LayoutError:
+    nothing is recovered, added, removed or swept on it, since what it names is unknown."""
     path = oci / "index.json"
     try:
         with open(path, "rb") as handle:
             data = handle.read(DOCUMENT_LIMIT + 1)
     except FileNotFoundError:
         return {"schemaVersion": 2, "mediaType": INDEX_MEDIA_TYPES[0], "manifests": []}
+    except OSError as exc:
+        raise LayoutError("%s cannot be read: %s" % (path, exc.strerror or exc)) from exc
     if len(data) > DOCUMENT_LIMIT:
         raise LayoutError("%s is larger than %d bytes" % (path, DOCUMENT_LIMIT))
     try:
@@ -470,9 +475,16 @@ def _read_index(oci):
     except ValueError:
         raise LayoutError("%s is not JSON" % path)
     if not isinstance(index, dict) or not isinstance(index.get("manifests"), list) \
-            or not all(isinstance(descriptor, dict) for descriptor in index["manifests"]):
+            or not all(_root_descriptor(descriptor) for descriptor in index["manifests"]):
         raise LayoutError("%s is not an image index" % path)
     return index
+
+
+def _root_descriptor(descriptor):
+    """Whether an entry of the index is a descriptor the walk can follow: a sha256 digest and a known media type."""
+    return isinstance(descriptor, dict) and isinstance(descriptor.get("digest"), str) \
+        and DIGEST_PATTERN.fullmatch(descriptor["digest"]) is not None \
+        and (descriptor.get("mediaType") in MANIFEST_MEDIA_TYPES or descriptor.get("mediaType") in INDEX_MEDIA_TYPES)
 
 
 def _write_index(oci, index):

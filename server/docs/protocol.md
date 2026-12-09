@@ -185,9 +185,10 @@ oci/incoming/<w>/            its temporary blob files
 - Recovery: whoever takes `oci.lock` next removes what a dead writer left (its flock is free): its claim, temporary
   files and directory, and a temporary `index.json`; blobs it linked without publishing its root reach nothing and go
   with the next sweep. The index therefore never names a missing blob.
-- A missing `index.json` is an empty layout. One that cannot be read whole (larger than 4 MiB, not JSON, not an image
-  index) is an error: nothing is added, removed or swept while it is so, since what it names is unknown. An index that
-  would be larger than 4 MiB is never written.
+- A missing `index.json` is an empty layout. One that cannot be read whole (a read error, larger than 4 MiB, not JSON,
+  not an image index, a root that is not a descriptor of a manifest or index by its `sha256:` digest) is an error:
+  nothing is recovered, added, removed or swept while it is so, since what it names is unknown; the holder of
+  `oci.lock` reads the index before it recovers anything. An index that would be larger than 4 MiB is never written.
 - The unique size of a root, what evicting it frees on the store's filesystem, counts its blobs that no other root
   and no living writer reaches.
 

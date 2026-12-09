@@ -380,26 +380,51 @@ class RecoveryTest(LayoutCase):
 class IndexIntegrityTest(LayoutCase):
     """An index that cannot be read whole is an error: nothing is swept on it, since what it names is unknown."""
 
-    def test_an_unreadable_index_removes_no_blob(self):
+    def layout_files(self):
+        """Every file and directory under `oci/` with the content of each file: what an operation may not change."""
+        found = {}
+        for directory, directories, files in os.walk(self.oci):
+            for name in directories:
+                found[os.path.relpath(os.path.join(directory, name), self.oci)] = None
+            for name in files:
+                path = os.path.join(directory, name)
+                found[os.path.relpath(path, self.oci)] = Path(path).read_bytes()
+        return found
+
+    def test_an_unreadable_index_changes_nothing_in_the_layout(self):
         image = self.image("named")
         self.add(image)
+        descriptor = json.loads((self.oci / "index.json").read_text())["manifests"][0]
         cases = {
             "not JSON": b'{"manifests": [',
             "not an index": b'{"schemaVersion": 2}',
             "descriptors of another type": b'{"manifests": ["sha256:00"]}',
+            "a descriptor without a digest": b'{"manifests": [{}]}',
+            "a digest that is not sha256": _json({"manifests": [dict(descriptor, digest=["sha256:00"])]}),
+            "a media type the walk does not know": _json({"manifests": [
+                dict(descriptor, mediaType="application/vnd.example.unknown+json")]}),
             "larger than the limit": b'{"manifests": [], "pad": "' + b"x" * imageoci.DOCUMENT_LIMIT + b'"}',
+            "a directory": None,
         }
+        # what a dead writer left, which recovery would remove: it must stay while the index cannot be read
+        (self.oci / "incoming" / "0123456789abcdef").mkdir(parents=True)
+        (self.oci / "incoming" / "0123456789abcdef.json").write_text('{"digests": []}')
+        (self.oci / "index.json.tmp-dead").write_text("{}")
         for label, content in cases.items():
             with self.subTest(label):
-                (self.oci / "index.json").write_bytes(content)
-                blobs = self.blob_names()
+                index = self.oci / "index.json"
+                if content is None:
+                    index.unlink()
+                    index.mkdir()
+                else:
+                    index.write_bytes(content)
+                before = self.layout_files()
                 for operation in (lambda: imageoci.collect(self.store, sleep=quick),
-                                  lambda: imageoci.remove_roots(self.store, ["ext:none"], sleep=quick),
+                                  lambda: imageoci.remove_roots(self.store, ["ext:" + image.digest], sleep=quick),
                                   lambda: self.add(self.image("another"))):
                     with self.assertRaises(imageoci.LayoutError):
                         operation()
-                self.assertEqual(self.blob_names(), blobs)
-                self.assertEqual((self.oci / "index.json").read_bytes(), content)
+                self.assertEqual(self.layout_files(), before)
 
     def test_a_missing_index_is_an_empty_layout(self):
         image = self.image("first")
