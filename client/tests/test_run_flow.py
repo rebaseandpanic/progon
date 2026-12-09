@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import tarfile
@@ -2233,6 +2234,7 @@ class OutcomeCase(unittest.TestCase):
 
         def emit(line, final=False):
             line = line.replace(str(home), "<home>")  # each run has a home of its own: its paths compare as one
+            line = re.sub(r"\b\d\d:\d\d:\d\d\b", "<time>", line)  # wall-clock stamps differ when runs cross a second
             events.append(("line", line))
             if on_line is not None:
                 on_line(line, clock)
