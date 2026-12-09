@@ -41,6 +41,7 @@ rows = [
     "image-build-fail broken",
     "image-build-fail again",
     "image-build-mode mode",
+    "image-build-roots roots",
     "image-build-run run",
     "image-build-run broker",
     "image-build-run musl",

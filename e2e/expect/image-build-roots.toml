@@ -1,0 +1,21 @@
+# One image key of one folder (.progon/images/roots: a new file in it each set, then a long step), the row of
+# `e2e/run.sh --also-root ROOT2 'image-build-roots roots'` (e2e/README.md, "Two roots of one VM"): its chain is that
+# folder alone, so the run that builds it is the only builder, and a run from the second root that arrives while it
+# builds can only wait for it.
+# roots: in the set, and as the first run of the two roots: the folder built, one test (checks/roots.sh), exit 0. The
+#   run from the second root: the folder waited, the same image id.
+project = "image-build-roots"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "roots"
+
+[[row]]
+kind = "roots"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["busybox"]
+images = { roots = "built" }
+summary_lines = ["image roots: built "]

@@ -1,0 +1,16 @@
+# e2e: one image key of one folder (.progon/images/roots, a long last step), asked from two roots of one VM with
+# `e2e/run.sh --also-root ROOT2 'image-build-roots roots'` (e2e/expect/image-build-roots.toml); in the set, one run
+# that builds it. The row runs this profile in its scenario tree (e2e/.work/image-build-roots): `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+
+[kind.roots]
+image_build = "roots"
+prepare = [
+    '''v=$(busybox --help 2>&1 | head -n 1 | cut -d' ' -f2) && [ -n "$v" ] && echo "e2e-version: busybox $v"''',
+]
+[kind.roots.selection]
+default = ["checks/roots.sh"]
