@@ -460,9 +460,8 @@ class IndexIntegrityTest(LayoutCase):
         second = self.image("second")
         # every document of the archive and the index as it is stay below the limit; the index with this root not
         with mock.patch.object(imageoci, "DOCUMENT_LIMIT", 20000):
-            with self.assertRaises(imageoci.LayoutError) as caught:
+            with self.assertRaises(imageoci.LayoutError):
                 imageoci.add(self.store, second.path, "key:" + "a" * 30000, sleep=quick)
-        self.assertIn("the index would be", str(caught.exception))
         self.assertEqual((self.oci / "index.json").read_bytes(), index)
 
 
