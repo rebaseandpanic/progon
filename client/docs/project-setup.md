@@ -70,7 +70,8 @@ on its VM, before the sources (`progon status`: `building image <folder> (step i
 `image/<folder>.log` of the run directory, printed by `progon show <run> --build-log` (`show <group>
 --build-log`: per part; text only, `--json` is refused); the summary has a line per folder (`image <folder>: built
 <key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the folder, the step and its last
-lines; a log that did not arrive whole is said in the summary (`the full build log did not arrive (K of N bytes
+lines (a timeout says whether the build or the wait for another run's build ran out; Ctrl-C or `progon cancel`
+cancels the stage, keeps its logs, releases; 50 s without an answer of the VM gives the stage up); a log that did not arrive whole is said in the summary (`the full build log did not arrive (K of N bytes
 kept)`) and listed in `meta.image_build.log_incomplete`; `report.json` keeps the stage in `meta.image_build`; the
 tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
 before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build

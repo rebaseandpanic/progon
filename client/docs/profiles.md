@@ -264,7 +264,13 @@ for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whol
 is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
 that could not be read whole is noted in `server/calls.log` and in the summary. A stage that fails ends the run at
 stage `image` with its code, the folder and the step, and the summary adds the last 20 lines of its build output;
-nothing is uploaded or started. The summary has a line per folder of the chain: `image <folder>: built <key12> in
+nothing is uploaded or started. Past `image_build_timeout_seconds` the line says which limit ran out: `image
+<folder>: image_build_timeout (the build took longer than image_build_timeout_seconds)`, or `... while it waited for
+another run's build of the image (...; that build goes on)` with what that build had logged so far. Ctrl-C or
+`progon cancel` during the stage cancels it on the VM, reads the logs it has to its end, then releases the grant
+(`CANCELLED`, the line `image <folder>: image_grant_closed (the run was cancelled)`). A poll of the stage that gets no
+answer is tried again every 5 s; with no answer for 50 s (the VM stops the stage 60 s after its last poll) the run
+fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. The summary has a line per folder of the chain: `image <folder>: built <key12> in
 <N>s`, `image <folder>: present <key12>` or `image <folder>: waited <key12> <N>s` (`, registry not checked` when the
 VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
 part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an

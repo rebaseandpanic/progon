@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import tarfile
 import tempfile
 import threading
@@ -22,6 +23,7 @@ from progon.adapters.mutation import MutationAdapter
 from progon.config import IDENTITY_VARIABLES, Config, load_config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
+from progon.server import Interrupted
 from progon.summary import verdict
 from tests.test_mutation_modes import ModeCase, git
 
@@ -614,8 +616,10 @@ def poll(state="running", need=(), current=None, log=b"", at=0, outcome=None):
 
 
 class ImageStageServer(FakeServer):
-    """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock; `--log`
-    answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`."""
+    """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock (a poll
+    `("reset", s)` fails as SSH does after s seconds, `("hang",)` gets no answer until its network timeout); `--log`
+    answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`.
+    `interrupt_on` (action, n): the n-th call of that action is interrupted (SIGTERM, then the call's interrupt)."""
 
     def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=(), chunk=None):
         super().__init__(clock, replies)
@@ -626,6 +630,9 @@ class ImageStageServer(FakeServer):
         self.stage = []  # (action, argv, timeout) of every image-build call, in order
         self.live_states = []  # live-state.json as each poll found it
         self.run_dir = None
+        self.interrupt_on = None
+        self.seen = {}  # action: its calls so far
+        self.poll_calls = []  # (clock at the call, its network timeout) of every poll
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         if argv[2] == "status":
@@ -642,6 +649,11 @@ class ImageStageServer(FakeServer):
         self.calls.append((host, "image-build " + action))
         self.argvs.append(list(argv))
         self.stage.append((action, list(argv), timeout, data))
+        self.seen[action] = self.seen.get(action, 0) + 1
+        if self.interrupt_on == (action, self.seen[action]):
+            os.kill(os.getpid(), signal.SIGTERM)
+            if interrupt is not None and interrupt():
+                raise Interrupted()
         if action == "--begin":
             return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
         if action == "--context":
@@ -649,8 +661,16 @@ class ImageStageServer(FakeServer):
         if action == "--poll":
             path = self.run_dir / "live-state.json"
             self.live_states.append(json.loads(path.read_text()) if path.is_file() else None)
+            self.poll_calls.append((self.clock.now, timeout))
+            item = self.polls.pop(0)
+            if isinstance(item, tuple):
+                if item[0] == "hang":
+                    self.clock.now += timeout
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                self.clock.now += item[1]
+                return 255, b"", b"ssh: connection reset"
             self.clock.now += self.poll_seconds
-            return ok(**self.polls.pop(0))
+            return ok(**item)
         if action == "--log":
             folder = argv[argv.index("--folder") + 1]
             if folder in self.lost:
@@ -884,6 +904,137 @@ class ImageStageFailureFlowTest(ImageStageCase):
         _, ordinary = self.run_with(FakeServer(self.clock, default_replies()), SPEC)
         self.assertLessEqual(set(ordinary["meta"]) - {"image"}, set(staged["meta"]))
         self.assertEqual(set(staged["meta"]) - set(ordinary["meta"]), {"image_build"})
+
+
+CANCELLED_OUTCOME = {"error": {"code": "image_grant_closed", "message": "the image stage was cancelled",
+                               "details": {"folder": "base", "step": None, "reason": "cancelled"}},
+                     "logs": [{"folder": "base", "size": 12, "complete": True}]}
+CANCELLED_LOGS = {"base": b"base so far\n", "ci": b"ci build log"}
+
+
+class ImageStageInterruptTest(ImageStageCase):
+    """Ctrl-C or `progon cancel` anywhere in the stage (begin, a folder sent, a poll, a log read): one `--cancel`, the
+    stage followed to its outcome and every log read to it, none of it interrupted again, then the release; nothing
+    is packed, uploaded or started."""
+
+    def interrupted_at(self, action, n, polls, logs=CANCELLED_LOGS):
+        fake = self.fake(polls, logs=dict(logs), poll_seconds=5)
+        fake.interrupt_on = (action, n)
+        code, report = self.run_with(fake, self.spec)
+        actions = fake.actions()
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(actions.count("image-build --cancel"), 1)
+        cancel = actions.index("image-build --cancel")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual(actions[-1], "release")
+        self.assertIn("image-build --log", actions[cancel:])  # the logs are read after the cancel, before the release
+        meta = report["meta"]["image_build"]
+        self.assertEqual(meta["log_incomplete"], [])
+        return fake, actions[cancel:], meta
+
+    def test_an_interrupt_in_begin(self):
+        _, after, meta = self.interrupted_at("--begin", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), CANCELLED_LOGS["base"])
+        self.assertEqual(meta["error"]["code"], "image_grant_closed")
+
+    def test_an_interrupt_while_a_folder_is_sent(self):
+        _, after, _ = self.interrupted_at("--context", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+
+    def test_an_interrupt_in_a_poll(self):
+        fake, after, _ = self.interrupted_at(
+            "--poll", 2, [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
+                               log=b"step 1\n"),
+                          poll(state="failed", outcome=CANCELLED_OUTCOME, log=b"cancelled\n", at=7)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+        self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"step 1\ncancelled\n")
+        self.assertEqual(fake.stage[-2][1][fake.stage[-2][1].index("--log-offset") + 1], "7")  # read on from its end
+
+    def test_an_interrupt_while_a_log_is_read_after_a_stage_that_succeeded(self):
+        _, after, meta = self.interrupted_at("--log", 1, self.green_polls(),
+                                             logs={"base": LONG_LOG, "ci": b"ci build log"})
+        self.assertNotIn("image-build --poll", after)  # the outcome is known: only the logs are read again
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+        self.assertEqual(meta["state"], "succeeded")
+
+
+class ImageStageTimeoutTest(ImageStageCase):
+    """A stage past its limit: the build's own and a wait for another run's build say so differently; nothing runs."""
+
+    def timed_out(self, mode):
+        outcome = {"error": {"code": "image_build_timeout", "message": "the image stage took longer than its 1800 s",
+                             "details": {"folder": "base", "step": None, "mode": mode, "started_steps": True,
+                                         "tail": ["#3 RUN make"]}},
+                   "logs": [{"folder": "base", "size": 4, "complete": True}]}
+        fake = self.fake([poll(state="failed", outcome=outcome)], logs={"base": b"log\n"}, need=())
+        _, report = self.run_with(fake, self.spec)
+        self.assertNotIn("upload", fake.actions())
+        self.assertNotIn("start", fake.actions())
+        from progon.summary import summary_lines
+        return "\n".join(summary_lines(report)[0])
+
+    def test_a_build_past_its_limit(self):
+        shown = self.timed_out("build")
+        self.assertIn("image base: image_build_timeout (the build took longer than image_build_timeout_seconds)",
+                      shown)
+        self.assertNotIn("waited", shown)
+
+    def test_a_wait_past_its_limit(self):
+        shown = self.timed_out("wait")
+        self.assertIn("image base: image_build_timeout while it waited for another run's build of the image", shown)
+        self.assertNotIn("the build took longer", shown)
+
+
+class ImageStageSessionTest(ImageStageCase):
+    """Polls that get no answer: tried again every 5 s within 50 s of the last answer (the server's boundary is 60 s),
+    no call going past it; then the stage is given up and the grant released."""
+
+    def test_polls_without_an_answer_are_tried_every_5_seconds_and_the_same_stage_is_followed_to_its_outcome(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
+                      log=b"a\n"),
+                 ("reset", 0), ("reset", 0), ("reset", 0),
+                 poll(state="succeeded", outcome=SUCCEEDED, log=b"b\n", at=2)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        starts = [at for at, _ in fake.poll_calls]
+        self.assertEqual([b - a for a, b in zip(starts[1:], starts[2:])], [5, 5, 5])
+        actions = fake.actions()
+        self.assertEqual(actions.count("image-build --begin"), 1)  # the same stage, no second begin
+        self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"a\nb\n")
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+
+    def test_without_an_answer_for_50_seconds_the_client_gives_the_stage_up_before_the_servers_boundary(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1}),
+                 ("reset", 44), ("hang",)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        code, report = self.run_with(fake, self.spec)
+        answered = fake.poll_calls[0][0] + 5
+        last_start, last_timeout = fake.poll_calls[-1]
+        self.assertEqual(last_start - answered, 49)  # tried again at the 49th second ...
+        self.assertLessEqual(last_start + last_timeout, answered + 50)  # ... with a timeout that ends at the boundary
+        self.assertEqual(len(fake.poll_calls), 3)  # and none after it
+        self.assertLess(self.clock.now - answered, 60)
+        actions = fake.actions()
+        self.assertEqual(actions[-1], "release")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("no answer of the image stage for 50 s", self.failed(report)["reason"])
+
+    def test_each_poll_waits_on_the_server_at_most_until_its_timeout_reaches_the_boundary(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1}),
+                 ("reset", 20), poll(state="succeeded", outcome=SUCCEEDED)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        self.run_with(fake, self.spec)
+        held = [int(argv[argv.index("--seconds") + 1]) for action, argv, _, _ in fake.stage if action == "--poll"]
+        self.assertEqual(held[:2], [25, 25])  # a whole hold while the session has room for it and its slack
+        self.assertEqual(held[2], 5)  # 25 s left: 5 s on the server and 20 s of slack
+        self.assertEqual(fake.poll_calls[2][1], 25)
 
 
 class RunnerCpuTest(RunFlowCase):

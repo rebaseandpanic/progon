@@ -1170,8 +1170,15 @@ def image_failure_lines(image_build, run_id):
     if error:
         folder = error.get("folder") or image_build.get("final")
         at = " at step %s" % error["step"] if error.get("step") is not None else ""
-        lines.append("image %s: %s%s%s" % (folder, error.get("code"), at,
-                                          ", the last lines of its build:" if error.get("tail") else ""))
+        why = ""
+        if error.get("code") == "image_build_timeout":
+            why = (" while it waited for another run's build of the image (image_build_timeout_seconds; that build "
+                   "goes on)" if error.get("mode") == "wait" else " (the build took longer than "
+                   "image_build_timeout_seconds)")
+        elif error.get("code") == "image_grant_closed" and "cancel" in (error.get("message") or ""):
+            why = " (the run was cancelled)"
+        lines.append("image %s: %s%s%s%s" % (folder, error.get("code"), why, at,
+                                            ", the last lines of its build:" if error.get("tail") else ""))
         lines += ["  | " + line for line in error.get("tail") or []]
     logs = {log["folder"]: log for log in image_build.get("logs") or []}
     for folder in image_build.get("log_incomplete") or []:

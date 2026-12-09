@@ -483,21 +483,23 @@ class Grant:
         """`image-build --context --tree T`: `archive`, a binary file, is the gzip tar of the folder of `tree`."""
         return self._call("image-build", ["--context", "--tree", tree], stdin=archive, interrupt=interrupt)
 
-    def image_build_poll(self, seconds, log_offset, interrupt=None):
+    def image_build_poll(self, seconds, log_offset, interrupt=None, timeout=None):
         """`image-build --poll`: the stage's state, the folders it needs, where it is, its log from `log_offset`, and
-        `outcome` once it has ended. The call may wait `seconds` on the server."""
+        `outcome` once it has ended. The call may wait `seconds` on the server; its network timeout is `seconds` +
+        IMAGE_BUILD_POLL_SLACK, or `timeout` when that is shorter."""
         seconds = max(0, min(int(seconds), IMAGE_BUILD_POLL_MAX))
+        limit = seconds + IMAGE_BUILD_POLL_SLACK
         return self._call("image-build", ["--poll", "--seconds", str(seconds), "--log-offset", str(int(log_offset))],
-                          interrupt=interrupt, timeout=seconds + IMAGE_BUILD_POLL_SLACK)
+                          interrupt=interrupt, timeout=limit if timeout is None else min(limit, timeout))
 
-    def image_build_log(self, folder, offset, max_bytes=IMAGE_LOG_MAX_BYTES, interrupt=None):
+    def image_build_log(self, folder, offset, max_bytes=IMAGE_LOG_MAX_BYTES, interrupt=None, timeout=None):
         """`image-build --log`: the bytes [offset, offset + max_bytes) of one folder's full build log."""
         return self._call("image-build", ["--log", "--folder", folder, "--offset", str(int(offset)),
-                                          "--max-bytes", str(int(max_bytes))], interrupt=interrupt)
+                                          "--max-bytes", str(int(max_bytes))], interrupt=interrupt, timeout=timeout)
 
-    def image_build_cancel(self):
+    def image_build_cancel(self, timeout=None):
         """`image-build --cancel`: the stage's executor stops within a second."""
-        return self._call("image-build", ["--cancel"])
+        return self._call("image-build", ["--cancel"], timeout=timeout)
 
     def upload(self, archive, interrupt=None):
         """`archive` is a binary file holding the tar.gz of the sources."""
