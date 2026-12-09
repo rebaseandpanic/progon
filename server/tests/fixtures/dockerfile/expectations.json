@@ -134,6 +134,10 @@
     "refuse-platform.Dockerfile": {"refusal": {"rule": "platform", "line": 1}},
     "refuse-network-host.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
     "refuse-security-insecure.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
+    "refuse-network-host-separate.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
+    "refuse-network-host-quoted.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
+    "refuse-security-insecure-separate.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
+    "refuse-security-insecure-quoted.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
     "refuse-stage-cycle.Dockerfile": {"refusal": {"rule": "stage_cycle", "line": 4}}
   },
   "triggers": [
@@ -152,6 +156,8 @@
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY /only", "refusal": {"rule": "copy_arguments"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=progon.local/tools:1 /a /a", "refusal": {"rule": "local_reference"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network=host true", "refusal": {"rule": "network_host"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network 'Host' true", "refusal": {"rule": "network_host"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network=none true", "refs": []},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=1 /a /a", "refusal": {"rule": "stage_index"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "FROM alpine", "refusal": {"rule": "dockerfile_syntax"}}
   ]
