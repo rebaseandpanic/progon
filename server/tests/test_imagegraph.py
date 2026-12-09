@@ -139,6 +139,19 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(order, ["f%d" % index for index in range(8, 0, -1)])
         self.assertEqual(self.refused(folders(9), final="f1").details["rule"], "chain_depth")
 
+    def test_a_folder_settled_through_a_short_path_counts_again_through_a_longer_one(self):
+        def folders(intermediates):
+            texts = {"app": "FROM progon.local/shared\nCOPY --from=progon.local/m1 /a /a\n",
+                     "m%d" % intermediates: "FROM progon.local/shared\n", "shared": "FROM alpine\n"}
+            texts.update({"m%d" % index: "FROM progon.local/m%d\n" % (index + 1) for index in range(1, intermediates)})
+            return texts
+
+        order, _ = self.run_chain(folders(6))  # app, m1..m6, shared: eight deep
+        self.assertEqual(order[0], "shared")
+        error = self.refused(folders(7))  # app, m1..m7, shared: nine deep, shared settled first from app directly
+        self.assertEqual((error.details["rule"], error.details["folders"]),
+                         ("chain_depth", ["app"] + ["m%d" % index for index in range(1, 8)] + ["shared"]))
+
     def test_triggers_known_once_a_neighbour_is_settled_are_unfolded(self):
         known = {}
 

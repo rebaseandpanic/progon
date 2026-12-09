@@ -119,11 +119,16 @@ def chain(graphs, final, triggers_of, settle):
     built on it). Returns {folder: Reach} of the folders reached. A neighbour that was not sent, a folder that reaches
     itself or a chain deeper than CHAIN_DEPTH is `image_build_invalid`."""
     settled = {}
+    below = {}  # folder: the longest chain from it down, itself first; a folder settled through a short path is
+    # checked again when a longer one reaches it
+
+    def too_deep(folders):
+        return ProgonError("image_build_invalid", "the chain of image folders is deeper than %d" % CHAIN_DEPTH,
+                           {"rule": "chain_depth", "folders": folders})
 
     def visit(folder, path):
         if len(path) >= CHAIN_DEPTH:
-            raise ProgonError("image_build_invalid", "the chain of image folders is deeper than %d" % CHAIN_DEPTH,
-                              {"rule": "chain_depth", "folders": path + [folder]})
+            raise too_deep(path + [folder])
         path = path + [folder]
         while True:
             found = reach(graphs[folder], lambda ref: triggers_of(folder, ref))
@@ -137,6 +142,10 @@ def chain(graphs, final, triggers_of, settle):
                 visit(name, path)
             if not new:
                 break  # every neighbour is settled: triggers they bring are in `found`
+        longest = max((below[name] for name in found.neighbours()), key=len, default=[])
+        if len(path) + len(longest) > CHAIN_DEPTH:
+            raise too_deep(path + longest)
+        below[folder] = [folder] + longest
         settle(folder, found)
         settled[folder] = found
 
