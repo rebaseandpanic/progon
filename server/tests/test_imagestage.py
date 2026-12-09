@@ -177,8 +177,9 @@ class Case(unittest.TestCase):
                                for name, (data, tree, entries) in self.sent.items()]}
         answer = self.ok(grant, "--begin", stdin=json.dumps(request).encode())
         if send:
-            for name in answer["need"]:
-                self.send(grant, name)
+            named = {tree: name for name, (_, tree, _) in self.sent.items()}  # `need` lists trees (protocol §3)
+            for tree in answer["need"]:
+                self.send(grant, named[tree])
         return answer
 
     def send(self, grant, name):
