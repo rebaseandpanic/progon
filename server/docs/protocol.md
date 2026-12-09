@@ -335,14 +335,16 @@ image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `hea
 A store not made or not bound yet is `ready`: the first `acquire --image-build` makes and binds it. A builder image
 missing from the VM is no reason: the image stage pulls it as a run with `buildkit` does.
 
-`acquire --image-build` does not trust `status`: it reads `server.toml` and the id files again, asks the daemon
-(`GET /info`) whether it keeps images in containerd, records the answer in `daemon.json` of an existing store that can
-serve (`{image_store: containerd|classic, checked_at}`; a store not made yet is not made for it) and refuses a
-classic one before any binding, then binds the image store with the daemon (the volume, `anchor.json`; every later acquire checks the daemon against the
-anchor), before it takes any lock and before a grant is made. A refusal is `image_builder_unavailable` (exit 10,
-`details{reason, hint}`, with `cause` and `path` for a store reason) and makes no grant; the reasons are those of the
-table. A grant so acquired names `image_build` in `features` (in a replay too, which must repeat the flag: it is part
-of the request's fingerprint). An `acquire` without the flag does none of this, on a VM that cannot build too.
+`acquire --image-build` of a new request does not trust `status`: it reads `server.toml` and the id files again, asks
+the daemon (`GET /info`) whether it keeps images in containerd, records the answer in `daemon.json` of an existing
+store that can serve (`{image_store: containerd|classic, checked_at}`; a store not made yet is not made for it) and
+refuses a classic one before any binding, then binds the image store with the daemon (the volume, `anchor.json`; every
+later acquire checks the daemon against the anchor). It does so outside the root's locks and before a grant is made.
+A refusal is `image_builder_unavailable` (exit 10, `details{reason, hint}`, with `cause` and `path` for a store reason)
+and makes no grant; the reasons are those of the table. A replay of a request that has a grant is not checked: it
+answers as that grant does (its token, `idempotency_conflict`, or the grant's own end), whatever readiness is now. A
+grant so acquired names `image_build` in `features` (in a replay too, which must repeat the flag: it is part of the
+request's fingerprint). An `acquire` without the flag does none of this, on a VM that cannot build too.
 
 Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
 `image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,

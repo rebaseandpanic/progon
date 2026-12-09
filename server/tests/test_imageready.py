@@ -220,6 +220,21 @@ class AcquireTest(ReadyCase):
         self.assertEqual((code, document["replayed"]), (0, True))
         self.assertIn("image_build", document["features"])
 
+    def test_a_replay_answers_as_its_grant_whatever_readiness_is_now(self):
+        _, first = self.acquire()
+        self.write_health(False, 30)  # the VM cannot build any more
+        self.site.docker.info["ID"] = OTHER_DAEMON
+        code, document = self.acquire()
+        self.assertEqual((code, document["replayed"], document["grant_id"]), (0, True, first["grant_id"]))
+        self.assertIn("image_build", document["features"])
+
+    def test_a_replay_with_another_request_is_an_idempotency_conflict_whatever_readiness_is_now(self):
+        self.acquire()
+        self.write_health(False, 30)
+        code, document = self.acquire(image_build=False)  # the same key, another request
+        self.assertEqual(document["error"]["code"], "idempotency_conflict")
+        self.assertNotEqual(code, 0)
+
     def test_a_daemon_other_than_the_anchor_is_refused_without_a_grant(self):
         self.acquire()
         self.site.docker.info["ID"] = OTHER_DAEMON

@@ -123,10 +123,6 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
 
     from . import imageready, release  # release depends on this module, imageready through buildkit
     store.ensure_layout(ctx.root)
-    if image_build:
-        # Checked again here, whatever `status` said, before any lock and before a grant is made: the configuration,
-        # and the image store bound with the daemon (Docker is asked; a refusal makes no grant).
-        imageready.require(ctx)
     # Other grants' expiries and cleanups run in a detached gc pass, never in this request: a stuck cleanup must not
     # delay admission on the VM (what it frees is admitted by a later acquire).
     (ctx.spawn_gc or release.spawn_gc)(ctx)
@@ -148,6 +144,11 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+    if image_build:
+        # A new request only (a replay answers as its grant does, whatever readiness is now), outside the root's
+        # locks: checked again whatever `status` said, the configuration and the image store bound with the daemon
+        # (Docker is asked; a refusal makes no grant).
+        imageready.require(ctx)
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
     while True:
