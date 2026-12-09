@@ -619,7 +619,7 @@ and one with Docker and a BuildKit daemon:
 
 | Field | Type, range | Default | Notes |
 |---|---|---|---|
-| `image` | image reference | required | present on the host (`image` first), else `image_missing`; the id of the grant's own image stage's final image starts a project image (below); a reference to the repository of project images in any spelling (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`) → `invalid_spec` with `details{field: image, reason: reserved}` |
+| `image` | image reference | required | present on the host (`image` first), else `image_missing`; the id of the grant's own image stage's final image starts a project image (below); a reference to the repository of project images in any spelling (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, the registry host in any case) → `invalid_spec` with `details{field: image, reason: reserved}` |
 | `command` | non-empty list of strings | required | |
 | `timeout_seconds` | integer 1..86400 | required | the lease is this plus `lease_grace_seconds` |
 | `cpu` | number > 0, a whole number of nanoCPUs (at most 9 decimals) | the grant's | |
@@ -1109,7 +1109,8 @@ same image. A reference in another grant's namespace is `not_found` to the run (
 
 Project images. The repository of key images (`progon-image`, §2 "Image store") is the server's, in every spelling
 Docker reads as it (`progon-image[:<t>]`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`,
-`index.docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, `progon-image:<t>@sha256:...`). Under such a
+`index.docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, `progon-image:<t>@sha256:...`), its registry
+host in any case (`DOCKER.IO/library/progon-image:<t>`, `INDEX.DOCKER.IO/library/progon-image:<t>`). Under such a
 name an image is absent to a read, `not_found` (404): inspect, create (so `docker run` and `docker create`), save and
 `history`; and a change is refused `reserved_name` (403, `details{name}`), before anything reaches the daemon: a pull
 (`fromImage`), a build's tag (`t`), a commit's `repo`, a load whose archive names it (in `index.json` or

@@ -1069,8 +1069,10 @@ class KeyImageVisibilityTest(PolicyCase):
         config = {"User": "", "ExposedPorts": {}, "Volumes": None, "Labels": dict(RUN_LABELS)}
         self.run_image = self.docker.add_config_image("progon-image:" + KEY, config)
         self.run_id = self.run_image["Id"]
-        # The daemon finds the image under every spelling of its name and its manifest digest.
-        for spelling in ("library/", "docker.io/library/", "index.docker.io/library/"):
+        # The daemon finds the image under every spelling of its name and its manifest digest (a registry host with
+        # capitals too, as a daemon that folded the host would).
+        for spelling in ("library/", "docker.io/library/", "index.docker.io/library/", "DOCKER.IO/library/",
+                         "INDEX.DOCKER.IO/library/"):
             self.docker.images[spelling + "progon-image:" + KEY] = self.run_image
         self.run_image["RepoDigests"] = ["progon-image@" + MANIFEST, "docker.io/library/progon-image@" + MANIFEST]
         self.broker.features["runner_image"] = self.run_id  # the stage's image, by its id
@@ -1082,7 +1084,9 @@ class KeyImageVisibilityTest(PolicyCase):
     def forms(key):
         """The reserved name of the key image `key` in each spelling Docker reads as the same repository."""
         return ["progon-image:" + key, "library/progon-image:" + key, "docker.io/library/progon-image:" + key,
-                "index.docker.io/library/progon-image:" + key, "progon-image@" + MANIFEST,
+                "index.docker.io/library/progon-image:" + key, "DOCKER.IO/library/progon-image:" + key,
+                "INDEX.DOCKER.IO/library/progon-image:" + key, "Docker.Io/progon-image:" + key,
+                "DOCKER.IO/library/progon-image@" + MANIFEST, "progon-image@" + MANIFEST,
                 "docker.io/library/progon-image@" + MANIFEST, f"progon-image:{key}@{MANIFEST}", "progon-image"]
 
     def test_a_read_under_the_reserved_name_finds_no_image_in_any_spelling(self):

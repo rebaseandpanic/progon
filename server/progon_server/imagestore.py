@@ -117,12 +117,18 @@ def image_reference(key):
 
 def is_reserved(reference):
     """Whether `reference` names the repository of key images, in any spelling Docker reads as it
-    (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`)."""
+    (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`),
+    its registry host in any case (`DOCKER.IO/library/progon-image:<t>`): a host name is case-insensitive, while a
+    repository path is lowercase in every reference Docker accepts."""
     try:
         domain, path, _, _ = dockerfile.split_reference(reference)
     except ValueError:
         return False
-    return domain == "docker.io" and path == ["library", REPOSITORY]
+    # The parser takes a host with a capital letter as given: neither folded nor `library/` added under it.
+    domain = domain.lower()
+    if domain == "index.docker.io":
+        domain = "docker.io"
+    return domain == "docker.io" and path in (["library", REPOSITORY], [REPOSITORY])
 
 
 # ---- binding -------------------------------------------------------------------------------------------------------

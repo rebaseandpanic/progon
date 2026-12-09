@@ -1460,7 +1460,9 @@ class ReservedImageTest(unittest.TestCase):
         grant = site.grant()
         for reference in ("progon-image:" + "a" * 64, "docker.io/library/progon-image:t", "library/progon-image:t",
                           "index.docker.io/library/progon-image:t", "docker.io/progon-image:t", "progon-image",
-                          "progon-image@sha256:" + "b" * 64, "progon-image:t@sha256:" + "c" * 64):
+                          "progon-image@sha256:" + "b" * 64, "progon-image:t@sha256:" + "c" * 64,
+                          "DOCKER.IO/library/progon-image:t", "INDEX.DOCKER.IO/library/progon-image:t",
+                          "Docker.Io/progon-image:t"):
             with self.subTest(reference=reference):
                 code, document, _ = site.start(grant, image=reference)
                 self.assertEqual(document["error"]["code"], "invalid_spec")
