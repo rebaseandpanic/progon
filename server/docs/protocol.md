@@ -342,8 +342,9 @@ A store not made or not bound yet is `ready`: the first `acquire --image-build` 
 missing from the VM is no reason: the image stage pulls it as a run with `buildkit` does.
 
 `acquire --image-build` of a new request does not trust `status`: it reads `server.toml` and the id files again, asks
-the daemon (`GET /info`) whether it keeps images in containerd, records the answer in `daemon.json` of an existing
-store that can serve (`{image_store: containerd|classic, checked_at}`, a classic answer each time it is seen, so
+the daemon (`GET /info`) whether it keeps images in containerd, checks the image store as a bind does before it
+writes (§2: the directory, `format`, `anchor.json` against the daemon, the volume's labels; a store that cannot serve
+is refused for that and left unchanged), records the answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`, a classic answer each time it is seen, so
 `status` names it for the next 600 s; a store not made yet is not made for it) and refuses a classic one before any
 binding, then binds the image store with the daemon (the volume, `anchor.json`; every
 later acquire checks the daemon against the anchor). It does so outside the root's locks and before a grant is made.

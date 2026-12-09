@@ -101,7 +101,10 @@ def require(ctx):
     try:
         info = ctx.docker.daemon_info()
         containerd = imagestore.containerd_image_store(info)
-        _record_image_store(ctx, containerd)
+        # what is there is checked whole, writing nothing, before the record is written: a store that cannot serve
+        # this daemon is refused for that and left as it is
+        path = imagestore.check_binding(ctx.config, ctx.docker, info)[0]
+        _record_image_store(ctx, path, containerd)
         if not containerd:
             raise refusal("image_store_not_containerd")
         bound = imagestore.bind(ctx.config, ctx.docker, info)
@@ -122,22 +125,17 @@ def require(ctx):
     return bound
 
 
-def _record_image_store(ctx, containerd):
-    """Record in an existing store which image store the daemon has, so that `status` can say it without Docker. A
-    store that is not there or cannot serve is left as it is (its own reason shows in `bind`)."""
-    try:
-        path = imagestore.check_files(ctx.config)
-        if not os.path.isdir(path):
-            return
-        value = "containerd" if containerd else "classic"
-        found = _read_json(os.path.join(path, DAEMON_FILE))
-        if containerd and isinstance(found, dict) and found.get("image_store") == value:
-            return  # a classic record is written again: its `checked_at` is what keeps it counting
-        store.write_json(os.path.join(path, DAEMON_FILE), {"image_store": value, "checked_at": store.iso(ctx.now())})
-    except imagestore.Unusable:
+def _record_image_store(ctx, path, containerd):
+    """Record in the existing store at `path`, which `imagestore.check_binding` found able to serve this daemon, which
+    image store the daemon has, so that `status` can say it without Docker. A store not made yet is not made for it.
+    An OSError is raised."""
+    if not os.path.isdir(path):
         return
-    except OSError:
-        raise refusal("check_unavailable")
+    value = "containerd" if containerd else "classic"
+    found = _read_json(os.path.join(path, DAEMON_FILE))
+    if containerd and isinstance(found, dict) and found.get("image_store") == value:
+        return  # a classic record is written again: its `checked_at` is what keeps it counting
+    store.write_json(os.path.join(path, DAEMON_FILE), {"image_store": value, "checked_at": store.iso(ctx.now())})
 
 
 def recorded_classic(path, now):

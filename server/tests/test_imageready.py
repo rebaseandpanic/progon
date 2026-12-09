@@ -375,6 +375,36 @@ class ContainerdImageStoreTest(ReadyCase):
                 (self.store_path() / "daemon.json").write_text(json.dumps(record))
                 self.assertEqual(self.field()["state"], "ready")
 
+    def test_a_store_that_cannot_serve_the_daemon_gets_no_record(self):
+        other_volume = {"progon.image-store.path": "/srv/other-image-store",
+                        "progon.image-store.daemon": self.site.docker.info["ID"]}
+        other_anchor = {"daemon_id": OTHER_DAEMON, "path": str(self.store_path())}
+        cases = {"the volume names another path": (other_volume, None, "volume_path"),
+                 "the anchor names another daemon": (None, other_anchor, "anchor_daemon")}
+        earlier = {"image_store": "containerd", "checked_at": store.iso(START - 3600)}
+        for label, (volume, anchor, cause) in cases.items():
+            for record in (None, earlier):
+                for classic in (True, False):
+                    with self.subTest(label, record=record, classic=classic):
+                        self.site.docker.volumes.clear()
+                        for path in self.store_path().iterdir():
+                            path.unlink()
+                        if volume is not None:
+                            self.site.docker.add_volume(imagestore.VOLUME, volume)
+                        if anchor is not None:
+                            (self.store_path() / "anchor.json").write_text(json.dumps(anchor))
+                        if record is not None:
+                            (self.store_path() / "daemon.json").write_text(json.dumps(record))
+                        if classic:
+                            self.use_classic_store()
+                        else:
+                            self.site.docker.info["DriverStatus"] = [["driver-type", "io.containerd.snapshotter.v1"]]
+                        before = {path.name: path.read_bytes() for path in self.store_path().iterdir()}
+                        code, document = self.acquire()
+                        self.assertEqual((code, document["error"]["details"]["reason"]), (10, "image_store_conflict"))
+                        self.assertEqual(document["error"]["details"]["cause"], cause)
+                        self.assertEqual({path.name: path.read_bytes() for path in self.store_path().iterdir()}, before)
+
     def test_a_store_not_made_yet_is_not_made_by_a_refusal(self):
         shutil.rmtree(self.store_path())
         self.use_classic_store()

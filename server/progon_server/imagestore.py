@@ -119,17 +119,9 @@ def bind(config, docker, info=None):
     directory. Docker's own failures (`docker_unavailable`, `docker_error`) are the caller's: they say nothing about
     the store.
     """
-    path = Path(os.path.realpath(configured_path(config)))
-    daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
     # Everything that is there is checked before anything is written: a bind that refuses changes nothing, and a
     # store the daemon's roots do not share is never stamped as this daemon's.
-    check_files(config)  # the directory, its format and the anchor's path, when they are there
-    anchored = os.path.lexists(path / "anchor.json")
-    if anchored:
-        _check_anchor(path, daemon_id)
-    volume = docker.inspect_volume(VOLUME)
-    if volume is not None:
-        _check_volume_labels(volume, path, daemon_id)
+    path, daemon_id, anchored, volume = check_binding(config, docker, info)
     # The writes, in their order: format, the volume, the anchor.
     _prepare_directory(path)
     _check_format(path)
@@ -142,6 +134,22 @@ def bind(config, docker, info=None):
         _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
         _check_anchor(path, daemon_id)  # a concurrent first bind may have won: check what is there
     return Store(path, daemon_id)
+
+
+def check_binding(config, docker, info=None):
+    """The checks of `bind` that write nothing: (path, daemon_id, anchored, volume) when what is there may serve this
+    daemon, else Unusable. The directory, its format and anchor are checked when they are there, the anchor against
+    the daemon, and the daemon's volume (None when absent) against the path. `info` is as in `bind`."""
+    path = Path(os.path.realpath(configured_path(config)))
+    daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
+    check_files(config)  # the directory, its format and the anchor's path, when they are there
+    anchored = os.path.lexists(path / "anchor.json")
+    if anchored:
+        _check_anchor(path, daemon_id)
+    volume = docker.inspect_volume(VOLUME)
+    if volume is not None:
+        _check_volume_labels(volume, path, daemon_id)
+    return path, daemon_id, anchored, volume
 
 
 def check_files(config):
