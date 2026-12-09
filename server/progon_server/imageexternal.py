@@ -52,12 +52,16 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
     """Make the image `reference` resolved to `manifest_digest` (and `config_digest`, when the registry named it) a
     root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size}. Nothing is done
     for an image already there."""
-    known = image_store.read_manifest(manifest_digest)
     name = imageoci.root_name("ext", manifest_digest)
-    if known is not None and name in imageoci.roots(image_store):
+    known = _materialized(image_store, manifest_digest, name)
+    if known is not None:
         return known
     target = pinned(reference, manifest_digest)
-    with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep):
+    with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep), \
+            image_store.external_lock(manifest_digest, stop=stop, sleep=sleep):
+        known = _materialized(image_store, manifest_digest, name)  # another root of the daemon may have done it
+        if known is not None:
+            return known
         _require_floor("docker", daemon.root_dir(), floor_bytes, statvfs)
         _require_floor("image_store", image_store.path, floor_bytes, statvfs)
         existed = daemon.has_image(target)
@@ -68,8 +72,8 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
                 daemon.pull(target, stop)
             daemon.export(target, archive, stop)
             if ours:
-                ours = False
                 daemon.remove(target)  # before the root is published, and long before a builder starts
+                ours = False
             descriptor = _add(image_store, archive, name, manifest_digest, stop, sleep)
         except BaseException:
             if ours:
@@ -86,6 +90,14 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
                               % (target, record["config_digest"], config_digest), {"command": "images/get"})
         store.write_json(image_store.manifest_path(manifest_digest), record)
         return record
+
+
+def _materialized(image_store, manifest_digest, name):
+    """The record of an image whose root is in `oci/`, else None."""
+    known = image_store.read_manifest(manifest_digest)
+    if known is not None and name in imageoci.roots(image_store):
+        return known
+    return None
 
 
 def export_neighbour(image_store, daemon, key, *, floor_bytes, stop=never, sleep=time.sleep, statvfs=os.statvfs):

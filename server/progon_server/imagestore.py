@@ -22,12 +22,14 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
                          config_digest, checked_at}
   externals/manifests/<hex of a manifest digest>.json  what that image is made of: {config_digest, onbuild[], size};
                          both outlive the image's bytes
+  externals/locks/<hex of a manifest digest>.lock  flock of that image's materialization, for every root of the
+                         daemon (imageexternal)
   contexts/<hex of tree>/, contexts/meta/<hex of tree>.json  a received image folder and its syntactic graph
                          (imagecontext)
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
 
-Lock order: a key's lock, then evict.lock, then ledger.lock, then oci.lock. A store lock is taken after any lock of a
-root (protocol §2) and no root lock while one is held.
+Lock order: a key's lock, then an external image's lock, then evict.lock, then ledger.lock, then oci.lock. A store
+lock is taken after any lock of a root (protocol §2) and no root lock while one is held.
 """
 
 import contextlib
@@ -405,6 +407,14 @@ class Store:
     def try_key_lock(self, key):
         """Try the build of `key` once: yields whether it is held."""
         return attempt(self._key_lock_path(key), shared=False)
+
+    def external_lock(self, digest, stop=never, sleep=time.sleep):
+        """Hold the materialization of the external image `digest` (exclusive) for every root of the daemon: its pull,
+        export and removal from the daemon, and its root in `oci/`."""
+        if not _valid_image_id(digest):
+            raise ValueError("a manifest digest is sha256: and 64 hex digits")
+        path = self.path / "externals" / "locks" / (digest[len("sha256:"):] + ".lock")
+        return hold(path, shared=False, stop=stop, sleep=sleep)
 
     def ledger_lock(self, stop=never, sleep=time.sleep):
         return hold(self.path / "ledger.lock", shared=False, stop=stop, sleep=sleep)

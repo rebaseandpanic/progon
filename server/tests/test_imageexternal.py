@@ -11,6 +11,7 @@ import os
 import shutil
 import tarfile
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -76,6 +77,8 @@ class FakeDaemon:
         self.root, self.archives = root_dir, archives  # {pinned reference: Archive}
         self.present, self.calls = set(), []
         self.export_error = None  # raised by an export instead of writing it
+        self.remove_errors = []  # raised by the next removals, one each, the name kept
+        self.during_pull = None  # callable run while a pull is in progress
 
     def root_dir(self):
         return self.root
@@ -87,6 +90,8 @@ class FakeDaemon:
     def pull(self, reference, stop=imagestore.never):
         self.calls.append(("pull", reference))
         self.present.add(reference)
+        if self.during_pull is not None:
+            self.during_pull()
 
     def export(self, reference, target, stop=imagestore.never):
         self.calls.append(("export", reference))
@@ -96,6 +101,8 @@ class FakeDaemon:
 
     def remove(self, reference):
         self.calls.append(("remove", reference))
+        if self.remove_errors:
+            raise self.remove_errors.pop(0)
         self.present.discard(reference)
 
 
@@ -110,11 +117,12 @@ class Case(unittest.TestCase):
         self.target = "docker.io/library/alpine@" + self.image.digest
         self.daemon = FakeDaemon(str(self.dir), {self.target: self.image})
 
-    def materialize(self, **options):
+    def materialize(self, root=None, **options):
         options.setdefault("floor_bytes", 0)
         options.setdefault("statvfs", lambda _path: PLENTY)
         options.setdefault("sleep", lambda _seconds: None)
-        return imageexternal.materialize(self.store, self.root, self.daemon, REFERENCE, self.image.digest, **options)
+        return imageexternal.materialize(self.store, root or self.root, self.daemon, REFERENCE, self.image.digest,
+                                         **options)
 
     def root_names(self):
         if not (self.dir / "store" / "oci" / "index.json").exists():
@@ -192,6 +200,54 @@ class MaterializeTest(Case):
         imageexternal.export_neighbour(self.store, self.daemon, key, floor_bytes=0, statvfs=lambda _path: PLENTY)
         self.assertEqual(self.daemon.calls, [("export", imagestore.image_reference(key))])
         self.assertEqual(self.root_names(), ["key:" + key])
+
+
+class TwoRootsTest(Case):
+    """Two roots of one daemon materializing the same image."""
+
+    def test_a_second_root_waits_for_the_first_and_takes_its_result_without_a_pull(self):
+        pulling, second_waits, waited = threading.Event(), threading.Event(), []
+        results, errors = {}, []
+
+        def run(name, root, sleep):
+            try:
+                results[name] = self.materialize(root=root, sleep=sleep)
+            except BaseException as exc:  # reported by the assertions below
+                errors.append(exc)
+
+        def during_pull():  # the first root holds its pulled copy until the second root has come
+            pulling.set()
+            waited.append(second_waits.wait(10))
+
+        def second_sleep(_seconds):  # the second root waits for the image's lock
+            second_waits.set()
+            time.sleep(0.01)
+
+        # Without the image's lock the second root would find the first's copy, take it for an earlier one, and export
+        # it after the first removed it.
+        self.daemon.during_pull = during_pull
+        first = threading.Thread(target=run, args=("first", self.dir / "root-1", lambda _seconds: None))
+        first.start()
+        self.assertTrue(pulling.wait(10))
+        second = threading.Thread(target=run, args=("second", self.dir / "root-2", second_sleep))
+        second.start()
+        first.join(20)
+        second.join(20)
+        self.assertEqual((errors, waited), ([], [True]))
+        self.assertEqual(results["second"], results["first"])
+        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "pull", "export", "remove"])
+        self.assertEqual(self.daemon.present, set())
+        self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
+
+    def test_a_failed_removal_of_its_own_copy_is_tried_again_and_the_first_failure_reported(self):
+        self.daemon.remove_errors = [ProgonError("remove_failed", "first", {}),
+                                     ProgonError("remove_failed", "again", {})]
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize()
+        self.assertEqual((caught.exception.code, caught.exception.message), ("remove_failed", "first"))
+        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "pull", "export", "remove", "remove"])
+        self.assertEqual(self.root_names(), [])
+        self.assertIsNone(self.store.read_manifest(self.image.digest))
 
 
 class StopTest(Case):

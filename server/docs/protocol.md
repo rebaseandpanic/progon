@@ -125,6 +125,7 @@ same directory.
   externals/manifests/<x>.json  {config_digest, onbuild[], size}: what the image of manifest `sha256:<x>` is made of,
                              known once its config has been read; both outlive the image's bytes
   externals/incoming/<r>.tar an image's export while it is added to `oci/`; never read
+  externals/locks/<x>.lock   flock of the materialization of the image of manifest `sha256:<x>`, for every root
   contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
   contexts/meta/<x>.json     {tree, graph}: that folder's syntactic graph; kept when the folder is evicted
   contexts/incoming/<r>/     a folder while it is received; never read
@@ -162,8 +163,8 @@ an existing tag is never adopted.
 Locks. Store locks are flocks of their own open files: a holder in another root, process or thread conflicts alike.
 A wait tries a held lock again every second and stops within that second when what it waits for ends (a cancel, the
 grant closing, the session lost, the stage's limit); a wait that ends in the lock checks that once more and lets the
-lock go when it ended meanwhile. The order is a key's lock, then `evict.lock`, then `ledger.lock`,
-then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
+lock go when it ended meanwhile. The order is a key's lock, then an external image's lock, then `evict.lock`, then
+`ledger.lock`, then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
 
 External references. A build's external image is named as the builder names it: registry and `library/` explicit,
 `:latest` when it has neither tag nor digest (`docker.io/library/alpine:latest`). Before any key is computed, each one
@@ -187,8 +188,10 @@ when the stage stops. An image whose `externals/manifests` record is missing, or
 ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
 
 Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key
-that is not ready, or for an image whose config was never read. Under the root's preparation flock (its wait ends
-when the stage stops), with the disk floor free on the daemon's filesystem and the store's: `docker pull --platform
+that is not ready, or for an image whose config was never read. Under the root's preparation flock and then the
+image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
+daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
+with the disk floor free on the daemon's filesystem and the store's: `docker pull --platform
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
 process killed within a second of a stop; `GET /images/get` of that name to `externals/incoming/`; removal of that
 name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
