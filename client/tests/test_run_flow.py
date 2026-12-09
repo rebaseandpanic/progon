@@ -628,6 +628,13 @@ class ImageStageServer(FakeServer):
         self.run_dir = None
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] == "status":
+            # a VM that can build project images now: the only kind a run of an image_build kind goes to
+            code, out, err = super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+            reply = json.loads(out)
+            reply["image_build"] = {"state": "ready", "reason": None, "hint": None, "evictable_mib": 0,
+                                    "measured_at": "2026-12-09T10:00:00Z"}
+            return code, json.dumps(reply).encode(), err
         if argv[2] != "image-build":
             return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
         data = None if stdin is None else stdin if isinstance(stdin, bytes) else stdin.read()
