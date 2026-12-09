@@ -108,26 +108,23 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 return descriptor
 
 
-def image_of(archive, digest):
-    """The digest of the linux/amd64 image manifest that `digest` names in the archive `archive` (a `GET /images/get`
-    tar): `digest` itself when it is an image manifest, the linux/amd64 child the archive holds when it is an index (a
-    multi-platform image pinned by its index digest). None for an index without one; anything else is a LayoutError."""
-    if DIGEST_PATTERN.fullmatch(digest or "") is None:
-        raise ValueError("a manifest digest is sha256:<64 hex>")
+def archive_roots(archive):
+    """The digests the index of a `GET /images/get` archive names: an export of one platform names that platform's image
+    manifest, never the multi-platform index it came from."""
     with tarfile.open(archive, "r:*") as tar:
-        members = _blob_members(tar)
-        if digest not in members:
-            raise LayoutError("the archive lacks %s" % digest)
-        document = _archive_document(tar, members, digest)
-        if _is_image_manifest(document):
-            return digest
-        if not isinstance(document, dict) or not isinstance(document.get("manifests"), list):
-            raise LayoutError("%s of the archive is neither an image manifest nor an index" % digest)
-        found = {image["digest"] for image in _platform_images(tar, members, {"mediaType": INDEX_MEDIA_TYPES[0],
-                                                                                "digest": digest})}
-        if len(found) > 1:
-            raise LayoutError("the index %s holds %d linux/amd64 images" % (digest, len(found)))
-        return next(iter(found), None)
+        index = _archive_index(tar)
+    return [descriptor.get("digest") for descriptor in (index or {}).get("manifests") or ()
+            if isinstance(descriptor, dict)]
+
+
+def _archive_index(tar):
+    """The archive's `index.json`, None when it is missing or not JSON."""
+    member = next((m for m in tar.getmembers() if m.name.lstrip("./") == "index.json"), None)
+    source = tar.extractfile(member) if member is not None and member.isfile() else None
+    try:
+        return json.loads(source.read()) if source is not None else None
+    except ValueError:
+        return None
 
 
 @contextlib.contextmanager
@@ -379,12 +376,7 @@ def _manifest_descriptor(tar, members, wanted):
             raise LayoutError("image %s is for %s, not linux/amd64" % (wanted, _platform_text(platform)))
         return {"mediaType": document.get("mediaType") or MANIFEST_MEDIA_TYPES[0], "digest": wanted,
                 "size": members[wanted].size}
-    member = next((m for m in tar.getmembers() if m.name.lstrip("./") == "index.json"), None)
-    source = tar.extractfile(member) if member is not None and member.isfile() else None
-    try:
-        index = json.loads(source.read()) if source is not None else None
-    except ValueError:
-        index = None
+    index = _archive_index(tar)
     candidates = {}
     for descriptor in (index or {}).get("manifests") or ():
         for found in _platform_images(tar, members, descriptor):

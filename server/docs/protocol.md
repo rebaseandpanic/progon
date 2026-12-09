@@ -182,9 +182,12 @@ gets the digest of its linux/amd64 manifest and of that image's config, without 
 
 A reference pinned by digest keeps that digest as the key's input whether it names an image manifest or a
 multi-platform index, so a build of the pin has the same key before and after its image is materialized. A pinned
-index stands for its linux/amd64 child: the pull of `<name>@<index digest>` selects it, the export must list it for
-linux/amd64 under that index (an index without one is `image_base_not_found`), and the record of the pin names it as
-`image_digest`; a later resolution of the pin reads that record and asks no registry.
+index stands for its linux/amd64 child, which the daemon names once the pin is pulled: `GET /v1.48/images/<name>@<index
+digest>/json?manifests=1` gives the image's target (`Descriptor`, which must be the pin) and the children of that index
+(`Manifests`), of which the one available linux/amd64 image is taken (none is `image_base_not_found`). The daemon is
+asked rather than the registry because it is the copy that is exported, and the export of one platform holds that
+child as its root without the index. The record of the pin names the child as `image_digest`; a later resolution of
+the pin reads that record and asks neither the registry nor the daemon.
 
 The registry's answer is a list of manifests, one per platform, or a lone manifest. Of a list, the entry whose platform
 is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
@@ -201,13 +204,15 @@ image's lock in the store (`externals/locks/<x>.lock`; both waits end when the s
 daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
 with the disk floor free on the daemon's filesystem and the store's: `docker pull --platform
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
-process killed within a second of a stop; `GET /images/get` of that name to `externals/incoming/`; removal of that
+process killed within a second of a stop; the image it stands for read from the daemon (above: the digest itself,
+or a pinned index's linux/amd64 child); `GET /images/get` of that name to `externals/incoming/`, whose root must be
+that image and nothing else; removal of that
 name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
 touched); the export added to `oci/` as the root `ext:<image digest>` (the linux/amd64 image manifest); then
 `externals/manifests/<x>.json` from the image's config, which must be the one the registry named, under the digest
-resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>` is exported
-into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry answers with
-`manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it
+resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>`
+is exported into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry
+answers with `manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it
 `image_registry_unavailable`.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads

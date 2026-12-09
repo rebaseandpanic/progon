@@ -11,8 +11,9 @@ whose wait ends when the stage stops:
      that copy was there before the pull: an earlier or another grant's copy is never touched;
   3. the file is added to `oci/` as the root `ext:<image manifest digest>` (imageoci), and what the image is made of
      is recorded in `externals/manifests/<hex>.json`: {config_digest, onbuild[], size, image_digest}. A pin of a
-     multi-platform index stands for the linux/amd64 child its index lists: that image is the root, recorded under
-     both digests, `image_digest` naming it.
+     multi-platform index stands for its linux/amd64 child: the daemon names it after the pull (an inspection with
+     the image's manifests), the export must hold it and nothing else as its root, and it is recorded under both
+     digests, `image_digest` naming it.
 
 A neighbour's image (`progon-image:<key>`) is exported into `oci/` as the root `key:<key>` the same way, without a
 pull and without removing it.
@@ -31,7 +32,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import dockerfile, imageoci, imagestore, preparation, store
-from .broker.docker_api import DaemonTransportError, DockerClient, quote
+from .broker.docker_api import DaemonTransportError, DockerClient, DockerError, quote
 from .errors import ProgonError
 from .imagestore import Stopped, never
 
@@ -72,11 +73,15 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
         try:
             if ours:
                 daemon.pull(target, stop)
+            image = _image_of(daemon.manifests(target), reference, manifest_digest)
             daemon.export(target, archive, stop)
             if ours:
                 daemon.remove(target)  # before the root is published, and long before a builder starts
                 ours = False
-            image = _image_of(archive, reference, manifest_digest)
+            roots = imageoci.archive_roots(archive)
+            if roots != [image]:
+                raise ProgonError("docker_error", "the daemon exported %s, not the linux/amd64 image %s of %s"
+                                  % (", ".join(map(str, roots)) or "nothing", image, target), {"command": "images/get"})
             descriptor = _add(image_store, archive, imageoci.root_name("ext", image), image, stop, sleep)
         except BaseException:
             if ours:
@@ -97,17 +102,34 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
         return record
 
 
-def _image_of(archive, reference, manifest_digest):
-    """The linux/amd64 image manifest the export holds for `manifest_digest`."""
-    try:
-        image = imageoci.image_of(archive, manifest_digest)
-    except imageoci.LayoutError as exc:
-        raise ProgonError("docker_error", "the daemon's export does not hold the image: %s" % exc,
-                          {"command": "images/get"}) from None
-    if image is None:
+def _image_of(inspected, reference, manifest_digest):
+    """The linux/amd64 image manifest that stands for `manifest_digest`, from the daemon's inspection of the pulled
+    image (`Descriptor`, its target, and `Manifests`, the target's children): the digest itself when it names an image
+    manifest, else the one available linux/amd64 image the index lists."""
+    target = inspected.get("Descriptor") if isinstance(inspected, dict) else None
+    if not isinstance(target, dict) or target.get("digest") != manifest_digest:
+        raise ProgonError("docker_error", "the daemon's image %s is not the digest %s" % (reference, manifest_digest),
+                          {"command": "images/json"})
+    if target.get("mediaType") in imageoci.MANIFEST_MEDIA_TYPES:
+        return manifest_digest
+    if target.get("mediaType") not in imageoci.INDEX_MEDIA_TYPES or not isinstance(inspected.get("Manifests"), list):
+        raise ProgonError("docker_error", "the daemon does not list the images of %s" % reference,
+                          {"command": "images/json"})
+    images = {summary.get("ID") for summary in inspected["Manifests"]
+              if isinstance(summary, dict) and summary.get("Kind") == "image" and summary.get("Available") is True
+              and _platform(summary) == (PLATFORM["os"], PLATFORM["architecture"])}
+    if not images:
         raise ProgonError("image_base_not_found", "the image %s has no linux/amd64 image" % reference,
                           {"ref": reference})
-    return image
+    if len(images) > 1 or imageoci.DIGEST_PATTERN.fullmatch(str(next(iter(images)))) is None:
+        raise ProgonError("docker_error", "the daemon lists no single linux/amd64 image of %s" % reference,
+                          {"command": "images/json"})
+    return next(iter(images))
+
+
+def _platform(summary):
+    platform = (summary.get("ImageData") or {}).get("Platform") or {}
+    return (platform.get("os"), platform.get("architecture")) if isinstance(platform, dict) else None
 
 
 def _materialized(image_store, manifest_digest):
@@ -208,6 +230,18 @@ class Daemon:
 
     def has_image(self, reference):
         return self.client.get_or_none("/images/%s/json" % quote(reference)) is not None
+
+    def manifests(self, reference):
+        """The daemon's inspection of an image with its manifests (`Descriptor`, `Manifests`): API 1.48, the
+        containerd image store the image store requires."""
+        try:
+            return self.client.json("GET", "%s/images/%s/json?manifests=1" % (EXPORT_API, quote(reference)))
+        except DaemonTransportError as exc:
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "images/json"}) from None
+        except DockerError as exc:
+            raise ProgonError("docker_error", "the daemon cannot inspect %s: %s" % (reference, exc),
+                              {"command": "images/json"}) from None
 
     def pull(self, reference, stop=never):
         argv = [self.binary, "pull", "--quiet", "--platform", "linux/amd64", reference]

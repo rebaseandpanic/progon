@@ -37,8 +37,10 @@ def _digest(data):
 
 
 class Archive:
-    """The `GET /images/get` archive of one linux/amd64 image with ONBUILD triggers. `pinned_index`: the image is the
-    child of a multi-platform index (linux/amd64 only when `amd64`), and `pin` is that index's digest."""
+    """The `GET /images/get` archive of one linux/amd64 image with ONBUILD triggers, as the daemon exports one platform:
+    its root is the image manifest. `inspected` is what the daemon says of the pulled image (`Descriptor`, `Manifests`).
+    `pinned_index`: the image is the child of a multi-platform index (linux/amd64 only when `amd64`), `pin` is that
+    index's digest, and the archive still holds only the child, without the index."""
 
     def __init__(self, name, onbuild=(), layer=b"layer", pinned_index=False, amd64=True):
         self.blobs = {}
@@ -51,14 +53,17 @@ class Archive:
         self.manifest = self._blob(manifest)
         top = dict(self.manifest, mediaType=OCI_MANIFEST)
         self.pin = self.digest
-        if pinned_index:  # the archive holds only the linux/amd64 child, as a pull of one platform leaves it
+        self.inspected = {"Descriptor": top, "Manifests": [self._summary(self.digest, "amd64")]}
+        if pinned_index:
             children = [{"mediaType": OCI_MANIFEST, "digest": _digest(b"arm64"), "size": 5,
                          "platform": {"os": "linux", "architecture": "arm64"}}]
             if amd64:
                 children.insert(0, dict(top, platform={"os": "linux", "architecture": "amd64"}))
-            top = dict(self._blob(_json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": children})),
-                       mediaType=OCI_INDEX)
-            self.pin = top["digest"]
+            document = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": children})
+            self.pin = _digest(document)
+            self.inspected = {"Descriptor": {"mediaType": OCI_INDEX, "digest": self.pin, "size": len(document)},
+                              "Manifests": [self._summary(child["digest"], child["platform"]["architecture"])
+                                            for child in children]}
         index = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": [
             dict(top, annotations={"io.containerd.image.name": name})]})
         raw = io.BytesIO()
@@ -70,6 +75,11 @@ class Archive:
                 tar.addfile(member, io.BytesIO(data))
         self.data = raw.getvalue()
         self.size = self.config["size"] + layer_descriptor["size"]
+
+    @staticmethod
+    def _summary(digest, architecture):
+        return {"ID": digest, "Kind": "image", "Available": architecture == "amd64",
+                "ImageData": {"Platform": {"os": "linux", "architecture": architecture}}}
 
     def _blob(self, data):
         digest = _digest(data)
@@ -97,6 +107,10 @@ class FakeDaemon:
     def has_image(self, reference):
         self.calls.append(("has", reference))
         return reference in self.present
+
+    def manifests(self, reference):
+        self.calls.append(("manifests", reference))
+        return self.archives[reference].inspected
 
     def pull(self, reference, stop=imagestore.never):
         self.calls.append(("pull", reference))
@@ -152,7 +166,7 @@ class MaterializeTest(Case):
 
         with mock.patch.object(imageoci, "add", add):
             record = self.materialize(config_digest=self.image.config["digest"])
-        self.assertEqual([call[0] for call in calls], ["has", "pull", "export", "remove", "add"])
+        self.assertEqual([call[0] for call in calls], ["has", "pull", "manifests", "export", "remove", "add"])
         self.assertEqual(calls[1], ("pull", self.target))
         self.assertEqual(self.daemon.present, set())
         self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
@@ -171,7 +185,7 @@ class MaterializeTest(Case):
     def test_an_earlier_copy_of_the_reference_is_kept(self):
         self.daemon.present.add(self.target)
         self.materialize()
-        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "export"])
+        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "manifests", "export"])
         self.assertEqual(self.daemon.present, {self.target})
 
     def test_a_failed_or_stopped_export_leaves_no_own_copy_and_no_root(self):
@@ -259,6 +273,25 @@ class PinnedIndexTest(Case):
         self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
         self.assertIsNone(self.store.read_manifest(image.pin))
 
+    def test_an_export_whose_root_is_not_the_child_of_the_pin_is_refused(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True)
+        image.data = Archive("docker.io/library/alpine", layer=b"another image").data
+        reference = self.pin(image)
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize_pin(reference, image)
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
+        self.assertIsNone(self.store.read_manifest(image.pin))
+
+    def test_a_daemon_that_names_another_target_is_refused(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True)
+        image.inspected = dict(image.inspected, Descriptor=dict(image.manifest, mediaType=OCI_MANIFEST))
+        reference = self.pin(image)
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize_pin(reference, image)
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual(self.daemon.present, set())
+
 
 class TwoRootsTest(Case):
     """Two roots of one daemon materializing the same image."""
@@ -293,7 +326,7 @@ class TwoRootsTest(Case):
         second.join(20)
         self.assertEqual((errors, waited), ([], [True]))
         self.assertEqual(results["second"], results["first"])
-        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "pull", "export", "remove"])
+        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "pull", "manifests", "export", "remove"])
         self.assertEqual(self.daemon.present, set())
         self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
 
@@ -303,7 +336,8 @@ class TwoRootsTest(Case):
         with self.assertRaises(ProgonError) as caught:
             self.materialize()
         self.assertEqual((caught.exception.code, caught.exception.message), ("remove_failed", "first"))
-        self.assertEqual([call[0] for call in self.daemon.calls], ["has", "pull", "export", "remove", "remove"])
+        self.assertEqual([call[0] for call in self.daemon.calls],
+                         ["has", "pull", "manifests", "export", "remove", "remove"])
         self.assertEqual(self.root_names(), [])
         self.assertIsNone(self.store.read_manifest(self.image.digest))
 
