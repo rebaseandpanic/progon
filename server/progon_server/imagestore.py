@@ -22,6 +22,8 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
                          config_digest, checked_at}
   externals/manifests/<hex of a manifest digest>.json  what that image is made of: {config_digest, onbuild[], size};
                          both outlive the image's bytes
+  contexts/<hex of tree>/, contexts/meta/<hex of tree>.json  a received image folder and its syntactic graph
+                         (imagecontext)
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
 
 Lock order: a key's lock, then evict.lock, then ledger.lock, then oci.lock. A store lock is taken after any lock of a
@@ -493,6 +495,11 @@ def _read_small(path, limit):
         return None
     finally:
         os.close(fd)
+
+
+def read_json(path):
+    """A small JSON file of the store (at most RECORD_LIMIT bytes, a regular file), or None when it cannot be read."""
+    return _read_json(path)
 
 
 def _read_json(path):

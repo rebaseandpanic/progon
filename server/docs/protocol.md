@@ -124,6 +124,9 @@ same directory.
                              external reference, `<h>` the sha256 of its normalized name (below)
   externals/manifests/<x>.json  {config_digest, onbuild[], size}: what the image of manifest `sha256:<x>` is made of,
                              known once its config has been read; both outlive the image's bytes
+  contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
+  contexts/meta/<x>.json     {tree, graph}: that folder's syntactic graph; kept when the folder is evicted
+  contexts/incoming/<r>/     a folder while it is received; never read
   ledger.lock                flock of the disk ledger
   evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
   oci.lock                   flock of the `oci/` index
@@ -716,6 +719,46 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   as a pull's cause. Any other failure is `Image build failed: <exception type>` without `details`.
   A broker build (`POST /build`, §6) forwards the daemon's own build output as it comes (not
   sanitized), then ends as a broker stream (§6, "Errors").
+
+### Image folders
+
+A project image's folder (`.progon/images/<name>/`) reaches the image store as a gzip-compressed tar, one folder per
+`image-build --context`. The server checks it member by member while it streams, before it writes any of a member's
+bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing of the folder is kept:
+
+| Rule | Breach |
+|---|---|
+| `transfer_limit` | more than 128 MiB sent |
+| `unpacked_limit` | the folder's files hold more than 512 MiB |
+| `member_count_limit` | more than 10000 entries (files and directories) |
+| `link` | a symbolic or hard link |
+| `device` | a device or a fifo |
+| `setuid_setgid_mode` | a setuid or setgid bit |
+| `absolute_path`, `parent_traversal`, `nul_in_path` | a path that starts with `/`, has a `..` component or a NUL byte |
+| `duplicate_member`, `sparse_member`, `malformed_archive` | a path twice, a sparse file, no gzip tar |
+| `dockerfile_missing`, `dockerfile_too_large` | no regular `Dockerfile` at the top, or one over 1 MiB |
+| `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
+
+A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
+is written only while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) free beyond it, else
+`image_insufficient_disk` (`details{fs: image_store, available_bytes, required_bytes, evictable_bytes}`).
+
+The canonical `tree` of a folder is `sha256:` and the hex sha256 of its records, sorted by path as UTF-8 bytes, each
+ending with a NUL byte:
+
+```
+a file                           <path> NUL <mode> NUL <hex sha256 of its bytes> NUL
+a directory that holds a file    <path>/ NUL <mode> NUL
+```
+
+`<path>` is relative and `/`-separated, without `./`; `<mode>` the permission bits as four octal digits (`0644`), a
+directory without an entry of its own in the archive counting `0755`. An empty directory is no record, and neither
+times nor owners are: two folders with the same files, names and modes have one tree.
+
+A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
+mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
+`contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
+the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
 ## 6. Broker
 
