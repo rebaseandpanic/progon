@@ -683,7 +683,7 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.bound = imagestore.Store(directory, self.docker.info["ID"])
         self.native = FakeNative()
         self.native.eviction_docker = self.docker
-        self.required = preparation.DISK_FLOOR_BYTES + self.grant.disk_bytes
+        self.required = preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(self.grant).disk_bytes
         untag = self.docker.untag_image
 
         def freeing(tag):  # the daemon's filesystem gets the image's bytes back
@@ -693,7 +693,7 @@ class AdmissionEvictionTest(unittest.TestCase):
                 self.native.free_bytes += size
             return done
         self.docker.untag_image = freeing
-        diskledger.publish(self.config, self.root, GID, self.grant.disk_bytes)
+        diskledger.publish(self.config, self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
         store.open_path(self.root, GID).touch()
         self.SimpleNamespace, self.diskledger, self.store = SimpleNamespace, diskledger, store
 
@@ -721,7 +721,7 @@ class AdmissionEvictionTest(unittest.TestCase):
     def admit(self, free):
         self.native.free_bytes = free
         with preparation.preparation_lock(self.root, self.grant):
-            preparation._admit(self.root, self.grant, self.native)
+            preparation._admit(self.root, preparation.Grant.from_record(self.grant), self.native)
 
     def room(self, free):
         from progon_server import imagedisk
@@ -731,7 +731,7 @@ class AdmissionEvictionTest(unittest.TestCase):
 
     def test_on_the_same_data_the_image_line_refuses_and_the_ordinary_threshold_admits_without_eviction(self):
         epsilon = 1024 * 1024
-        self.neighbour(self.grant.disk_bytes + 2 * epsilon)  # its unused reserve is more than the slack
+        self.neighbour(preparation.Grant.from_record(self.grant).disk_bytes + 2 * epsilon)  # its unused reserve is more than the slack
         key = self.key(1, 64 * GIB)
         self.admit(self.required + epsilon)  # today's threshold: admitted, nothing evicted
         self.assertEqual(self.keys(), ["progon-image:" + key])
@@ -743,7 +743,7 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, "image_insufficient_disk")
         self.assertEqual(raised.exception.details["fs"], "docker")
         self.assertEqual(raised.exception.details["required_bytes"],
-                         preparation.DISK_FLOOR_BYTES + self.grant.disk_bytes + 2 * epsilon)
+                         preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(self.grant).disk_bytes + 2 * epsilon)
         self.assertEqual(raised.exception.details["evictable_bytes"], 0)
 
     def test_the_ordinary_threshold_holds_on_both_sides_of_its_boundary(self):
