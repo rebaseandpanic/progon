@@ -921,6 +921,12 @@ class PoolStageServer(ImageStageServer):
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         name = host.split("@")[-1]
+        if argv[2] == "status" and name not in ("h1", "h2"):  # FakeServer knows the room of h1 and h2 only
+            self.calls.append((host, "status"))
+            self.argvs.append(list(argv))
+            return ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[],
+                      image_build={"state": "ready", "reason": None, "hint": None, "evictable_mib": 0,
+                                   "measured_at": "2026-12-09T10:00:00Z"})
         if argv[2] == "image-build" and "--poll" in argv:
             self.polls = self.by_host[name]
         if argv[2] == "acquire" and self.acquires.get(name):
