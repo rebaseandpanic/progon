@@ -1652,12 +1652,63 @@ ARCHIVE_INDEX_FILES = ("manifest.json", "index.json", "repositories")
 _DROP = object()
 
 
+class _CountedSource:
+    """A tar source that counts the bytes it has given and keeps the last of them: the tar reader stops at the first
+    block it cannot take as a header (a zero block, garbage, a short or missing one) without saying which, so what
+    follows the offset it stopped at is read again from here (`since`). The reader takes at most one record ahead of
+    a header it reads, so keeping two records is enough; `since` never guesses past what it kept."""
+
+    KEEP = 2 * tarfile.RECORDSIZE
+
+    def __init__(self, source):
+        self.source = source
+        self.count = 0
+        self._kept = []
+        self._kept_bytes = 0
+
+    def read(self, size=-1):
+        data = self.source.read(size)
+        if data:
+            self.count += len(data)
+            self._kept.append(data)
+            self._kept_bytes += len(data)
+            while self._kept_bytes - len(self._kept[0]) >= self.KEEP:
+                self._kept_bytes -= len(self._kept.pop(0))
+        return data
+
+    def since(self, offset):
+        """The bytes given from `offset` on, None when they are no longer kept."""
+        first = self.count - self._kept_bytes
+        if offset < first:
+            return None
+        return b"".join(self._kept)[offset - first:]
+
+
+def _check_archive_end(source, offset):
+    """The daemon's tar ends at `offset` as a tar ends: two zero blocks there, then nothing but zeros up to the end of
+    the daemon's answer. Anything else (no end blocks or one, a header the tar reader could not take, the daemon's
+    error written after the archive) is the archive broken."""
+    rest = source.since(offset)
+    if rest is None:
+        raise _ArchiveBroken("the end of the daemon's archive could not be checked")
+    size = 0
+    while rest:
+        if rest.count(0) != len(rest):
+            raise _ArchiveBroken(f"the daemon's archive has more than its end blocks after offset {offset + size}")
+        size += len(rest)
+        rest = source.read(imageload.CHUNK)
+    if size < 2 * tarfile.BLOCKSIZE:
+        raise _ArchiveBroken(f"the daemon's archive ends at offset {offset + size} without its two end blocks")
+
+
 def _filtered_archive(source, write, hidden):
     """Pass the tar of `docker save` from `source` to `write`, member by member in its order, with the names `hidden`
     holds out of its index files: `manifest.json` (an image's `RepoTags`), `index.json` (an image's name annotations,
     both dropped when either is hidden) and `repositories` (left out once it names nothing). Every other member, and
     an index file with nothing to hide, goes on byte for byte. The end of the archive is written only once the
-    daemon's archive has ended: a broken one never reaches the client as a whole archive."""
+    daemon's archive has ended (`_check_archive_end`): its two end blocks, then the end of its answer. A broken one
+    never reaches the client as a whole archive."""
+    source = _CountedSource(source)
     with tarfile.open(fileobj=source, mode="r|") as archive:
         for member in archive:
             name = posixpath.normpath(member.name)
@@ -1691,6 +1742,7 @@ def _filtered_archive(source, write, hidden):
                     left -= len(chunk)
             if info.size % tarfile.BLOCKSIZE:
                 write(b"\0" * (tarfile.BLOCKSIZE - info.size % tarfile.BLOCKSIZE))
+        _check_archive_end(source, archive.offset)  # the reader's offset: the block it did not take as a header
     write(b"\0" * (2 * tarfile.BLOCKSIZE))
 
 

@@ -7,7 +7,9 @@ import os
 import posixpath
 import re
 import shutil
+import socket
 import tempfile
+import threading
 import urllib.parse
 from pathlib import Path
 
@@ -99,6 +101,9 @@ class FakeDocker(DockerClient):
         # source reads for a removal by name on the containerd store; Docker 29.9.1 on a VM answered `Deleted` too).
         self.untag_answers_only = False
         self.before_image_delete = None  # callable run as an image removal reaches the daemon
+        # callable(archive) -> (connection, response): how the daemon answers a save of that whole archive instead of
+        # sending it whole (one cut short, broken, or held open)
+        self.save_answer = None
         self.info = {"ID": "HOST-ID", "Name": "vm1.internal", "DockerRootDir": "/var/lib/docker",
                      "Labels": ["site=secret"], "NCPU": 64, "MemTotal": 512 * 1024**3, "Containers": 99,
                      "Images": 500, "ServerVersion": "27.1.1", "OSType": "linux", "Architecture": "x86_64",
@@ -399,7 +404,10 @@ class FakeDocker(DockerClient):
                 return FakeStreamConnection(), FakeStreamResponse(
                     404, json.dumps({"message": f"No such image: {name}"}).encode())
             found.append((name, image))
-        return FakeStreamConnection(), FakeStreamResponse(200, self.saved_archive(found))
+        archive = self.saved_archive(found)
+        if self.save_answer is not None:
+            return self.save_answer(archive)
+        return FakeStreamConnection(), FakeStreamResponse(200, archive)
 
     def saved_archive(self, found):
         """The tar of `docker save` of [(name, image)] as Docker 25+ writes it: blobs (each image's config and
@@ -523,6 +531,30 @@ class FakeStreamResponse(io.BytesIO):
     def __init__(self, status, body):
         super().__init__(body)
         self.status = status
+
+
+class HeldSave:
+    """A save's answer, both its connection and its response, that the daemon stops sending after `body` without
+    ending it: `held` is set once the reader has taken all of `body`; the next read waits on the connection's real
+    socket until it is shut (the broker's grant watch) and ends there."""
+
+    status = 200
+
+    def __init__(self, body):
+        self._body = io.BytesIO(body)
+        self.sock, self._daemon = socket.socketpair()
+        self.held = threading.Event()
+
+    def read(self, size=-1):
+        data = self._body.read(size)
+        if data:
+            return data
+        self.held.set()
+        return self.sock.recv(1)  # nothing comes from the daemon's side: b"" once the socket is shut
+
+    def close(self):
+        self.sock.close()
+        self._daemon.close()
 
 
 class FakeProcess:

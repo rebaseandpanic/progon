@@ -1344,9 +1344,12 @@ repository of key images or of another grant's namespace is left out of `manifes
 tag), and `repositories` keeps the other names or, with none left, is left out. Every blob, the config among them, is
 the daemon's byte for byte, so an image's id is what it was. A daemon's error before the archive is its status and
 message, as before; the archive is sent `Transfer-Encoding: chunked` (`application/x-tar`) and ends with its last chunk
-only once the daemon's archive has ended: an archive the daemon breaks off, or that its grant's end stops (checked
-every 5 s, the connection to the daemon then shut), ends without it, which the Docker CLI reports as an error, and is
-the `broker_refusal` `broker_error` or `grant_closed` in the diagnostics.
+only once the daemon's archive has ended: its tar's two end blocks, then nothing but zeros up to the end of the
+daemon's answer. An archive the daemon breaks off (at a member's boundary too), one with a header that is not a tar
+header, one end block or none, or more than zeros after them (an error the daemon writes once its answer has
+started), or one that its grant's end stops (checked every 5 s, the connection to the daemon then shut), ends without
+it, which the Docker CLI reports as an error, and is the `broker_refusal` `broker_error` or `grant_closed` in the
+diagnostics.
 
 The host CLI is installed in the tools directory as `docker-cli/docker`: a process is named after the file it
 runs, so the CLI's processes show `comm` `docker` and the cmdline `/work/.progon-tools/docker-cli/docker <args>`
