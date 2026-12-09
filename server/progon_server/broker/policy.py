@@ -1665,9 +1665,12 @@ def _filtered_archive(source, write, hidden):
             if member.isreg() and name in ARCHIVE_INDEX_FILES:
                 if member.size > imageload.MAX_JSON_BYTES:
                     raise _ArchiveBroken(f"{name} is larger than {imageload.MAX_JSON_BYTES} bytes")
-                data = _filtered_index_file(name, archive.extractfile(member).read(), hidden)
+                raw = archive.extractfile(member).read()
+                data = _filtered_index_file(name, raw, hidden)
                 if data is _DROP:
                     continue
+                if data is None:
+                    data = raw  # already read: a stream archive cannot be read twice
             info = copy.copy(member)
             if data is not None:
                 info.size = len(data)
