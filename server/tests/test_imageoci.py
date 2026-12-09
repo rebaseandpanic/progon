@@ -293,15 +293,22 @@ class ConcurrencyTest(LayoutCase):
                 go_on.wait(10)
             return result
 
+        waiting = threading.Event()
+
+        def sleep(seconds):  # a wait of the writer for a held `oci.lock`
+            waiting.set()
+            quick(seconds)
+
         outcome = {}
         with mock.patch.object(imageoci, "_write_blob", write_blob):
-            thread = threading.Thread(target=lambda: outcome.setdefault("descriptor", self.add(image)))
+            thread = threading.Thread(target=lambda: outcome.setdefault("descriptor", imageoci.add(
+                self.store, image.path, imageoci.root_name("ext", image.digest), sleep=sleep)))
             thread.start()
             self.assertTrue(written.wait(10))
+            self.assertFalse(waiting.is_set())  # its first hold of the lock was free
             with self.store.oci_lock():  # taken between the writes and the publication
                 go_on.set()
-                thread.join(0.5)
-                self.assertTrue(thread.is_alive(), "the root was published without oci.lock")
+                self.assertTrue(waiting.wait(10), "the writer published without waiting for oci.lock")
                 self.assertFalse((self.oci / "index.json").exists())
             thread.join(10)
         self.assertEqual(outcome["descriptor"]["digest"], image.digest)
