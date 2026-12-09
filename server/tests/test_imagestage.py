@@ -386,6 +386,66 @@ class InputPinTest(Case):
         self.assertEqual(self.keys_left(), [keys["app"]])  # the final image stays handed out; the neighbour went
 
 
+class NeighbourRootTest(Case):
+    """The roots `key:<key>` that exporting a neighbour adds to `oci/` go by eviction and by gc, with the blobs only
+    they reached (protocol §4 "Eviction", "Lifecycle"), each parent of a chain changed again and again."""
+
+    evict_elsewhere, roots, keys_left = InputPinTest.evict_elsewhere, InputPinTest.roots, InputPinTest.keys_left
+
+    def neighbour_roots(self):
+        return sorted(name for name in self.roots() if name.startswith("key:"))
+
+    def blob_files(self):
+        return set(os.listdir(imageoci.layout_path(self.store()) / "blobs" / "sha256"))
+
+    def change_the_parent(self, n, release=True):
+        """A stage of a new grant on the chain whose parent changed for the n-th time; its parent's key."""
+        grant = self.grant()
+        answer = self.run_stage(grant, dict(CHAIN, base="FROM %s\nRUN step %d\n" % (ALPINE, n)), "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        if release:
+            self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        return {entry["folder"]: entry["key"] for entry in answer["outcome"]["images"]}["base"]
+
+    def test_the_root_of_each_former_parent_goes_with_gc_once_its_key_image_was_evicted(self):
+        alpine = self.image(ALPINE)
+        parents = [self.change_the_parent(n) for n in range(3)]
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in parents))
+        docker_root = self.site.docker.info["DockerRootDir"]
+        report = imagedisk.evict(self.store(), self.site.docker, lambda path: 2 if str(path) == docker_root else 1, 2,
+                                 lambda: 0, 1, "other")  # the daemon's filesystem short: every key image goes
+        self.assertEqual((report["count"], self.keys_left()), (6, []))
+        self.assertEqual(len(self.neighbour_roots()), 3)  # on the image store's filesystem: untouched by that
+        code, document, _ = self.site.call("gc")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(document["image_store"]["removed"]["roots"], 3)
+        self.assertEqual(self.neighbour_roots(), [])
+        self.assertEqual(self.blob_files(), {digest.split(":", 1)[1] for digest in alpine.blobs})  # the base's alone
+
+    def test_former_parents_roots_are_evicted_while_the_one_a_running_build_reads_stays(self):
+        self.image(ALPINE)
+        former = [self.change_the_parent(n) for n in range(2)]
+        seen = {}
+
+        def during(job):
+            if job.folder == "app":
+                self.evict_elsewhere()
+                seen.update(roots=self.neighbour_roots(), complete=[
+                    name for name in self.neighbour_roots() if imageoci.complete(self.store(), name)])
+        self.builder.during = during
+        grant = self.grant()
+        answer = self.run_stage(grant, dict(CHAIN, base="FROM %s\nRUN step 2\n" % ALPINE), "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        current = {entry["folder"]: entry["key"] for entry in answer["outcome"]["images"]}["base"]
+        self.assertNotIn(current, former)
+        self.assertEqual(seen, {"roots": ["key:" + current], "complete": ["key:" + current]})
+        self.evict_elsewhere()  # the stage ended: its pin went with it
+        self.assertEqual(self.neighbour_roots(), [])
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        self.evict_elsewhere()
+        self.assertEqual((self.roots(), self.blob_files()), (set(), set()))
+
+
 class ContextTest(Case):
     def test_a_key_to_build_whose_folder_was_evicted_waits_for_it_in_need(self):
         self.image(ALPINE)

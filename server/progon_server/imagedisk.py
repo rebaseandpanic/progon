@@ -2,6 +2,9 @@
 "Eviction").
 
 The candidates, per filesystem (the bytes are freed where they lie):
+  neighbour  an exported neighbour image, root `key:<key>` of `oci/`, on the filesystem of the image store; its
+             estimate is what that root alone reaches (imageoci.unique_sizes), its use the key record's `used_at` (a
+             stage that builds on the key settles it first and notes that use), none when the key has no record
   external   a saved external image, root `ext:<digest>` of `oci/`, on the filesystem of the image store; its
              estimate is what that root alone reaches (imageoci.unique_sizes), its use the time its manifest record
              was last written
@@ -14,15 +17,17 @@ Nothing else is ever a candidate: no plain `image`, fixture or grant image, no o
 
 Protected, never evicted (whichever root holds it): an image, root or tree a live `uses/` record of any root names
 (the final image of a grant from its hand-out to its release; the folders of a running stage and the inputs it pinned:
-its external bases' digests, its neighbours' key images and their roots `key:<key>`), and a key whose build is held
-(its flock in `keys/`). A record whose open marker is gone protects nothing.
+its external bases' digests, its neighbours' key images and their roots `key:<key>`), a key whose build is held (its
+flock in `keys/`) with its root `key:<key>`, and the root `key:<key>` of a key whose image is protected. A record whose
+open marker is gone protects nothing.
 
 Eviction holds `evict.lock` exclusive, so no image is handed out meanwhile (a hand-out holds it shared: check the
-record, write `uses/`, check again). It takes the candidates in order (external images, then key images, then
-folders' content; the least recently used first within each), reads every root's `uses/` again right before each
-removal, skips what is protected or cannot be removed (a daemon that refuses `image rm --no-prune` uses the image),
-and measures the filesystem after each removal: what was freed is that measure, apart from the estimate. It stops
-once the target is met or nothing is left to try.
+record, write `uses/`, check again). It takes the candidates in order (neighbour roots, which the daemon's own key
+image gives again without a registry, then external images, then key images, then folders' content; the least
+recently used first within each, a neighbour root whose key has no record before any other), reads every root's
+`uses/` again right before each removal, skips what is protected or cannot be removed (a daemon that refuses `image
+rm --no-prune` uses the image), and measures the filesystem after each removal: what was freed is that measure, apart
+from the estimate. It stops once the target is met or nothing is left to try.
 
 `inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
 of what is not protected, per filesystem.
@@ -33,6 +38,10 @@ The lifecycle (`gc`, run by `progon-server gc` under `evict.lock` exclusive, pro
                          (a manifest record while its `oci/` root is there, or a live grant names it, stays)
   keymeta/<key>.json     kept while the key's record is there, whatever its age; without a record, removed once
                          COMPACT_KEEP_SECONDS have passed since the record went (eviction touches it then)
+  oci/ root `key:<key>`  removed once the key has no record (its image was evicted: the export is of an image that is
+                         gone, and a stage that builds on the key again settles it first and exports it anew), unless
+                         a build of the key is held or a live `uses/` record pins it; then the blobs no root and no
+                         living writer reaches are swept, with what a dead writer left (imageoci)
   attempts/<key>/<a>/    removed once no build of the key runs (its flock is free) and nothing reads it: an attempt
                          that is not the key's current one at once, the current one once no stage of any root runs
 """
@@ -47,10 +56,11 @@ from pathlib import Path
 from . import diskledger, imagecontext, imageoci, imagestore, store
 from .errors import ProgonError
 
-EXTERNAL, KEY, CONTEXT = "external", "key", "context"
-ORDER = {EXTERNAL: 0, KEY: 1, CONTEXT: 2}
+NEIGHBOUR, EXTERNAL, KEY, CONTEXT = "neighbour", "external", "key", "context"
+ORDER = {NEIGHBOUR: 0, EXTERNAL: 1, KEY: 2, CONTEXT: 3}
 INVENTORY_FILE = "inventory.json"
 COMPACT_KEEP_SECONDS = 90 * 24 * 3600
+ROOTS_AT_ONCE = 64  # roots `key:<key>` gc removes in one pass of the index, each under its key's flock
 WATCH_SECONDS = 2  # how often a running build, export or import has its filesystems measured
 DISK_FULL = "disk_full"  # the stop reason of a step whose filesystem fell below its line
 
@@ -115,13 +125,6 @@ def candidates(bound, docker, device, info=None):
     in the order eviction takes them on one filesystem."""
     store_fs = device(bound.path)
     found = []
-    sizes = imageoci.unique_sizes(bound)
-    for name, size in sizes.items():
-        if not name.startswith("ext:"):
-            continue
-        digest = name[len("ext:"):]
-        found.append({"kind": EXTERNAL, "name": name, "fs": store_fs, "estimate_bytes": size,
-                      "used": _mtime(bound.manifest_path(digest)), "image_id": digest, "projects": []})
     keys_dir = bound.path / "keys"
     records = []
     for entry in sorted(keys_dir.glob("*.json")) if keys_dir.is_dir() else []:
@@ -130,6 +133,18 @@ def candidates(bound, docker, device, info=None):
             record = bound.read_record(key)
             if record is not None:
                 records.append((key, record))
+    recorded = dict(records)
+    sizes = imageoci.unique_sizes(bound)
+    for name, size in sizes.items():
+        if name.startswith("ext:"):
+            digest = name[len("ext:"):]
+            found.append({"kind": EXTERNAL, "name": name, "fs": store_fs, "estimate_bytes": size,
+                          "used": _mtime(bound.manifest_path(digest)), "image_id": digest, "projects": []})
+        elif name.startswith("key:") and imagestore.valid_key(name[len("key:"):]):
+            record = recorded.get(name[len("key:"):])  # the key's image, while there is one, protects its root
+            found.append({"kind": NEIGHBOUR, "name": name, "fs": store_fs, "estimate_bytes": size,
+                          "used": _moment(record.get("used_at")) if record is not None else 0.0,
+                          "image_id": record["image_id"] if record is not None else None, "projects": []})
     if records:
         daemon = info if info is not None else docker.daemon_info()
         try:
@@ -188,15 +203,24 @@ def _remove(bound, docker, candidate, guard):
             touch(bound.keymeta_path(key))  # its keymeta stays COMPACT_KEEP_SECONDS from now
         return True
     if candidate["kind"] == EXTERNAL:
-        images, _ = guard
-        kept = [name for name in imageoci.roots(bound)
-                if name in images or (name.startswith("ext:") and name[len("ext:"):] in images)]
-        return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=kept))
+        return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
+    if candidate["kind"] == NEIGHBOUR:
+        with bound.try_key_lock(candidate["name"][len("key:"):]) as held:
+            if not held:
+                return False  # a build of the key runs
+            return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
     path = imagecontext.content_path(bound, candidate["name"])
     if not path.is_dir():
         return False
     shutil.rmtree(path)  # its meta (the syntactic graph) stays
     return True
+
+
+def _pinned_roots(bound, guard):
+    """The roots of `oci/` that the protection `guard` names: by their name, an external one by its digest too."""
+    images, _ = guard
+    return [name for name in imageoci.roots(bound)
+            if name in images or (name.startswith("ext:") and name[len("ext:"):] in images)]
 
 
 def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
@@ -345,10 +369,40 @@ def _files(directory, suffix):
     return sorted(directory.glob("*" + suffix)) if directory.is_dir() else []
 
 
+def _gc_roots(bound, guard, counts, stop, sleep):
+    """Under `evict.lock` exclusive: the roots `key:<key>` of `oci/` whose key has no record, nothing protects and no
+    build holds (each checked under its key's flock, held until its root is gone) removed, ROOTS_AT_ONCE at a time;
+    then the sweep of the blobs nothing reaches and of what dead writers left. Returns the names of the roots left, or
+    None when the index cannot be read: nothing is removed or swept on it then (imageoci)."""
+    if not imageoci.layout_path(bound).is_dir():
+        return set()
+    try:
+        images, _ = guard
+        orphans = [name for name in imageoci.roots(bound) if name.startswith("key:")
+                   and imagestore.valid_key(name[len("key:"):]) and name not in images]
+        swept = False
+        for start in range(0, len(orphans), ROOTS_AT_ONCE):
+            with contextlib.ExitStack() as held:
+                going = []
+                for name in orphans[start:start + ROOTS_AT_ONCE]:
+                    key = name[len("key:"):]
+                    if held.enter_context(bound.try_key_lock(key)) and not bound.record_path(key).exists():
+                        going.append(name)
+                if going:
+                    counts["roots"] += len(imageoci.remove_roots(bound, going, protected=_pinned_roots(bound, guard),
+                                                                 stop=stop, sleep=sleep))
+                    swept = True
+        if not swept:
+            imageoci.collect(bound, stop=stop, sleep=sleep)
+        return set(imageoci.roots(bound))
+    except imageoci.LayoutError:
+        return None
+
+
 def gc(bound, now, context_keep_seconds, stop=imagestore.never, sleep=time.sleep):
-    """The lifecycle of what the feature keeps (module docstring): {contexts, meta, externals, keymeta, attempts}
-    removed."""
-    counts = {"contexts": 0, "meta": 0, "externals": 0, "keymeta": 0, "attempts": 0}
+    """The lifecycle of what the feature keeps (module docstring): {contexts, meta, externals, keymeta, attempts,
+    roots} removed."""
+    counts = {"contexts": 0, "meta": 0, "externals": 0, "keymeta": 0, "attempts": 0, "roots": 0}
     with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
         images, trees = protected(bound.path)
         contexts = bound.path / "contexts"
@@ -366,10 +420,11 @@ def gc(bound, now, context_keep_seconds, stop=imagestore.never, sleep=time.sleep
         for path in _files(bound.path / "externals" / "tags", ".json"):
             if _old(path, now, COMPACT_KEEP_SECONDS):
                 _unlink(path, counts, "externals")
-        saved = set(imageoci.roots(bound)) if (bound.path / "oci").is_dir() else set()
+        saved = _gc_roots(bound, (images, trees), counts, stop, sleep)
         for path in _files(bound.path / "externals" / "manifests", ".json"):
             digest = "sha256:" + path.name[:-len(".json")]
-            if digest not in images and "ext:" + digest not in saved and _old(path, now, COMPACT_KEEP_SECONDS):
+            if saved is not None and digest not in images and "ext:" + digest not in saved \
+                    and _old(path, now, COMPACT_KEEP_SECONDS):
                 _unlink(path, counts, "externals")
         for path in _files(bound.path / "keymeta", ".json"):
             key = path.name[:-len(".json")]

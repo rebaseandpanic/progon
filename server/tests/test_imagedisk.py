@@ -107,14 +107,26 @@ class DiskCase(unittest.TestCase):
         os.utime(meta, (used_at, used_at))  # its use, as a stage notes it
         return tree
 
-    def use(self, root, gid, images=(), trees=(), live=True):
+    def use(self, root, gid, images=(), trees=(), inputs=(), live=True):
         """A grant's line in `uses/`, as the stage writes it; `live=False` leaves its open marker absent."""
         marker = store.open_path(root, gid)
         if live:
             marker.touch()
         store.write_json(imagestage.uses_path(self.bound.path, root, gid),
                          {"grant_id": gid, "root": str(root), "images": list(images), "trees": list(trees),
-                          "marker_path": str(marker), "updated_at": store.iso(0)})
+                          "inputs": list(inputs), "marker_path": str(marker), "updated_at": store.iso(0)})
+
+    def neighbour(self, key, layers):
+        """The root `key:<key>` of `oci/`, as a stage exports a neighbour's image: an image of `layers`."""
+        image = Image(self.base, "key-" + key[:12], layers)
+        imageoci.add(self.bound, image.path, imageoci.root_name("key", key), sleep=quick)
+        return image
+
+    def neighbour_roots(self):
+        return sorted(name for name in imageoci.roots(self.bound) if name.startswith("key:"))
+
+    def blob_files(self):
+        return set(os.listdir(imageoci.layout_path(self.bound) / "blobs" / "sha256"))
 
     def evict(self, fs, target, project=PROJECT):
         return imagedisk.evict(self.bound, self.docker, self.device, fs, self.free(fs), target, project, sleep=quick)
@@ -166,6 +178,24 @@ class OrderTest(DiskCase):
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
         report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
         self.assertEqual((report["count"], self.keys_left()), (1, [key_of(1)]))
+
+    def test_neighbour_roots_go_before_external_images_one_whose_key_has_no_record_first(self):
+        digest = self.external("ext", 50)  # used before either neighbour, yet taken after them
+        key_k, _ = self.key(1, 4000, 200)
+        self.neighbour(key_k, [b"k layer " * 400])
+        orphan = key_of(3)  # its key image was evicted: no record
+        self.neighbour(orphan, [b"orphan layer " * 400])
+        found = {item["name"]: item for item in imagedisk.candidates(self.bound, self.docker, self.device)}
+        self.assertEqual(found["key:" + key_k]["fs"], STORE_FS)
+        self.assertEqual(found["key:" + key_k]["estimate_bytes"], imageoci.unique_sizes(self.bound)["key:" + key_k])
+        self.assertGreater(found["key:" + key_k]["estimate_bytes"], 0)
+        gone = []
+        for _ in range(3):
+            before = set(imageoci.roots(self.bound))
+            self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+            gone.extend(before - set(imageoci.roots(self.bound)))
+        self.assertEqual(gone, ["key:" + orphan, "key:" + key_k, "ext:" + digest])
+        self.assertEqual(self.keys_left(), [key_k])  # its image, on the daemon's filesystem, is not touched
 
     def test_it_stops_once_enough_is_free_and_measures_what_was_freed_apart_from_the_estimate(self):
         self.key(1, 4000, 100, shared=3000)
@@ -227,6 +257,26 @@ class ProtectionTest(DiskCase):
         self.assertEqual(report["count"], 0)
         self.assertIn("ext:" + digest, imageoci.roots(self.bound))
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
+
+    def test_a_neighbour_root_stays_while_pinned_while_its_keys_image_is_protected_and_while_its_key_is_built(self):
+        key_k, id_k = self.key(1, 4000, 100)
+        self.neighbour(key_k, [b"k layer " * 400])
+        pinned, built = key_of(3), key_of(4)  # neither has a record: the oldest candidates
+        self.neighbour(pinned, [b"pinned layer " * 400])
+        self.neighbour(built, [b"built layer " * 400])
+        self.use(self.roots[0], "a" * 32, images=[id_k])  # K's image handed out
+        self.use(self.roots[1], "b" * 32, inputs=["key:" + pinned])  # a running stage reads the root
+        with self.bound.key_lock(built):
+            report = self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 0)
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned, built)))
+        self.assertEqual(self.evict(STORE_FS, CAPACITY * 2)["count"], 1)  # the build ended
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned)))
+        for root, gid in ((self.roots[0], "a" * 32), (self.roots[1], "b" * 32)):
+            store.open_path(root, gid).unlink()  # released, the stage ended
+        self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(self.neighbour_roots(), [])
+        self.assertEqual(self.blob_files(), set())
 
     def test_a_daemon_that_refuses_the_removal_moves_eviction_to_the_next_candidate(self):
         key_k, _ = self.key(1, 4000, 100)
@@ -378,6 +428,32 @@ class LifecycleTest(DiskCase):
         self.assertGreater(os.stat(meta).st_mtime, NOW)  # touched at the eviction, now
         self.gc()
         self.assertTrue(meta.is_file())
+
+    def test_gc_removes_the_root_of_a_key_without_a_record_and_sweeps_the_blobs_no_root_reaches(self):
+        shared = b"shared layer " * 400
+        key_k, _ = self.key(1, 4000, NOW - 300 * DAY)  # a key image unused for long: its record stays, so its root
+        kept = self.neighbour(key_k, [shared, b"k layer " * 400])
+        orphan, pinned, built = key_of(3), key_of(4), key_of(5)  # their key images were evicted: no record
+        going = self.neighbour(orphan, [shared, b"orphan layer " * 400])
+        self.neighbour(pinned, [b"pinned layer " * 400])
+        self.neighbour(built, [b"built layer " * 400])
+        self.use(self.roots[1], "b" * 32, inputs=["key:" + pinned])  # a running stage reads the root
+        stray = self.bound.path / "oci" / "blobs" / "sha256" / ("%064x" % 9)
+        stray.write_bytes(b"linked by a writer that died before it published its root")
+        with self.bound.key_lock(built):
+            self.assertEqual(self.gc()["roots"], 1)
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned, built)))
+        self.assertTrue(imageoci.complete(self.bound, "key:" + key_k))  # the layer it shared with the orphan stays
+        self.assertFalse(stray.exists())
+        self.assertFalse({digest.split(":", 1)[1] for digest in going.digests - kept.digests} & self.blob_files())
+        store.open_path(self.roots[1], "b" * 32).unlink()  # the stage ended
+        self.assertEqual(self.gc()["roots"], 2)
+        self.assertEqual(self.neighbour_roots(), ["key:" + key_k])
+        self.assertEqual(self.blob_files(), {digest.split(":", 1)[1] for digest in kept.digests})
+        stray.write_bytes(b"another one")  # nothing to remove: the sweep runs all the same
+        self.assertEqual(self.gc()["roots"], 0)
+        self.assertFalse(stray.exists())
+        self.assertTrue(imageoci.complete(self.bound, "key:" + key_k))
 
     def test_contexts_unused_past_context_keep_seconds_go_and_their_graphs_stay(self):
         old = self.context(2, 300, NOW - KEEP - 1)
