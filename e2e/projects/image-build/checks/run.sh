@@ -18,12 +18,26 @@ check() {
   fi
 }
 
-# same <expected> <command...>: the command succeeds and prints exactly the expected text
+# same <expected> <command...>: the command succeeds and its stdout is exactly the expected text; its stderr is only
+# shown when it does not
 same() {
   expected=$1
   shift
-  got=$("$@" 2>&1) || { echo "failed: $*: $got"; return 1; }
-  [ "$got" = "$expected" ] || { echo "expected '$expected', got '$got'"; return 1; }
+  errors=$(mktemp)
+  got=$("$@" 2>"$errors")
+  status=$?
+  if [ "$status" -ne 0 ] || [ "$got" != "$expected" ]; then
+    echo "$*: exit $status, expected '$expected' on stdout, got '$got'; stderr:"
+    cat "$errors"
+    return 1
+  fi
+}
+
+# through_broker: busybox is pulled through the broker first, a step of its own (the grant sees only the images it
+# pulled, and a `docker run` that pulls by itself writes the pull to stderr), then the tool runs a container of it
+through_broker() {
+  pulled=$(docker pull busybox:latest 2>&1) || { echo "docker pull busybox:latest failed:"; echo "$pulled"; return 1; }
+  same e2e-through-the-broker e2e-env-tool
 }
 
 absent() {
@@ -50,6 +64,5 @@ check 3 "VOLUME /data holds the image's file" same "from the image" cat /data/im
 check 4 "VOLUME /work/repo/vol hides no file of the repository" same "from the repository" cat /work/repo/vol/repo.txt
 check 5 "the broker's tools come first in PATH" same /work/.progon-tools first_path
 check 6 "the profile's PATH directory is searched" same "e2e-profile-tool ok" e2e-profile-tool
-check 7 "the tool of the directory named through \$PROGON_ENV runs a container through the broker" \
-  same e2e-through-the-broker e2e-env-tool
+check 7 "the tool of the directory named through \$PROGON_ENV runs a container through the broker" through_broker
 check 8 "docker is the broker's" broker_docker

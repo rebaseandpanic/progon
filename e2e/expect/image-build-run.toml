@@ -10,9 +10,12 @@
 # broker (2): glibc image, no docker of its own: docker is the broker's CLI, a container it starts prints to the test.
 # musl (2): Alpine with its own docker: `docker` is the image's client (its --version), a container through the
 #   broker prints to the test.
+#   A container through the broker: busybox is pulled first (the grant sees only what it pulled), then the container's
+#   stdout and exit code are compared, its stderr only shown.
 # buildkit (2): `docker buildx build` passes and exports the file its RUN step wrote.
 # stub (1): a fixture's answer reaches the test.
-# offline (2): network = "none": the file the build downloaded is in the image, a connection out fails.
+# offline (3): network = "none": the file the build downloaded is in the image, the run's only network interface is
+#   the loopback, a connection out fails.
 project = "image-build-run"
 
 [workspace]
@@ -63,6 +66,6 @@ versions = ["busybox"]
 kind = "offline"
 verdict = "GREEN"
 exit = 0
-passed = 2
+passed = 3
 failed = 0
 versions = ["Python"]

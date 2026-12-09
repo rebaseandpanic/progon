@@ -1,5 +1,6 @@
 # A chain of two folders, chain-parent <- chain-child (e2e/.progon/image-build-chain.toml), run four times on one VM,
-# each run after the one before it was released, the tree edited and committed between them:
+# each run after the one before it was released, the tree edited and committed between them; checks/chain.sh wants
+# each folder's file in the image with the text the step's kind names, the one its tree has then:
 # chain: the first run (a new file in chain-parent each set): both folders built.
 # child: chain-child's file edited: only the child is built again, the parent is present.
 # parent: chain-parent's file edited: the parent's key changes, and with it the child's: both built.
