@@ -461,15 +461,15 @@ class _Parser:
             if name == "security" and value == "insecure":
                 raise self.refusal("security_insecure", logical.line, "RUN --security=insecure is not allowed")
             if name == "mount":
-                position = offset + len("--mount=")
+                column = offset + len("--mount=")  # where each field of the value starts in the instruction
                 if _unquote(value) != value:
-                    value, position = value[1:-1], position + 1
+                    value, column = value[1:-1], column + 1
                 for field in value.split(","):
                     key, has_value, item = field.partition("=")
                     if has_value and key.strip().lower() == "from":
-                        start = position + len(key) + 1
+                        start = column + len(key) + 1
                         self.refs.append(self.flag_ref("mount", item, logical, start, numeric=False))
-                    position += len(field) + 1
+                    column += len(field) + 1
 
     # -- references --
 
