@@ -347,6 +347,34 @@ class ContainerdImageStoreTest(ReadyCase):
         self.assertEqual(code, 0)
         self.assertEqual(self.field()["state"], "ready")
 
+    def test_a_classic_record_counts_for_600_seconds_without_another_acquire(self):
+        self.use_classic_store()
+        self.acquire()
+        self.site.clock.advance(599)
+        self.assert_not_ready(self.field(), "unavailable", "image_store_not_containerd")  # a fresh record counts
+        # the operator switches the daemon to containerd; no acquire comes, since status is what picks a VM
+        self.site.docker.info["DriverStatus"] = [["driver-type", "io.containerd.snapshotter.v1"]]
+        self.site.clock.advance(1)
+        self.assertEqual(self.field()["state"], "ready")
+
+    def test_an_acquire_that_still_sees_classic_records_it_again(self):
+        self.use_classic_store()
+        self.acquire()
+        self.site.clock.advance(500)
+        code, document = self.acquire(key="request-2")
+        self.assertEqual((code, document["error"]["details"]["reason"]), (10, "image_store_not_containerd"))
+        self.site.clock.advance(500)  # 1000 s after the first acquire, 500 s after the second
+        self.assert_not_ready(self.field(), "unavailable", "image_store_not_containerd")
+
+    def test_a_classic_record_without_a_readable_checked_at_counts_nothing(self):
+        cases = {"no checked_at": {"image_store": "classic"},
+                 "checked_at not a time": {"image_store": "classic", "checked_at": "yesterday"},
+                 "checked_at a number": {"image_store": "classic", "checked_at": START}}
+        for label, record in cases.items():
+            with self.subTest(label):
+                (self.store_path() / "daemon.json").write_text(json.dumps(record))
+                self.assertEqual(self.field()["state"], "ready")
+
     def test_a_store_not_made_yet_is_not_made_by_a_refusal(self):
         shutil.rmtree(self.store_path())
         self.use_classic_store()

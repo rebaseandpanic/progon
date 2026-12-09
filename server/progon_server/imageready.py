@@ -19,6 +19,9 @@ UNAVAILABLE = "unavailable"  # the VM cannot build until its operator changes so
 UNKNOWN = "unknown"  # a reason that passes: retry later
 
 BUILDER_FAILED_SECONDS = 600  # how long a failed start of the builder keeps the VM from building
+# How long a classic image store recorded by an acquire keeps `status` unavailable: an older record counts nothing,
+# so a VM whose operator switched the daemon to containerd is offered again and its next acquire asks the daemon.
+CLASSIC_RECORD_SECONDS = 600
 INVENTORY_FRESH_SECONDS = 300  # an older snapshot of what can be evicted counts nothing
 HEALTH_FILE = "health.json"
 DAEMON_FILE = "daemon.json"  # {image_store: containerd|classic, checked_at}: what the latest acquire saw
@@ -61,7 +64,7 @@ def status_field(ctx):
             reason = "check_unavailable"
         else:
             try:
-                if recorded_classic(path):
+                if recorded_classic(path, ctx.now()):
                     reason = "image_store_not_containerd"
                 elif builder_failed(path, ctx.now()):
                     reason = "builder_failed"
@@ -128,8 +131,8 @@ def _record_image_store(ctx, containerd):
             return
         value = "containerd" if containerd else "classic"
         found = _read_json(os.path.join(path, DAEMON_FILE))
-        if isinstance(found, dict) and found.get("image_store") == value:
-            return
+        if containerd and isinstance(found, dict) and found.get("image_store") == value:
+            return  # a classic record is written again: its `checked_at` is what keeps it counting
         store.write_json(os.path.join(path, DAEMON_FILE), {"image_store": value, "checked_at": store.iso(ctx.now())})
     except imagestore.Unusable:
         return
@@ -137,11 +140,15 @@ def _record_image_store(ctx, containerd):
         raise refusal("check_unavailable")
 
 
-def recorded_classic(path):
-    """Whether the latest `acquire --image-build` found the daemon without the containerd image store. An OSError of
-    reading the record is raised."""
+def recorded_classic(path, now):
+    """Whether the latest `acquire --image-build` found the daemon without the containerd image store less than
+    CLASSIC_RECORD_SECONDS ago. A record that is older, or whose `checked_at` is missing or unreadable, counts
+    nothing; an OSError of reading it is raised."""
     found = _read_json(os.path.join(path, DAEMON_FILE))
-    return isinstance(found, dict) and found.get("image_store") == "classic"
+    if not isinstance(found, dict) or found.get("image_store") != "classic":
+        return False
+    checked_at = _moment(found.get("checked_at"))
+    return checked_at is not None and now - checked_at < CLASSIC_RECORD_SECONDS
 
 
 def refusal(reason, details=None):

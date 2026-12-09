@@ -113,7 +113,7 @@ same directory.
   format                     `1`; another value is a store of another format: never read or changed
   anchor.json                {daemon_id, path}: the daemon (`ID` of `GET /info`) the store serves and its own path
   daemon.json                {image_store: containerd|classic, checked_at}: the daemon's image store, as the latest
-                             `acquire --image-build` saw it (§3)
+                             `acquire --image-build` saw it; a classic one counts for 600 s (§3)
   health.json                {builder{ok, at, message}}: the latest start of a builder (§3)
   inventory.json             {measured_at, filesystems[{st_dev, evictable_bytes}]}: what eviction could free (§3)
   keys/<key>.json            the record of a key image: {key, image_id, ...}
@@ -329,7 +329,7 @@ image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `hea
   | `runner_is_root` | `unavailable` | `runner_uid` or `runner_gid` is 0 |
   | `no_subordinate_ids` | `unavailable` | `/etc/subuid` or `/etc/subgid` allots the runner user fewer than 65536 ids |
   | `image_store_unusable` | `unavailable` | the image store cannot serve (§2: owner, mode, format, unreadable anchor) |
-  | `image_store_not_containerd` | `unavailable` | the Docker daemon keeps its images in the classic image store, not in containerd (`DriverStatus` of `GET /info` has no `driver-type` `io.containerd.snapshotter.v1`): its image export writes a new manifest, so a base image pinned to its registry's manifest digest cannot be put in `oci/`. `status` knows it from `daemon.json`, which the latest `acquire --image-build` wrote in an existing store |
+  | `image_store_not_containerd` | `unavailable` | the Docker daemon keeps its images in the classic image store, not in containerd (`DriverStatus` of `GET /info` has no `driver-type` `io.containerd.snapshotter.v1`): its image export writes a new manifest, so a base image pinned to its registry's manifest digest cannot be put in `oci/`. `status` knows it from `daemon.json`, which the latest `acquire --image-build` wrote in an existing store, while its `checked_at` is less than 600 s old; an older record, or one without a readable `checked_at`, counts nothing (the next `acquire --image-build` asks the daemon again) |
   | `image_store_conflict` | `unavailable` | its anchor names another path; at `acquire` also another daemon, or the daemon's roots share another store |
   | `builder_failed` | `unknown` | a builder start failed less than 600 s ago (`health.json`) |
   | `check_unavailable` | `unknown` | `status`: a file of the image store could not be read (other than a missing one); `acquire`: Docker gave no answer |
@@ -343,8 +343,9 @@ missing from the VM is no reason: the image stage pulls it as a run with `buildk
 
 `acquire --image-build` of a new request does not trust `status`: it reads `server.toml` and the id files again, asks
 the daemon (`GET /info`) whether it keeps images in containerd, records the answer in `daemon.json` of an existing
-store that can serve (`{image_store: containerd|classic, checked_at}`; a store not made yet is not made for it) and
-refuses a classic one before any binding, then binds the image store with the daemon (the volume, `anchor.json`; every
+store that can serve (`{image_store: containerd|classic, checked_at}`, a classic answer each time it is seen, so
+`status` names it for the next 600 s; a store not made yet is not made for it) and refuses a classic one before any
+binding, then binds the image store with the daemon (the volume, `anchor.json`; every
 later acquire checks the daemon against the anchor). It does so outside the root's locks and before a grant is made.
 A refusal is `image_builder_unavailable` (exit 10, `details{reason, hint}`, with `cause` and `path` for a store reason)
 and makes no grant; the reasons are those of the table. A replay of a request that has a grant is not checked: it
