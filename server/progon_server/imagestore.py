@@ -44,7 +44,7 @@ import stat
 import time
 from pathlib import Path
 
-from . import store
+from . import dockerfile, store
 from .errors import ProgonError
 
 FORMAT = 1
@@ -109,6 +109,16 @@ def image_reference(key):
     """The name of a key's image on the daemon."""
     _require_key(key)
     return "%s:%s" % (REPOSITORY, key)
+
+
+def is_reserved(reference):
+    """Whether `reference` names the repository of key images, in any spelling Docker reads as it
+    (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`)."""
+    try:
+        domain, path, _, _ = dockerfile.split_reference(reference)
+    except ValueError:
+        return False
+    return domain == "docker.io" and path == ["library", REPOSITORY]
 
 
 # ---- binding -------------------------------------------------------------------------------------------------------

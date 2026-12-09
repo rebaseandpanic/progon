@@ -585,7 +585,7 @@ and one with Docker and a BuildKit daemon:
 
 | Field | Type, range | Default | Notes |
 |---|---|---|---|
-| `image` | image reference | required | present on the host (`image` first), else `image_missing` |
+| `image` | image reference | required | present on the host (`image` first), else `image_missing`; the id of the grant's own image stage's final image starts a project image (below); a reference to the repository of project images in any spelling (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`) → `invalid_spec` with `details{field: image, reason: reserved}` |
 | `command` | non-empty list of strings | required | |
 | `timeout_seconds` | integer 1..86400 | required | the lease is this plus `lease_grace_seconds` |
 | `cpu` | number > 0, a whole number of nanoCPUs (at most 9 decimals) | the grant's | |
@@ -634,6 +634,17 @@ server user; the server never writes it); without it nothing is copied and the g
 `PROGON_SHARED_GID` or `PROGON_NETWORK_IPV6`, nor the names the server sets for an enabled feature (`invalid_spec`). It may set
 `PATH`: with the broker the tools directory is put in front of it (in front of the image's own `PATH`
 when `environment` has none).
+
+A project image: when `image` is the `image_id` of the outcome of this grant's own image stage (`image-build`,
+state `succeeded`), the run container is made as for any image, and besides: the image's ENTRYPOINT is not run
+(`Entrypoint []`) and its HEALTHCHECK is off (`Healthcheck {Test: ["NONE"]}`); its USER, WORKDIR and CMD never apply
+(the runner's user, `/work/repo` and `command`, as for any image); its ENV stays and `environment` is set over it. Each
+`VOLUME` of the image that no mount of progon's has: a path under `/work` is a bind of the same directory of the
+grant's work directory (made empty when absent; one that is not a directory, a symlink included, refuses
+`unsafe_path`), so no anonymous volume hides the run's files; any other path a volume `pg-<12>-vol-<n>` (by the
+paths' order) labelled for the grant, which Docker fills from the image and the grant's release removes. The same id
+named by another grant, or any other image of this grant, is an image like any other. When the image is no longer on
+the host, `image_missing` with `details{image, hint}`: the run is made again, nothing takes the image's place.
 
 Declared exports (`results` of a run started with `export_paths`), in two steps:
 

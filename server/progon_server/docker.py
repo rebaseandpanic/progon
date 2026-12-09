@@ -405,7 +405,7 @@ class Docker:
 # ---- the Engine API request of `docker create` arguments ---------------------------------------------------------
 
 def _mount(value):
-    """`type=bind,src=S,dst=D[,readonly]` → an API mount."""
+    """`type=bind|volume,src=S,dst=D[,readonly]` → an API mount (a volume's `src` is its name)."""
     fields = {}
     readonly = False
     for part in value.split(","):
@@ -416,9 +416,9 @@ def _mount(value):
             fields[key] = item
         else:
             raise ProgonError("internal_error", "unsupported mount option %r" % key)
-    if fields.get("type") != "bind" or not fields.get("src") or not fields.get("dst"):
-        raise ProgonError("internal_error", "a mount needs type=bind, src and dst")
-    return {"Type": "bind", "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
+    if fields.get("type") not in ("bind", "volume") or not fields.get("src") or not fields.get("dst"):
+        raise ProgonError("internal_error", "a mount needs type=bind or type=volume, src and dst")
+    return {"Type": fields["type"], "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
 
 
 def _nano_cpus(value):
@@ -440,6 +440,7 @@ def _ulimit(value):
     return {"Name": name, "Soft": int(soft), "Hard": int(hard or soft)}
 
 
+VALUELESS_OPTIONS = ("--no-healthcheck",)  # `docker create` options without a value: the image's HEALTHCHECK off
 CLI_EMPTY_LISTS = ("BlkioDeviceReadBps", "BlkioDeviceReadIOps", "BlkioDeviceWriteBps", "BlkioDeviceWriteIOps",
                    "BlkioWeightDevice", "Devices", "DnsOptions", "DnsSearch")
 
@@ -455,6 +456,11 @@ def create_body(args):
     alias = []
     index = 0
     while index < len(args) and args[index].startswith("--"):
+        if args[index] in VALUELESS_OPTIONS:
+            if args[index] == "--no-healthcheck":
+                config["Healthcheck"] = {"Test": ["NONE"]}
+            index += 1
+            continue
         if index + 1 >= len(args):
             raise ProgonError("internal_error", "create option %s has no value" % args[index])
         flag, value = args[index], args[index + 1]
@@ -498,6 +504,10 @@ def create_body(args):
             host.setdefault("Mounts", []).append(_mount(value))
         elif flag == "--stop-signal":
             config["StopSignal"] = value
+        elif flag == "--entrypoint":
+            if value != "":
+                raise ProgonError("internal_error", "only an empty entrypoint is supported")
+            config["Entrypoint"] = []  # the image's ENTRYPOINT is not run (an empty list, not null: null keeps it)
         else:
             raise ProgonError("internal_error", "unsupported create option %s" % flag)
     if name is None or index >= len(args):

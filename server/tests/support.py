@@ -226,6 +226,10 @@ class FakeDocker:
         env = []
         index = 0
         while index < len(args) and args[index].startswith("--"):
+            if args[index] == "--no-healthcheck":  # the one option without a value
+                options[args[index]] = True
+                index += 1
+                continue
             flag, value = args[index], args[index + 1]
             if flag == "--label":
                 key, _, label_value = value.partition("=")

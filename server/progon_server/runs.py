@@ -14,6 +14,7 @@ import io
 import json
 import math
 import os
+import posixpath
 import re
 import secrets
 import stat
@@ -21,7 +22,7 @@ import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from . import buildkit, export, grants, nuget, store, tree
+from . import buildkit, export, grants, imagestage, imagestore, nuget, store, tree
 from .admission import MIB, directory_bytes
 from .broker.context import CONTAINER_SOCKET, CONTAINER_TOOLS
 from .errors import ProgonError, from_component
@@ -39,6 +40,7 @@ MIN_MEMORY_MIB = 6
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TOOLS_MOUNT = CONTAINER_TOOLS
 DOCKER_SOCKET_MOUNT = CONTAINER_SOCKET
+WORK_MOUNT = "/work"
 HOME_IN_CONTAINER = "/work/home"
 NUGET_IN_CONTAINER = "/work/nuget"
 SPEC_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker",
@@ -514,6 +516,10 @@ def parse_spec(grant, text):
     image_ref = spec.get("image")
     if not isinstance(image_ref, str) or not IMAGE_REF.fullmatch(image_ref):
         raise ProgonError("invalid_spec", "image must be an image reference", {"field": "image"})
+    if imagestore.is_reserved(image_ref):
+        raise ProgonError("invalid_spec", "image names %s, the repository of project images: a run gets its project "
+                          "image from its image stage, by the id the stage gave" % imagestore.REPOSITORY,
+                          {"field": "image", "reason": "reserved"})
     command = spec.get("command")
     if not isinstance(command, list) or not command or not all(isinstance(a, str) and "\0" not in a for a in command):
         raise ProgonError("invalid_spec", "command must be a non-empty list of strings", {"field": "command"})
@@ -653,10 +659,10 @@ def start(ctx, gid, token, text):
         grants.require_state(grant, "offered")
         workdir = workdir_path(ctx, grant)
         ensure_run_dirs(ctx, workdir)
+        stage_image = _is_stage_image(ctx, gid, spec)
         image_info = ctx.docker.image_inspect(spec["image"])
         if image_info is None:
-            raise ProgonError("image_missing", "image is not present on the host; call `image` first",
-                              {"image": spec["image"]})
+            raise _image_missing(spec, stage_image, "image is not present on the host; call `image` first")
         _check_budget(ctx, grant, spec)
         if spec["network"] == "grant":
             _ensure_network(ctx, grant)
@@ -714,9 +720,13 @@ def start(ctx, gid, token, text):
         if cid is None:
             image_info = ctx.docker.image_inspect(spec["image"])
             if image_info is None:
-                raise ProgonError("image_missing", "image is not present on the host", {"image": spec["image"]})
-            arguments = container_arguments(ctx, grant, spec, image_info, tools,
-                                            daemon["address"] if daemon else None)
+                raise _image_missing(spec, stage_image, "image is not present on the host")
+            address = daemon["address"] if daemon else None
+            stage = None
+            if stage_image:
+                taken = _mount_targets(container_arguments(ctx, grant, spec, image_info, tools, address))
+                stage = _stage_mounts(ctx, grant, image_info, taken)
+            arguments = container_arguments(ctx, grant, spec, image_info, tools, address, stage)
             # through the Engine API: the run's environment must be on no command line (docker.py)
             cid = ctx.docker.create_run_container(arguments)
         if cid not in grant["containers"]:
@@ -735,6 +745,93 @@ def start(ctx, gid, token, text):
         grant["lease_deadline"] = store.iso(now + spec["timeout_seconds"] + ctx.config.lease_grace_seconds)
         grants.record(ctx, grant, "started", cid[:12])
         return _start_result(grant, replayed=replayed)
+
+
+def _is_stage_image(ctx, gid, spec):
+    """Whether the spec's image is the final image of this grant's own image stage (protocol §3 "Image stage"): only
+    then is the run container made as one of a project image (container_arguments); an image of the same id named any
+    other way is an image like any other."""
+    record = imagestage.read_record(ctx.root, gid)
+    outcome = (record or {}).get("outcome") or {}
+    return (record or {}).get("state") == imagestage.SUCCEEDED and outcome.get("image_id") == spec["image"]
+
+
+def _image_missing(spec, stage_image, message):
+    if not stage_image:
+        return ProgonError("image_missing", message, {"image": spec["image"]})
+    return ProgonError("image_missing", "the image the image stage gave this grant is no longer on the host",
+                       {"image": spec["image"], "hint": "run again: its image stage builds the image again or finds "
+                                                         "it, and no other image takes its place"})
+
+
+def _mount_targets(arguments):
+    return {dict(part.partition("=")[::2] for part in value.split(",")).get("dst")
+            for flag, value in zip(arguments, arguments[1:]) if flag == "--mount"}
+
+
+def _stage_mounts(ctx, grant, image_info, taken):
+    """`--mount` values for each `VOLUME` of a project image that no mount of progon's has: a path under `/work` is
+    the same directory of the work directory (made empty when absent), so no volume hides the run's files; any other
+    path a volume `pg-<12>-vol-<n>` of the grant, which Docker fills from the image. Volumes are made here, under the
+    grant lock, and recorded in the grant: its release removes them."""
+    paths = sorted(((image_info.get("Config") or {}).get("Volumes") or {}))
+    targets = list(dict.fromkeys(posixpath.normpath("/" + path.lstrip("/")) for path in paths))
+    mounts, taken, number = [], set(taken), 0
+    workdir = Path(grant["workdir"])
+    for target in targets:
+        if target in taken or target == "/":
+            continue
+        taken.add(target)
+        if target.startswith(WORK_MOUNT + "/"):
+            relative = target[len(WORK_MOUNT) + 1:]
+            _make_volume_directory(ctx, workdir, relative)
+            mounts.append("type=bind,src=%s,dst=%s" % (workdir / relative, target))
+            continue
+        volume = "%svol-%d" % (store.name_prefix(grant["grant_id"]), number)
+        number += 1
+        _ensure_run_volume(ctx, grant, volume)
+        mounts.append("type=volume,src=%s,dst=%s" % (volume, target))
+    return mounts
+
+
+def _make_volume_directory(ctx, workdir, relative):
+    """Make `relative` a directory below the work directory, each missing component made empty; a component that is
+    not a directory (a file, a symlink) refuses: the bind would show something else at the image's VOLUME."""
+    directory_mode, _ = _modes(ctx)
+    with _open_dir(workdir) as top:
+        current = top
+        try:
+            for part in PurePosixPath(relative).parts:
+                made = True
+                try:
+                    os.mkdir(part, 0o700, dir_fd=current)
+                except FileExistsError:
+                    made = False
+                try:
+                    following = os.open(part, O_DIR, dir_fd=current)
+                except OSError:
+                    raise ProgonError("unsafe_path", "a VOLUME of the image is not a directory of the work directory",
+                                      {"path": "%s/%s" % (WORK_MOUNT, relative)}) from None
+                if made:
+                    os.fchmod(following, directory_mode)
+                if current != top:
+                    os.close(current)
+                current = following
+        finally:
+            if current != top:
+                os.close(current)
+
+
+def _ensure_run_volume(ctx, grant, volume):
+    labels = {grants.LABEL_GRANT: grant["grant_id"], grants.LABEL_OWNER: grant["owner"]}
+    info = ctx.docker.inspect_volume(volume)
+    if info is None:
+        ctx.docker.create_volume(volume, labels)
+    elif (info.get("Labels") or {}) != {**(info.get("Labels") or {}), **labels}:
+        raise ProgonError("ownership_mismatch", "a volume of the run's image is named like a foreign volume",
+                          {"volume": volume})
+    if volume not in grant["volumes"]:
+        grant["volumes"].append(volume)
 
 
 def _start_result(grant, replayed):
@@ -957,8 +1054,10 @@ def _add_runner_user(ctx, grant, cid):
     grants.record(ctx, grant, "runner_user", ",".join(sorted(changed)))
 
 
-def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None):
-    """Arguments of `docker create` for the hardened run container."""
+def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=None, stage=None):
+    """Arguments of `docker create` for the hardened run container. `stage`: the `--mount` values of the VOLUMEs of
+    the grant's project image (_stage_mounts) when the image is the one its image stage gave; such a container also
+    starts with no ENTRYPOINT and no HEALTHCHECK of the image."""
     workdir = Path(grant["workdir"])
     memory_bytes = str(spec["memory_mib"] * MIB)
     network = store.network_name(grant["grant_id"]) if spec["network"] == "grant" else "none"
@@ -982,7 +1081,7 @@ def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=No
         "--restart", "no",
         # `stop` sends the signal the runner's trap handles (its last collection), not one the image may set
         "--stop-signal", "SIGTERM",
-        "--mount", "type=bind,src=%s,dst=/work" % workdir,
+        "--mount", "type=bind,src=%s,dst=%s" % (workdir, WORK_MOUNT),
         "--workdir", "/work/repo",
         "--env", "HOME=" + HOME_IN_CONTAINER,
         "--env", "PROGON_GRANT_ID=" + grant["grant_id"],
@@ -1012,6 +1111,10 @@ def container_arguments(ctx, grant, spec, image_info, tools, buildkit_address=No
             "--mount", "type=bind,src=%s,dst=%s,readonly" % (tools["tools_dir"], TOOLS_MOUNT),
             "--env", "DOCKER_HOST=unix://" + DOCKER_SOCKET_MOUNT,
         ]
+    if stage is not None:
+        arguments += ["--entrypoint", "", "--no-healthcheck"]
+        for value in stage:
+            arguments += ["--mount", value]
     for key in sorted(environment):
         arguments += ["--env", "%s=%s" % (key, environment[key])]
     arguments.append(spec["image"])

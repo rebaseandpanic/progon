@@ -59,7 +59,7 @@ class CreateBodyTest(unittest.TestCase):
 
     def test_an_option_it_does_not_know_is_refused_never_dropped(self):
         for args in (["--privileged", "true", "--name", "x", "img"], ["--name", "x", "--restart", "always", "img"],
-                     ["--name", "x", "--mount", "type=volume,src=v,dst=/v", "img"], ["--name", "x"], ["img"]):
+                     ["--name", "x", "--mount", "type=tmpfs,dst=/v", "img"], ["--name", "x"], ["img"]):
             with self.subTest(args=args):
                 with self.assertRaises(ProgonError) as caught:
                     docker.create_body(args)

@@ -55,7 +55,8 @@ with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads t
 `uses/` until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
 Each folder is built by `buildctl` in a container of its own, `pg-<12>-imgbuild`, capped by the grant and with
 no registry reachable; its image is loaded into the daemon and tagged `progon-image:<key>` only once its id is checked
-(protocol §5 "Building a folder").
+(protocol §5 "Building a folder"). `start` of that final image's id runs it without its ENTRYPOINT and HEALTHCHECK,
+each VOLUME a volume of the grant or, under `/work`, the same directory of the work directory (protocol §3 `start`).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
