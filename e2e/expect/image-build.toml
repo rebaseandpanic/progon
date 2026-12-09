@@ -8,7 +8,8 @@
 #   folder: e2e/expect/image-build-roots.toml.)
 # again: the same key on the same VM, once unit's grant is released: nothing built, both folders present, the same
 #   image ids as unit's.
-# plain: a kind without image_build runs in the image of [defaults]: no image stage, checks/plain.sh passes there.
+# plain: a kind without image_build runs in the image of [defaults]: the run's image is debian:bookworm-slim as the
+#   profile writes it (meta.image), it has no image stage (no meta.image_build), checks/plain.sh passes there.
 project = "image-build"
 
 [workspace]
@@ -44,4 +45,5 @@ exit = 0
 passed = 1
 failed = 0
 versions = ["dash"]
-images = { base = "absent", app = "absent" }
+image_reference = "debian:bookworm-slim"
+no_image_build = true
