@@ -1426,6 +1426,37 @@ class StageImageStartTest(StageCase):
         self.assertIn("run again", document["error"]["details"]["hint"])
         self.assertEqual(self.site.docker.created_through_api, [])
 
+    NO_SH = ('Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime '
+             'create failed: runc create failed: unable to start container process: error during container init: exec: '
+             '"sh": executable file not found in $PATH: unknown')
+
+    def run_containers(self):
+        return [cid for cid, info in self.site.docker.containers.items()
+                if info["Config"]["Labels"].get("progon.role") == "run"]
+
+    def test_a_stage_image_without_sh_is_image_unusable_and_its_container_goes(self):
+        """R040, SC-019: the class "no interpreter" is told apart from other failures of the start."""
+        self.site.docker.run_start_stderr = self.NO_SH
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual((code, document["error"]["code"]), (4, "image_unusable"))
+        self.assertEqual(document["error"]["details"]["missing"], ["sh"])
+        self.assertIn("progon help setup", document["error"]["details"]["hint"])
+        self.assertEqual(len(self.site.docker.created_through_api), 1)
+        self.assertEqual(self.run_containers(), [])
+        stored = self.site.stored(self.grant_)
+        self.assertNotIn("run_container", stored)
+        self.assertEqual(stored["state"], "offered")
+
+    def test_another_failure_to_start_a_stage_image_keeps_its_code(self):
+        self.site.docker.run_start_stderr = "Error response from daemon: driver failed programming external connectivity"
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_error"))
+
+    def test_a_plain_image_without_sh_keeps_its_code(self):
+        self.site.docker.run_start_stderr = self.NO_SH
+        code, document, _ = self.site.start(self.grant())
+        self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_error"))
+
 
 class ReservedImageTest(unittest.TestCase):
     def test_every_spelling_of_the_project_image_repository_is_refused(self):

@@ -644,7 +644,12 @@ grant's work directory (made empty when absent; one that is not a directory, a s
 `unsafe_path`), so no anonymous volume hides the run's files; any other path a volume `pg-<12>-vol-<n>` (by the
 paths' order) labelled for the grant, which Docker fills from the image and the grant's release removes. The same id
 named by another grant, or any other image of this grant, is an image like any other. When the image is no longer on
-the host, `image_missing` with `details{image, hint}`: the run is made again, nothing takes the image's place.
+the host, `image_missing` with `details{image, hint}`: the run is made again, nothing takes the image's place. When
+its container cannot start because the image lacks the command's executable (the OCI runtime's `exec: "<name>":
+executable file not found`, or `stat <path>: no such file or directory` for a path), the container is removed and
+`start` fails with `image_unusable` (exit 4) and `details{image, missing: [<name>], hint}`: a project image needs a
+POSIX `sh` and progon's utilities in its PATH. Any other failure to start, and this one for any other image, keeps its
+code.
 
 Declared exports (`results` of a run started with `export_paths`), in two steps:
 

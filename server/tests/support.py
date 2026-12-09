@@ -80,6 +80,7 @@ class FakeDocker:
         self.reclaims = []  # container ids of reclaim helpers that ran
         self.buildkit_exit_code = None  # set: a buildkitd container exits with it at start
         self.image_builder_exit_code = None  # set: an image build's container exits with it at start
+        self.run_start_stderr = None  # set: `docker start` of a run container fails with it (the daemon's words)
         self.execs = []  # (container id, user, command) of every `docker exec`
         # `docker exec`: handler(cid, command, output, stopped) -> exit code or None (stopped); None: exit 0
         self.exec_handler = None
@@ -260,6 +261,9 @@ class FakeDocker:
         return self.create_container(args)
 
     def start(self, cid):
+        if self.run_start_stderr is not None and self.containers[cid]["Config"]["Labels"].get("progon.role") == "run":
+            raise ProgonError("docker_error", "docker start failed",
+                              {"command": "start", "returncode": 1, "stderr": self.run_start_stderr})
         state = self.containers[cid]["State"]
         state.update(Status="running", Running=True, StartedAt=store.iso(self.clock()))
         labels = self.containers[cid]["Config"]["Labels"]

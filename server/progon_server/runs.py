@@ -41,6 +41,10 @@ DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TOOLS_MOUNT = CONTAINER_TOOLS
 DOCKER_SOCKET_MOUNT = CONTAINER_SOCKET
 WORK_MOUNT = "/work"
+MISSING_EXECUTABLE = re.compile(r'exec: "([^"]+)": (?:executable file not found|stat [^:]*: no such file or '
+                                r'directory)')
+MISSING_EXECUTABLE_HINT = ("a project image needs a POSIX sh and progon's utilities in its PATH (mkdir, date, cut, "
+                           "mv, rm, cat, tail, wc, sleep, kill): `progon help setup`")
 HOME_IN_CONTAINER = "/work/home"
 NUGET_IN_CONTAINER = "/work/nuget"
 SPEC_KEYS = {"image", "command", "cpu", "memory_mib", "pids_limit", "environment", "network", "broker",
@@ -736,7 +740,20 @@ def start(ctx, gid, token, text):
         if unstarted:  # a container already started has had its entries written before it started
             _add_runner_user(ctx, grant, cid)
         store.write_grant(ctx.root, grant)
-        ctx.docker.start(cid)
+        try:
+            ctx.docker.start(cid)
+        except ProgonError as exc:
+            missing = _missing_executable(exc) if stage_image else None
+            if missing is None:
+                raise
+            # a project image that cannot run progon's commands: the container goes, the grant stays to be released
+            ctx.docker.remove_container(cid)
+            grant["containers"] = [kept for kept in grant["containers"] if kept != cid]
+            grant.pop("run_container", None)
+            grants.record(ctx, grant, "container_removed", cid[:12], "image_unusable")
+            store.write_grant(ctx.root, grant)
+            raise ProgonError("image_unusable", "the project image has no %s to run the run's commands" % missing,
+                              {"image": spec["image"], "missing": [missing], "hint": MISSING_EXECUTABLE_HINT}) from None
         info = ctx.docker.inspect_container(cid) or {}
         started = store.epoch((info.get("State") or {}).get("StartedAt")) or ctx.now()
         now = ctx.now()
@@ -754,6 +771,13 @@ def _is_stage_image(ctx, gid, spec):
     record = imagestage.read_record(ctx.root, gid)
     outcome = (record or {}).get("outcome") or {}
     return (record or {}).get("state") == imagestage.SUCCEEDED and outcome.get("image_id") == spec["image"]
+
+
+def _missing_executable(error):
+    """The executable a failed `docker start` found missing in the image (the OCI runtime's `exec: "<name>":
+    executable file not found`, or for a path `exec: "<path>": stat <path>: no such file or directory`), else None."""
+    found = MISSING_EXECUTABLE.search(str(error.details.get("stderr") or ""))
+    return found.group(1) if found is not None else None
 
 
 def _image_missing(spec, stage_image, message):
