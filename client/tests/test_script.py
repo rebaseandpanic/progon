@@ -15,7 +15,9 @@ from unittest import mock
 from progon.adapters.base import Adapter
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
+from progon import errors, orchestrate, script
 from progon.script import PROGON_BOUNDED, STAGE_FAILED_EXIT, STAGE_STOPPED, TOOL_OOM_SCORE_ADJ, Paths, generate
+from progon.server import ServerError
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
 # With DOCKER_STUB_LOG each call writes `start <command>` and, when it ends of itself, `end <command>`: a call stopped
@@ -399,6 +401,115 @@ class BoundedTest(unittest.TestCase):
                 self.fail("a cancelled watchdog was waited for until its deadline")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             self.assertFalse(os.path.exists(os.path.join(directory, "bounded-stopped")))
+
+
+class ImageProfile(Profile):
+    image_build = "ci"
+
+
+# What an image built from a project's folder must have in its PATH, as the requirements of such an image name them:
+# the runner's utilities, git for --since, git or patch for a baseline.
+RUNNER_UTILITIES = ("mkdir", "date", "cut", "mv", "rm", "cat", "tail", "wc", "sleep", "kill")
+
+
+class ImageToolsTest(ScriptCase):
+    """The runner of a kind with image_build first looks for the utilities it runs in the image's PATH; what lacks is
+    named in the results and the run is refused at its start with the hint on such an image."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "results").mkdir()
+        self.sh = shutil.which("sh")
+        if self.sh is None:
+            self.skipTest("sh is not installed in this environment")
+
+    def bin_with(self, tools):
+        """A directory for PATH with links to these tools of this machine, and nothing else."""
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        for tool in tools:
+            found = shutil.which(tool)
+            if found is None:
+                self.skipTest("%s is not installed in this environment" % tool)
+            os.symlink(found, directory / tool)
+        return directory
+
+    def builtin(self, tool):
+        """Whether this sh has `tool` of its own: then no PATH lacks it."""
+        empty = Path(tempfile.mkdtemp(dir=self.root))
+        found = subprocess.run([self.sh, "-c", "command -v %s" % tool], capture_output=True, text=True,
+                               env={"PATH": str(empty)})
+        return found.returncode == 0 and "/" not in found.stdout
+
+    def run_with(self, path, profile=None, selection=None, baseline_patch=None, adapter=None):
+        text = generate(profile or ImageProfile(), adapter or FakeAdapter(), selection or {},
+                        "demo-unit-20260101-000000-abcd", "fake", baseline_patch=baseline_patch, paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        return subprocess.run([self.sh, str(self.root / "run.sh")], capture_output=True, text=True,
+                              timeout=HANG_GUARD_SECONDS, env={"PATH": str(path), "HOME": str(self.root)})
+
+    def missing(self):
+        return script.missing_tools(self.root / "results")
+
+    def test_each_runner_utility_the_image_lacks_is_named_and_nothing_else_runs(self):
+        for tool in RUNNER_UTILITIES:
+            with self.subTest(tool=tool):
+                if self.builtin(tool):
+                    self.skipTest("this sh has %s of its own" % tool)
+                marker = self.root / "results" / script.MISSING_TOOLS
+                if marker.exists():
+                    marker.unlink()
+                result = self.run_with(self.bin_with([t for t in RUNNER_UTILITIES if t != tool]))
+                self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+                self.assertEqual(self.missing(), [("runner", (tool,))])
+                self.assertFalse((self.root / "results" / "progon").exists())  # stopped before its first stage
+                reason = script.missing_tools_reason(self.missing())
+                self.assertTrue(reason.startswith(errors.IMAGE_TOOLS_MISSING + ":"))
+                self.assertIn(tool, reason)
+                self.assertIn(errors.IMAGE_TOOLS_HINT, reason)
+
+    def test_an_image_with_just_the_checked_utilities_runs_the_whole_runner(self):
+        # the check covers what the runner runs: with exactly those in PATH it reaches its end
+        needed = sorted({tool for _, tools in script.required_tools(ImageProfile(), {}, [], None) for tool in tools})
+        result = self.run_with(self.bin_with(needed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("not found", result.stderr)
+        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertIn(["test", "done", "0"], stages)
+        self.assertEqual(self.missing(), [])
+
+    def test_a_kind_without_image_build_gets_no_check(self):
+        result = self.run_with(self.bin_with([t for t in RUNNER_UTILITIES if t != "wc"]), profile=Profile())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "results" / script.MISSING_TOOLS).exists())
+
+    def test_since_without_git_is_refused_naming_git_and_since(self):
+        tools = list(RUNNER_UTILITIES) + ["chmod", "env"]
+        result = self.run_with(self.bin_with(tools), selection={"since": {"needs_patch": True}})
+        self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+        self.assertEqual(self.missing(), [("since", ("git",))])
+        reason = script.missing_tools_reason(self.missing())
+        self.assertTrue(reason.startswith(errors.IMAGE_TOOLS_MISSING + ":"))
+        self.assertIn("git for --since", reason)
+
+    def test_a_baseline_without_git_and_patch_is_refused_naming_both(self):
+        result = self.run_with(self.bin_with(RUNNER_UTILITIES), baseline_patch=str(self.root / "base.patch"))
+        self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+        self.assertEqual(self.missing(), [("baseline", ("git", "patch"))])
+        self.assertIn("git or patch for the baseline", script.missing_tools_reason(self.missing()))
+
+    def test_a_baseline_with_patch_and_without_git_passes_the_check(self):
+        result = self.run_with(self.bin_with(list(RUNNER_UTILITIES) + ["patch"]),
+                               baseline_patch=str(self.root / "base.patch"))
+        self.assertEqual(self.missing(), [])
+        self.assertTrue((self.root / "results/progon/stages.tsv").is_file(), result.stderr)  # went on to its stages
+
+    def test_the_servers_image_unusable_gets_the_same_hint(self):
+        refusal = ServerError("vm1", "start", "image_unusable", "the image has no sh",
+                              {"missing": ["sh"], "hint": "add sh"}, exit_code=4)
+        error = orchestrate._server_error("image", refusal)
+        self.assertEqual(error["stage"], "image")
+        self.assertIn("image_unusable", error["reason"])
+        self.assertIn(errors.IMAGE_TOOLS_HINT, error["reason"])
 
 
 class ScriptTest(ScriptCase):

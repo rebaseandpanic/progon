@@ -25,6 +25,7 @@ from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
 from .config import read_netrc
+from . import errors
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
 from .adapters.mutation import INITIAL_RUN
@@ -1254,6 +1255,10 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         stages.append(stage)
     elif error:
         stages.append(model.new_stage(error["stage"], "fail", error["reason"][:REASON_MAX], calls))
+    elif not runner_stages and script.missing_tools(results):
+        # an image built from the project's folder without a utility the runner runs: it stopped before any stage
+        stages.append(model.new_stage("image", "fail", script.missing_tools_reason(script.missing_tools(results)),
+                                      results / script.MISSING_TOOLS))
     elif not runner_stages:
         reason = "the runner script did not start (%s)" % _container_text(outcome)
         stages.append(model.new_stage("image", "fail", reason, results / "runner.log"))
@@ -1653,6 +1658,7 @@ REFUSAL_ADVICE = {
     server.DRAINING: "the VMs are drained for maintenance; retry later, or wait for them with --quota-wait S "
                      "(quota_wait_seconds in the profile)",
     server.NO_SERVER: "no VM answered; check vm.hosts, vm.root, SSH access and vm.env_script",
+    "image_unusable": errors.IMAGE_TOOLS_HINT,
     server.IMAGE_BUILDER_UNAVAILABLE: "no VM can build the project image now, for the reason named with "
                                       "each; kinds without image_build run there as before",
 }

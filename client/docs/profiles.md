@@ -294,7 +294,11 @@ The image and its Dockerfile:
 - the image's PATH has a POSIX `sh` and the utilities of progon's runner script, at least `mkdir`, `date`, `cut`,
   `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`, `kill`; `git` for `--since`; `git` or `patch` for a baseline; with
   `broker = true` glibc (the broker's Docker CLI) or a `docker` of its own; and what the kind's adapter needs (its
-  section below);
+  section below). The runner of such a kind looks for the utilities it runs before anything else (also `cp` for a
+  tool's state, `chmod` and `env` for `--since`, `awk`, `sort` and `head` for a selection of lines, `awk` and `chmod`
+  for netrc): the run fails at its start, stage `image`, with `image_tools_missing`, the missing ones named with
+  what needs them, and this list as the hint; an image without `sh` is refused by the server, `image_unusable`, with
+  the same hint;
 - everything the tests need is readable and executable by any uid; tools go to system paths and `ENV PATH`, not to a
   home directory (a run's HOME is `/work/home`); the runner's groups are its own gid and, when that is not
   progon's shared gid, the shared gid: never the supplementary groups the image gives a user;
