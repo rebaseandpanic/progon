@@ -1116,7 +1116,11 @@ name an image is absent to a read, `not_found` (404): inspect, create (so `docke
 `manifest.json`), a removal, and `tag` (the image, or `repo` as the new name) and `push`, which otherwise stay outside
 the allow-list (`unsupported_endpoint`). A grant whose run image its image stage made (`start` with the stage's image
 id, §3) sees that image by its id as its runner image: inspect, list, create from it and save it. No answer names the
-repository: it is left out of `RepoTags` and `RepoDigests` in list and inspect, and of a save's archive (below). Another
+repository: it is left out of `RepoTags` and `RepoDigests` in list and inspect, and of a save's archive (below). A
+list's `reference` filter never reaches the daemon, which would match it against the names left out: the broker
+applies it to the names the list shows, as Docker does (each value a Go `path.Match` pattern over a name's familiar
+and full forms, with and without its tag or digest; several values match any; only the matching names are shown and
+an image with none is left out); a malformed pattern is `invalid_filters` (400). Other filters go to the daemon. Another
 project's key image is not one the grant sees: `not_found` by its id too. A name outside the repository goes the
 ordinary way, though its image is a key image (its id that of the run image): its own names are shown, never the key's.
 The config of a key image carries one label of progon, `progon.image.format=1`, beside those of its base and the

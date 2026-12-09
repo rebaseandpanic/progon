@@ -28,7 +28,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from progon_server import imageid, imageload, imagestore, preparation, store
+from progon_server import dockerfile, imageid, imageload, imagestore, preparation, store
 from progon_server.broker import fence, gateway
 from progon_server.admission import directory_bytes
 from progon_server.broker.context import (
@@ -501,20 +501,7 @@ class _Session:
     def scoped_query(self):
         """The caller's query with the grant's label filters added to `filters`."""
         query = {k: list(v) for k, v in self.request.query.items()}
-        try:
-            filters = json.loads(query.get("filters", ["{}"])[0] or "{}")
-        except ValueError:
-            raise _refuse("invalid_filters", "filters must be a JSON object") from None
-        if not isinstance(filters, dict):
-            raise _refuse("invalid_filters", "filters must be a JSON object")
-        for key, value in list(filters.items()):
-            # Compose sends boolean maps; the daemon rejects mixing them with lists.
-            if isinstance(value, dict) and all(isinstance(v, bool) for v in value.values()):
-                filters[key] = [k for k, v in value.items() if v]
-            elif isinstance(value, list) and all(isinstance(v, str) for v in value):
-                filters[key] = list(value)
-            else:
-                raise _refuse("invalid_filters", "filters must hold string lists or boolean maps")
+        filters = _parse_filters(query)
         labels = filters.setdefault("label", [])
         for label in (f"{GRANT_LABEL}={self.grant.gid}", f"{OWNER_LABEL}={self.grant.owner}"):
             if label not in labels:
@@ -1007,9 +994,29 @@ class _Session:
     # -------------------------------------------------------- images
 
     def images_list(self):
+        # A `reference` filter never reaches the daemon: it would match the names the answer leaves out (a key
+        # image's), so whether a visible image came back would tell them. It is applied here, to the names shown.
+        query = {k: list(v) for k, v in self.request.query.items()}
+        patterns = None
+        if "filters" in query:
+            filters = _parse_filters(query)
+            patterns = filters.pop("reference", None)
+            for pattern in patterns or ():
+                try:
+                    _path_match(pattern, "")
+                except ValueError:
+                    raise _refuse("invalid_filters", "Invalid reference filter",
+                                  details={"pattern": pattern[:128]}) from None
+            if filters:
+                query["filters"] = [json.dumps(filters)]
+            else:
+                del query["filters"]
         visible = self.visible_image_ids()
-        items = self.docker.json("GET", self.upstream("/images/json"))
-        return Reply(200, [self.present_image(item) for item in items if item.get("Id") in visible])
+        items = self.docker.json("GET", self.upstream("/images/json", query))
+        shown = [self.present_image(item) for item in items if item.get("Id") in visible]
+        if patterns is not None:
+            shown = [image for image in (_with_matching_references(item, patterns) for item in shown) if image]
+        return Reply(200, shown)
 
     def image_inspect(self, ref):
         _, image = self.resolve_image(ref)
@@ -1807,6 +1814,172 @@ def _repository(reference):
     """The repository of a tag reference (`own:1` -> `own`, `host:5000/a/b:2` -> `host:5000/a/b`)."""
     last = reference.rsplit("/", 1)[-1]
     return reference.rsplit(":", 1)[0] if ":" in last else reference
+
+
+def _parse_filters(query):
+    """The `filters` of a query as {key: [values]}, from either form Docker reads: lists of strings, or the boolean
+    maps Compose sends (their true keys), since the daemon rejects mixing them."""
+    try:
+        filters = json.loads(query.get("filters", ["{}"])[0] or "{}")
+    except ValueError:
+        raise _refuse("invalid_filters", "filters must be a JSON object") from None
+    if not isinstance(filters, dict):
+        raise _refuse("invalid_filters", "filters must be a JSON object")
+    for key, value in list(filters.items()):
+        if isinstance(value, dict) and all(isinstance(v, bool) for v in value.values()):
+            filters[key] = [k for k, v in value.items() if v]
+        elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+            filters[key] = list(value)
+        else:
+            raise _refuse("invalid_filters", "filters must hold string lists or boolean maps")
+    return filters
+
+
+def _with_matching_references(image, patterns):
+    """The image as Docker lists it under the `reference` filter `patterns`: only the tags and digest references some
+    pattern matches, None when none does (Docker leaves such an image out, though it has no name at all)."""
+    image = dict(image)
+    image["RepoTags"] = [tag for tag in image.get("RepoTags") or [] if _reference_matches(patterns, tag)]
+    digests = [ref for ref in image.get("RepoDigests") or [] if _reference_matches(patterns, ref)]
+    if not image["RepoTags"] and not digests:
+        return None
+    if "RepoDigests" in image:
+        image["RepoDigests"] = digests
+    return image
+
+
+def _reference_matches(patterns, name):
+    """Whether a pattern of a `reference` filter matches the image name `name`, as the daemon matches one: Go's
+    `path.Match` against the familiar name with its tag or digest, the familiar name, the full name with its tag or
+    digest (`:latest` when it has neither) and the full name. A name that is no reference matches nothing."""
+    try:
+        domain, path, tag, digest = dockerfile.split_reference(name)
+    except ValueError:
+        return False
+    full = domain + "/" + "/".join(path)
+    if domain != "docker.io":
+        familiar = full
+    elif len(path) == 2 and path[0] == "library":
+        familiar = path[1]
+    else:
+        familiar = "/".join(path)
+    suffix = (":" + tag if tag else "") + ("@" + digest if digest else "")
+    targets = (familiar + suffix, familiar, full + (suffix or ":latest"), full)
+    return any(_path_match(pattern, target) for pattern in patterns for target in targets)
+
+
+def _path_match(pattern, name):
+    """Go's `path.Match`: `*` any run of characters but `/`, `?` one character but `/`, `[...]` a class (`^` negates
+    it, `a-z` a range), `\\` escapes the next character. ValueError for a malformed pattern, whether it matches or
+    not."""
+    while pattern:
+        star, chunk, pattern = _scan_chunk(pattern)
+        if star and not chunk:
+            return "/" not in name  # a trailing `*` matches the rest unless it has a `/`
+        rest, matched = _match_chunk(chunk, name)
+        if matched and (not rest or pattern):
+            name = rest
+            continue
+        if star:
+            skipped = False
+            for i in range(len(name)):
+                if name[i] == "/":
+                    break
+                rest, matched = _match_chunk(chunk, name[i + 1:])
+                if matched and not (not pattern and rest):
+                    name, skipped = rest, True
+                    break
+            if skipped:
+                continue
+        while pattern:  # no match: the rest of the pattern must still be well formed
+            _, chunk, pattern = _scan_chunk(pattern)
+            _match_chunk(chunk, "")
+        return False
+    return not name
+
+
+def _scan_chunk(pattern):
+    """(leading star, the chunk up to the next `*` outside a class, the rest), as Go's `path.scanChunk`."""
+    star = False
+    while pattern.startswith("*"):
+        pattern, star = pattern[1:], True
+    in_range, i = False, 0
+    while i < len(pattern):
+        char = pattern[i]
+        if char == "\\":
+            if i + 1 < len(pattern):
+                i += 1
+        elif char == "[":
+            in_range = True
+        elif char == "]":
+            in_range = False
+        elif char == "*" and not in_range:
+            break
+        i += 1
+    return star, pattern[:i], pattern[i:]
+
+
+def _match_chunk(chunk, text):
+    """(the rest of `text`, whether `chunk` matched its start), as Go's `path.matchChunk`: a failed match still reads
+    the whole chunk, so a malformed one raises ValueError."""
+    failed = False
+    while chunk:
+        if not failed and not text:
+            failed = True
+        head = chunk[0]
+        if head == "[":
+            char = ""
+            if not failed:
+                char, text = text[0], text[1:]
+            chunk = chunk[1:]
+            negated = chunk.startswith("^")
+            if negated:
+                chunk = chunk[1:]
+            matched, ranges = False, 0
+            while True:
+                if chunk.startswith("]") and ranges > 0:
+                    chunk = chunk[1:]
+                    break
+                low, chunk = _class_char(chunk)
+                high = low
+                if chunk[0] == "-":
+                    high, chunk = _class_char(chunk[1:])
+                if not failed and low <= char <= high:
+                    matched = True
+                ranges += 1
+            if matched == negated:
+                failed = True
+        elif head == "?":
+            if not failed:
+                if text[0] == "/":
+                    failed = True
+                text = text[1:]
+            chunk = chunk[1:]
+        else:
+            if head == "\\":
+                chunk = chunk[1:]
+                if not chunk:
+                    raise ValueError("bad pattern")
+            if not failed:
+                if chunk[0] != text[0]:
+                    failed = True
+                text = text[1:]
+            chunk = chunk[1:]
+    return ("", False) if failed else (text, True)
+
+
+def _class_char(chunk):
+    """(a character of a class, escaped or not, the rest of the chunk), as Go's `path.getEsc`."""
+    if not chunk or chunk[0] in "-]":
+        raise ValueError("bad pattern")
+    if chunk[0] == "\\":
+        chunk = chunk[1:]
+        if not chunk:
+            raise ValueError("bad pattern")
+    char, rest = chunk[0], chunk[1:]
+    if not rest:
+        raise ValueError("bad pattern")
+    return char, rest
 
 
 def _names_by_id(ref, image):

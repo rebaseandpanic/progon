@@ -1168,6 +1168,64 @@ class KeyImageVisibilityTest(PolicyCase):
         self.assertEqual(self.create({"Image": "app/base:1"}, name="web").status, 201)
         self.assertEqual(self.docker.last_create()["Image"], self.run_id)
 
+    def listed(self, filters):
+        """The list under `filters`, and the filters of the list request that reached the daemon (None: none)."""
+        start = len(self.docker.requests)
+        body = self.handle("GET", "/v1.43/images/json?filters=" + urllib.parse.quote(json.dumps(filters))).body
+        sent = [urllib.parse.parse_qs(urllib.parse.urlsplit(path).query) for method, path, _ in
+                self.docker.requests[start:] if method == "GET" and urllib.parse.urlsplit(path).path.endswith(
+                    "/images/json")]
+        self.assertEqual(len(sent), 1)
+        return body, json.loads(sent[0]["filters"][0]) if "filters" in sent[0] else None
+
+    def name_the_run_image(self, name):
+        """The run gives the run image a name of its own: a load of it, as `docker save` of it and `docker load`
+        give (the loaded image has the run image's id), under the grant's tag the broker loads it as."""
+        self.handle("POST", "/v1.51/images/load?quiet=0", oci_archive(["docker.io/library/" + name])).produce(
+            lambda chunk: None)
+        tag = next(tag for tag in self.docker.images if tag.startswith("pg-0123456789ab/load:"))
+        self.docker.images[tag] = self.run_image
+
+    def test_a_reference_filter_never_matches_the_reserved_name_and_never_reaches_the_daemon(self):
+        hidden = ["progon-image", "progon-image*", "progon-image:" + KEY, "progon-image:" + KEY[:8] + "*",
+                  "progon-image:*", "library/progon-image:" + KEY, "docker.io/library/progon-image:" + KEY,
+                  "docker.io/library/progon-image*", "*/*/progon-image:*", "progon-image@" + MANIFEST,
+                  "progon-image@sha256:*", "*"]
+        for named in (False, True):
+            if named:
+                self.name_the_run_image("own:1")  # a visible image the filter must not pick by its hidden name
+            for pattern in hidden[:-1] if named else hidden:
+                for form in ({"reference": [pattern]}, {"reference": {pattern: True}}):
+                    with self.subTest(named=named, filters=form):
+                        body, sent = self.listed(form)
+                        self.assertNotIn(self.run_id, [item["Id"] for item in body])
+                        self.assertIsNone(sent)
+        # Another filter still goes to the daemon, without the reference one.
+        self.assertEqual(self.listed({"reference": ["progon-image*"], "dangling": ["false"]})[1],
+                         {"dangling": ["false"]})
+
+    def test_a_reference_filter_finds_the_run_image_by_the_name_the_run_gave_it(self):
+        self.name_the_run_image("own:1")
+        for patterns, tags, digests in (
+                (["own"], ["own:1"], ["own@" + self.run_id]), (["own:1"], ["own:1"], []),
+                (["own:*"], ["own:1"], []), (["o?n:[0-9]"], ["own:1"], []),
+                (["docker.io/library/own:1"], ["own:1"], []), (["docker.io/library/own"], ["own:1"], ["own@" + self.run_id]),
+                (["progon-image*", "own:1"], ["own:1"], [])):
+            with self.subTest(patterns=patterns):
+                body, sent = self.listed({"reference": patterns})
+                self.assertEqual([(item["Id"], item["RepoTags"], item["RepoDigests"]) for item in body],
+                                 [(self.run_id, tags, digests)])
+                self.assertIsNone(sent)
+
+    def test_a_malformed_reference_pattern_is_refused_before_the_daemon(self):
+        for pattern in ("[", "own\\", "[]a]", "[a-]"):
+            with self.subTest(pattern):
+                start = len(self.docker.requests)
+                error = self.refused("GET", "/v1.43/images/json?filters="
+                                     + urllib.parse.quote(json.dumps({"reference": [pattern]})))
+                self.assertEqual((error.code, error.http_status), ("invalid_filters", 400))
+                self.assertEqual([path for _, path, _ in self.docker.requests[start:] if "/images/json" in path], [])
+
     def test_another_projects_key_image_is_neither_seen_nor_run(self):
         listed = [item["Id"] for item in self.handle("GET", "/v1.43/images/json").body]
         self.assertNotIn(self.foreign["Id"], listed)
