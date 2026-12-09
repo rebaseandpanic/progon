@@ -47,6 +47,13 @@ verdict buckets, OOM and expiries, your grants and projects, distributions of wa
 and peaks; `--full` adds the grants and the aggregates by name. It reads the grant records and the run history
 without a lock, and a server that has it names `stats` in `features` (protocol §3).
 
+A grant acquired with `--image-build` builds its project images before `start` with `image-build`: `--begin` records
+the stage (`state/image-stages/<gid>.json`) and starts its executor in a session of its own (`image-stage`), so a
+broken connection does not stop it; the client sends the folders the server lacks (`--context`), follows the stage
+with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads the full logs (`--log`) and may
+`--cancel`. A final key whose image is ready is present at once; the final image is protected in the image store's
+`uses/` until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

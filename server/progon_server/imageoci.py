@@ -72,7 +72,7 @@ def layout_path(bound):
 def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep):
     """Add the image of the archive `archive` (a `GET /images/get` tar) as `root` (root_name) and return its manifest
     descriptor. `manifest_digest` picks the image; without it the archive must hold exactly one linux/amd64 image. A
-    root already in the index is kept as it is. `stop` and `sleep` serve the waits for `oci.lock`."""
+    root already in the index is kept as it is; the blobs it lacks are written. `stop` and `sleep` serve the waits for `oci.lock`."""
     oci = layout_path(bound)
     with tarfile.open(archive, "r:*") as tar:
         members = _blob_members(tar)
@@ -85,8 +85,8 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
                 existing = _find_root(index, root)
-                if existing is not None:
-                    return existing
+                if existing is not None and all(_blob_path(oci, digest).is_file() for digest in needed):
+                    return existing  # a root whose blobs went missing is written again
                 # registered under the lock, the only place recovery runs: a starting writer is never taken for a
                 # dead one
                 incoming = stack.enter_context(_writer(oci, writer))
@@ -233,6 +233,20 @@ def roots(bound):
         if name:
             found[name] = descriptor
     return found
+
+
+def complete(bound, root):
+    """Whether `root` is in the index and every blob it reaches is on disk: a builder is given only a whole image."""
+    oci = layout_path(bound)
+    descriptor = roots(bound).get(root)
+    if descriptor is None:
+        return False
+    for digest in _reachable(oci, descriptor):
+        if not _blob_path(oci, digest).is_file():
+            return False
+        if descriptor.get("digest") == digest and _read_document(_blob_path(oci, digest)) is None:
+            return False
+    return True
 
 
 def unique_size(bound, root):

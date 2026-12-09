@@ -83,6 +83,7 @@ def reach(graph, triggers_of):
                 found = dockerfile.parse_trigger(trigger, graph, index)
             except ProgonError as exc:
                 exc.details.setdefault("base", base.name if base.kind != dockerfile.STAGE else base.text)
+                exc.details.setdefault("trigger", trigger[:500])
                 exc.details["stage"] = index
                 raise
             result.triggers.append((base, trigger, found))
@@ -131,7 +132,12 @@ def chain(graphs, final, triggers_of, settle):
             raise too_deep(path + [folder])
         path = path + [folder]
         while True:
-            found = reach(graphs[folder], lambda ref: triggers_of(folder, ref))
+            try:
+                found = reach(graphs[folder], lambda ref: triggers_of(folder, ref))
+            except ProgonError as exc:
+                if exc.code == "image_build_invalid":
+                    exc.details.setdefault("folder", folder)  # a base's trigger refused in this folder's build
+                raise
             new = [name for name in found.neighbours() if name not in settled]
             for name in new:
                 if name in path:

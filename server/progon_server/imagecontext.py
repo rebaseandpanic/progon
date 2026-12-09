@@ -45,6 +45,7 @@ from .imagestore import Stopped, never
 TRANSFER_LIMIT = 128 * 1024 * 1024  # compressed bytes of one folder
 UNPACKED_LIMIT = 512 * 1024 * 1024  # bytes of its files
 ENTRY_LIMIT = 10000  # files and directories
+LIMITS = (TRANSFER_LIMIT, UNPACKED_LIMIT, ENTRY_LIMIT)  # (sent, unpacked, entries) of one folder
 DOCKERFILE_LIMIT = 1024 * 1024
 HEARTBEAT_SECONDS = 5  # the session's heartbeat while a folder streams: at most this apart (the protocol says 10)
 CHUNK = 64 * 1024
@@ -108,9 +109,11 @@ def read_meta(image_store, tree):
 # ---- receiving ------------------------------------------------------------------------------------------------------
 
 def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, clock=time.monotonic,
-            statvfs=os.statvfs):
+            statvfs=os.statvfs, limits=LIMITS, counts=None):
     """Receive one folder from `stream` (gzip tar) whose declared tree is `tree`: {tree, stored}, `stored` false when
-    the folder was already there. Refusals as the module says; nothing of a refused or stopped folder is kept."""
+    the folder was already there. `limits` (sent, unpacked, entries) are what this folder may take: a stage gives what
+    its other folders left of the sum. `counts`, a dict, receives what the stream carried: {sent, unpacked, entries}.
+    Refusals as the module says; nothing of a refused or stopped folder is kept."""
     if not valid_tree(tree):
         raise invalid("tree_mismatch", message="the declared tree is not sha256: and 64 hex digits")
     contexts = Path(image_store.path) / "contexts"
@@ -119,7 +122,8 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
     pulse = _Pulse(heartbeat, stop, clock)
     try:
         pulse.beat()
-        files, directories = _unpack(_Reader(stream, pulse), incoming, contexts, floor_bytes, statvfs)
+        reader = _Reader(stream, pulse, limits[0])
+        files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits)
         received = tree_of(files, directories)
         if received != tree:
             raise ProgonError("image_build_invalid", "the folder's tree is not the one declared",
@@ -141,6 +145,8 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         if incoming.exists():
             _remove(incoming)
     pulse.beat()
+    if counts is not None:
+        counts.update(sent=reader.count, unpacked=unpacked, entries=len(files) + len(directories))
     return {"tree": tree, "stored": stored}
 
 
@@ -166,20 +172,22 @@ class _Pulse:
 class _Reader:
     """The compressed stream as tarfile reads it: counted against TRANSFER_LIMIT, a heartbeat between blocks."""
 
-    def __init__(self, stream, pulse):
-        self.stream, self.pulse, self.count = stream, pulse, 0
+    def __init__(self, stream, pulse, limit=TRANSFER_LIMIT):
+        self.stream, self.pulse, self.count, self.limit = stream, pulse, 0, limit
 
     def read(self, size=-1):
         data = self.stream.read(CHUNK if size is None or size < 0 else min(size, CHUNK))
         self.count += len(data)
-        if self.count > TRANSFER_LIMIT:
-            raise invalid("transfer_limit", message="the folder is larger than %d bytes sent" % TRANSFER_LIMIT)
+        if self.count > self.limit:
+            raise invalid("transfer_limit", message="the folders are larger than %d bytes sent" % self.limit)
         self.pulse.tick()
         return data
 
 
-def _unpack(reader, top, contexts, floor_bytes, statvfs):
-    """Write the members to `top` as they come: ({path: (mode, hex sha256)}, {directory path: mode})."""
+def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=LIMITS):
+    """Write the members to `top` as they come: ({path: (mode, hex sha256)}, {directory path: mode}, bytes of the
+    files)."""
+    _, unpacked_limit, entry_limit = limits
     files, directories, seen, unpacked = {}, {}, set(), 0
     try:
         with tarfile.open(fileobj=reader, mode="r|gz") as archive:
@@ -190,8 +198,8 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs):
                 if path in seen:
                     raise invalid("duplicate_member", path)
                 seen.add(path)
-                if len(seen) > ENTRY_LIMIT:
-                    raise invalid("member_count_limit", path, "the folder has more than %d entries" % ENTRY_LIMIT)
+                if len(seen) > entry_limit:
+                    raise invalid("member_count_limit", path, "the folders have more than %d entries" % entry_limit)
                 if member.issym() or member.islnk():
                     raise invalid("link", path)
                 if not (member.isfile() or member.isdir()):
@@ -204,8 +212,8 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs):
                     directories[path] = member.mode & 0o777
                     continue
                 unpacked += member.size
-                if unpacked > UNPACKED_LIMIT:
-                    raise invalid("unpacked_limit", path, "the folder is larger than %d bytes" % UNPACKED_LIMIT)
+                if unpacked > unpacked_limit:
+                    raise invalid("unpacked_limit", path, "the folders are larger than %d bytes" % unpacked_limit)
                 _require_room(contexts, floor_bytes, member.size, statvfs)
                 digest = _write_file(top, path, member.mode & 0o777, archive.extractfile(member), reader.pulse)
                 files[path] = (member.mode & 0o777, digest)
@@ -215,7 +223,7 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs):
         raise invalid("malformed_archive", message="the folder is no gzip tar: %s" % str(exc)[:200]) from None
     if DOCKERFILE not in files:
         raise invalid("dockerfile_missing", DOCKERFILE, "the folder has no Dockerfile at its top")
-    return files, directories
+    return files, directories, unpacked
 
 
 def _member_path(member):

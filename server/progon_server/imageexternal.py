@@ -56,13 +56,13 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
     named it) a root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size,
     image_digest}. A pin of a multi-platform index stands for its linux/amd64 image: that image is the root, and the
     record of the pin names it. Nothing is done for an image already there."""
-    known = _materialized(image_store, manifest_digest)
+    known = materialized(image_store, manifest_digest)
     if known is not None:
         return known
     target = pinned(reference, manifest_digest)
     with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep), \
             image_store.external_lock(manifest_digest, stop=stop, sleep=sleep):
-        known = _materialized(image_store, manifest_digest)  # another root of the daemon may have done it
+        known = materialized(image_store, manifest_digest)  # another root of the daemon may have done it
         if known is not None:
             return known
         _require_floor("docker", daemon.root_dir(), floor_bytes, statvfs)
@@ -132,10 +132,10 @@ def _platform(summary):
     return (platform.get("os"), platform.get("architecture")) if isinstance(platform, dict) else None
 
 
-def _materialized(image_store, manifest_digest):
-    """The record of an image whose root is in `oci/`, else None."""
+def materialized(image_store, manifest_digest):
+    """The record of an image whose root is in `oci/` with every blob it reaches, else None."""
     known = image_store.read_manifest(manifest_digest)
-    if known is not None and imageoci.root_name("ext", known["image_digest"]) in imageoci.roots(image_store):
+    if known is not None and imageoci.complete(image_store, imageoci.root_name("ext", known["image_digest"])):
         return known
     return None
 

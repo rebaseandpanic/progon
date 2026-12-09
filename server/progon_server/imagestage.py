@@ -1,0 +1,863 @@
+"""The image stage of a grant: `image-build` (protocol §3) and its executor.
+
+A grant acquired with `--image-build` builds its project images before `start`. `--begin` records the stage in
+`state/image-stages/<gid>.json` and starts the executor, a process of its own session (`image-stage`), so a broken
+SSH connection never stops a build; the client then sends the folders the server lacks (`--context`), follows the
+stage with short `--poll` calls, reads the full logs (`--log`) and may `--cancel` it.
+
+The session (protocol §3 "Live session"): `--begin`, a `--context` while it reads and the entry and answer of `--poll`
+are heartbeats. The stage is alive while the last one is less than SESSION_SECONDS old, and each one extends the
+grant's activation to `max(now + activation_seconds, heartbeat + ACTIVATION_MARGIN)`. The executor stops at once when
+the stage is cancelled, when the grant closes, when the session is lost and when `timeout_seconds` of the stage pass;
+it asks between blocking steps and every second while it waits for a lock or a folder.
+
+The executor's order: the folders' graphs (awaiting the ones not sent), the builder's id, the keys of the whole chain
+(an external base whose ONBUILD triggers are unknown is materialized first: its config is new, no key with it can be
+ready), then a ready final key is `present` at once, before anything is pulled, exported or waited for. Otherwise each
+folder of the chain, neighbours first, is present, waited for (another stage builds its key) or built: its external
+bases materialized, its neighbours' images exported, the builder run (`ctx.image_builder`). The final image is handed
+out under the eviction lock (shared) and protected in `uses/` until the grant is released.
+
+The record, its logs and the outcome stay until the grant is released (a client that comes back finds the outcome).
+"""
+
+import base64
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import secrets
+import sys
+import time
+from pathlib import Path
+
+from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imagekey, imageoci, imageready, imageresolve
+from . import imagestore, store
+from .errors import ProgonError
+
+FORMAT = 1
+SESSION_SECONDS = 60  # the stage is alive while its last heartbeat is younger
+ACTIVATION_MARGIN = 65  # a heartbeat keeps the grant's activation at least this far ahead
+POLL_LIMIT = 25  # the longest hold of one `--poll`
+POLL_INTERVAL = 0.5
+WAIT_SECONDS = 1  # how often the executor looks again while it waits for a folder
+TIMEOUT_RANGE = (60, 86400)
+REQUEST_LIMIT = 64 * 1024  # bytes of the JSON of `--begin`
+FOLDERS_LIMIT = 64
+LOG_CHUNK = 64 * 1024  # bytes of log in one `--poll`
+LOG_READ_LIMIT = 4 * 1024 * 1024  # `--max-bytes` of one `--log`
+LOG_LIMIT = 16 * 1024 * 1024  # what a log keeps: its head and its tail
+LOG_HEAD = LOG_LIMIT // 2
+LOG_SLACK = 1024 * 1024  # how far the tail file grows past what is kept before it is cut
+LOG_MARKER = b"\n[... the log is truncated here: its start and its end are kept ...]\n"
+TAIL_LINES, TAIL_CHARS = 20, 200
+START_LIMIT = 3  # executors started for one stage: a stage whose executor keeps dying fails
+MODES = ("resolving", "waiting", "building", "evicting", "materializing", "awaiting_context", "present")
+RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
+STOP_CODES = {"cancelled": "image_grant_closed", "grant_closed": "image_grant_closed",
+              "session_lost": "image_grant_closed", "timeout": "image_build_timeout"}
+
+
+# ---- paths --------------------------------------------------------------------------------------------------------
+
+def stages_dir(root):
+    return store.state_dir(root) / "image-stages"
+
+
+def record_path(root, gid):
+    return stages_dir(root) / (gid + ".json")
+
+
+def logs_dir(root, gid):
+    return stages_dir(root) / gid
+
+
+def _run_lock_path(root, gid):
+    return stages_dir(root) / (gid + ".run")
+
+
+def root_hash(root):
+    """The root's part of the names in `uses/`, `claims/` and `reserves/`: the same root, the same name."""
+    return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
+
+
+def uses_path(image_store_path, root, gid):
+    return Path(image_store_path) / "uses" / ("%s-%s.json" % (root_hash(root), gid))
+
+
+def read_record(root, gid):
+    document = imagestore.read_json(record_path(root, gid))
+    if not isinstance(document, dict) or document.get("grant_id") != gid or document.get("format") != FORMAT:
+        return None
+    return document
+
+
+# ---- the command --------------------------------------------------------------------------------------------------
+
+def begin(ctx, gid, token, stdin):
+    """`--begin`: the stage of the request on stdin, started once; a replay of the same request joins it."""
+    request = _request(stdin.read(REQUEST_LIMIT + 1))
+    fingerprint = hashlib.sha256(_canonical(request)).hexdigest()
+    grants.open_grant(ctx, gid, token)
+    bound = _bind(ctx)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        if not grant.get("image_build"):
+            raise ProgonError("invalid_arguments", "the grant was acquired without --image-build",
+                              {"field": "image_build"})
+        record = read_record(ctx.root, gid)
+        replayed = record is not None
+        if replayed and record["fingerprint"] != fingerprint:
+            raise ProgonError("idempotency_conflict", "the grant's image stage was begun with another request",
+                              {"grant_id": gid, "stage_id": record["stage_id"]})
+        now = ctx.now()
+        if not replayed:
+            record = {"format": FORMAT, "stage_id": secrets.token_hex(12), "grant_id": gid,
+                      "project": grant["project"], "request": request, "fingerprint": fingerprint,
+                      "created_at": now, "deadline": now + request["timeout_seconds"], "heartbeat": now,
+                      "state": RUNNING, "current": _current("resolving", request["final"], now), "need": [],
+                      "received": {}, "cancel": False, "pid": None, "pid_start_ticks": None, "starts": 0,
+                      "outcome": None}
+            grants.record(ctx, grant, "image_stage_begun", "stage %s final %s folders %d" % (
+                record["stage_id"], request["final"], len(request["folders"])))
+        _beat(ctx, grant, record)
+        _ensure_executor(ctx, grant, record)
+        store.write_json(record_path(ctx.root, gid), record)
+    return {"stage_id": record["stage_id"], "state": record["state"], "need": _need(bound, record),
+            "replayed": replayed}
+
+
+def context(ctx, gid, token, tree, stdin):
+    """`--context --tree T`: one folder of the stage (gzip tar on stdin), counted against the limits of its chain."""
+    grants.open_grant(ctx, gid, token)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        record = _require_record(ctx, gid)
+        trees = [folder["tree"] for folder in record["request"]["folders"]]
+        if tree not in trees:
+            raise ProgonError("invalid_arguments", "the tree is none of the stage's folders", {"field": "tree"})
+        if record["state"] != RUNNING:
+            raise ProgonError("invalid_arguments", "the image stage has ended", {"state": record["state"]})
+        _beat(ctx, grant, record)
+        store.write_json(record_path(ctx.root, gid), record)
+    others = [counts for name, counts in record["received"].items() if name != tree]
+    limits = tuple(limit - sum(counts[field] for counts in others)
+                   for limit, field in zip(imagecontext.LIMITS, ("sent", "unpacked", "entries")))
+    counts = {}
+    result = imagecontext.receive(
+        _bind(ctx), stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
+        stop=lambda: _closed_reason(ctx, gid), clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
+        counts=counts)
+    with grants.locked_grant(ctx, gid) as grant:
+        record = _require_record(ctx, gid)
+        record["received"][tree] = counts  # a folder sent again replaces its own count
+        if record["state"] == RUNNING:
+            _beat(ctx, grant, record)
+        store.write_json(record_path(ctx.root, gid), record)
+    return result
+
+
+def poll(ctx, gid, token, seconds, log_offset):
+    """`--poll --seconds S --log-offset N`: the stage as it is, after at most S seconds of waiting for a change."""
+    if not 0 <= seconds <= POLL_LIMIT:
+        raise ProgonError("invalid_arguments", "--seconds must be 0..%d" % POLL_LIMIT, {"field": "seconds"})
+    if log_offset < 0:
+        raise ProgonError("invalid_arguments", "--log-offset must not be negative", {"field": "log_offset"})
+    grants.open_grant(ctx, gid, token)
+    record = _touch(ctx, gid)
+    bound = _bind(ctx)
+    log = Log(logs_dir(ctx.root, gid), None)
+    started = ctx.monotonic()
+    seen = (record["state"], json.dumps(record["current"], sort_keys=True), _need(bound, record))
+    while record["state"] == RUNNING and ctx.monotonic() - started < seconds:
+        if log.written() > log_offset:
+            break
+        ctx.sleep(min(POLL_INTERVAL, seconds - (ctx.monotonic() - started)))
+        record = _require_record(ctx, gid)
+        if (record["state"], json.dumps(record["current"], sort_keys=True), _need(bound, record)) != seen:
+            break
+    record = _touch(ctx, gid)
+    offset, data = log.read_stream(log_offset, LOG_CHUNK)
+    current = dict(record["current"])
+    current["elapsed"] = max(0, int(ctx.now() - current.pop("since")))
+    answer = {"stage_id": record["stage_id"], "state": record["state"], "need": _need(bound, record),
+              "current": current, "log": {"offset": offset, "data_b64": base64.b64encode(data).decode("ascii")}}
+    if record["outcome"] is not None:
+        answer["outcome"] = record["outcome"]
+    return answer
+
+
+def log(ctx, gid, token, folder, offset, max_bytes):
+    """`--log --folder F --offset N --max-bytes M`: exactly that slice of the folder's full log (≤ LOG_LIMIT)."""
+    if not 1 <= max_bytes <= LOG_READ_LIMIT:
+        raise ProgonError("invalid_arguments", "--max-bytes must be 1..%d" % LOG_READ_LIMIT, {"field": "max_bytes"})
+    if offset < 0:
+        raise ProgonError("invalid_arguments", "--offset must not be negative", {"field": "offset"})
+    grants.open_grant(ctx, gid, token)
+    record = _require_record(ctx, gid)
+    if folder not in [item["name"] for item in record["request"]["folders"]]:
+        raise ProgonError("invalid_arguments", "the folder is none of the stage's", {"field": "folder"})
+    view = Log(logs_dir(ctx.root, gid), folder)
+    data, size = view.read_view(offset, max_bytes)
+    return {"folder": folder, "offset": offset, "size": size, "complete": _log_complete(record, folder),
+            "data_b64": base64.b64encode(data).decode("ascii")}
+
+
+def cancel(ctx, gid, token):
+    """`--cancel`: the executor stops within a second; the outcome says `image_grant_closed`, reason `cancelled`."""
+    grants.open_grant(ctx, gid, token)
+    with grants.locked_grant(ctx, gid):
+        record = _require_record(ctx, gid)
+        if record["state"] == RUNNING:
+            record["cancel"] = True
+            store.write_json(record_path(ctx.root, gid), record)
+    return {"stage_id": record["stage_id"], "state": record["state"], "cancelled": record["state"] == RUNNING}
+
+
+def heartbeat(ctx, gid):
+    """A heartbeat of the stage's session, outside the commands that already hold the grant lock."""
+    with grants.locked_grant(ctx, gid) as grant:
+        record = read_record(ctx.root, gid)
+        if record is not None and record["state"] == RUNNING:
+            _beat(ctx, grant, record)
+            store.write_json(record_path(ctx.root, gid), record)
+
+
+def forget(ctx, gid):
+    """At release: the grant's protection of its images in `uses/`, and its stage's record and logs."""
+    try:
+        path = uses_path(imagestore.configured_path(ctx.config), ctx.root, gid)
+    except imagestore.Unusable:
+        path = None
+    if path is not None:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path)
+    logs = logs_dir(ctx.root, gid)
+    if logs.is_dir():
+        for item in logs.iterdir():
+            item.unlink()
+        logs.rmdir()
+    for item in (record_path(ctx.root, gid), _run_lock_path(ctx.root, gid)):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(item)
+
+
+def _touch(ctx, gid):
+    """The record after a heartbeat of a running stage, and an executor started again when it is gone."""
+    with grants.locked_grant(ctx, gid) as grant:
+        record = _require_record(ctx, gid)
+        if record["state"] == RUNNING:
+            _beat(ctx, grant, record)
+            _ensure_executor(ctx, grant, record)
+            store.write_json(record_path(ctx.root, gid), record)
+    return record
+
+
+def _beat(ctx, grant, record):
+    now = ctx.now()
+    record["heartbeat"] = now
+    if grant["state"] in grants.WAITING_STATES:
+        deadline = max(now + ctx.config.activation_seconds, now + ACTIVATION_MARGIN)
+        grant["activation_deadline"] = store.iso(max(deadline, store.epoch(grant["activation_deadline"])))
+
+
+def _require_record(ctx, gid):
+    record = read_record(ctx.root, gid)
+    if record is None:
+        raise ProgonError("invalid_arguments", "the grant has no image stage: --begin first", {"field": "begin"})
+    return record
+
+
+def _need(bound, record):
+    """The trees the client sends: a folder without its graph, and the folders the executor waits for."""
+    trees = [item["tree"] for item in record["request"]["folders"]]
+    missing = [tree for tree in trees if imagecontext.read_meta(bound, tree) is None]
+    return list(dict.fromkeys(missing + [tree for tree in record["need"] if tree in trees]))
+
+
+def _log_complete(record, folder):
+    if record["state"] != RUNNING:
+        return True
+    return folder in (record.get("done") or [])
+
+
+def _request(data):
+    if len(data) > REQUEST_LIMIT:
+        raise ProgonError("invalid_arguments", "the request is larger than %d bytes" % REQUEST_LIMIT)
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ProgonError("invalid_arguments", "--begin takes the stage's JSON on stdin") from None
+    if not isinstance(document, dict) or set(document) != {"final", "folders", "timeout_seconds"}:
+        raise ProgonError("invalid_arguments", "the request is {final, folders, timeout_seconds}")
+    timeout = document["timeout_seconds"]
+    if not _whole(timeout) or not TIMEOUT_RANGE[0] <= timeout <= TIMEOUT_RANGE[1]:
+        raise ProgonError("invalid_arguments", "timeout_seconds must be an integer in %d..%d" % TIMEOUT_RANGE,
+                          {"field": "timeout_seconds"})
+    folders = document["folders"]
+    if not isinstance(folders, list) or not 1 <= len(folders) <= FOLDERS_LIMIT:
+        raise ProgonError("invalid_arguments", "folders must list 1..%d folders" % FOLDERS_LIMIT,
+                          {"field": "folders"})
+    names, trees, sent, entries = set(), set(), 0, 0
+    for item in folders:
+        if not isinstance(item, dict) or set(item) != {"name", "tree", "bytes", "entries"}:
+            raise ProgonError("invalid_arguments", "a folder is {name, tree, bytes, entries}", {"field": "folders"})
+        name = item["name"]
+        if not isinstance(name, str) or len(name) > dockerfile.FOLDER_LIMIT \
+                or dockerfile.FOLDER_PATTERN.fullmatch(name) is None or name in names:
+            raise ProgonError("invalid_arguments", "a folder's name is invalid or repeated", {"field": "name"})
+        if not imagecontext.valid_tree(item["tree"]) or item["tree"] in trees:
+            raise ProgonError("invalid_arguments", "a folder's tree is invalid or repeated", {"field": "tree"})
+        if not _whole(item["bytes"]) or not _whole(item["entries"]) or item["bytes"] < 0 or item["entries"] < 0:
+            raise ProgonError("invalid_arguments", "bytes and entries are counts", {"field": "folders"})
+        names.add(name)
+        trees.add(item["tree"])
+        sent += item["bytes"]
+        entries += item["entries"]
+    if document["final"] not in names:
+        raise ProgonError("invalid_arguments", "final names none of the folders", {"field": "final"})
+    if sent > imagecontext.TRANSFER_LIMIT:
+        raise imagecontext.invalid("transfer_limit", message="the folders are larger than %d bytes sent"
+                                   % imagecontext.TRANSFER_LIMIT)
+    if entries > imagecontext.ENTRY_LIMIT:
+        raise imagecontext.invalid("member_count_limit", message="the folders have more than %d entries"
+                                   % imagecontext.ENTRY_LIMIT)
+    return {"final": document["final"], "timeout_seconds": timeout,
+            "folders": [{name: item[name] for name in ("name", "tree", "bytes", "entries")} for item in folders]}
+
+
+def _whole(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _canonical(document):
+    return json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _current(mode, folder, now, step=None, steps=None):
+    return {"mode": mode, "folder": folder, "step": step, "steps": steps, "since": now}
+
+
+def _bind(ctx):
+    try:
+        return imagestore.bind(ctx.config, ctx.docker)
+    except imagestore.Unusable as exc:
+        raise imageready.refusal(exc.reason, exc.details) from None
+
+
+def _floor_bytes(ctx):
+    return ctx.config.reserve.disk_mib * 1024 * 1024
+
+
+def _closed_reason(ctx, gid):
+    """Why a step of the stage stops (cancel, a closing grant), or None: what `--context` and the executor share."""
+    record = read_record(ctx.root, gid)
+    if record is None or record.get("cancel"):
+        return "cancelled"
+    grant = store.read_grant(ctx.root, gid)
+    if grant is None or grants.is_terminal(grant) or grant.get("closing"):
+        return "grant_closed"
+    return None
+
+
+# ---- the executor process -----------------------------------------------------------------------------------------
+
+def _alive(ctx, record):
+    ticks_of = ctx.stage_ticks or _process_start_ticks
+    pid, recorded = record.get("pid"), record.get("pid_start_ticks")
+    return pid is not None and recorded is not None and ticks_of(pid) == recorded
+
+
+def _ensure_executor(ctx, grant, record):
+    """Under the grant lock: start the executor of a running stage when none of it lives (a first start, or one that
+    died); a stage whose executor died START_LIMIT times fails."""
+    if record["state"] != RUNNING or _alive(ctx, record):
+        return
+    if record["starts"] >= START_LIMIT:
+        record["state"] = FAILED
+        record["outcome"] = {"error": {"code": "docker_error", "message": "the stage's executor stopped %d times"
+                                       % record["starts"], "details": {"folder": record["current"]["folder"]}},
+                             "logs": []}
+        grants.record(ctx, grant, "image_stage_failed", "executor stopped", "docker_error")
+        return
+    spawn = ctx.spawn_stage or _spawn
+    pid = spawn(ctx, record["grant_id"])
+    record["starts"] += 1
+    record["pid"] = pid
+    record["pid_start_ticks"] = None if pid is None else (ctx.stage_ticks or _process_start_ticks)(pid)
+
+
+def _spawn(ctx, gid):
+    """Start `progon-server image-stage` in a session of its own, stdio on /dev/null; its pid."""
+    command = [sys.executable, str(Path(ctx.root) / "bin" / "progon-server.pyz"), "image-stage", "--protocol", "1",
+               "--root", str(ctx.root), "--grant", gid]
+    actions = [(os.POSIX_SPAWN_OPEN, n, os.devnull, os.O_RDWR, 0) for n in (0, 1, 2)]
+    return os.posix_spawn(command[0], command, os.environ, file_actions=actions, setsid=True)
+
+
+def _process_start_ticks(pid):
+    from .broker.context import process_start_ticks
+    return process_start_ticks(pid)
+
+
+def execute(ctx, gid):
+    """`image-stage --grant G`: run the grant's stage to its outcome. One executor at a time: a second one, or one of
+    a stage that has ended, does nothing."""
+    path = _run_lock_path(ctx.root, gid)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"grant_id": gid, "skipped": "stage_running"}
+        record = read_record(ctx.root, gid)
+        if record is None or record["state"] != RUNNING:
+            return {"grant_id": gid, "skipped": "stage_ended"}
+        return _Executor(ctx, gid, record).run()
+    finally:
+        os.close(fd)
+
+
+class _Executor:
+    def __init__(self, ctx, gid, record):
+        self.ctx, self.gid = ctx, gid
+        self.request = record["request"]
+        self.project = record["project"]
+        self.folders = {item["name"]: item["tree"] for item in self.request["folders"]}
+        self.logs = {name: Log(logs_dir(ctx.root, gid), name) for name in self.folders}
+        self.stream = Log(logs_dir(ctx.root, gid), None)
+        self.resolved = {}
+        self.images = []
+        self.store = None
+        self.started = ctx.monotonic()
+        self.waiting = False
+
+    # the outcome
+
+    def run(self):
+        try:
+            outcome, state = self.stage(), SUCCEEDED
+        except imagestore.Stopped as exc:
+            outcome, state = {"error": self.stopped(exc.reason)}, FAILED
+        except ProgonError as exc:
+            outcome, state = {"error": self.failed(exc.code, exc.message, exc.details)}, FAILED
+        except OSError as exc:
+            outcome, state = {"error": self.failed("docker_error", "%s: %s" % (
+                exc.strerror or type(exc).__name__, exc.filename or ""), {})}, FAILED
+        outcome["logs"] = [{"folder": name, "size": log.size(), "complete": True}
+                           for name, log in self.logs.items() if log.exists()]
+        with grants.locked_grant(self.ctx, self.gid) as grant:
+            record = read_record(self.ctx.root, self.gid)
+            if record is None:  # released meanwhile: nothing of the stage is kept
+                return {"grant_id": self.gid, "state": state}
+            record.update(state=state, outcome=outcome, need=[])
+            if state == FAILED:
+                grants.record(self.ctx, grant, "image_stage_failed", outcome["error"]["message"][:200],
+                              outcome["error"]["code"])
+            else:
+                grants.record(self.ctx, grant, "image_stage_succeeded", outcome["image_id"])
+            store.write_json(record_path(self.ctx.root, self.gid), record)
+        self.protect(trees=False)
+        return {"grant_id": self.gid, "state": state}
+
+    def stopped(self, reason):
+        current = self.current()
+        folder = current["folder"]
+        if reason == "timeout":
+            mode = "wait" if current["mode"] == "waiting" else "build"
+            message = "the image stage took longer than its %d s" % self.request["timeout_seconds"]
+            details = {"mode": mode, "started_steps": current["step"] is not None}
+            if current["step"] is None:
+                message += ": the build had not started its steps (%s)" % current["mode"]
+        else:
+            message = {"cancelled": "the image stage was cancelled",
+                       "grant_closed": "the grant was closed during the image stage",
+                       "session_lost": "the client's session of the image stage was lost"}[reason]
+            details = {"reason": reason}
+        return self.failed(STOP_CODES[reason], message, dict(details, folder=folder, step=current["step"]))
+
+    def failed(self, code, message, details):
+        details = dict(details)
+        folder = details.get("folder")
+        if folder is None:
+            folder = details["folder"] = self.current()["folder"]
+        if folder in self.logs:
+            self.logs[folder].write(("error: %s\n" % message).encode())
+            details.setdefault("tail", self.logs[folder].tail())
+        return {"code": code, "message": message, "details": details}
+
+    def current(self):
+        record = read_record(self.ctx.root, self.gid)
+        if record is None:
+            return _current("resolving", self.request["final"], self.ctx.now())
+        return record["current"]
+
+    # the stage
+
+    def stage(self):
+        self.store = _bind(self.ctx)
+        self.protect(trees=True)
+        graphs = self.graphs()
+        builder = self.builder_id()
+        keyed = self.keys(graphs, builder)
+        final = self.request["final"]
+        while True:
+            image_id = self.store.ready_image(keyed[final].key, self.ctx.docker)
+            if image_id is not None:
+                for folder, item in keyed.items():
+                    ready = image_id if folder == final else self.store.ready_image(item.key, self.ctx.docker)
+                    if ready is not None:
+                        self.present(item, ready, "present", None)
+            else:
+                for item in keyed.values():
+                    self.settle(item, builder)
+                image_id = self.images[-1]["image_id"]
+            if self.hand_out(keyed[final].key, image_id):
+                break
+            self.images = []  # evicted between its check and its protection: everything again
+        self.at("present", final)
+        return {"images": self.images, "image_id": image_id, "seconds": int(self.ctx.monotonic() - self.started)}
+
+    def graphs(self):
+        """The syntactic graph of each folder, waiting for the folders the client has not sent yet."""
+        while True:
+            graphs = {name: imagecontext.read_meta(self.store, tree) for name, tree in self.folders.items()}
+            missing = [name for name, graph in graphs.items() if graph is None]
+            if not missing:
+                return graphs
+            self.at("awaiting_context", missing[0])
+            self.pause()
+
+    def builder_id(self):
+        self.at("resolving", self.request["final"])
+        snapshot = dict(store.read_grant(self.ctx.root, self.gid), events=[])  # what it records is kept below
+        try:
+            base = self.ctx.docker.image_inspect(self.ctx.config.buildkit_image)
+            if base is None:
+                pulled = self.ctx.preparation.pull(self.ctx.root, snapshot, self.ctx.config.buildkit_image,
+                                                   check_seconds=self.ctx.config.image_check_seconds)
+                base = self.ctx.docker.image_inspect(pulled["image_id"])
+            image = buildkit.runner_image(self.ctx, snapshot, base)
+        except ProgonError as exc:
+            if exc.code.startswith("buildkit_"):
+                reason = exc.details.get("reason")
+                raise imageready.refusal(reason if reason in imageready.HINTS else "builder_failed",
+                                         {"cause": exc.message}) from None
+            raise
+        if snapshot["events"]:
+            with grants.locked_grant(self.ctx, self.gid) as grant:
+                for event in snapshot["events"]:
+                    store.add_event(grant, event)
+        return image["Id"]
+
+    def keys(self, graphs, builder):
+        """The keys of the chain; an external base with unknown triggers is materialized and the keys made again."""
+        final = self.request["final"]
+        while True:
+            self.at("resolving", final)
+            keyed = imagekey.chain_keys(graphs, self.folders, final, builder, self.resolve, self.store)
+            if keyed[final].key is not None:
+                break
+            unknown = [(folder, name) for folder, item in keyed.items() for name in item.pending
+                       if name in self.resolved and self.resolved[name].needs_materialization]
+            if not unknown:
+                raise ProgonError("docker_error", "the chain of %s has no key and nothing to materialize" % final,
+                                  {"folder": final})
+            for folder, name in dict.fromkeys(unknown):
+                self.materialize(folder, self.resolved[name])
+        for folder, item in keyed.items():
+            for name, digest in sorted(item.refs.items()):
+                source = "registry" if self.resolved[name].registry_checked else "recorded, the registry unreachable"
+                self.logs[folder].write(("resolve %s: %s (%s)\n" % (name, digest, source)).encode())
+            self.logs[folder].write(("key %s\n" % item.key).encode())
+        return keyed
+
+    def resolve(self, names):
+        found = imageresolve.resolve(self.store, names, self.ctx.registry or imageresolve.Registry(),
+                                     self.ctx.config.image_check_seconds, self.ctx.now(), stop=self.stop)
+        self.resolved.update(found)
+        return found
+
+    def settle(self, item, builder):
+        """One folder of the chain, neighbours settled before: present, waited for or built."""
+        started = self.ctx.monotonic()
+        image_id = self.store.ready_image(item.key, self.ctx.docker)
+        if image_id is not None:
+            return self.present(item, image_id, "present", started)
+        tree = self.folders[item.folder]
+        while not imagecontext.content_path(self.store, tree).is_dir():
+            self.at("awaiting_context", item.folder, need=[tree])
+            self.pause()
+        self.at("resolving", item.folder, need=[])
+        with contextlib.ExitStack() as held:
+            if not held.enter_context(self.store.try_key_lock(item.key)):
+                held.close()
+                self.at("waiting", item.folder)
+                self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
+                held.enter_context(self.store.key_lock(item.key, stop=self.stop, sleep=self.ctx.sleep))
+                image_id = self.store.ready_image(item.key, self.ctx.docker)
+                if image_id is not None:
+                    return self.present(item, image_id, "waited", started, locked=True)
+            for name in item.refs:
+                self.materialize(item.folder, self.resolved[name])
+            for neighbour in item.neighbours.values():
+                if not imageoci.complete(self.store, imageoci.root_name("key", neighbour)):
+                    self.at("materializing", item.folder)
+                    self.stop_now()
+                    imageexternal.export_neighbour(self.store, self.ctx.image_daemon or imageexternal.Daemon(),
+                                                   neighbour, floor_bytes=_floor_bytes(self.ctx), stop=self.stop,
+                                                   sleep=self.ctx.sleep, statvfs=self.ctx.statvfs)
+            self.at("building", item.folder)
+            self.stop_now()
+            image_id = self.ctx.image_builder.build(self.ctx, BuildJob(self, item, builder))
+            self.images.append(self.entry(item, image_id, "built", started))
+            self.mark_done(item.folder)
+            return image_id
+
+    def materialize(self, folder, resolved):
+        """The base `resolved` in `oci/`: pulled by its digest and exported unless it is there whole. Without its
+        registry a base that is not there whole cannot be had: image_registry_unavailable."""
+        if imageexternal.materialized(self.store, resolved.manifest_digest) is not None:
+            return
+        if not resolved.registry_checked:
+            raise ProgonError("image_registry_unavailable", "the registry of %s cannot be reached and %s is not "
+                              "stored whole on this VM" % (resolved.ref, resolved.manifest_digest),
+                              {"ref": resolved.ref, "folder": folder})
+        self.at("materializing", folder)
+        self.stop_now()
+        self.logs[folder].write(("materialize %s@%s\n" % (resolved.ref, resolved.manifest_digest)).encode())
+        record = imageexternal.materialize(
+            self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
+            resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
+            stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs)
+        self.resolved[resolved.ref] = imageresolve.Resolved(
+            resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
+            resolved.registry_checked, image_digest=record["image_digest"])
+
+    def present(self, item, image_id, result, started, locked=False):
+        """A ready key: the grant's project and folder added to its record, its use noted."""
+        self.at("present", item.folder)
+        lock = contextlib.nullcontext() if locked else self.store.key_lock(item.key, stop=self.stop,
+                                                                          sleep=self.ctx.sleep)
+        with lock:
+            record = self.store.read_record(item.key)
+            if record is not None and record["image_id"] == image_id:
+                pairs = {tuple(pair) for pair in record.get("projects") or []}
+                pairs.add((self.project, item.folder))
+                record["projects"] = sorted([list(pair) for pair in pairs])
+                record["used_at"] = store.iso(self.ctx.now())
+                self.store.write_record(item.key, record)
+        self.logs[item.folder].write(("%s: %s as %s\n" % (result, item.key, image_id)).encode())
+        self.images.append(self.entry(item, image_id, result, started))
+        self.mark_done(item.folder)
+        return image_id
+
+    def entry(self, item, image_id, result, started):
+        checked = all(self.resolved[name].registry_checked for name in item.refs)
+        seconds = 0 if started is None else int(self.ctx.monotonic() - started)
+        return {"folder": item.folder, "key": item.key, "image_id": image_id, "result": result, "seconds": seconds,
+                "registry_checked": checked, "evicted": {"count": 0, "bytes": 0, "keys": []}}
+
+    def hand_out(self, key, image_id):
+        """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
+        after its protection was written (DP: check, write, check again)."""
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+            if self.store.ready_image(key, self.ctx.docker) != image_id:
+                return False
+            self.protect(trees=True, image_id=image_id)
+            if self.store.ready_image(key, self.ctx.docker) != image_id:
+                self.protect(trees=True)
+                return False
+        return True
+
+    def protect(self, trees, image_id=None):
+        """The grant's line in `uses/`: its folders while the stage runs, its final image until release."""
+        if self.store is None:
+            return
+        path = uses_path(self.store.path, self.ctx.root, self.gid)
+        document = imagestore.read_json(path)
+        kept = list(document.get("images") or []) if isinstance(document, dict) else []
+        if image_id is not None and image_id not in kept:
+            kept.append(image_id)
+        store.write_json(path, {"grant_id": self.gid, "root": str(self.ctx.root), "images": kept,
+                                "trees": sorted(self.folders.values()) if trees else [],
+                                "marker_path": str(store.open_path(self.ctx.root, self.gid)),
+                                "updated_at": store.iso(self.ctx.now())})
+
+    # progress and stopping
+
+    def at(self, mode, folder, step=None, steps=None, need=None):
+        """Record where the stage is; the same mode and folder keep their start (elapsed counts from it)."""
+        assert mode in MODES
+        with grants.locked_grant(self.ctx, self.gid):
+            record = _require_record(self.ctx, self.gid)
+            current = record["current"]
+            same = current["mode"] == mode and current["folder"] == folder
+            changed = not same or (current["step"], current["steps"]) != (step, steps)
+            if need is not None and record["need"] != need:
+                record["need"], changed = need, True
+            if not changed:
+                return
+            record["current"] = _current(mode, folder, current["since"] if same else self.ctx.now(), step, steps)
+            store.write_json(record_path(self.ctx.root, self.gid), record)
+        if not same:
+            self.stream.write(("%s: %s\n" % (folder, mode.replace("_", " "))).encode())
+
+    def mark_done(self, folder):
+        with grants.locked_grant(self.ctx, self.gid):
+            record = _require_record(self.ctx, self.gid)
+            record["done"] = sorted(set(record.get("done") or []) | {folder})
+            store.write_json(record_path(self.ctx.root, self.gid), record)
+
+    def stop(self):
+        """Why the stage stops now, or None."""
+        reason = _closed_reason(self.ctx, self.gid)
+        if reason:
+            return reason
+        record = read_record(self.ctx.root, self.gid)
+        now = self.ctx.now()
+        if now >= record["deadline"]:
+            return "timeout"
+        if now - record["heartbeat"] >= SESSION_SECONDS:
+            return "session_lost"
+        return None
+
+    def stop_now(self):
+        reason = self.stop()
+        if reason:
+            raise imagestore.Stopped(reason)
+
+    def pause(self):
+        self.stop_now()
+        self.ctx.sleep(WAIT_SECONDS)
+        self.stop_now()
+
+
+class BuildJob:
+    """What the builder (`ctx.image_builder.build(ctx, job)`, returning the image id) is given for one folder:
+    the bound store, the grant's snapshot, the folder, its key and tree, the resolved references (`refs` {name:
+    manifest digest}, `resolved` {name: imageresolve.Resolved}) and neighbours ({folder: key}), the builder's id; and
+    `log(bytes)`, `progress(step, steps)` (steps None until known) and `stop()` (a reason, or None)."""
+
+    def __init__(self, executor, item, builder):
+        self.store, self.grant = executor.store, store.read_grant(executor.ctx.root, executor.gid)
+        self.folder, self.key, self.tree = item.folder, item.key, executor.folders[item.folder]
+        self.refs, self.neighbours = dict(item.refs), dict(item.neighbours)
+        self.resolved = {name: executor.resolved[name] for name in item.refs}
+        self.builder = builder
+        self.project = executor.project
+        self.log = executor.logs[item.folder].write
+        self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
+        self.stop = executor.stop
+
+
+# ---- logs ---------------------------------------------------------------------------------------------------------
+
+class Log:
+    """A log kept as its head (LOG_HEAD bytes) and its tail. `name` None is the stage's stream that `--poll` reads by
+    absolute offsets (a dropped middle is skipped); a folder's log is read as its view, head + marker + tail, at most
+    LOG_LIMIT bytes, whose size is fixed once the folder is done."""
+
+    def __init__(self, directory, name):
+        self.base = Path(directory) / ("stage" if name is None else "folder-" + name)
+
+    def _part(self, suffix):
+        return self.base.with_name(self.base.name + suffix)
+
+    def exists(self):
+        return self._part(".head").exists()
+
+    def write(self, data):
+        if not data:
+            return
+        self.base.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        head = self._part(".head")
+        size = head.stat().st_size if head.exists() else 0
+        if size < LOG_HEAD:
+            with open(head, "ab") as handle:
+                handle.write(data[:LOG_HEAD - size])
+            data = data[LOG_HEAD - size:]
+            if not data:
+                return
+        tail = self._part(".tail")
+        with open(tail, "ab") as handle:
+            handle.write(data)
+        kept = LOG_LIMIT - LOG_HEAD - len(LOG_MARKER)
+        tail_size = tail.stat().st_size
+        if tail_size > kept + LOG_SLACK:
+            with open(tail, "rb") as handle:
+                handle.seek(tail_size - kept)
+                rest = handle.read()
+            dropped = self._dropped() + tail_size - kept
+            store.write_json(self._part(".dropped"), {"dropped": dropped})
+            temporary = self._part(".tail-new")
+            temporary.write_bytes(rest)
+            os.replace(temporary, tail)
+
+    def _dropped(self):
+        document = imagestore.read_json(self._part(".dropped"))
+        return document.get("dropped", 0) if isinstance(document, dict) else 0
+
+    def _sizes(self):
+        sizes = []
+        for suffix in (".head", ".tail"):
+            part = self._part(suffix)
+            sizes.append(part.stat().st_size if part.exists() else 0)
+        return sizes
+
+    def written(self):
+        head, tail = self._sizes()
+        return head + self._dropped() + tail
+
+    def read_stream(self, offset, limit):
+        """(offset, data): what was written from `offset`, or from the start of the kept tail when it was dropped."""
+        head, tail = self._sizes()
+        if offset < head:
+            return offset, _read(self._part(".head"), offset, min(limit, head - offset))
+        start = head + self._dropped()
+        offset = max(offset, start)
+        return offset, _read(self._part(".tail"), offset - start, limit)
+
+    def _view(self):
+        head, tail = self._sizes()
+        kept = LOG_LIMIT - LOG_HEAD - len(LOG_MARKER)
+        if self._dropped() == 0 and tail <= kept + len(LOG_MARKER):
+            return head, b"", tail, 0
+        return head, LOG_MARKER, min(tail, kept), max(0, tail - kept)
+
+    def size(self):
+        head, marker, tail, _ = self._view()
+        return head + len(marker) + tail
+
+    def read_view(self, offset, limit):
+        """(data, size): bytes [offset, offset + limit) of the view, and the view's size."""
+        head, marker, tail, skip = self._view()
+        size = head + len(marker) + tail
+        end = min(size, offset + limit)
+        parts = []
+        if offset < head:
+            parts.append(_read(self._part(".head"), offset, min(end, head) - offset))
+        low, high = max(offset, head), min(end, head + len(marker))
+        if low < high:
+            parts.append(marker[low - head:high - head])
+        low, high = max(offset, head + len(marker)), end
+        if low < high:
+            parts.append(_read(self._part(".tail"), skip + low - head - len(marker), high - low))
+        return b"".join(parts), size
+
+    def tail(self):
+        """The last TAIL_LINES lines of the log, each at most TAIL_CHARS characters."""
+        size = self.size()
+        data, _ = self.read_view(max(0, size - TAIL_LINES * (TAIL_CHARS + 1) * 4), size)
+        lines = [line for line in data.decode("utf-8", errors="replace").splitlines() if line.strip()]
+        return [line[:TAIL_CHARS] for line in lines[-TAIL_LINES:]]
+
+
+def _read(path, offset, length):
+    if length <= 0 or not path.exists():
+        return b""
+    with open(path, "rb") as handle:
+        handle.seek(offset)
+        return handle.read(length)

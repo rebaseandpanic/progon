@@ -15,7 +15,7 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from . import PROTOCOL, config, drain, grants, history, release, runs, server_version, stats, store
+from . import PROTOCOL, config, drain, grants, history, imagestage, release, runs, server_version, stats, store
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
@@ -77,6 +77,20 @@ def build_parser():
                        help="also build the runner image: --image plus the shell commands of the JSON on stdin")
     image.add_argument("--network", choices=("none", "grant"), default="none",
                        help="the build's network with --setup (grant: it can reach the network)")
+    stage = commands.add_parser("image-build", parents=[common, credential], allow_abbrev=False,
+                                help="the grant's project image stage (protocol §3 `image-build`)")
+    actions = stage.add_mutually_exclusive_group(required=True)
+    for name in ("--begin", "--context", "--poll", "--log", "--cancel"):
+        actions.add_argument(name, action="store_true")
+    stage.add_argument("--tree", help="with --context: the folder's tree")
+    stage.add_argument("--seconds", type=int, default=0, help="with --poll: how long to wait for a change")
+    stage.add_argument("--log-offset", type=int, default=0, help="with --poll: the stage log's offset")
+    stage.add_argument("--folder", help="with --log: the folder")
+    stage.add_argument("--offset", type=int, default=0, help="with --log: the offset in its log")
+    stage.add_argument("--max-bytes", type=int, help="with --log: how many bytes")
+    executor = commands.add_parser("image-stage", parents=[common],
+                                   help="internal: the executor of a grant's image stage, started by image-build")
+    executor.add_argument("--grant", required=True)
     secret = commands.add_parser("secret", parents=[common, credential])
     secret.add_argument("--kind", required=True)
     wait = commands.add_parser("wait", parents=[common, credential])
@@ -180,6 +194,22 @@ def _setup_commands(stdin):
     return commands
 
 
+def _image_build(ctx, args, gid, token, stdin):
+    if args.begin:
+        return imagestage.begin(ctx, gid, token, stdin)
+    if args.context:
+        if args.tree is None:
+            raise ProgonError("invalid_arguments", "--context needs --tree", {"field": "tree"})
+        return imagestage.context(ctx, gid, token, args.tree, stdin)
+    if args.poll:
+        return imagestage.poll(ctx, gid, token, args.seconds, args.log_offset)
+    if args.log:
+        if args.folder is None or args.max_bytes is None:
+            raise ProgonError("invalid_arguments", "--log needs --folder and --max-bytes", {"field": "folder"})
+        return imagestage.log(ctx, gid, token, args.folder, args.offset, args.max_bytes)
+    return imagestage.cancel(ctx, gid, token)
+
+
 def dispatch(ctx, args, stdin, stdout):
     command = args.command
     if command == "gc":
@@ -204,12 +234,18 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib, image_build=args.image_build)
+    if command == "image-stage":
+        if not store.valid_grant_id(args.grant):
+            raise ProgonError("invalid_arguments", "malformed grant id", {"field": "grant"})
+        return imagestage.execute(ctx, args.grant)
     gid, token = args.grant, _token(args, stdin)
     args.parsed_token = token  # for _record_refusal: stdin is read once
     if command == "image":
         if args.setup:
             return runs.image(ctx, gid, token, args.image, setup=_setup_commands(stdin), network=args.network)
         return runs.image(ctx, gid, token, args.image)
+    if command == "image-build":
+        return _image_build(ctx, args, gid, token, stdin)
     if command == "upload":
         return runs.upload(ctx, gid, token, stdin)
     if command == "secret":

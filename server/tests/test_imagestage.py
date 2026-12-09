@@ -1,0 +1,822 @@
+"""The image stage of a grant (protocol §3 `image-build`): the command, its session, the executor's order, logs,
+limits and the record of a key's projects. Docker, the registry, the daemon's exports and the builder are doubles;
+the executor runs in the test's process (`imagestage.execute`), its sleeps advance the clock."""
+
+import base64
+import collections
+import contextlib
+import fcntl
+import sys
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import tarfile
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from progon_server import buildkit, config, imagecontext, imageexternal, imageoci, imagestage, imagestore
+from progon_server import preparation, store
+from progon_server.errors import ProgonError
+from progon_server.imageresolve import FOUND, UNAVAILABLE, Answer
+from tests.support import Site
+from tests.test_buildkit import BUILDKIT_IMAGE, BUILDKIT_TOML
+from tests.test_imageexternal import Archive, FakeDaemon
+
+ALPINE = "docker.io/library/alpine:3.20"
+DEBIAN = "docker.io/library/debian:12"
+SYNTAX = "docker.io/docker/dockerfile:1"
+Room = collections.namedtuple("Room", "f_bavail f_frsize")
+PLENTY = Room(1 << 40, 4096)
+NONE_LEFT = Room(0, 4096)
+SUBIDS = "4321:300000:65536\n"
+
+
+def folder_archive(dockerfile, extra=None):
+    """(gzip tar of a folder holding `dockerfile` and the files of `extra`, its tree, its entries)."""
+    files = dict({"Dockerfile": dockerfile.encode()}, **{name: data for name, data in (extra or {}).items()})
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tar:
+        for name, data in sorted(files.items()):
+            member = tarfile.TarInfo(name)
+            member.size, member.mode = len(data), 0o644
+            tar.addfile(member, io.BytesIO(data))
+    tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(data).hexdigest()) for name, data in files.items()}, {})
+    return gzip.compress(raw.getvalue(), mtime=0), tree, len(files)
+
+
+class FakeRegistry:
+    """Answers per normalized reference: FOUND with a digest, or UNAVAILABLE; `asked` in order."""
+
+    def __init__(self):
+        self.answers, self.asked, self.during = {}, [], None
+
+    def inspect(self, reference, stop=imagestore.never):
+        self.asked.append(reference)
+        if self.during is not None:
+            self.during(reference)
+        return self.answers.get(reference) or Answer(UNAVAILABLE, message="no route to the registry")
+
+
+class FakeBuilder:
+    """Builds a folder's key as an image of the daemon, with its record and keymeta, unless `fail` names the folder;
+    `during(job)` runs at its start, `steps` are reported in order."""
+
+    def __init__(self, case):
+        self.case, self.jobs, self.fail, self.during = case, [], {}, None
+        self.steps = [(1, None), (2, 3), (3, 3)]
+        self.onbuild = {}
+        self.log_bytes = b""
+
+    def build(self, ctx, job):
+        self.jobs.append(job)
+        job.log(b"#1 [internal] load build definition\n")
+        if self.during is not None:
+            self.during(job)
+        for step, steps in self.steps:
+            job.progress(step, steps)
+            job.log(("#%d step %d\n" % (step + 1, step)).encode())
+        if self.log_bytes:
+            job.log(self.log_bytes)
+        if job.folder in self.fail:
+            raise ProgonError("image_build_failed", "a step failed", {"step": self.fail[job.folder]})
+        image_id = "sha256:" + hashlib.sha256(("image " + job.key).encode()).hexdigest()
+        reference = imagestore.image_reference(job.key)
+        ctx.docker.images[reference] = {"Id": image_id, "Config": {"Env": []}}
+        archive = Archive(reference, onbuild=self.onbuild.get(job.folder, ()), layer=job.key.encode())
+        self.case.daemon.archives[reference] = archive
+        self.case.daemon.present.add(reference)
+        job.store.write_keymeta(job.key, {"key": job.key, "config_digest": archive.config["digest"],
+                                          "onbuild": list(self.onbuild.get(job.folder, ()))})
+        job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
+                                         "projects": [[job.project, job.folder]]})
+        return image_id
+
+
+class Case(unittest.TestCase):
+    toml = BUILDKIT_TOML
+
+    def setUp(self):
+        files = Path(tempfile.mkdtemp(prefix="progon-subid-"))
+        self.addCleanup(shutil.rmtree, files)
+        for name in ("subuid", "subgid"):
+            (files / name).write_text(SUBIDS)
+            patcher = mock.patch.object(buildkit, "SUB%s_FILE" % name[3:].upper(), str(files / name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.site = Site(self, toml=self.toml)
+        self.site.docker.images[BUILDKIT_IMAGE] = {"Id": "sha256:" + "9" * 64, "Config": {"Env": []}}
+        self.registry = FakeRegistry()
+        self.daemon = FakeDaemon(str(self.site.image_store), {})
+        self.builder = FakeBuilder(self)
+        self.spawned, self.ticks = [], {}
+        self.room = PLENTY
+        self.on_sleep = None  # called with the seconds of each sleep, after the clock advanced
+        built = self.site.context
+
+        def context(root, site_config):
+            ctx = built(root, site_config)
+            ctx.registry, ctx.image_daemon, ctx.image_builder = self.registry, self.daemon, self.builder
+            ctx.spawn_stage = self.spawn
+            ctx.stage_ticks = self.ticks.get
+            ctx.sleep = self.sleep
+            ctx.statvfs = lambda _path: self.room
+            return ctx
+        self.site.context = context
+        self.images = {}
+
+    # doubles -----------------------------------------------------------------------------------------
+
+    def spawn(self, _ctx, gid):
+        pid = 40000 + len(self.spawned)
+        self.spawned.append(gid)
+        self.ticks[pid] = "ticks-%d" % pid
+        return pid
+
+    def sleep(self, seconds):
+        self.site.clock.advance(seconds)
+        if self.on_sleep is not None:
+            self.on_sleep(seconds)
+
+    def image(self, reference, onbuild=(), layer=b"layer"):
+        """An external image the registry knows: its archive, answered by the registry and exported by the daemon."""
+        archive = Archive(reference, onbuild=onbuild, layer=layer)
+        name, _, _ = reference.rpartition(":")
+        self.daemon.archives[name + "@" + archive.digest] = archive
+        self.registry.answers[reference] = Answer(FOUND, archive.digest, archive.config["digest"])
+        self.images[reference] = archive
+        return archive
+
+    # the grant and the stage -----------------------------------------------------------------------------------------
+
+    def grant(self, project="demo", key=None):
+        key = key or "request-%d" % len(self.spawned) + "-" + os.urandom(4).hex()
+        code, document, _ = self.site.call("acquire", "--owner", "alice", "--request-key", key, "--project", project,
+                                           "--task", "unit", "--cpu", "2", "--memory-mib", "2048", "--disk-mib",
+                                           "1024", "--image-build")
+        if code != 0:
+            raise AssertionError("acquire failed: %s" % document)
+        return document
+
+    def command(self, grant, *arguments, stdin=b""):
+        return self.site.call("image-build", *self.site.cred(grant), *arguments, stdin=stdin)
+
+    def ok(self, grant, *arguments, stdin=b""):
+        return self.site.ok(self.command(grant, *arguments, stdin=stdin))
+
+    def begin(self, grant, folders, final, timeout=600, send=True):
+        """`--begin` of {name: Dockerfile text}, every folder then sent with `--context` unless `send` is false."""
+        self.sent = {name: folder_archive(text) for name, text in folders.items()}
+        request = {"final": final, "timeout_seconds": timeout,
+                   "folders": [{"name": name, "tree": tree, "bytes": len(data), "entries": entries}
+                               for name, (data, tree, entries) in self.sent.items()]}
+        answer = self.ok(grant, "--begin", stdin=json.dumps(request).encode())
+        if send:
+            for name in answer["need"]:
+                self.send(grant, name)
+        return answer
+
+    def send(self, grant, name):
+        data, tree, _ = self.sent[name]
+        return self.ok(grant, "--context", "--tree", tree, stdin=data)
+
+    def execute(self, grant):
+        ctx = self.site.context(self.site.root, config.load(self.site.root))
+        return imagestage.execute(ctx, grant["grant_id"])
+
+    def poll(self, grant, *arguments):
+        return self.ok(grant, "--poll", *arguments)
+
+    def run_stage(self, grant, folders, final, **options):
+        self.begin(grant, folders, final, **options)
+        self.execute(grant)
+        return self.poll(grant)
+
+    def record(self, grant):
+        return imagestage.read_record(self.site.root, grant["grant_id"])
+
+    def store(self):
+        return imagestore.Store(self.site.image_store, self.site.docker.info["ID"])
+
+
+CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\nRUN make\n"}
+
+
+class CommandTest(Case):
+    def test_a_replayed_begin_joins_the_stage_and_starts_no_second_executor(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        first = self.begin(grant, CHAIN, "app")
+        again = self.begin(grant, CHAIN, "app", send=False)
+        self.assertEqual(again["stage_id"], first["stage_id"])
+        self.assertTrue(again["replayed"])
+        self.assertFalse(first["replayed"])
+        self.assertEqual(len(self.spawned), 1)
+        self.execute(grant)
+        self.assertEqual(self.execute(grant), {"grant_id": grant["grant_id"], "skipped": "stage_ended"})
+        self.assertEqual(len(self.builder.jobs), 2)
+
+    def test_another_request_of_the_grant_is_an_idempotency_conflict(self):
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", send=False)
+        code, document, _ = self.command(grant, "--begin", stdin=json.dumps({
+            "final": "base", "timeout_seconds": 600, "folders": [{"name": "base", "tree": self.sent["base"][1],
+                                                                  "bytes": 1, "entries": 1}]}).encode())
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+
+    def test_need_names_the_folders_whose_graph_the_server_lacks(self):
+        grant = self.grant()
+        answer = self.begin(grant, CHAIN, "app", send=False)
+        self.assertEqual(sorted(answer["need"]), sorted(tree for _, tree, _ in self.sent.values()))
+        self.send(grant, "base")
+        self.assertEqual(self.poll(grant)["need"], [self.sent["app"][1]])
+        self.send(grant, "app")
+        self.assertEqual(self.poll(grant)["need"], [])
+        other = self.grant()
+        self.assertEqual(self.begin(other, CHAIN, "app", send=False)["need"], [])
+
+    def test_an_outcome_set_while_the_client_was_away_is_given_by_every_later_poll(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app")
+        self.execute(grant)  # the answer of the poll that saw it end was lost: the outcome is on disk
+        first, second = self.poll(grant), self.poll(grant)
+        self.assertEqual(first["state"], "succeeded")
+        self.assertEqual(first["outcome"], second["outcome"])
+        self.assertEqual([item["result"] for item in first["outcome"]["images"]], ["built", "built"])
+        self.assertEqual(self.begin(grant, CHAIN, "app", send=False)["state"], "succeeded")
+
+    def test_a_dead_executor_is_started_again_by_the_next_call_and_a_live_one_is_not(self):
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", send=False)
+        self.poll(grant)
+        self.assertEqual(len(self.spawned), 1)
+        pid = self.record(grant)["pid"]
+        self.ticks[pid] = "another process"  # the pid was taken by another process
+        self.poll(grant)
+        self.assertEqual(len(self.spawned), 2)
+        self.ticks.clear()
+        self.poll(grant)
+        self.ticks.clear()
+        answer = self.poll(grant)
+        self.assertEqual((answer["state"], answer["outcome"]["error"]["code"]), ("failed", "docker_error"))
+        self.assertEqual(len(self.spawned), 3)
+
+    def test_a_grant_acquired_without_image_build_is_refused(self):
+        grant = self.site.grant()
+        code, document, _ = self.command(grant, "--begin", stdin=b"{}")
+        self.assertEqual(code, 2)
+        code, document, _ = self.command(grant, "--begin", stdin=json.dumps({
+            "final": "base", "timeout_seconds": 600, "folders": [{"name": "base", "tree": "sha256:" + "a" * 64,
+                                                                  "bytes": 1, "entries": 1}]}).encode())
+        self.assertEqual((code, document["error"]["details"]["field"]), (2, "image_build"))
+
+
+class ReadyKeyTest(Case):
+    def build_once(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        answer = self.run_stage(grant, CHAIN, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        return answer["outcome"]
+
+    def test_a_ready_final_key_is_present_with_nothing_pulled_exported_built_or_sent(self):
+        built = self.build_once()
+        # the bases evicted from oci/ and the daemon, the registry down, its check stale, the disk below the floor,
+        # the preparation flock held by another grant
+        shutil.rmtree(self.site.image_store / "oci")
+        self.daemon.present.clear()
+        self.registry.answers.clear()
+        self.site.clock.advance(self.site.context(self.site.root, config.load(self.site.root))
+                                .config.image_check_seconds + 1)
+        self.room = NONE_LEFT
+        fd = os.open(preparation.lock_path(self.site.root), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.daemon.calls.clear()
+        jobs = len(self.builder.jobs)
+        grant = self.grant()
+        begun = self.begin(grant, CHAIN, "app", send=False)
+        self.assertEqual(begun["need"], [])
+        self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual([(item["folder"], item["result"], item["image_id"]) for item in answer["outcome"]["images"]],
+                         [(item["folder"], "present", item["image_id"]) for item in built["images"]])
+        self.assertEqual(answer["outcome"]["image_id"], built["image_id"])
+        self.assertEqual((self.daemon.calls, len(self.builder.jobs), answer["need"]), ([], jobs, []))
+
+    def test_a_ready_intermediate_key_is_present_and_its_base_is_neither_pulled_nor_exported(self):
+        built = self.build_once()
+        self.daemon.calls.clear()
+        grant = self.grant()
+        answer = self.run_stage(grant, dict(CHAIN, app="FROM progon.local/base\nRUN make other\n"), "app")
+        results = [(item["folder"], item["result"]) for item in answer["outcome"]["images"]]
+        self.assertEqual(results, [("base", "present"), ("app", "built")])
+        self.assertEqual(answer["outcome"]["images"][0]["image_id"], built["images"][0]["image_id"])
+        self.assertNotIn("pull", [call[0] for call in self.daemon.calls])
+        self.assertEqual([job.folder for job in self.builder.jobs], ["base", "app", "app"])
+
+    def test_the_handed_out_image_is_protected_in_uses_until_release(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        answer = self.run_stage(grant, CHAIN, "app")
+        path = imagestage.uses_path(self.site.image_store, self.site.root, grant["grant_id"])
+        document = json.loads(path.read_text())
+        self.assertEqual((document["images"], document["trees"]), ([answer["outcome"]["image_id"]], []))
+        self.assertEqual(document["marker_path"], str(store.open_path(self.site.root, grant["grant_id"])))
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        self.assertFalse(path.exists())
+        self.assertIsNone(self.record(grant))
+
+
+class ContextTest(Case):
+    def test_a_key_to_build_whose_folder_was_evicted_waits_for_it_in_need(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app")
+        base_tree = self.sent["base"][1]
+        shutil.rmtree(imagecontext.content_path(self.store(), base_tree))  # evicted, its meta kept
+        seen = []
+
+        def deliver(_seconds):
+            if seen:
+                return
+            seen.append(self.poll(grant))
+            self.send(grant, "base")
+        self.on_sleep = deliver
+        self.execute(grant)
+        self.assertEqual(seen[0]["need"], [base_tree])
+        self.assertEqual((seen[0]["current"]["mode"], seen[0]["current"]["folder"]), ("awaiting_context", "base"))
+        self.assertEqual([job.folder for job in self.builder.jobs], ["base", "app"])
+        answer = self.poll(grant)
+        self.assertEqual((answer["state"], answer["need"]), ("succeeded", []))
+
+    def test_no_folder_is_built_before_its_content_is_there(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", timeout=60)
+        shutil.rmtree(imagecontext.content_path(self.store(), self.sent["app"][1]))
+        self.on_sleep = lambda _seconds: self.poll(grant)  # the session is kept; the folder never comes
+        self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["outcome"]["error"]["code"], "image_build_timeout")
+        self.assertEqual(answer["outcome"]["error"]["details"]["folder"], "app")
+        self.assertEqual([job.folder for job in self.builder.jobs], ["base"])
+
+
+class SessionTest(Case):
+    toml = BUILDKIT_TOML.replace("activation_seconds = 900", "activation_seconds = 1")
+
+    def test_a_poll_held_25_seconds_keeps_the_session_and_the_grant(self):
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", send=False)
+        for _ in range(8):  # 200 s of polls of 25 s
+            before = self.site.clock()
+            answer = self.poll(grant, "--seconds", "25")
+            now = self.site.clock()
+            self.assertEqual(now - before, 25)
+            self.assertEqual(answer["state"], "running")
+            stored = self.site.stored(grant)
+            self.assertEqual(store.epoch(stored["activation_deadline"]), int(now) + 65)
+            self.assertEqual(self.record(grant)["heartbeat"], now)  # the answer is a heartbeat, not only the entry
+        self.assertEqual(self.site.stored(grant)["state"], "offered")
+
+    def test_a_poll_answers_when_the_log_grows(self):
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", send=False)
+        log = imagestage.Log(imagestage.logs_dir(self.site.root, grant["grant_id"]), None)
+        self.on_sleep = lambda _seconds: log.write(b"base: resolving\n")
+        before = self.site.clock()
+        answer = self.poll(grant, "--seconds", "25")
+        self.assertLess(self.site.clock() - before, 25)
+        self.assertEqual(base64.b64decode(answer["log"]["data_b64"]), b"base: resolving\n")
+        self.on_sleep = None
+        again = self.poll(grant, "--log-offset", str(answer["log"]["offset"] + 16))
+        self.assertEqual(again["log"]["data_b64"], "")
+
+    def test_without_a_heartbeat_for_60_seconds_the_stage_stops(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app")
+        self.builder.during = lambda job: self.site.clock.advance(61)
+        self.execute(grant)
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["reason"]), ("image_grant_closed", "session_lost"))
+
+
+class ActivationTest(Case):
+    def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", send=False)
+        self.site.clock.advance(100)
+        self.poll(grant)
+        self.assertEqual(store.epoch(self.site.stored(grant)["activation_deadline"]), int(self.site.clock()) + 900)
+
+
+class LimitTest(Case):
+    def test_a_build_past_the_stage_limit_is_a_build_timeout_without_image_or_record(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app", timeout=60)
+
+        def slow(job):
+            self.site.clock.advance(61)
+            reason = job.stop()
+            raise imagestore.Stopped(reason)
+        self.builder.during = slow
+        self.execute(grant)
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["mode"], error["details"]["folder"]),
+                         ("image_build_timeout", "build", "base"))
+        self.assertTrue(error["details"]["started_steps"] is False)
+        key = self.builder.jobs[0].key
+        self.assertIsNone(self.store().read_record(key))
+        self.assertNotIn(imagestore.image_reference(key), self.site.docker.images)
+
+    def test_the_wait_for_another_stage_spends_the_stage_limit(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, {"base": CHAIN["base"]}, "base", timeout=60)
+        self.on_sleep = lambda _seconds: self.poll(grant)  # the session is kept while it waits
+        original = imagestage._Executor.settle
+
+        def settle(executor, item, builder):
+            # another stage builds the key: its lock held from another open file, never released
+            fd = os.open(executor.store._key_lock_path(item.key), os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                return original(executor, item, builder)
+            finally:
+                os.close(fd)
+        with mock.patch.object(imagestage._Executor, "settle", settle):
+            self.execute(grant)
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["mode"]), ("image_build_timeout", "wait"))
+        self.assertFalse(error["details"]["started_steps"])
+
+
+class LogTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for name, value in (("LOG_LIMIT", 1000), ("LOG_HEAD", 500), ("LOG_SLACK", 100)):
+            patcher = mock.patch.object(imagestage, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_past_the_limit_the_start_and_the_end_are_kept_with_a_mark(self):
+        log = imagestage.Log(self.dir, "app")
+        written = b"".join(b"line %04d\n" % number for number in range(400))
+        for start in range(0, len(written), 37):
+            log.write(written[start:start + 37])
+        data, size = log.read_view(0, 10 ** 6)
+        self.assertEqual(size, 1000)
+        self.assertEqual(len(data), size)
+        self.assertEqual(data[:500], written[:500])
+        self.assertEqual(data[500:500 + len(imagestage.LOG_MARKER)], imagestage.LOG_MARKER)
+        self.assertEqual(data[500 + len(imagestage.LOG_MARKER):], written[-(500 - len(imagestage.LOG_MARKER)):])
+
+    def test_a_slice_is_exactly_the_bytes_asked_for(self):
+        log = imagestage.Log(self.dir, "app")
+        written = bytes(range(256)) * 12
+        log.write(written)
+        whole, size = log.read_view(0, 10 ** 6)
+        for offset, length in ((0, 1), (499, 2), (500, 10), (510, 300), (990, 50), (1000, 5)):
+            self.assertEqual(log.read_view(offset, length)[0], whole[offset:offset + length])
+        self.assertEqual(log.size(), size)
+
+    def test_a_short_log_is_kept_whole(self):
+        log = imagestage.Log(self.dir, "app")
+        log.write(b"a" * 700)
+        self.assertEqual(log.read_view(0, 10 ** 6), (b"a" * 700, 700))
+
+    def test_the_stream_skips_a_dropped_middle(self):
+        log = imagestage.Log(self.dir, None)
+        log.write(b"x" * 2000)
+        offset, data = log.read_stream(600, 100)
+        self.assertGreater(offset, 600)
+        self.assertEqual(offset + log.read_stream(offset, 10 ** 6)[1].__len__(), log.written())
+        self.assertEqual(log.read_stream(0, 10)[0], 0)
+
+    def test_the_tail_is_twenty_lines_of_200_characters(self):
+        log = imagestage.Log(self.dir, "app")
+        log.write(b"".join(b"%d %s\n" % (number, b"y" * 300) for number in range(30)))
+        tail = log.tail()
+        self.assertLessEqual(len(tail), 20)
+        self.assertTrue(all(len(line) <= 200 for line in tail))
+        self.assertTrue(tail[-1].startswith("29 "))
+
+
+class StageLogTest(Case):
+    def test_outcome_logs_give_the_size_the_log_command_serves(self):
+        self.image(ALPINE)
+        self.builder.log_bytes = b"z" * 3000
+        grant = self.grant()
+        with mock.patch.object(imagestage, "LOG_LIMIT", 1000), mock.patch.object(imagestage, "LOG_HEAD", 500), \
+                mock.patch.object(imagestage, "LOG_SLACK", 100):
+            answer = self.run_stage(grant, CHAIN, "app")
+            for entry in answer["outcome"]["logs"]:
+                served = b""
+                while len(served) < entry["size"]:
+                    part = self.ok(grant, "--log", "--folder", entry["folder"], "--offset", str(len(served)),
+                                   "--max-bytes", "300")
+                    self.assertEqual(part["size"], entry["size"])
+                    self.assertTrue(part["complete"])
+                    served += base64.b64decode(part["data_b64"])
+                self.assertEqual(len(served), entry["size"])
+                self.assertLessEqual(entry["size"], 1000)
+                self.assertTrue(entry["complete"])
+        self.assertEqual(sorted(entry["folder"] for entry in answer["outcome"]["logs"]), ["app", "base"])
+
+
+class ProgressTest(Case):
+    def test_poll_names_the_mode_and_the_folder_of_the_chain_where_the_stage_is(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app")
+        seen = []
+
+        def look(*_args):
+            current = self.poll(grant)["current"]
+            seen.append((current["mode"], current["folder"], current["step"], current["steps"]))
+        self.registry.during = look
+        self.daemon.during_pull = look
+        original = self.builder.build
+
+        def build(ctx, job):
+            look()
+            progress = job.progress
+
+            def report(step, steps):
+                progress(step, steps)
+                look()
+            job.progress = report
+            return original(ctx, job)
+        self.builder.build = build
+        self.execute(grant)
+        self.assertIn(("resolving", "app", None, None), seen)
+        self.assertIn(("materializing", "base", None, None), seen)
+        self.assertIn(("building", "base", None, None), seen)
+        self.assertIn(("building", "base", 1, None), seen)
+        self.assertIn(("building", "base", 2, 3), seen)
+        self.assertIn(("building", "app", 3, 3), seen)
+        current = self.poll(grant)["current"]
+        self.assertEqual((current["mode"], current["folder"]), ("present", "app"))
+
+    def test_a_wait_for_the_key_is_mode_waiting_on_that_folder(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, CHAIN, "app")
+        seen = []
+        original = imagestore.Store.key_lock
+
+        def key_lock(store_, key, stop=imagestore.never, sleep=None):
+            seen.append(self.poll(grant)["current"])
+            return original(store_, key, stop=stop, sleep=sleep)
+        with mock.patch.object(imagestore.Store, "try_key_lock", lambda store_, key: _busy()), \
+                mock.patch.object(imagestore.Store, "key_lock", key_lock):
+            self.execute(grant)
+        self.assertEqual((seen[0]["mode"], seen[0]["folder"]), ("waiting", "base"))
+
+
+class FailedParentTest(Case):
+    def test_a_failed_parent_ends_the_stage_and_the_child_is_not_built(self):
+        self.image(ALPINE)
+        self.builder.fail = {"base": 3}
+        grant = self.grant()
+        answer = self.run_stage(grant, CHAIN, "app")
+        error = answer["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["folder"], error["details"]["step"]),
+                         ("image_build_failed", "base", 3))
+        self.assertEqual([job.folder for job in self.builder.jobs], ["base"])
+        self.assertIn("base", [entry["folder"] for entry in answer["outcome"]["logs"]])
+        self.assertTrue(error["details"]["tail"])
+
+
+class KeyTest(Case):
+    """The key of the final folder over two stages: equal when nothing it reaches moved, else different."""
+
+    def key_of(self, folders, final="app"):
+        grant = self.grant()
+        answer = self.run_stage(grant, folders, final)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        return {item["folder"]: item["key"] for item in answer["outcome"]["images"]}[final]
+
+    def moved(self, reference):
+        """The tag moved in its registry, and the last check of it older than image_check_seconds."""
+        self.image(reference, layer=os.urandom(8))
+        self.site.clock.advance(3601)
+
+    def assert_moves(self, dockerfile, reference, others=()):
+        for name in (reference,) + tuple(others):
+            self.image(name)
+        before = self.key_of({"app": dockerfile})
+        self.assertEqual(self.key_of({"app": dockerfile}), before)
+        self.moved(reference)
+        self.assertNotEqual(self.key_of({"app": dockerfile}), before)
+
+    def test_a_moved_from_moves_the_key(self):
+        self.assert_moves("FROM %s\nRUN true\n" % ALPINE, ALPINE)
+
+    def test_a_moved_copy_from_moves_the_key(self):
+        self.assert_moves("FROM %s\nCOPY --from=%s /etc/os-release /x\n" % (ALPINE, DEBIAN), DEBIAN, (ALPINE,))
+
+    def test_a_moved_mount_from_moves_the_key(self):
+        self.assert_moves("FROM %s\nRUN --mount=type=bind,from=%s,target=/d true\n" % (ALPINE, DEBIAN), DEBIAN,
+                          (ALPINE,))
+
+    def test_a_moved_syntax_moves_the_key(self):
+        self.assert_moves("# syntax=%s\nFROM %s\nRUN true\n" % (SYNTAX, ALPINE), SYNTAX, (ALPINE,))
+
+    def test_a_reference_only_in_a_bases_trigger_moves_the_key(self):
+        self.image(ALPINE, onbuild=["COPY --from=%s /etc/os-release /x" % DEBIAN])
+        self.image(DEBIAN)
+        dockerfile = "FROM %s\nRUN true\n" % ALPINE
+        before = self.key_of({"app": dockerfile})
+        self.moved(DEBIAN)
+        self.assertNotEqual(self.key_of({"app": dockerfile}), before)
+
+    def test_an_unreachable_stage_moves_nothing_and_its_registry_is_not_asked(self):
+        self.image(ALPINE)
+        self.image(DEBIAN)
+        dockerfile = "FROM %s AS unused\nRUN true\nFROM %s\nRUN true\n" % (DEBIAN, ALPINE)
+        before = self.key_of({"app": dockerfile})
+        self.moved(DEBIAN)
+        self.assertEqual(self.key_of({"app": dockerfile}), before)
+        self.assertNotIn(DEBIAN, self.registry.asked)
+
+    def test_unknown_triggers_of_a_base_are_materialized_before_the_key_of_its_dependant(self):
+        self.image(ALPINE, onbuild=["RUN echo"])
+        order = []
+        self.daemon.during_pull = lambda: order.append("pull")
+        original = imagestage._Executor.keys
+
+        def keys(executor, graphs, builder):
+            keyed = original(executor, graphs, builder)
+            order.append("key")
+            return keyed
+        with mock.patch.object(imagestage._Executor, "keys", keys):
+            self.key_of({"app": "FROM %s\nRUN true\n" % ALPINE})
+        self.assertEqual(order, ["pull", "key"])
+
+    def test_a_trigger_that_opens_a_second_base_counts_that_base(self):
+        # stage b is reached only through the trigger of the final stage's base
+        self.image(ALPINE, onbuild=["COPY --from=b /x /x"])
+        self.image(DEBIAN, onbuild=["RUN echo"])
+        dockerfile = "FROM %s AS b\nRUN true\nFROM %s\nRUN true\n" % (DEBIAN, ALPINE)
+        before = self.key_of({"app": dockerfile})
+        self.moved(DEBIAN)
+        self.assertNotEqual(self.key_of({"app": dockerfile}), before)
+
+    def test_an_unparseable_trigger_of_a_real_base_is_invalid_with_base_trigger_and_folder(self):
+        self.image(ALPINE, onbuild=["COPY --from=$X /x /x"])
+        grant = self.grant()
+        answer = self.run_stage(grant, {"app": "FROM %s\nRUN true\n" % ALPINE}, "app")
+        error = answer["outcome"]["error"]
+        self.assertEqual(error["code"], "image_build_invalid")
+        self.assertEqual((error["details"]["base"], error["details"]["folder"]), (ALPINE, "app"))
+        self.assertIn("COPY --from=$X", error["details"]["trigger"])
+
+
+class ColdKeyTest(Case):
+    def stage_with_registry_down(self, dockerfile):
+        grant = self.grant()
+        self.registry.answers.clear()
+        self.site.clock.advance(3601)
+        self.daemon.calls.clear()
+        self.registry.asked.clear()
+        return self.run_stage(grant, {"app": dockerfile}, "app")
+
+    def test_a_stale_tag_whose_image_is_stored_whole_is_built_without_a_pull(self):
+        self.image(ALPINE)
+        dockerfile = "FROM %s\nRUN true\n" % ALPINE
+        self.run_stage(self.grant(), {"app": "FROM %s\nRUN first\n" % ALPINE}, "app")
+        answer = self.stage_with_registry_down(dockerfile)
+        item = answer["outcome"]["images"][0]
+        self.assertEqual((item["result"], item["registry_checked"]), ("built", False))
+        self.assertEqual(self.daemon.calls, [])
+
+    def test_a_stored_image_missing_blobs_is_registry_unavailable_and_nothing_is_built(self):
+        self.image(ALPINE)
+        self.run_stage(self.grant(), {"app": "FROM %s\nRUN first\n" % ALPINE}, "app")
+        layer = self.images[ALPINE]
+        blob = self.site.image_store / "oci" / "blobs" / "sha256" / layer.config["digest"].split(":")[1]
+        blob.unlink()
+        jobs = len(self.builder.jobs)
+        answer = self.stage_with_registry_down("FROM %s\nRUN true\n" % ALPINE)
+        self.assertEqual(answer["outcome"]["error"]["code"], "image_registry_unavailable")
+        self.assertEqual(len(self.builder.jobs), jobs)
+        self.assertNotIn("pull", [call[0] for call in self.daemon.calls])
+
+    def test_a_pinned_reference_without_bytes_is_registry_unavailable(self):
+        archive = self.image(ALPINE)
+        pinned = "docker.io/library/alpine@" + archive.digest
+
+        def unreachable(reference, stop=imagestore.never):
+            raise ProgonError("image_registry_unavailable", "the image %s cannot be pulled" % reference,
+                              {"ref": reference})
+        self.daemon.pull = unreachable
+        answer = self.stage_with_registry_down("FROM %s\nRUN true\n" % pinned)
+        self.assertEqual(answer["outcome"]["error"]["code"], "image_registry_unavailable")
+        self.assertEqual(self.builder.jobs, [])
+
+
+class SumLimitTest(Case):
+    def request(self, folders):
+        return json.dumps({"final": folders[-1]["name"], "timeout_seconds": 600, "folders": folders}).encode()
+
+    def folders(self, sizes, field):
+        return [{"name": "f%d" % index, "tree": "sha256:%064x" % (index + 1), "bytes": 1, "entries": 1,
+                 field: size} for index, size in enumerate(sizes)]
+
+    def test_the_declared_sum_of_the_chain_is_limited_and_nothing_is_received(self):
+        for field, limit, rule in (("bytes", imagecontext.TRANSFER_LIMIT, "transfer_limit"),
+                                   ("entries", imagecontext.ENTRY_LIMIT, "member_count_limit")):
+            with self.subTest(field=field):
+                grant = self.grant()
+                half = limit // 2
+                code, document, _ = self.command(grant, "--begin",
+                                                 stdin=self.request(self.folders([half, limit - half + 1], field)))
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]["rule"]),
+                                 (2, "image_build_invalid", rule))
+                self.assertFalse((self.site.image_store / "contexts").exists()
+                                 and any(path.name != "meta" for path in (self.site.image_store / "contexts")
+                                         .iterdir()))
+                self.assertIsNone(self.record(grant))
+                accepted = self.command(grant, "--begin", stdin=self.request(self.folders([half, limit - half],
+                                                                                           field)))
+                self.assertEqual(accepted[0], 0, accepted[1])
+
+    def test_the_received_sum_counts_a_folder_once_and_refuses_what_passes_it(self):
+        one = folder_archive("FROM %s\n" % ALPINE, {"a": b"a" * 60})
+        two = folder_archive("FROM %s\n" % DEBIAN, {"b": b"b" * 60})
+        grant = self.grant()
+        request = {"final": "two", "timeout_seconds": 600, "folders": [
+            {"name": "one", "tree": one[1], "bytes": len(one[0]), "entries": one[2]},
+            {"name": "two", "tree": two[1], "bytes": len(two[0]), "entries": two[2]}]}
+        self.ok(grant, "--begin", stdin=json.dumps(request).encode())
+        unpacked = len("FROM %s\n" % ALPINE) + 60, len("FROM %s\n" % DEBIAN) + 60
+        with mock.patch.object(imagecontext, "LIMITS", (10 ** 6, sum(unpacked) - 1, 100)):
+            self.ok(grant, "--context", "--tree", one[1], stdin=one[0])
+            self.ok(grant, "--context", "--tree", one[1], stdin=one[0])  # sent again: counted once
+            code, document, _ = self.command(grant, "--context", "--tree", two[1], stdin=two[0])
+            self.assertEqual((code, document["error"]["details"]["rule"]), (2, "unpacked_limit"))
+        self.assertFalse(imagecontext.content_path(self.store(), two[1]).exists())
+        self.assertIsNone(imagecontext.read_meta(self.store(), two[1]))
+        with mock.patch.object(imagecontext, "LIMITS", (10 ** 6, sum(unpacked), 100)):
+            self.ok(grant, "--context", "--tree", two[1], stdin=two[0])
+
+
+class ProjectsTest(Case):
+    def test_a_present_key_of_another_project_gets_its_pair_and_keeps_the_first(self):
+        self.image(ALPINE)
+        dockerfile = "FROM %s\nRUN true\n" % ALPINE
+        first = self.run_stage(self.grant(project="p1"), {"x1": dockerfile}, "x1")
+        key = first["outcome"]["images"][0]["key"]
+        second = self.run_stage(self.grant(project="p2"), {"x2": dockerfile}, "x2")
+        self.assertEqual(second["outcome"]["images"][0]["key"], key)
+        self.assertEqual(second["outcome"]["images"][0]["result"], "present")
+        self.assertEqual(self.store().read_record(key)["projects"], [["p1", "x1"], ["p2", "x2"]])
+
+    def test_two_stages_at_once_both_add_their_pair(self):
+        self.image(ALPINE)
+        dockerfile = "FROM %s\nRUN true\n" % ALPINE
+        first = self.run_stage(self.grant(project="p1"), {"x1": dockerfile}, "x1")
+        key = first["outcome"]["images"][0]["key"]
+        grants_ = [self.grant(project="p2"), self.grant(project="p3")]
+        for grant, name in zip(grants_, ("x2", "x3")):
+            self.begin(grant, {name: dockerfile}, name)
+        barrier = threading.Barrier(2)
+        original = imagestore.Store.read_record
+
+        def read_record(store_, key_):
+            found = original(store_, key_)
+            if sys._getframe(1).f_code.co_name == "present":
+                try:  # both read the record before either writes it, unless the key lock orders them
+                    barrier.wait(timeout=2)
+                except threading.BrokenBarrierError:
+                    pass
+            return found
+        with mock.patch.object(imagestore.Store, "read_record", read_record):
+            threads = [threading.Thread(target=self.execute, args=(grant,)) for grant in grants_]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        self.assertEqual(self.store().read_record(key)["projects"], [["p1", "x1"], ["p2", "x2"], ["p3", "x3"]])
+
+
+@contextlib.contextmanager
+def _busy():
+    """try_key_lock of a key another stage holds."""
+    yield False
+
+
+if __name__ == "__main__":
+    unittest.main()

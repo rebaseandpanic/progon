@@ -25,7 +25,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import grants, history, hostimage, preparation, store, tree
+from . import grants, history, hostimage, imagestage, preparation, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -253,6 +253,7 @@ def _finish(ctx, grant, state):
 def _remove_files(ctx, grant):
     workdir = grants.workdir_of(ctx, grant["grant_id"])
     _remove_workdir(ctx, grant, workdir)
+    imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
     if uploads.is_symlink():
         uploads.unlink()
