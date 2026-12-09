@@ -263,7 +263,8 @@ class Room:
     """The room of a grant's image steps (protocol §4 "Disk reserves"): each step needs, on the filesystem it writes,
     the line of the grant (the floor, the other live grants' unused reserves and claims there) plus what it adds.
     Short of it, eviction frees that filesystem up to the line and no further, so what secures other grants is never
-    taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted."""
+    taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted;
+    `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time):
@@ -271,6 +272,7 @@ class Room:
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicted = _empty()
+        self.shortage = None
 
     def line(self, path):
         return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes)
@@ -300,9 +302,16 @@ class Room:
                 fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
                                           "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)})
 
-    def watch(self, stop, paths):
-        """`stop` with a watch on the filesystems of `paths`: every WATCH_SECONDS, DISK_FULL when one of them is
-        below the line."""
+    def after(self, places):
+        """After a step wrote, before its result is published: each filesystem of `places` [(fs name, path)] at its
+        line, evicting there when short; else image_disk_full with that filesystem's numbers."""
+        for fs_name, path in places:
+            self.require(fs_name, path, code="image_disk_full")
+
+    def watch(self, stop, places):
+        """`stop` with a watch on the filesystems of `places` [(fs name, path)]: every WATCH_SECONDS (the first call
+        measures), DISK_FULL when one of them is below the line, its numbers kept in `shortage`. A step is given it
+        only once `require` checked those filesystems: the watch never evicts, so it is no preflight."""
         measured = []
 
         def watched():
@@ -313,11 +322,21 @@ class Room:
             if measured and now - measured[-1] < WATCH_SECONDS:
                 return None
             measured.append(now)
-            for path in paths:
-                if available(self.statvfs, path) < self.line(path):
+            for fs_name, path in places:
+                have, line = available(self.statvfs, path), self.line(path)
+                if have < line:
+                    self.shortage = {"fs": fs_name, "available_bytes": have, "required_bytes": line}
                     return DISK_FULL
             return None
         return watched
+
+    def disk_full(self, folder):
+        """The failure of a step the watch stopped: image_disk_full with the filesystem and its numbers."""
+        details = dict(self.shortage or {}, folder=folder)
+        if self.shortage is None:
+            return ProgonError("image_disk_full", "a filesystem the image stage writes fell below its line", details)
+        return ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, %d needed" % (
+            self.shortage["fs"], self.shortage["available_bytes"], self.shortage["required_bytes"]), details)
 
     def take(self):
         """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""

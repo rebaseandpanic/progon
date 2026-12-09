@@ -558,14 +558,21 @@ class StepsTest(DiskCase):
 
     def test_the_watch_measures_every_two_seconds_and_stops_a_step_below_its_line(self):
         room = self.room(0)
-        watched = room.watch(lambda: None, [self.docker.info["DockerRootDir"], self.bound.path])
+        watched = room.watch(lambda: None, [("docker", self.docker.info["DockerRootDir"]),
+                                            ("image_store", self.bound.path)])
         self.assertIsNone(watched())
         self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)  # the store's fs now below the line
         self.clock[0] = 1.0
         self.assertIsNone(watched())  # not measured again within 2 s
         self.clock[0] = 2.0
         self.assertEqual(watched(), imagedisk.DISK_FULL)
-        self.assertEqual(room.watch(lambda: "cancelled", [self.bound.path])(), "cancelled")  # a stop comes first
+        self.assertEqual(room.shortage, {"fs": "image_store", "available_bytes": self.frees[STORE_FS](),
+                                         "required_bytes": 2 * CAPACITY})
+        failure = room.disk_full("app")
+        self.assertEqual((failure.code, failure.details), ("image_disk_full", {
+            "fs": "image_store", "available_bytes": self.frees[STORE_FS](), "required_bytes": 2 * CAPACITY,
+            "folder": "app"}))
+        self.assertEqual(room.watch(lambda: "cancelled", [("image_store", self.bound.path)])(), "cancelled")
 
     def executor(self, room):
         executor = object.__new__(imagestage._Executor)
@@ -597,10 +604,58 @@ class StepsTest(DiskCase):
 
     def test_after_an_import_below_the_line_eviction_brings_it_back(self):
         self.key(1, 4000, 100)
+        self.frees[STORE_FS] = lambda: CAPACITY  # the image store's filesystem, checked after the import too, has room
         executor = self.executor(self.room(CAPACITY - 2000))
         imagestage.BuildJob(executor, self.item(key_of(5)), "builder").after_import()
         self.assertEqual(self.keys_left(), [])
         self.assertEqual(executor.room.take()["count"], 1)
+
+    def written(self):
+        """The bytes of the files in the image store, as they are written (their sizes, not their blocks)."""
+        return sum(os.path.getsize(os.path.join(directory, name))
+                   for directory, _, names in os.walk(self.bound.path) for name in names)
+
+    def test_an_oci_copy_that_crosses_the_line_stops_and_publishes_nothing(self):
+        layer = os.urandom(4 * imageoci.COPY_CHUNK)
+        image = Image(self.base, "big", [layer])  # the archive lies outside the image store
+        self.frees[STORE_FS] = lambda: CAPACITY - self.written()
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK - imageoci.COPY_CHUNK // 2  # room for 1.5 chunks
+        ticks = iter(range(0, 10 ** 6, imagedisk.WATCH_SECONDS))  # every ask measures
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: next(ticks))
+        with self.assertRaises(imagestore.Stopped) as raised:
+            imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest),
+                         stop=room.watch(imagestore.never, [("image_store", self.bound.path)]), sleep=quick)
+        self.assertEqual(raised.exception.reason, imagedisk.DISK_FULL)
+        self.assertEqual(imageoci.roots(self.bound), {})  # nothing published
+        layer_hex = image.layers[0]["digest"].split(":", 1)[1]
+        self.assertNotIn(layer_hex, self.blob_files())  # stopped within the layer's copy, before its end
+        self.assertEqual(os.listdir(imageoci.layout_path(self.bound) / "incoming"), [])  # its partial file went
+        self.assertEqual((room.shortage["fs"], room.shortage["required_bytes"]), ("image_store", floor))
+        self.assertLess(room.shortage["available_bytes"], floor)
+
+    def test_an_oci_copy_that_ends_below_the_line_evicts_before_its_root_is_published_or_publishes_nothing(self):
+        image = Image(self.base, "big", [os.urandom(2 * imageoci.COPY_CHUNK)])
+        self.frees[STORE_FS] = lambda: CAPACITY - self.written()
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK  # the copy goes one chunk below the line
+        room = self.room(floor)  # the clock stands: the watch measures once, at the copy's start
+        place = [("image_store", self.bound.path)]
+        with self.assertRaises(ProgonError) as raised:
+            imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest),
+                         stop=room.watch(imagestore.never, place), sleep=quick, check=lambda: room.after(place))
+        self.assertEqual(raised.exception.code, "image_disk_full")
+        self.assertEqual((raised.exception.details["fs"], raised.exception.details["required_bytes"]),
+                         ("image_store", floor))
+        self.assertEqual(imageoci.roots(self.bound), {})
+        other = Image(self.base, "other", [os.urandom(2 * imageoci.COPY_CHUNK)])
+        tree = self.context(2, 3 * imageoci.COPY_CHUNK, 50)  # an unused folder on the same filesystem
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK // 2
+        room = self.room(floor)
+        imageoci.add(self.bound, other.path, imageoci.root_name("ext", other.digest),
+                     stop=room.watch(imagestore.never, place), sleep=quick, check=lambda: room.after(place))
+        self.assertFalse(imagecontext.content_path(self.bound, tree).exists())  # evicted, then the root published
+        self.assertEqual(set(imageoci.roots(self.bound)), {"ext:" + other.digest})
+        self.assertEqual(room.take()["count"], 1)
 
     def test_present_notes_the_use_so_the_other_key_goes_first(self):
         key_a, id_a = self.key(1, 4000, 100)  # older

@@ -8,14 +8,15 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import tarfile
 import unittest
 from pathlib import Path
 
-from progon_server import imagebuilder, imageinputs, imageoci, imagestore, store
+from progon_server import imagebuilder, imagecontext, imagedisk, imageinputs, imageoci, imagestore, store
 from progon_server.errors import ProgonError
 from tests.test_imageexternal import OCI_INDEX, OCI_MANIFEST
-from tests.test_imagestage import ALPINE, Case as StageCase
+from tests.test_imagestage import ALPINE, NONE_LEFT, PLENTY, Case as StageCase
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "buildctl"
 SUCCESS = (FIXTURES / "success.rawjson").read_bytes()
@@ -451,6 +452,89 @@ class HealthTest(Builder):
         self.assertEqual((field["state"], field["reason"]), ("ready", None))
 
     FOLDERS = FailureTest.FOLDERS
+
+
+FLOOR = 5120 << 20  # reserve.disk_mib of the site's server.toml: the line of a grant alone on its filesystem
+ONE_FS, KEYS_FS = 10 ** 12 + 1, 10 ** 12 + 2  # filesystems no reserve published at `acquire` names
+
+
+class DiskLineTest(Builder):
+    """A build's disk line (protocol §4 "Disk reserves") on the real stage and builder paths: the daemon's and the
+    image store's filesystems are one filesystem here, the daemon's key images lie on another; `self.disk()` is what
+    that one filesystem has free."""
+
+    FIRST = {"app": "FROM %s\nRUN true\n" % ALPINE}
+    COLD = {"app": "FROM %s\nRUN make\n" % ALPINE}
+
+    def setUp(self):
+        super().setUp()
+        self.disk = lambda: PLENTY
+        built = self.site.context
+
+        def context(root, site_config):
+            ctx = built(root, site_config)
+            ctx.statvfs = lambda _path: self.disk()
+            ctx.device = lambda path: KEYS_FS if str(path) == self.site.docker.info["DockerRootDir"] else ONE_FS
+            return ctx
+        self.site.context = context
+
+    def cold_stage(self):
+        """(grant, tree): a stage begun on a key no stage built, its folder sent and its base already stored by an
+        earlier stage, released since, whose folder `tree` is left unused in the image store."""
+        self.image(ALPINE)
+        grant, answer = self.build(self.FIRST)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        tree = self.sent["app"][1]
+        grant = self.grant()
+        self.begin(grant, self.COLD, "app")
+        return grant, tree
+
+    def test_a_cold_build_below_the_line_evicts_on_its_filesystem_first_and_builds(self):
+        grant, tree = self.cold_stage()
+        earlier = imagecontext.content_path(self.store(), tree)
+        self.disk = lambda: NONE_LEFT if earlier.is_dir() else PLENTY  # short until the unused folder goes
+        self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertFalse(earlier.exists())
+        self.assertTrue(imagecontext.meta_path(self.store(), tree).is_file())  # its graph stays
+        image = answer["outcome"]["images"][0]
+        self.assertEqual((image["result"], image["evicted"]["count"]), ("built", 1))
+        self.assertEqual(len(self.attempts), 2)
+
+    def test_a_cold_build_below_the_line_with_nothing_to_evict_is_refused_with_the_numbers_before_it_starts(self):
+        grant, tree = self.cold_stage()
+        shutil.rmtree(imagecontext.content_path(self.store(), tree))  # nothing is left to evict on the filesystem
+        self.disk = lambda: NONE_LEFT
+        self.execute(grant)
+        answer = self.poll(grant)
+        error = answer["outcome"]["error"]
+        self.assertEqual(error["code"], "image_insufficient_disk", error)
+        self.assertEqual({name: error["details"][name] for name in
+                          ("fs", "available_bytes", "required_bytes", "evictable_bytes", "folder")},
+                         {"fs": "docker", "available_bytes": 0, "required_bytes": FLOOR, "evictable_bytes": 0,
+                          "folder": "app"})
+        self.assertEqual(len(self.attempts), 1)  # the builder never ran for it
+        self.assert_no_attempt_objects()
+
+    def test_a_build_the_watch_stops_fails_with_the_filesystem_and_its_numbers_which_its_waiters_read(self):
+        def fill(_attempt, _stopped):
+            self.disk = lambda: NONE_LEFT
+            self.site.clock.advance(imagedisk.WATCH_SECONDS)  # the watch measures again
+            return None
+        self.during = fill
+        self.image(ALPINE)
+        _, answer = self.build(self.FIRST)
+        error = answer["outcome"]["error"]
+        expected = {"fs": "docker", "available_bytes": 0, "required_bytes": FLOOR, "folder": "app"}
+        self.assertEqual(error["code"], "image_disk_full", error)
+        self.assertEqual({name: error["details"][name] for name in expected}, expected)
+        key = self.attempts[-1]["key"]
+        shared = self.store().read_outcome(key, self.store().read_attempt(key))  # what a stage waiting for it ends with
+        self.assertEqual(shared["code"], "image_disk_full")
+        self.assertEqual({name: shared["details"][name] for name in expected}, expected)
+        self.assert_nothing_under(key, failed=True)
 
 
 def grant_owner(case, grant):

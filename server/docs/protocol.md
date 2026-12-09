@@ -474,7 +474,9 @@ A grant acquired with `--image-build` builds the project images of its run befor
   `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
   `details.reason` `cancelled`, `grant_closed` (the grant's record says `closing`, or its open marker is gone) or
-  `session_lost`.
+  `session_lost`; `image_insufficient_disk` (a step's check before it writes) and `image_disk_full` (a filesystem
+  that fell below the line while a step wrote, or after it) with `details.fs` (`docker` or `image_store`),
+  `available_bytes` and `required_bytes` (§4 "Disk reserves").
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
@@ -787,15 +789,23 @@ there; the grant's own reserve and claim are not in it, and records of another f
 preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the floor plus the grant's
 own budget on the root's filesystem, whatever the other reserves.
 
-Each image step checks the filesystem it writes: receiving a folder (the image store's, the line plus the file
-about to be written), materializing an external image (the daemon's `DockerRootDir` and the image store's),
-exporting a neighbour (the image store's). Short of the line, it evicts there (§4 "Eviction") up to the line and no
-further, so what secures the other grants is never taken; still short, `image_insufficient_disk` with
-`details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. A running build, export and
-import have those filesystems measured every 2 s: one below the line stops the step with `image_disk_full`, its
-partial result removed (between two measures a step may briefly go below the line). After the import the daemon's
-filesystem must be at the line, evicting when short; otherwise the new image goes, no record is written under the
-key, and the stage fails with `image_disk_full`, which the stages waiting for that build get as theirs. The ordinary
+Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
+plus the file about to be written), materializing an external image (the daemon's `DockerRootDir` and the image
+store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
+store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
+importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
+the line and no further, so what secures the other grants is never taken; still short, `image_insufficient_disk`
+with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
+passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
+the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
+ask only for a cancel, a closing grant, a lost session or the time limit). One below the line stops the step with
+`image_disk_full`, `details{fs, available_bytes, required_bytes}` of that filesystem as measured, its partial result
+removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
+publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the
+build, evicting when short; otherwise nothing is published (the new image goes, no record is written under the key)
+and the step fails with `image_disk_full`, `details{fs, available_bytes, required_bytes, evictable_bytes}`. A
+build's `image_disk_full` or `image_insufficient_disk`, details included, is the failure of its attempt, which the
+stages waiting for that build get as theirs (§3). The ordinary
 steps, short of their threshold, evict on the root's filesystem before they refuse: the step goes on in the same
 call, or `insufficient_disk` carries `details{available_bytes, required_bytes, evictable_bytes}`; a grant event
 `image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). The broker's `load` (§6

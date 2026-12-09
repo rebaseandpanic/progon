@@ -24,9 +24,14 @@ One attempt:
   4. a build that failed: a source the policy denied, or a frontend that refused the Dockerfile before any step, is
      `image_build_invalid`; a failed step, or any other failure, `image_build_failed`;
   5. the image archive the build wrote (`type=docker`) is checked (one image, linux/amd64) and loaded
-     (`POST /images/load`) under a temporary name; the loaded image's `Id` must be the digest of the archive's root
-     manifest (the containerd image store names an image by it). Only then is it tagged `progon-image:<key>` (a tag
-     there before, without a record, is replaced, never adopted) and its keymeta and record written.
+     (`POST /images/load`) under a temporary name, the daemon's filesystem at the grant's line first (evicting when
+     short); the loaded image's `Id` must be the digest of the archive's root manifest (the containerd image store
+     names an image by it), and both filesystems the build wrote must be at the line again (evicting when short, else
+     `image_disk_full`). Only then is it tagged `progon-image:<key>` (a tag there before, without a record, is
+     replaced, never adopted) and its keymeta and record written.
+
+The stage requires the build's room (imagedisk.Room) before it calls the builder; `job.stop` then also watches those
+filesystems, and a step it stops below the line is the attempt's `image_disk_full` with the filesystem and its numbers.
 
 The container, its network and the attempt's inputs and output go when the attempt ends, however it ends; a failed
 or stopped attempt leaves no image under the key, no record, no keymeta and no temporary name. A failed attempt that
@@ -100,9 +105,9 @@ def build(ctx, job):
     except Stopped as exc:
         if exc.reason != imagedisk.DISK_FULL:
             raise
-        # a filesystem fell below the line: the attempt's failure, which the stages waiting for it share
-        failure = ProgonError("image_disk_full", "a filesystem the build writes fell below its line",
-                              {"folder": job.folder})
+        # a filesystem fell below the line: the attempt's failure, with that filesystem and its numbers, which the
+        # stages waiting for it share
+        failure = job.disk_full()
         raise failure from None
     finally:
         _remove(ctx, made)
@@ -498,6 +503,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
     try:
         _check_stop(job)
         _check_attempt(job, attempt)
+        job.before_import()  # the line on the daemon's filesystem, evicting when short, before the image is loaded
         job.log(b"importing the image\n")
         daemon.load(str(archive), job.stop)
         loaded = True
@@ -506,7 +512,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
             raise ProgonError("docker_error", "the loaded image is %s, not the image the build wrote (%s)"
                               % (image_id, root), {"folder": job.folder, "reason": "image_mismatch",
                                                    "image_id": image_id, "manifest_digest": root})
-        job.after_import()  # the line on the daemon's filesystem, or image_disk_full and the image goes
+        job.after_import()  # the line on the daemon's and the image store's filesystems, or image_disk_full: it goes
         _check_stop(job)
         _check_attempt(job, attempt)
         daemon.tag(image_id, reference)

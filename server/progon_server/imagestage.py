@@ -15,7 +15,9 @@ The executor's order: the folders' graphs (awaiting the ones not sent), the buil
 (an external base whose ONBUILD triggers are unknown is materialized first: its config is new, no key with it can be
 ready), then a ready final key is `present` at once, before anything is pulled, exported or waited for. Otherwise each
 folder of the chain, neighbours first, is present, waited for (another stage builds its key) or built: its external
-bases materialized, its neighbours' images exported, the builder run (`ctx.image_builder`). The final image is handed
+bases materialized, its neighbours' images exported, the room of its build required on the daemon's and the image
+store's filesystems (imagedisk.Room: evicting first, so the watch a writing step then gets only keeps the line; the
+waits for locks before it ask the stop alone), the builder run (`ctx.image_builder`). The final image is handed
 out under the eviction lock (shared) and protected in `uses/` until the grant is released.
 
 What a build reads is pinned in the grant's line of `uses/` (`inputs`) before the stage relies on it, under the
@@ -508,6 +510,10 @@ class _Executor:
             elif current["step"] is None:
                 message += ": the build had not started its steps (%s)" % current["mode"]
             details = {"mode": mode, "started_steps": started_steps}
+        elif reason == imagedisk.DISK_FULL and self.room is not None:  # a materialization or export the watch stopped
+            failure = self.room.disk_full(folder)
+            return self.failed(failure.code, failure.message, dict(failure.details, reason=reason,
+                                                                   step=current["step"]))
         else:
             message = {"cancelled": "the image stage was cancelled",
                        "grant_closed": "the grant was closed during the image stage",
@@ -692,6 +698,8 @@ class _Executor:
                 self.use_neighbour(item.folder, neighbour)
             self.at("building", item.folder)
             self.stop_now()
+            for fs, path in self.places():  # the build's room, evicting first: its watch only keeps the line
+                self.room.require(fs, path)
             image_id = self.ctx.image_builder.build(self.ctx, BuildJob(self, item, builder))
             if needed and not self.pin([image_id], lambda: self.ready(item.key, image_id)):
                 raise ProgonError("docker_error", "the image built for %s is not its key's image" % item.folder,
@@ -725,7 +733,7 @@ class _Executor:
             self.at("materializing", folder)
             self.stop_now()
             imageexternal.export_neighbour(self.store, self.daemon(), key, floor_bytes=_floor_bytes(self.ctx),
-                                           stop=self.watched(), sleep=self.ctx.sleep, statvfs=self.ctx.statvfs,
+                                           stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs,
                                            room=self.room)
 
     def ready(self, key, image_id):
@@ -746,7 +754,7 @@ class _Executor:
         record = imageexternal.materialize(
             self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
             resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
-            stop=self.watched(), sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
+            stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
         imagedisk.touch(self.store.manifest_path(resolved.manifest_digest), self.ctx.now())  # its use
         self.resolved[resolved.ref] = imageresolve.Resolved(
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
@@ -785,9 +793,13 @@ class _Executor:
     def daemon(self):
         return self.ctx.image_daemon or imageexternal.Daemon()
 
+    def places(self):
+        """The filesystems a build writes: the daemon's (the import) and the image store's (its inputs, its archive)."""
+        return [("docker", self.daemon().root_dir()), ("image_store", self.store.path)]
+
     def watched(self):
-        """The stage's stop with the watch on the filesystems a step writes: the daemon's and the image store's."""
-        return self.room.watch(self.stop, [self.daemon().root_dir(), self.store.path])
+        """The stage's stop with the watch on the filesystems a build writes, for a build whose room was required."""
+        return self.room.watch(self.stop, self.places())
 
     def hand_out(self, key, image_id):
         """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
@@ -884,7 +896,9 @@ class BuildJob:
     the bound store, the grant's snapshot, the folder, its key and tree, what its build reaches (`reach`,
     imagegraph.Reach), the resolved references (`refs` {name: manifest digest}, `resolved` {name:
     imageresolve.Resolved}) and neighbours ({folder: key}), the builder's id; and
-    `log(bytes)`, `progress(step, steps)` (steps None until known) and `stop()` (a reason, or None)."""
+    `log(bytes)`, `progress(step, steps)` (steps None until known), `stop()` (a reason, or None: the stage's stop with
+    the watch of the filesystems the build writes, whose room the stage required before), `disk_full()` (the failure
+    of a step the watch stopped), `before_import()` and `after_import()` (the room checks around the import)."""
 
     def __init__(self, executor, item, builder):
         self.store, self.grant = executor.store, store.read_grant(executor.ctx.root, executor.gid)
@@ -896,10 +910,13 @@ class BuildJob:
         self.project = executor.project
         self.log = executor.logs[item.folder].write
         self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
-        self.stop = executor.watched()  # the build, its export and import stop when a filesystem falls below the line
-        # after the import: the line on the daemon's filesystem, evicting when short; else image_disk_full
-        self.after_import = lambda: executor.room.require("docker", executor.daemon().root_dir(),
-                                                          code="image_disk_full")
+        self.stop = executor.watched()  # the build and its import stop when a filesystem falls below the line
+        # the failure of a step the watch stopped: image_disk_full with the filesystem and its numbers
+        self.disk_full = lambda: executor.room.disk_full(item.folder)
+        # before the import: the line on the daemon's filesystem, evicting when short; else image_insufficient_disk
+        self.before_import = lambda: executor.room.require("docker", executor.daemon().root_dir())
+        # after it: the line on both filesystems, evicting when short; else image_disk_full
+        self.after_import = lambda: executor.room.after(executor.places())
 
 
 # ---- logs ---------------------------------------------------------------------------------------------------------

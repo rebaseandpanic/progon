@@ -69,10 +69,12 @@ def layout_path(bound):
 
 # ---- adding -----------------------------------------------------------------------------------------------------------
 
-def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep):
+def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep, check=None):
     """Add the image of the archive `archive` (a `GET /images/get` tar) as `root` (root_name) and return its manifest
     descriptor. `manifest_digest` picks the image; without it the archive must hold exactly one linux/amd64 image. A
-    root already in the index is kept as it is; the blobs it lacks are written. `stop` and `sleep` serve the waits for `oci.lock`."""
+    root already in the index is kept as it is; the blobs it lacks are written. `stop` is asked during the waits for
+    `oci.lock` (with `sleep`) and before each chunk a blob is copied in: a reason ends the add with Stopped, the root
+    unpublished. `check()`, once the blobs are written and before the root is published, may refuse it by raising."""
     oci = layout_path(bound)
     with tarfile.open(archive, "r:*") as tar:
         members = _blob_members(tar)
@@ -93,7 +95,9 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 store.write_json(oci / "incoming" / (writer + ".json"), {"digests": sorted(needed)})
                 missing = [digest for digest in sorted(needed) if not _blob_path(oci, digest).exists()]
             for digest in missing:
-                _write_blob(oci, incoming, tar, members, digest, needed[digest])
+                _write_blob(oci, incoming, tar, members, digest, needed[digest], stop)
+            if check is not None:
+                check()  # outside `oci.lock`: a check may evict, and eviction takes that lock
             with bound.oci_lock(stop=stop, sleep=sleep):
                 index = _read_index(oci)
                 _recover(oci, keep=writer)
@@ -157,8 +161,10 @@ def _writer(oci, writer):
         os.close(fd)
 
 
-def _write_blob(oci, incoming, tar, members, digest, size):
-    """Copy one blob from the archive aside, check its digest and size, rename it into place (never over another)."""
+def _write_blob(oci, incoming, tar, members, digest, size, stop=imagestore.never):
+    """Copy one blob from the archive aside, check its digest and size, rename it into place (never over another).
+    `stop` is asked before each chunk; a reason ends the copy with Stopped (the writer's directory, which holds the
+    partial file, goes when the writer ends)."""
     member = members.get(digest)
     if member is None:
         raise LayoutError("the archive lacks blob %s" % digest)
@@ -170,6 +176,9 @@ def _write_blob(oci, incoming, tar, members, digest, size):
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(fd, "wb") as handle:
         while True:
+            reason = stop()
+            if reason:
+                raise imagestore.Stopped(reason)
             chunk = source.read(COPY_CHUNK)
             if not chunk:
                 break
