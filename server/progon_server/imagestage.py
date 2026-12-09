@@ -650,7 +650,7 @@ class _Executor:
                 raise ProgonError("docker_error", "the chain of %s has no key and nothing to materialize" % final,
                                   {"folder": final})
             for folder, name in dict.fromkeys(unknown):
-                self.materialize(folder, self.resolved[name])
+                self.use_external(folder, name)
         for folder, item in keyed.items():
             for name, digest in sorted(item.refs.items()):
                 source = "registry" if self.resolved[name].registry_checked else "recorded, the registry unreachable"

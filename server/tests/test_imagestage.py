@@ -367,6 +367,23 @@ class InputPinTest(Case):
                 self.evict_elsewhere()
                 self.assertNotIn(root, self.roots())
 
+    def test_a_base_whose_triggers_are_learned_by_materializing_it_stays_from_its_publication_on(self):
+        image = self.image(ALPINE, onbuild=["RUN echo"])  # the store is cold: its triggers are unknown until then
+        root = "ext:" + image.digest
+        read = imageexternal._record_of
+        seen = []
+
+        def published(image_store, descriptor):  # the root just published, its config not read yet
+            self.evict_elsewhere()
+            seen.append(imageoci.complete(self.store(), root))
+            return read(image_store, descriptor)
+        with mock.patch.object(imageexternal, "_record_of", published):
+            answer = self.run_stage(self.grant(), {"app": "FROM %s\nRUN true\n" % ALPINE}, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual(seen, [True])
+        self.evict_elsewhere()
+        self.assertNotIn(root, self.roots())
+
     def test_a_neighbours_image_and_root_stay_while_the_folder_built_on_it_runs_and_may_go_once_the_stage_ended(self):
         self.image(ALPINE)
         seen = {}
