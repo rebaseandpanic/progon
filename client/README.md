@@ -19,7 +19,7 @@ progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, eac
 progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
                    --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>] | --build-log] [--json]
-                   [-- <value>]
+                   [-- <value>]   # --build-log is text only, not with --json
 progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] |
                      --timeouts [<file>] | --errors [<file>] | --infra | --build-log] [--json] [-- <value>]   # a value that starts with -
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>

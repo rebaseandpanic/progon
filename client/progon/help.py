@@ -47,7 +47,7 @@ Details of a run or of a group (--split); without a view, its summary.
   --errors [<file>]      the mutants the tool could not measure, with its error text
   --build-log            a kind with image_build: each image folder's build log as the run kept it, or why there is
                          none (nothing built: the key; no step begun; the log did not arrive: the code and its tail);
-                         a group's per part
+                         a group's per part; text only, not with --json
   --json                 the view (or the whole report) as JSON
 A group's other views take a part's run id. A test name or a filter that starts with "-" goes after `--`, where
 nothing is read as a view: progon show <run> --skipped -- --slow, progon show <run> -- --failed""",

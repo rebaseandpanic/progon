@@ -60,16 +60,19 @@ A runner image no registry has: `image_build = "<name>"` in place of `image` bui
 from `[defaults]`; both in one table, or `image_setup` / `prepare_image = false` with `image_build`, are refused.
 The image needs `sh` and the runner's utilities (`mkdir`, `date`, `cut`, `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`,
 `kill`; `git` for `--since`, `git` or `patch` for a baseline; a lack fails the start, `image_tools_missing`, with
-the names) in PATH, tools in system paths readable by any uid,
+the names; no `sh` at all is the server's `image_unusable`) in PATH, tools in system paths readable by any uid,
 nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folder; `USER`, `WORKDIR`, `ENTRYPOINT`,
 `CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The folder sits beside the profile, in the git
 tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid files; at most 128 MiB compressed,
 512 MiB, 10000 entries); it is never part of the sources' snapshot. Another folder is named as
 `progon.local/<name>` (a literal, no tag; no cycle; at most 8 deep). The build is stage `image` of the run
 on its VM, before the sources (`progon status`: `building image <folder> (step i/n, …)`); its logs land in
-`image/<folder>.log` of the run directory, printed by `progon show <run> --build-log`; the summary has a line per
-folder (`image <folder>: built <key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the
-folder, the step and its last lines; the tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
+`image/<folder>.log` of the run directory, printed by `progon show <run> --build-log` (`show <group>
+--build-log`: per part; text only, `--json` is refused); the summary has a line per folder (`image <folder>: built
+<key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the folder, the step and its last
+lines; a log that did not arrive whole is said in the summary (`the full build log did not arrive (K of N bytes
+kept)`) and listed in `meta.image_build.log_incomplete`; `report.json` keeps the stage in `meta.image_build`; the
+tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
 before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build
 project images: none ready is `image_builder_unavailable` with each VM's reason (an older progon-server, a builder
 not set up, a passing reason). The full rules: "Building the runner image" in

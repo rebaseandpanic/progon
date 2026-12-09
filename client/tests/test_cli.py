@@ -3615,6 +3615,15 @@ class ShowBuildLogTest(unittest.TestCase):
     def test_a_run_without_the_stage_says_so(self):
         self.assertIn("no image stage", self.run_with(None))
 
+    def test_the_build_log_is_text_only_and_json_is_refused(self):
+        self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                      [{"folder": "ci", "size": 3, "kept": 3, "complete": True}], {"ci": b"ok\n"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(UsageError) as caught:
+            cmd_show(self.config, ["demo-unit-1", "--build-log", "--json"])
+        self.assertIn("text only", str(caught.exception))
+        self.assertEqual(out.getvalue(), "")  # nothing printed before the refusal
+
     def test_a_child_that_failed_does_not_label_the_parent_it_was_built_on(self):
         # a failed stage's outcome names no image: the parent built, the child failed, both with a log
         stage = {"state": "failed", "error": {"code": "image_build_failed", "message": "step 4 exited 2",

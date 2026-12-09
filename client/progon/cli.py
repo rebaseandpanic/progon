@@ -798,6 +798,13 @@ def _resolve_ref(config, ref):
     return store.resolve(config.runs_dir, config.groups_dir, ref)
 
 
+def _build_log_text_only(as_json):
+    """`--build-log` prints the build logs as text: there is no JSON form of them."""
+    if as_json:
+        raise UsageError("show: --build-log is text only; drop --json (meta.image_build of the report has the stage "
+                         "as JSON: progon show <run> --json)")
+
+
 def cmd_show(config, args):
     from .summary import find_tests, survivor_lines, test_detail_lines
     head = args[:args.index("--")] if "--" in args else args
@@ -826,6 +833,7 @@ def cmd_show(config, args):
         return _show_errors(report.get("mutation"), selector, as_json)
     if selector.only("--build-log"):
         from .summary import build_log_lines
+        _build_log_text_only(as_json)
         for line in build_log_lines(run_dir, report):
             _emit(line)
         return 0
@@ -1005,6 +1013,7 @@ def _show_group(config, group_dir, selector, as_json):
         return show(group.merged_mutation(parts), selector, as_json, view)
     if selector.only("--build-log"):
         from .summary import build_log_lines
+        _build_log_text_only(as_json)
         # each part built or took its own image on its own VM: per part, named
         for part in parts:
             if part.report is None:
