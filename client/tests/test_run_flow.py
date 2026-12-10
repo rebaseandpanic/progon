@@ -1239,6 +1239,11 @@ class ImageStageInterruptTest(ImageStageCase):
         self.assertNotIn("start", actions)
         self.assertEqual(actions[-1], "release")
         self.assertIn("image-build --log", actions[cancel:])  # the logs are read after the cancel, before the release
+        # after the interrupt every call of the stage is bounded: the cancel, the polls and the log reads alike
+        stopping = fake.stage[[action for action, _, _, _ in fake.stage].index("--cancel"):]
+        self.assertTrue({"--cancel", "--log"} <= {action for action, _, _, _ in stopping})
+        for action, _, timeout, _ in stopping:
+            self.assertLessEqual(timeout, orchestrate.IMAGE_CALL_SECONDS, action)
         meta = report["meta"]["image_build"]
         self.assertEqual(meta["log_incomplete"], [])
         failed = self.failed(report)
@@ -1320,6 +1325,14 @@ class ImageStageInterruptTest(ImageStageCase):
         _, after, _ = self.interrupted_at("--context", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)])
         self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
 
+    def test_an_interrupt_while_the_first_of_two_folders_is_sent_sends_no_other(self):
+        fake, after, _ = self.interrupted_at("--context", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)],
+                                             need=(BASE_TREE, FINAL_TREE))
+        actions = fake.actions()
+        self.assertEqual(actions.count("image-build --context"), 1)
+        self.assertEqual(actions[actions.index("image-build --cancel") - 1], "image-build --context")
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+
     def test_an_interrupt_in_a_poll(self):
         fake, after, _ = self.interrupted_at(
             "--poll", 2, [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
@@ -1378,6 +1391,10 @@ class ImageStageTimeoutTest(ImageStageCase):
         self.assertIn("image base: image_build_timeout (the build took longer than image_build_timeout_seconds)",
                       shown)
         self.assertNotIn("waited", shown)
+        # no step had begun: the line names none, and goes on to the tail
+        self.assertIn("image base: image_build_timeout (the build took longer than image_build_timeout_seconds), "
+                      "the last lines of its build:", shown.split("\n"))
+        self.assertNotIn("at step", shown)
 
     def test_a_wait_past_its_limit(self):
         shown = self.timed_out("wait")
