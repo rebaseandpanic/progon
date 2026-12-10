@@ -31,13 +31,15 @@ class ImageActivityTest(unittest.TestCase):
              "building image ci (step 3/7, 1m 02s)"),
             ({"folder": "ci", "mode": "building", "step": 3, "steps": None, "elapsed": 5},
              "building image ci (step 3, 5s)"),
+            ({"folder": "ci", "mode": "building", "step": None, "steps": None, "elapsed": 5},
+             "building image ci (5s)"),
             ({"folder": "base", "mode": "waiting", "elapsed": 3725},
              "waiting for image base: built by another run on this VM (1h 02m)"),
             ({"folder": "ci", "mode": "evicting", "elapsed": 9}, "freeing disk for image ci (9s)"),
             ({"folder": "ci", "mode": "present", "elapsed": 0}, "image ci: present"),
         ]
         for current, line in cases:
-            with self.subTest(mode=current["mode"], steps=current.get("steps")):
+            with self.subTest(mode=current["mode"], step=current.get("step"), steps=current.get("steps")):
                 self.assertEqual(self.status(current), "as of 10:00:00 UTC: stage image; " + line)
 
     def test_an_unknown_number_of_steps_never_shows_a_total(self):
