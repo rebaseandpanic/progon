@@ -177,20 +177,20 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 
 | Stack | Tests | Mutation |
 |---|---|---|
-| Go | ✅ `go test -json` | ✅ [gomutants](https://github.com/gomutants/gomutants) (diff, incremental) |
-| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ [Stryker.NET](https://github.com/stryker-mutator/stryker-net) (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
-| JS/TS | ✅ Vitest, Jest, Node test runner, Playwright Test · 🗓 Mocha, Deno, Bun | ✅ [StrykerJS](https://github.com/stryker-mutator/stryker-js) (diff, incremental) |
-| Python | ✅ unittest, pytest, Robot Framework | ✅ [mutmut](https://github.com/boxed/mutmut) (diff by changed functions), [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (diff, incremental) |
-| Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
-| JVM (Java, Kotlin, Groovy) | ✅ Gradle, Maven Surefire and Failsafe (JUnit 5/6, Kotest, Spock 2) | 🗓 [PIT](https://github.com/hcoles/pitest) |
-| Rust | ✅ cargo-nextest (with `cargo test --doc` for doctests), `cargo test` | 🗓 [cargo-mutants](https://github.com/sourcefrog/cargo-mutants) (diff) |
-| PHP | ✅ PHPUnit, Pest | 🗓 [Infection](https://github.com/infection/infection) (diff) |
-| Ruby | 🗓 RSpec, Minitest | |
-| Scala | 🗓 sbt, Mill | 🗓 [Stryker4s](https://github.com/stryker-mutator/stryker4s) |
-| Dart / Flutter | 🗓 `dart test`, `flutter test` | |
-| C / C++ | 🗓 CTest, GoogleTest, Catch2 | |
-| Elixir / Erlang | 🗓 ExUnit, Common Test | |
-| Swift | 🗓 `swift test` | |
+| Go | ✅ [`go test -json`](https://pkg.go.dev/cmd/go#hdr-Test_packages) | ✅ [gomutants](https://github.com/gomutants/gomutants) (diff, incremental) |
+| .NET | ✅ [`dotnet test`](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-test) on [VSTest](https://github.com/microsoft/vstest) or [Microsoft.Testing.Platform](https://github.com/microsoft/testfx) (also MTP applications on the .NET 8/9 SDK): [xUnit](https://github.com/xunit/xunit) v2/v3, [NUnit](https://github.com/nunit/nunit), [MSTest](https://github.com/microsoft/testfx), [TUnit](https://github.com/thomhurst/TUnit) (tree-node filter), [Expecto](https://github.com/haf/expecto), [Reqnroll](https://github.com/reqnroll/Reqnroll) | ✅ [Stryker.NET](https://github.com/stryker-mutator/stryker-net) (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
+| JS/TS | ✅ [Vitest](https://github.com/vitest-dev/vitest), [Jest](https://github.com/jestjs/jest), [Node test runner](https://nodejs.org/api/test.html), [Playwright Test](https://github.com/microsoft/playwright) · 🗓 [Mocha](https://github.com/mochajs/mocha), [Deno](https://github.com/denoland/deno), [Bun](https://github.com/oven-sh/bun) | ✅ [StrykerJS](https://github.com/stryker-mutator/stryker-js) (diff, incremental) |
+| Python | ✅ [unittest](https://docs.python.org/3/library/unittest.html), [pytest](https://github.com/pytest-dev/pytest), [Robot Framework](https://github.com/robotframework/robotframework) | ✅ [mutmut](https://github.com/boxed/mutmut) (diff by changed functions), [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (diff, incremental) |
+| Anything else | ✅ shell adapter: exit code, [TAP](https://testanything.org/) or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
+| JVM (Java, Kotlin, Groovy) | ✅ [Gradle](https://github.com/gradle/gradle), [Maven Surefire and Failsafe](https://github.com/apache/maven-surefire) ([JUnit](https://github.com/junit-team/junit-framework) 5/6, [Kotest](https://github.com/kotest/kotest), [Spock](https://github.com/spockframework/spock) 2) | 🗓 [PIT](https://github.com/hcoles/pitest) |
+| Rust | ✅ [cargo-nextest](https://github.com/nextest-rs/nextest) (with `cargo test --doc` for doctests), [`cargo test`](https://doc.rust-lang.org/cargo/commands/cargo-test.html) | 🗓 [cargo-mutants](https://github.com/sourcefrog/cargo-mutants) (diff) |
+| PHP | ✅ [PHPUnit](https://github.com/sebastianbergmann/phpunit), [Pest](https://github.com/pestphp/pest) | 🗓 [Infection](https://github.com/infection/infection) (diff) |
+| Ruby | 🗓 [RSpec](https://github.com/rspec/rspec), [Minitest](https://github.com/minitest/minitest) | |
+| Scala | 🗓 [sbt](https://github.com/sbt/sbt), [Mill](https://github.com/com-lihaoyi/mill) | 🗓 [Stryker4s](https://github.com/stryker-mutator/stryker4s) |
+| Dart / Flutter | 🗓 [`dart test`](https://github.com/dart-lang/test), [`flutter test`](https://docs.flutter.dev/testing/overview) | |
+| C / C++ | 🗓 [CTest](https://cmake.org/cmake/help/latest/manual/ctest.1.html), [GoogleTest](https://github.com/google/googletest), [Catch2](https://github.com/catchorg/Catch2) | |
+| Elixir / Erlang | 🗓 [ExUnit](https://hexdocs.pm/ex_unit/ExUnit.html), [Common Test](https://www.erlang.org/doc/apps/common_test/) | |
+| Swift | 🗓 [`swift test`](https://github.com/swiftlang/swift-package-manager) | |
 
 Runner images, for every stack: ✅ an image of a registry (`image`, with `image_setup` commands on top) · ✅ the
 project's own Dockerfile, built on the VM (`image_build`: BuildKit syntax, multi-stage, chains of folders,
