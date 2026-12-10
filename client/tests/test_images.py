@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -13,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, images, orchestrate, store
+from progon import cli, images, links, orchestrate, store
 from progon.config import Config
 from progon.errors import EXIT_USAGE, ProgonError
 from progon.snapshot import Secret, snapshot_files
@@ -41,7 +42,7 @@ def members(folder):
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
 class Case(unittest.TestCase):
     def setUp(self):
-        self.directory = Path(tempfile.mkdtemp())
+        self.directory = Path(tempfile.mkdtemp()).resolve()  # the folders' places are named resolved
         self.addCleanup(shutil.rmtree, self.directory)
         self.repo = self.make_repo("repo")
         self.profile = self.repo / ".progon" / "demo.toml"
@@ -65,12 +66,20 @@ class Case(unittest.TestCase):
         return target
 
     def refused(self, rule, path, name="ci"):
+        """The refusal names its folder, the exact place, the code and the rule."""
         with self.assertRaises(ProgonError) as caught:
             images.collect(self.profile, name)
         self.assertEqual(caught.exception.exit_code, EXIT_USAGE)
-        self.assertIn(rule, caught.exception.reason)
-        self.assertIn(path, caught.exception.reason)
+        self.assertIn("image folder %s: %s: " % (name, path), caught.exception.reason)
+        self.assertIn("(image_build_invalid, rule %s)" % rule, caught.exception.reason)
         return caught.exception
+
+    def changed(self, entry):
+        """The read of the folder `ci` met `entry` changed: a snapshot failure naming the folder and the entry."""
+        with self.assertRaises(ProgonError) as caught:
+            images.collect(self.profile, "ci")
+        self.assertEqual(caught.exception.stage, "snapshot")
+        self.assertTrue(caught.exception.reason.startswith("image folder ci: %s " % entry), caught.exception.reason)
 
 
 class SelectionTest(Case):
@@ -94,12 +103,39 @@ class SelectionTest(Case):
         self.assertEqual(sorted(members(folder)),
                          [".gitignore", "Dockerfile", "kept.log", "tracked", "tracked/a.txt", "untracked.txt"])
         self.assertEqual((folder.entries, folder.bytes), (6, len(folder.archive)))
+        # the bytes of the five files taken, unpacked
+        self.assertEqual(folder.unpacked, len("*.log\nsecret.env\n") + len("FROM scratch\n")
+                         + len("tracked although ignored") + len("a") + len("u"))
 
     def test_a_tracked_file_deleted_in_the_working_tree_is_not_taken(self):
-        self.write("gone.txt", "g")
+        self.write("0gone.txt", "g")  # before the Dockerfile in the folder's order: the files after it are still read
         git(self.repo, "add", "-A")
-        (self.folder / "gone.txt").unlink()
+        (self.folder / "0gone.txt").unlink()
         self.assertEqual(sorted(images.collect(self.profile, "ci").files), ["Dockerfile"])
+
+    def test_a_directory_changed_while_the_folder_is_read(self):
+        self.write("d/x.txt", "x")
+        real, asked = links.Tree.directory, []
+
+        def directory(tree, parts):
+            if tuple(parts) == ("d",):
+                asked.append(parts)
+                if len(asked) > 1:  # there when its entry was looked at, gone when it is opened for its mode
+                    return None
+            return real(tree, parts)
+        with mock.patch.object(links.Tree, "directory", directory):
+            self.changed("d/x.txt")
+
+    def test_a_file_changed_while_the_folder_is_read(self):
+        self.write("d/x.txt", "x")
+        real = links.Tree.open
+
+        def opened(tree, parts):
+            if tuple(parts) == ("d", "x.txt"):
+                raise links.Changed("d/x.txt")
+            return real(tree, parts)
+        with mock.patch.object(links.Tree, "open", opened):
+            self.changed("d/x.txt")
 
     def test_the_netrc_is_refused_under_any_name(self):
         netrc = self.directory / "netrc"
@@ -121,7 +157,7 @@ class SelectionTest(Case):
         self.refused("not_in_git", str(outside / ".progon" / "images" / "ci"))
 
     def test_a_missing_folder_is_refused(self):
-        self.refused("folder_missing", "nope", name="nope")
+        self.refused("folder_missing", str(self.folder.parent / "nope"), name="nope")
 
     def test_the_folder_beside_a_profile_given_from_elsewhere_whatever_root_and_sources_say(self):
         other = self.make_repo("other")
@@ -174,18 +210,43 @@ class ContentRuleTest(Case):
                     self.skipTest("this filesystem keeps no setuid or setgid bit")
                 self.refused("setuid_setgid_mode", "tool")
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "this system makes no fifo")
+    def test_a_fifo_in_the_place_of_a_tracked_file(self):
+        self.write("pipe", "p")
+        git(self.repo, "add", "-A")
+        (self.folder / "pipe").unlink()
+        os.mkfifo(self.folder / "pipe")
+        self.refused("device", "pipe")
+
     def test_no_dockerfile_at_the_top(self):
         (self.folder / "Dockerfile").rename(self.folder / "Containerfile")
         self.refused("dockerfile_missing", "Dockerfile")
 
+    def test_a_dockerfile_at_its_size_limit_passes_and_one_byte_more_is_refused(self):
+        with mock.patch.object(images, "DOCKERFILE_LIMIT", len("FROM scratch\n")):
+            self.assertEqual(images.collect(self.profile, "ci").dockerfile, "FROM scratch\n")
+        with mock.patch.object(images, "DOCKERFILE_LIMIT", len("FROM scratch\n") - 1):
+            self.refused("dockerfile_too_large", "Dockerfile")
+
+    def test_a_dockerfile_that_is_not_utf_8(self):
+        (self.folder / "Dockerfile").write_bytes(b"FROM scratch\n\xff")
+        self.refused("dockerfile_syntax", "Dockerfile")
+
     def test_the_limits_of_one_folder(self):
         self.write("a.txt", "1234")
+        self.write("d/x.txt", "x")  # with its directory: four entries
         with mock.patch.object(images, "ENTRY_LIMIT", 1):
             self.refused("member_count_limit", "a.txt")
+        with mock.patch.object(images, "ENTRY_LIMIT", 3):  # its directory counts too
+            self.refused("member_count_limit", "d/x.txt")
+        with mock.patch.object(images, "ENTRY_LIMIT", 4):
+            images.collect(self.profile, "ci")
         with mock.patch.object(images, "UNPACKED_LIMIT", len("FROM scratch\n") + 3):
             self.refused("unpacked_limit", "a.txt")
         with mock.patch.object(images, "TRANSFER_LIMIT", 10):
             self.refused("transfer_limit", str(self.folder))
+        with mock.patch.object(images, "TRANSFER_LIMIT", len(images.collect(self.profile, "ci").archive)):
+            images.collect(self.profile, "ci")
 
     def test_the_limits_of_the_folders_of_an_image_together(self):
         self.write("Dockerfile", "FROM scratch\n", root=self.folder.parent / "base")
@@ -216,6 +277,21 @@ class TreeTest(Case):
                    + b"bin/\x000750\x00"
                    + b"bin/run.sh\x000755\x00" + script.encode() + b"\x00")
         self.assertEqual(self.fixed().tree, "sha256:" + hashlib.sha256(records).hexdigest())
+
+    def test_each_directory_on_a_deep_path_is_sent_with_its_own_mode(self):
+        self.write("a/b/c.txt", "c\n")
+        os.chmod(self.folder / "a" / "b", 0o750)
+        os.chmod(self.folder / "a", 0o711)
+        folder = images.collect(self.profile, "ci")
+        self.assertEqual({name: (member.isdir(), member.mode) for name, member in members(folder).items()},
+                         {"Dockerfile": (False, 0o644), "a": (True, 0o711), "a/b": (True, 0o750),
+                          "a/b/c.txt": (False, 0o644)})
+        dockerfile = hashlib.sha256(b"FROM scratch\n").hexdigest()
+        text = hashlib.sha256(b"c\n").hexdigest()
+        records = (b"Dockerfile\x000644\x00" + dockerfile.encode() + b"\x00"
+                   + b"a/\x000711\x00" + b"a/b/\x000750\x00"
+                   + b"a/b/c.txt\x000644\x00" + text.encode() + b"\x00")
+        self.assertEqual(folder.tree, "sha256:" + hashlib.sha256(records).hexdigest())
 
     def test_a_directory_s_mode_a_file_s_mode_and_a_name_change_the_tree(self):
         tree = self.fixed().tree
@@ -313,8 +389,10 @@ class FixationTest(Resolved):
         plans = [store.read_json(run_dir / "plan.json")["images"] for run_dir in [in_front, behind] + parts]
         for plan in plans:
             self.assertEqual((plan["final"], plan["timeout_seconds"]), ("ci", 600))
-            self.assertEqual([folder["tree"] for folder in plan["folders"]], [fixed])
+            sent = os.path.getsize(images.archive_path(plan["dir"], fixed))
+            self.assertEqual(plan["folders"], [{"name": "ci", "tree": fixed, "bytes": sent, "entries": 1}])
             self.assertEqual(self.dockerfile_in(plan["dir"], fixed), b"FROM scratch\n")
+            self.assertEqual(stat.S_IMODE(os.stat(plan["dir"]).st_mode), 0o700)  # the folders are the run owner's
         self.assertEqual([plan["dir"] for plan in plans],
                          [str(in_front / "images"), str(behind / "images")]
                          + [str(self.config.groups_dir / group["id"] / "images")] * 2)
@@ -342,6 +420,25 @@ class ChainTotalTest(Resolved):
         description = self.describe()
         self.assertEqual(list(description.folders), ["ci", "a", "base", "b"])
         self.assertEqual(sum(folder.entries for folder in description.folders.values()), 4)
+
+    def test_at_the_folder_count_it_passes_and_one_folder_more_is_refused(self):
+        with mock.patch.object(images, "FOLDERS_LIMIT", 4):
+            self.describe()
+        with mock.patch.object(images, "FOLDERS_LIMIT", 3), self.assertRaises(ProgonError) as caught:
+            self.describe()
+        self.assertEqual(caught.exception.exit_code, EXIT_USAGE)
+        self.assertIn("image folder ci: b: ", caught.exception.reason)  # the final folder, at the folder past it
+        self.assertIn("(image_build_invalid, rule folder_count_limit)", caught.exception.reason)
+
+    def test_the_netrc_is_refused_in_a_neighbour_folder(self):
+        netrc = self.directory / "netrc"
+        netrc.write_text("machine example.invalid password p\n")
+        os.link(netrc, self.folder.parent / "base" / "auth")
+        with self.assertRaises(ProgonError) as caught:
+            images.describe(self.profile, "ci", 600, Secret(str(netrc), "run.netrc_file"))
+        self.assertEqual(caught.exception.exit_code, EXIT_USAGE)
+        self.assertIn("run.netrc_file", caught.exception.reason)
+        self.assertIn("auth", caught.exception.reason)
 
     def test_at_the_limit_it_passes_and_one_more_is_refused_by_check_and_run_alike(self):
         with mock.patch.object(images, "ENTRY_LIMIT", 4):
