@@ -3497,10 +3497,13 @@ class ImageDescriptionRefusalTest(unittest.TestCase):
 
     def test_the_references_to_neighbour_folders(self):
         self.kind('image_build = "ci"')
-        for dockerfile, rule, place in (("FROM progon.local/absent\n", "folder_missing", "Dockerfile line 1"),
-                                        ("FROM progon.local/base:1\n", "local_reference", "Dockerfile line 1"),
+        # the place: the folder whose Dockerfile names the reference, and its line
+        for dockerfile, rule, place in (("FROM progon.local/absent\n", "folder_missing",
+                                         "image folder ci: Dockerfile line 1"),
+                                        ("FROM progon.local/base:1\n", "local_reference",
+                                         "image folder ci: Dockerfile line 1"),
                                         ("ARG L=progon.local/base\nFROM $L\n", "local_reference_variable",
-                                         "Dockerfile line 2")):
+                                         "image folder ci: Dockerfile line 2")):
             with self.subTest(rule=rule):
                 self.folder("ci", dockerfile)
                 self.assertFolderRefused(rule, place)
@@ -3509,14 +3512,14 @@ class ImageDescriptionRefusalTest(unittest.TestCase):
         self.kind('image_build = "ci"')
         self.folder("ci", "FROM progon.local/base\n")
         self.folder("base", "FROM progon.local/ci\n")
-        self.assertFolderRefused("chain_cycle", "ci -> base -> ci")
+        self.assertFolderRefused("chain_cycle", "image folder ci: ci -> base -> ci")
 
     def test_a_chain_deeper_than_eight_folders(self):
         self.kind('image_build = "f0"')
         for index in range(8):
             self.folder("f%d" % index, "FROM progon.local/f%d\n" % (index + 1))
         self.folder("f8")
-        self.assertFolderRefused("chain_depth", "f0 -> f1")
+        self.assertFolderRefused("chain_depth", "image folder f0: f0 -> f1")
         self.folder("f7")  # eight folders: the deepest chain there may be
         code, text = self.outcome("check", "demo", "unit")
         self.assertEqual(code, 0, text)
