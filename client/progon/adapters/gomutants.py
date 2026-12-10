@@ -20,6 +20,11 @@ SIGTERM, with PENDING mutants), the run's cache (what a SIGKILL left: gomutants 
 From the cache a `[N/M] STATUS file:line:col` line of the console with no cache entry is a result lost; the plan's
 other mutants, whose identity is not known, are `unlisted`.
 
+Before any mutant gomutants runs the tests twice: for coverage (a failure prints go test's output) and for its
+baseline, whose output it discards. A failed baseline is a failed test of the initial run, `baseline test run`; the
+runner then runs the same go test again into `baseline-rerun.log` (baseline_scope: skipped where gomutants' scope is
+one progon does not reproduce), and its failed tests are listed too.
+
 gomutants keys report files by base name (`calc.go`); the mutant id starts
 with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
 
@@ -267,6 +272,7 @@ class GomutantsAdapter(MutationAdapter):
         argv += profile.options["args"] + selection["targets"]
         lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
             CACHE_MARK, '"--cache=$progon_gm_cache"', 1))
+        lines += _baseline_rerun(profile.options["args"], selection["targets"], ctx.report_dir)
         return "\n".join(lines)
 
     def progress_awk(self):
@@ -291,7 +297,7 @@ class GomutantsAdapter(MutationAdapter):
             return path if path.endswith(".go") and path.endswith(key) else key
         report_dir = Path(report_dir)
         stream = read_stream(report_dir / STREAM)
-        tests = initial_failures(stream)
+        tests = initial_failures(stream) or baseline_failures(stream, report_dir)
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
         if decision == DISABLED:
@@ -676,6 +682,76 @@ def read_counter(path, problems):
                                                                        "its counter is left")
 
 
+BASELINE_FAILED = "gomutants: baseline test failed"
+RERUN_LOG = "baseline-rerun.log"  # progon's rerun of the go test of a failed baseline: its output
+RERUN_STATUS = "baseline-rerun.status"  # `exit <code>`, or `skipped: <why>`
+CONFIG_FILE = ".gomutants.yml"  # gomutants' config file, read from its working directory unless --config names one
+# the keys of gomutants' config that change its baseline's go test (its packages, -tags, the test flags)
+CONFIG_SCOPE_RE = r"(^|[^A-Za-z_-])(tags|test-flags|integration)[[:space:]]*:"
+
+
+def _baseline_rerun(args, targets, report_dir):
+    """The runner's lines that run the go test of a failed gomutants baseline again, as gomutants ran it (`go test
+    -count=1 [-tags=T] <targets> <test flags>` in its working directory), into RERUN_LOG: gomutants discards its
+    output. Skipped, the reason in RERUN_STATUS, where the scope of gomutants' baseline is one progon does not
+    reproduce: --integration (the packages that import the targets) or a config file that may set it."""
+    status = report_dir + "/" + RERUN_STATUS
+    tags, flags, skip = baseline_scope(args)
+    if skip:
+        body = ["  printf '%%s\\n' %s > \"%s\"" % (quote(["skipped: " + skip]), status)]
+    else:
+        command = ["go", "test", "-count=1"] + (["-tags=" + tags] if tags else []) + list(targets) + flags
+        config = quote(["skipped: its %s may set tags, test flags or --integration, which progon does not read"
+                        % CONFIG_FILE])
+        body = ["  if [ -f %s ] && grep -Eq %s %s; then" % (CONFIG_FILE, quote([CONFIG_SCOPE_RE]), CONFIG_FILE),
+                "    printf '%%s\\n' %s > \"%s\"" % (config, status),
+                "  else",
+                "    %s > \"%s/%s\" 2>&1" % (quote(command), report_dir, RERUN_LOG),
+                "    printf 'exit %%s\\n' \"$?\" > \"%s\"" % status,
+                "  fi"]
+    return (["if grep -q %s \"%s/%s\" 2>/dev/null; then" % (quote([BASELINE_FAILED]), report_dir, STREAM)]
+            + body + ["fi"])
+
+
+TRUE_WORDS = ("1", "t", "T", "TRUE", "true", "True")  # Go's strconv.ParseBool
+
+
+def baseline_scope(args):
+    """(tags, test flags, why not) of gomutants' baseline from the profile's `args`, read as Go's flag package does
+    (`-name` or `--name`, the value after `=` or as the next word, up to `--`; the last --tags wins, --test-flags add
+    up and are split at whitespace): `why not` names what progon does not reproduce (--integration, --config), else
+    None. The profile's args hold flags: the targets are the selection's."""
+    tags, flags, integration, config = "", [], False, None
+    words = list(args)
+    index = 0
+    while index < len(words):
+        word = words[index]
+        index += 1
+        if word == "--":
+            break  # the flags end there, as in Go's flag package
+        if not word.startswith("-") or word == "-":
+            continue  # the value of another flag (`-w 2`): which flags take one only gomutants knows
+        name, has_value, value = word.lstrip("-").partition("=")
+        if name == "integration":
+            integration = value in TRUE_WORDS if has_value else True
+        elif name in ("tags", "test-flags", "config"):
+            if not has_value and index < len(words):
+                value, index = words[index], index + 1
+            if name == "tags":
+                tags = value
+            elif name == "test-flags":
+                flags += value.split()
+            else:
+                config = value
+    if integration:
+        return tags, flags, ("the profile's args set --integration: gomutants runs its baseline over the packages "
+                             "that import the targets, which progon does not reproduce")
+    if config is not None:
+        return tags, flags, ("the profile's args name gomutants' config file (--config %s), which may set tags, test "
+                             "flags or --integration; progon does not read it" % config)
+    return tags, flags, None
+
+
 def _own_cache(args):
     """The `--cache` the profile's args set, if any."""
     for arg in args:
@@ -707,10 +783,58 @@ GO_LOCATION_RE = re.compile(r"^\s+([^\s:]+\.go):(\d+): (.*)$")
 
 def initial_failures(text):
     """gomutants runs `go test` for coverage first; when that fails it prints the go test output,
-    then `gomutants: coverage run failed`. Each `--- FAIL: <test>` with its `file.go:N: ...` lines
-    becomes a failed test of the package named by the next `FAIL<TAB><package>` line."""
+    then `gomutants: coverage run failed`: its failed tests (go_failures)."""
     if "gomutants: coverage run failed" not in text:
         return []
+    return go_failures(text)
+
+
+SHOWN_RERUN_LINES = 10
+
+
+def baseline_failures(text, report_dir):
+    """gomutants runs `go test` a second time before any mutant, its baseline, and discards its output: when it fails,
+    the console has only `gomutants: baseline test failed: <error>`. That is a failed test of the initial run,
+    `baseline test run`, whose message says what progon's rerun of the same go test showed (RERUN_LOG, RERUN_STATUS):
+    the tests that failed in it follow as failed tests of their packages."""
+    if BASELINE_FAILED not in text:
+        return []
+    report_dir = Path(report_dir)
+    error = [l for l in text[text.index(BASELINE_FAILED) + len(BASELINE_FAILED):].lstrip(": ").splitlines()
+             if l.strip()]
+    message = ["gomutants' baseline, its second run of the tests after the coverage run, failed, and gomutants does "
+               "not show its output: %s" % (error[0] if error else "no error given")]
+    message += error[1:]
+    try:
+        status = (report_dir / RERUN_STATUS).read_text(errors="replace").strip()
+    except OSError:
+        status = ""
+    try:
+        log = (report_dir / RERUN_LOG).read_text(errors="replace")
+    except OSError:
+        log = None
+    named = go_failures(log) if status.startswith("exit ") and log is not None else []
+    where = "progon ran the same go test again (results/gomutants/%s)" % RERUN_LOG
+    if status.startswith("skipped: "):
+        message.append("progon did not run it again: %s." % status[len("skipped: "):])
+    elif not status.startswith("exit ") or log is None:
+        message.append("progon's run of the same go test again left no result.")
+    elif named:
+        message.append("%s: %d test(s) failed in it, listed with this one. A test that passes once and fails when run "
+                       "again depends on what an earlier run left (a database, a file)." % (where, len(named)))
+    elif status == "exit 0":
+        message.append("%s: it passed. The failure does not repeat: a flaky test, or one that depends on what ran "
+                       "before it." % where)
+    else:
+        message.append("%s: it failed too (%s) without a failed test progon can name; its last lines:" % (where,
+                                                                                                      status))
+        message += [l for l in log.splitlines() if l.strip()][-SHOWN_RERUN_LINES:]
+    return [initial_failure("baseline test run", "gomutants", "\n".join(message))] + named
+
+
+def go_failures(text):
+    """Each `--- FAIL: <test>` of go test's output with its `file.go:N: ...` lines becomes a failed test of the
+    package named by the next `FAIL<TAB><package>` line."""
     tests = []
     pending = []
     current = None

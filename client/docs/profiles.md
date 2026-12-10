@@ -1210,6 +1210,16 @@ Notes per tool:
   `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
   infrastructure failure with the tail of its console, whatever its version.
+- gomutants, a failed baseline: before any mutant gomutants runs the tests twice, for coverage and then for its
+  baseline (`go test -count=1 [-tags=T] <targets> <test flags>`), whose output it discards: the console has only
+  `gomutants: baseline test failed: <error>`. progon makes it a failed test of the initial run, `gomutants` `baseline
+  test run` (`FAILED`, exit 1, `mutation: not run`), and the runner then runs the same go test once more, in the
+  run's time, into `results/gomutants/baseline-rerun.log`: its failed tests are listed too (`initial-run`, their
+  package, `file:line` and message); its message says when that run passed (the failure did not repeat), failed
+  without a test progon can name (its last lines), or was skipped and why: with `--integration` or `--config` in
+  `args`, or a `.gomutants.yml` that names `tags`, `test-flags` or `integration` (gomutants' baseline scope then is
+  one progon does not reproduce). A test that passes once and fails when run again usually depends on what its
+  first run left (a database, a file).
 - gomutants, a test process killed: gomutants reports `INFRA ERROR` (a RuntimeError without a reason) for a mutant
   whose `go test` died of a SIGKILL it did not send; with that console line at the mutant's place progon makes it
   `Pending`, `signal`, and the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no mutant is

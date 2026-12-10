@@ -1,0 +1,23 @@
+# gomutants over client/tests/samples/go-mutation-baseline: go-mutation (e2e/expect/gomutants.toml) plus TestSaveOnce
+# (calc/store_test.go), which leaves a record behind and fails when it finds one, as a test on a shared database does.
+# gomutants runs the tests twice before any mutant: the coverage run passes, its baseline fails, and gomutants shows
+# only `baseline test failed: exit status 1`. progon makes it a failed test of the initial run and runs the same go
+# test again, which names TestSaveOnce (line 14); no mutant runs.
+project = "gomutants-baseline"
+
+[[row]]
+kind = "mutation"
+args = ["--full"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"

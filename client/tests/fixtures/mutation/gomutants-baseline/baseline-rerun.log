@@ -1,0 +1,5 @@
+--- FAIL: TestSaveOnce (0.00s)
+    store_test.go:14: save: record record.saved already exists
+FAIL
+FAIL	example.com/mgo/calc	0.001s
+FAIL

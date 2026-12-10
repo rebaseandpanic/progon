@@ -899,6 +899,107 @@ class GomutantsChannelTest(unittest.TestCase):
         self.assertIn("--cache=own.json", channel)
 
 
+class GomutantsBaselineRerunTest(unittest.TestCase):
+    """A failed baseline: the runner runs gomutants' go test again, as gomutants ran it, into baseline-rerun.log."""
+
+    GOMUTANTS = textwrap.dedent("""\
+        #!/bin/sh
+        if [ "$1" = --version ]; then echo 'gomutants v0.7.5'; exit 0; fi
+        echo 'Measuring baseline...gomutants: baseline test failed: exit status 1'
+        exit 1
+        """)
+    GO = textwrap.dedent("""\
+        #!/bin/sh
+        pwd > "$STUB_DIR/go-cwd"
+        printf '%s\\n' "$@" > "$STUB_DIR/go-args"
+        echo '--- FAIL: TestSaveOnce (0.00s)'
+        exit 1
+        """)
+
+    def run_fragment(self, args=(), config=None, failed=True):
+        """The fragment over targets ./a and ./b/...: (go's argv or None when it did not run, its cwd, the status)."""
+        from progon import script
+        from progon.adapters import gomutants
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        for name in ("repo", "results/progon", "W", "bin"):
+            (directory / name).mkdir(parents=True)
+        for name, text in (("gomutants", self.GOMUTANTS if failed else self.GOMUTANTS.replace("baseline", "other")),
+                           ("go", self.GO)):
+            (directory / "bin" / name).write_text(text)
+            (directory / "bin" / name).chmod(0o755)
+        if config is not None:
+            (directory / "repo" / ".gomutants.yml").write_text(config)
+        options = GomutantsAdapter().validate_options({"args": list(args)}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
+                             scratch=str(directory / "W"))
+        ctx = script.test_context(profile, "gomutants", paths)
+        with mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")):
+            fragment = GomutantsAdapter().test_fragment(profile, {"targets": ["./a", "./b/..."]}, ctx)
+        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
+                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                   STUB_DIR=str(directory))
+        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60, check=True)
+        report = directory / "results" / "gomutants"
+        ran = (directory / "go-args").is_file()
+        status = report / "baseline-rerun.status"
+        self.assertEqual((directory / "results/progon/test-exit").read_text().strip(), "1")  # gomutants' exit, kept
+        return ((directory / "go-args").read_text().splitlines() if ran else None,
+                (directory / "go-cwd").read_text().strip() if ran else None,
+                status.read_text().strip() if status.is_file() else None,
+                (report / "baseline-rerun.log").read_text() if ran else None, directory)
+
+    def test_the_go_test_of_the_baseline_runs_again_with_its_tags_and_test_flags(self):
+        argv, cwd, status, log, directory = self.run_fragment(
+            ["-w", "2", "--tags", "integration,db", "--test-flags=-short -run Test", "--test-flags", "-v"])
+        self.assertEqual(argv, ["test", "-count=1", "-tags=integration,db", "./a", "./b/...", "-short", "-run", "Test",
+                                "-v"])
+        self.assertEqual(cwd, str((directory / "repo").resolve()))  # where gomutants ran
+        self.assertEqual((status, log), ("exit 1", "--- FAIL: TestSaveOnce (0.00s)\n"))
+
+    def test_no_rerun_without_a_failed_baseline(self):
+        argv, _, status, _, _ = self.run_fragment(failed=False)
+        self.assertEqual((argv, status), (None, None))
+
+    def test_a_scope_progon_does_not_reproduce_skips_the_rerun_and_says_why(self):
+        cases = {"--integration": (["--integration"], None, "--integration"),
+                 "--config": (["--config", "ci.yml"], None, "ci.yml"),
+                 "a config file that sets test flags": ([], "workers: 2\ntest-flags: -short\n", ".gomutants.yml")}
+        for case, (args, config, named) in cases.items():
+            with self.subTest(case=case):
+                argv, _, status, _, _ = self.run_fragment(args, config)
+                self.assertIsNone(argv)
+                self.assertTrue(status.startswith("skipped: ") and named in status, status)
+
+    def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
+        argv, _, status, _, _ = self.run_fragment(config="workers: 2\nonly: CONDITIONALS_BOUNDARY\n")
+        self.assertEqual((argv, status), (["test", "-count=1", "./a", "./b/..."], "exit 1"))
+
+
+class GomutantsBaselineScopeTest(unittest.TestCase):
+    """The scope of gomutants' baseline read from the profile's args as Go's flag package reads them."""
+
+    def test_the_args_give_its_tags_test_flags_and_what_progon_does_not_reproduce(self):
+        from progon.adapters.gomutants import baseline_scope
+        cases = [
+            ([], ("", [], False)),
+            (["-tags=a", "--tags", "b"], ("b", [], False)),  # the last one wins
+            (["--test-flags", "-short  -count=1", "-test-flags=-v"], ("", ["-short", "-count=1", "-v"], False)),
+            (["--integration"], ("", [], True)),
+            (["--integration=false"], ("", [], False)),
+            (["-integration=1"], ("", [], True)),
+            (["--config=x.yml"], ("", [], True)),
+            (["-w", "2", "--tags", "a"], ("a", [], False)),  # another flag's value is passed over
+            (["--", "--tags=a"], ("", [], False)),  # the flags end at `--`
+        ]
+        for args, (tags, flags, skipped) in cases:
+            with self.subTest(args=args):
+                got = baseline_scope(args)
+                self.assertEqual((got[0], got[1], got[2] is not None), (tags, flags, skipped))
+
+
 SNET = FIXTURES / "stryker-net-channel"  # dotnet-stryker 5.2.0 (VsTest unless named): the HTML report's live channel
 # The top level: a whole run, 101 mutants, 53 Ignored, 48 tested (40 Killed, 8 Survived), its reader connected late.
 SNET_PLAN = 48
@@ -5047,6 +5148,44 @@ class InitialTestRunTest(unittest.TestCase):
         self.assertEqual([(t["suite"], t["name"], t["message"], t["filePath"], t["line"]) for t in tests],
                          [(["example.com/mgo/calc"], "TestZoneSelfCheck", "calc_test.go:26: zone self-check: got 0, "
                            "want 600", "calc_test.go", 26)])
+
+    def test_gomutants_baseline_failure_is_an_initial_run_failure_with_the_tests_its_rerun_names(self):
+        # tests/fixtures/mutation/gomutants-baseline: a run of tests/samples/go-mutation-baseline, whose TestSaveOnce
+        # fails on its second run; gomutants' console has only its error, progon's rerun of the go test names the test
+        tests, _, mutation = GomutantsAdapter().collect(GOMUTANTS_BASELINE, {}, {"targets": []})
+        self.assertIsNone(mutation)
+        self.assertEqual([(t["suite"], t["name"], t["status"], t["rawStatus"], t.get("filePath"), t.get("line"))
+                          for t in tests],
+                         [(["gomutants"], "baseline test run", "failed", "initial-run", None, None),
+                          (["example.com/mgo/calc"], "TestSaveOnce", "failed", "initial-run", "store_test.go", 14)])
+        self.assertEqual(tests[1]["message"], "store_test.go:14: save: record record.saved already exists")
+        # gomutants' own error, and where the rerun's output is
+        self.assertIn("exit status 1", tests[0]["message"].splitlines()[0])
+        self.assertIn("results/gomutants/baseline-rerun.log", tests[0]["message"])
+
+    def test_gomutants_baseline_failure_says_what_its_rerun_gave(self):
+        passed = "ok  \texample.com/mgo/calc\t0.002s\n"
+        build = "# example.com/mgo/calc\ncalc/x.go:3:1: syntax error\nFAIL\texample.com/mgo/calc [build failed]\n"
+        cases = {  # status, log: what the message must carry
+            "passed": ("exit 0\n", passed, "passed"),
+            "failed without a test": ("exit 1\n", build, "calc/x.go:3:1: syntax error"),
+            "skipped": ("skipped: the profile's args set --integration\n", None, "--integration"),
+            "no result": (None, None, "no result"),
+        }
+        for case, (status, log, carried) in cases.items():
+            with self.subTest(case=case):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                for name in ("stream.log", "gomutants-version.txt"):
+                    shutil.copyfile(GOMUTANTS_BASELINE / name, directory / name)
+                if status is not None:
+                    (directory / "baseline-rerun.status").write_text(status)
+                if log is not None:
+                    (directory / "baseline-rerun.log").write_text(log)
+                tests, _, mutation = GomutantsAdapter().collect(directory, {}, {"targets": []})
+                self.assertIsNone(mutation)
+                self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+                self.assertIn(carried, tests[0]["message"])
 
     def test_stryker_net_goes_on_but_the_failed_test_is_reported(self):
         tests, _, mutation = self.collect(StrykerNetAdapter())
