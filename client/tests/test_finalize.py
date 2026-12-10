@@ -10,9 +10,9 @@ from pathlib import Path
 from progon import model
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
-from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, IMAGE_TOOLS_MISSING
 from progon.orchestrate import CALLS_LOG, DIAGNOSTICS_FILE, _finalize, new_outcome
-from progon.script import STAGE_STOPPED
+from progon.script import MISSING_TOOLS, STAGE_FAILED_EXIT, STAGE_STOPPED
 from progon.summary import infra_lines, summary_lines, verdict
 
 EDGE_REPORT = Path(__file__).parent / "fixtures" / "go" / "edge-report"
@@ -181,6 +181,18 @@ class FinalizeTest(unittest.TestCase):
         stage = self.failed_stage(self.finalize())
         self.assertEqual(stage["name"], "image")
         self.assertIn("container exit 125", stage["reason"])
+
+    def test_a_runner_stopped_for_want_of_tools_is_the_image_stage_naming_them(self):
+        (self.run_dir / "results" / MISSING_TOOLS).write_text("runner:mkdir\nsince:git\n")
+        self.summary(container_exit=STAGE_FAILED_EXIT)  # no stage of the runner began
+        report = self.finalize()
+        failed = [stage for stage in report["stages"] if stage["status"] == "fail"]
+        self.assertEqual([stage["name"] for stage in failed], ["image"])
+        self.assertTrue(failed[0]["reason"].startswith(IMAGE_TOOLS_MISSING + ":"), failed[0]["reason"])
+        self.assertIn("mkdir", failed[0]["reason"])
+        self.assertIn("git", failed[0]["reason"])
+        self.assertTrue(str(failed[0]["log"]).endswith(MISSING_TOOLS))
+        self.assertEqual(verdict(report)[0], EXIT_INFRASTRUCTURE)
 
     def test_finished_tests_are_parsed(self):
         self.summary(container_exit=1)  # the runner exits 1 after tests that exited non-zero
