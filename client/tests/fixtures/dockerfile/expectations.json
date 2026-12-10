@@ -225,6 +225,78 @@
         {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 2, "start": 5, "end": 25}
       ]
     },
+    "check-directive.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 1, "line": 3, "onbuild": []}],
+      "refs": [
+        {"instruction": "syntax", "kind": "external", "name": "docker.io/docker/dockerfile:1.7", "target": null, "stage": null, "text": "docker/dockerfile:1.7", "line": 2, "start": 9, "end": 30},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 3, "start": 5, "end": 11}
+      ]
+    },
+    "exec-form-after-flags.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "a", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 3, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 3, "start": 5, "end": 12},
+        {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "a", "line": 4, "start": null, "end": null}
+      ]
+    },
+    "arg-default-variables.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 5, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20-amd64", "target": null, "stage": 0, "text": "alpine:3.20-amd64", "line": 5, "start": 5, "end": 13}
+      ]
+    },
+    "arg-platform-global.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 2, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:amd64", "target": null, "stage": 0, "text": "alpine:amd64", "line": 2, "start": 5, "end": 25}
+      ]
+    },
+    "arg-stage-scope.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "one", "base": 0, "line": 2, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 4, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 2, "start": 5, "end": 12},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 1, "text": "alpine", "line": 4, "start": 5, "end": 12}
+      ]
+    },
+    "arg-escapes.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 4, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 4, "start": 5, "end": 11}
+      ]
+    },
+    "variable-operators.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": null, "base": 0, "line": 3, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 4, "onbuild": []},
+        {"index": 2, "name": null, "base": 2, "line": 5, "onbuild": []},
+        {"index": 3, "name": null, "base": 3, "line": 6, "onbuild": []},
+        {"index": 4, "name": null, "base": 4, "line": 7, "onbuild": []},
+        {"index": 5, "name": null, "base": 5, "line": 8, "onbuild": []},
+        {"index": 6, "name": null, "base": 6, "line": 9, "onbuild": []},
+        {"index": 7, "name": null, "base": 7, "line": 10, "onbuild": []},
+        {"index": 8, "name": null, "base": 8, "line": 11, "onbuild": []},
+        {"index": 9, "name": null, "base": 9, "line": 12, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 3, "start": 5, "end": 26},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.19", "target": null, "stage": 1, "text": "alpine:3.19", "line": 4, "start": 5, "end": 26},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 2, "text": "alpine:3.20", "line": 5, "start": 5, "end": 24},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 3, "text": "alpine:3.20", "line": 6, "start": 5, "end": 27},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 4, "text": "alpine:3.20", "line": 7, "start": 5, "end": 25},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20-3.20", "target": null, "stage": 5, "text": "alpine:3.20-3.20", "line": 8, "start": 5, "end": 29},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 6, "text": "alpine:3.20", "line": 9, "start": 5, "end": 29},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20-3.20", "target": null, "stage": 7, "text": "alpine:3.20-3.20", "line": 10, "start": 5, "end": 30},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 8, "text": "alpine:3.20", "line": 11, "start": 5, "end": 28},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 9, "text": "alpine:3.20", "line": 12, "start": 5, "end": 26}
+      ]
+    },
     "refuse-onbuild-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-onbuild-onbuild.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-onbuild-maintainer.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
@@ -265,7 +337,18 @@
     "refuse-network-host-quoted.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
     "refuse-security-insecure-separate.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
     "refuse-security-insecure-quoted.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
-    "refuse-stage-cycle.Dockerfile": {"refusal": {"rule": "stage_cycle", "line": 4}}
+    "refuse-stage-cycle.Dockerfile": {"refusal": {"rule": "stage_cycle", "line": 4}},
+    "refuse-escape.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-directive-twice.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-copy-flags-only.Dockerfile": {"refusal": {"rule": "copy_arguments", "line": 2}},
+    "refuse-before-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-arg-name.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-arg-variable-form.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-from-escaped-dollar.Dockerfile": {"refusal": {"rule": "image_reference", "line": 1}},
+    "refuse-default-word-variable.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 1}},
+    "refuse-unset-word-variable.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 1}},
+    "refuse-alternative-word-variable.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 2}},
+    "refuse-set-word-variable.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 2}}
   },
   "triggers": [
     {"dockerfile": "stages.Dockerfile", "stage": 2, "trigger": "COPY --from=busybox:1.36.1 /bin/busybox /b",

@@ -44,6 +44,10 @@ class CorpusTest(unittest.TestCase):
         self.assertIsInstance(error.message, str)
         self.assertTrue(error.message.strip())
 
+    def test_crlf_line_ends_read_as_lf(self):
+        text = "FROM alpine AS a\nFROM busybox\nCOPY --from=a /x /y\n"
+        self.assertEqual(dockerfile.parse(text.replace("\n", "\r\n")).document(), dockerfile.parse(text).document())
+
     def test_onbuild_triggers_are_read_against_the_stages_of_the_dockerfile_that_inherits_them(self):
         for case in EXPECTATIONS["triggers"]:
             with self.subTest(case["trigger"]):
