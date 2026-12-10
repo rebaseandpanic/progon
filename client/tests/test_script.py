@@ -497,6 +497,43 @@ class ImageToolsTest(ScriptCase):
         self.assertEqual(self.missing(), [("baseline", ("git", "patch"))])
         self.assertIn("git or patch for the baseline", script.missing_tools_reason(self.missing()))
 
+    def test_the_checked_tools_follow_what_the_run_uses(self):
+        # profiles.md, "The image and its Dockerfile": git, chmod and env for --since; awk, sort and head for a selection
+        # of lines; cp for a tool's state; awk and chmod for netrc; git or patch for a baseline
+        runner = [("runner", (tool,)) for tool in RUNNER_UTILITIES]
+        since = [("since", ("git",)), ("since", ("chmod",)), ("since", ("env",))]
+        lines = [("since", ("awk",)), ("since", ("sort",)), ("since", ("head",))]
+        netrc_profile = ImageProfile()
+        netrc_profile.netrc = True
+        for name, profile, selection, state_files, baseline_patch, extra in (
+                ("plain", ImageProfile(), {}, [], None, []),
+                ("--since", ImageProfile(), {"since": {"needs_patch": True}}, [], None, since),
+                ("a selection of lines", ImageProfile(), {"lines": {"a.go": [[1, 2]]}}, [], None, since + lines),
+                ("state", ImageProfile(), {}, ["x"], None, [("state", ("cp",))]),
+                ("netrc", netrc_profile, {}, [], None, [("netrc", ("awk",)), ("netrc", ("chmod",))]),
+                ("baseline", ImageProfile(), {}, [], "base.patch", [("baseline", ("git", "patch"))])):
+            with self.subTest(name):
+                self.assertEqual(script.required_tools(profile, selection, state_files, baseline_patch),
+                                 runner + extra)
+
+    def test_a_run_with_state_or_netrc_lacking_their_tools_is_refused_naming_them(self):
+        netrc_profile = ImageProfile()
+        netrc_profile.netrc = True
+        for name, profile, adapter, selection, missing in (
+                ("state", ImageProfile(), StatefulAdapter(), BASELINE, [("state", ("cp",))]),
+                ("netrc", netrc_profile, FakeAdapter(), {}, [("netrc", ("awk",)), ("netrc", ("chmod",))])):
+            with self.subTest(name):
+                for _, tools in missing:
+                    if self.builtin(tools[0]):
+                        self.skipTest("this sh has %s of its own" % tools[0])
+                marker = self.root / "results" / script.MISSING_TOOLS
+                if marker.exists():
+                    marker.unlink()
+                result = self.run_with(self.bin_with(RUNNER_UTILITIES), profile=profile, selection=selection,
+                                       adapter=adapter)
+                self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+                self.assertEqual(self.missing(), missing)
+
     def test_several_lacks_are_named_in_one_list(self):
         self.assertEqual(script.missing_tools_reason([("runner", ("mkdir",)), ("since", ("git",))]),
                          "%s: the image lacks mkdir, git for --since; %s"
@@ -557,17 +594,22 @@ class BrokerPathTest(ScriptCase):
             (directory / "path-probe").chmod(0o755)
         return directory
 
-    def run_kind(self, profile, profile_path=None, env_path=None):
-        """(PATH, docker, path-probe's output) the test stage of a broker kind sees."""
+    def run_kind(self, profile, profile_path=None, env_path=None, fixture=False):
+        """(PATH, docker, path-probe's output) the test stage of a broker kind sees; with `fixture`, one stub fixture
+        (a run with fixtures and no prepare has no preparation stage)."""
         profile.broker = True
         if profile_path is not None:
             profile.env = dict(profile.env, PATH=profile_path)
         if env_path is not None:
             profile.prepare = ["printf 'PATH=%%s\\n' %s >> \"$PROGON_ENV\"" % shlex.quote(env_path)]
+        if fixture:
+            profile.fixture = [Fixture({"name": "tg", "image": "stub:1", "cpu": 1, "memory_mib": 64, "env": {},
+                                        "command": [], "ready": [], "ready_timeout_seconds": 5, "init": [],
+                                        "pull": False, "tmpfs": []})]
         text = generate(profile, PathAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (self.tools, self.base), HOSTNAME="runner",
-                   DOCKER_STUB_NETWORKS="bridge net")
+                   DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_MODE="ready")
         result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
                                 timeout=HANG_GUARD_SECONDS, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -585,6 +627,11 @@ class BrokerPathTest(ScriptCase):
             with self.subTest(source=source):
                 self.assertEqual(self.run_kind(ImageProfile(), profile_path, env_path),
                                  (":".join(path), tools + "/docker", probe))
+
+    def test_with_a_fixture_and_no_prepare_the_broker_s_tools_come_before_the_profile_s_path(self):
+        tools, profile_dir = str(self.tools), str(self.profile_dir)
+        self.assertEqual(self.run_kind(ImageProfile(), profile_dir + ":" + self.base, fixture=True),
+                         (":".join([tools, profile_dir, self.base]), tools + "/docker", "not found"))
 
     def test_a_kind_without_image_build_keeps_the_path_it_is_given(self):
         declared, profile_dir = str(self.declared), str(self.profile_dir)
