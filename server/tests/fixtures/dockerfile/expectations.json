@@ -127,7 +127,120 @@
         {"instruction": "from", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "base", "line": 4, "start": null, "end": null}
       ]
     },
+    "comments-continuation.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "a", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": "b", "base": 1, "line": 3, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 1, "start": 5, "end": 16},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:1.36", "target": null, "stage": 1, "text": "busybox:1.36", "line": 3, "start": 5, "end": 17},
+        {"instruction": "copy", "kind": "external", "name": "docker.io/library/nginx:1.27", "target": null, "stage": 1, "text": "nginx:1.27", "line": 6, "start": 9, "end": 19},
+        {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "a", "line": 8, "start": null, "end": null}
+      ]
+    },
+    "continuation-at-end.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "a", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 2, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 2, "start": 5, "end": 12},
+        {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "a", "line": 3, "start": null, "end": null}
+      ]
+    },
+    "heredoc-terminators.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "a", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 9, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 9, "start": 5, "end": 12},
+        {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "a", "line": 10, "start": null, "end": null}
+      ]
+    },
+    "mount-quoted.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "mount", "kind": "external", "name": "docker.io/library/busybox:1.36", "target": null, "stage": 0, "text": "busybox:1.36", "line": 2, "start": 38, "end": 50}
+      ]
+    },
+    "stage-names.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "build", "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 2, "onbuild": []},
+        {"index": 2, "name": null, "base": 2, "line": 3, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/golang:1.22", "target": null, "stage": 0, "text": "golang:1.22", "line": 1, "start": 28, "end": 39},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 1, "text": "alpine", "line": 2, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 2, "text": "busybox", "line": 3, "start": 5, "end": 12},
+        {"instruction": "copy", "kind": "stage", "name": null, "target": 0, "stage": 2, "text": "build", "line": 4, "start": null, "end": null},
+        {"instruction": "copy", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 2, "text": "alpine", "line": 5, "start": 12, "end": 18}
+      ]
+    },
+    "onbuild-heredoc.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": "base", "base": 0, "line": 1, "onbuild": ["RUN [\"sh\", \"-c\", \"cat <<EOF\"]", "RUN cat <<EOF\nFROM nginx\nEOF"]},
+        {"index": 1, "name": null, "base": 1, "line": 6, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "stage", "name": null, "target": 0, "stage": 1, "text": "base", "line": 6, "start": null, "end": null}
+      ]
+    },
+    "cmd-heredoc-text.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 3, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 3, "start": 5, "end": 12}
+      ]
+    },
+    "from-number.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 2, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/0:latest", "target": null, "stage": 1, "text": "0", "line": 2, "start": 5, "end": 6}
+      ]
+    },
+    "copy-from-quoted.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "copy", "kind": "external", "name": "docker.io/library/busybox:1.36", "target": null, "stage": 0, "text": "busybox:1.36", "line": 2, "start": 13, "end": 25}
+      ]
+    },
+    "arg-empty-quoted.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 2, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:3.20", "target": null, "stage": 0, "text": "alpine:3.20", "line": 2, "start": 5, "end": 25}
+      ]
+    },
     "refuse-onbuild-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-onbuild-onbuild.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-onbuild-maintainer.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-onbuild-unknown.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-onbuild-empty.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-reference-split.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-stage-self.Dockerfile": {"refusal": {"rule": "stage_cycle", "line": 2}},
+    "refuse-syntax-local.Dockerfile": {"refusal": {"rule": "local_reference", "line": 1}},
+    "refuse-reference-continued.Dockerfile": {"refusal": {"rule": "local_reference", "line": 2}},
+    "refuse-copy-bare.Dockerfile": {"refusal": {"rule": "copy_arguments", "line": 2}},
+    "refuse-from-flag.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-from-shape.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-platform-variable.Dockerfile": {"refusal": {"rule": "arg_without_default", "line": 1}},
+    "refuse-stage-name.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "refuse-stage-name-twice.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
+    "refuse-variable-form.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-unknown-instruction.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-no-from.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": null}},
     "refuse-heredoc-open.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
@@ -173,6 +286,29 @@
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network 'Host' true", "refusal": {"rule": "network_host"}},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --network=none true", "refs": []},
     {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=1 /a /a", "refusal": {"rule": "stage_index"}},
-    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "FROM alpine", "refusal": {"rule": "dockerfile_syntax"}}
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "FROM alpine", "refusal": {"rule": "dockerfile_syntax"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "ONBUILD RUN true", "refusal": {"rule": "dockerfile_syntax"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "MAINTAINER me", "refusal": {"rule": "dockerfile_syntax"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "ENV A=1", "refs": []},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY [1,2]", "refusal": {"rule": "copy_arguments"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --chown=0:0", "refusal": {"rule": "copy_arguments"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY [\"/a\",\"/b\"]", "refs": []},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "ADD /only", "refusal": {"rule": "copy_arguments"}},
+    {"dockerfile": "stages.Dockerfile", "stage": 2, "trigger": "COPY --chown=0:0 --from=alpine /a /b",
+     "refs": [{"instruction": "copy", "kind": "stage", "name": null, "target": 1, "stage": 2, "text": "alpine", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=localhost:5000/team/app /a /b",
+     "refs": [{"instruction": "copy", "kind": "external", "name": "localhost:5000/team/app:latest", "target": null, "stage": 0, "text": "localhost:5000/team/app", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=localhost/app /a /b",
+     "refs": [{"instruction": "copy", "kind": "external", "name": "localhost/app:latest", "target": null, "stage": 0, "text": "localhost/app", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=index.docker.io/alpine /a /b",
+     "refs": [{"instruction": "copy", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "index.docker.io/alpine", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=foo.bar /a /b",
+     "refs": [{"instruction": "copy", "kind": "external", "name": "docker.io/library/foo.bar:latest", "target": null, "stage": 0, "text": "foo.bar", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa /a /b", "refusal": {"rule": "image_reference"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --mount=type=bind,from=0,target=/x true",
+     "refs": [{"instruction": "mount", "kind": "external", "name": "docker.io/library/0:latest", "target": null, "stage": 0, "text": "0", "line": null, "start": null, "end": null}]},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "RUN --mount=type=bind,from=cache$V,target=/c true", "refusal": {"rule": "mount_from_variable"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=progon.local/a__b /x /y", "refusal": {"rule": "local_reference"}},
+    {"dockerfile": "basic.Dockerfile", "stage": 0, "trigger": "COPY --from=progon.local/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa /x /y", "refusal": {"rule": "local_reference"}}
   ]
 }
