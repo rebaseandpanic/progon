@@ -1058,6 +1058,23 @@ class ImageBuildSummaryTest(unittest.TestCase):
         lines = self.lines(stage, [{"folder": "ci", "size": 100, "kept": 40, "complete": True}])
         self.assertIn("image ci: the full build log did not arrive (40 of 100 bytes kept)", lines)
 
+    def test_a_failure_that_names_no_folder_names_the_final_one(self):
+        stage = {"state": "failed", "error": {"code": "docker_error", "message": "x", "details": {}}}
+        failure = [l for l in self.lines(stage) if l.startswith("image ")]
+        self.assertEqual(failure, ["image ci: docker_error"])
+
+    def test_a_cancelled_stage_says_so_and_no_other_failure_does(self):
+        """`image <folder>: image_grant_closed (the run was cancelled)` only for a closed grant whose stage was
+        cancelled: not for a grant closed otherwise, nor for another code whose message speaks of a cancel."""
+        for code, message, line in (
+                ("image_grant_closed", "the image stage was cancelled",
+                 "image base: image_grant_closed (the run was cancelled)"),
+                ("image_grant_closed", "the grant was released", "image base: image_grant_closed"),
+                ("image_build_failed", "step cancelled", "image base: image_build_failed")):
+            with self.subTest(code=code, message=message):
+                stage = {"state": "failed", "error": {"code": code, "message": message, "details": {"folder": "base"}}}
+                self.assertEqual([l for l in self.lines(stage) if l.startswith("image ")], [line])
+
     def test_a_run_without_the_stage_has_none_of_these_lines(self):
         self.assertFalse([l for l in summary_lines(report(passing(1)))[0] if l.startswith(("image ", "build log"))])
 
