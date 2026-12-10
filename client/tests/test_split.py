@@ -437,7 +437,12 @@ class GroupResultTest(unittest.TestCase):
     def test_the_image_stage_lines_once_when_every_part_has_the_same(self):
         self.image_build_part("a")
         self.image_build_part("a")
-        self.assertEqual([l for l in self.summary()[0] if "image ci" in l], ["image ci: present aaaaaaaaaaaa"])
+        lines = self.summary()[0]
+        self.assertEqual([l for l in lines if "image ci" in l], ["image ci: present aaaaaaaaaaaa"])
+        # the image's line joins the group's other lines: the heading and each part's line stay
+        self.assertTrue(lines[0].startswith("progon demo mutation group "), lines[0])
+        self.assertEqual([l.split(":")[0] for l in lines if l.startswith("  part ")],
+                         ["  part 1 demo-mutation-1-p1", "  part 2 demo-mutation-1-p2"])
         self.image_build_part("b")
         self.assertEqual([l for l in self.summary()[0] if "image ci" in l],
                          ["part 1: image ci: present aaaaaaaaaaaa", "part 2: image ci: present aaaaaaaaaaaa",
