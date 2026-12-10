@@ -981,7 +981,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
     def test_a_scope_progon_does_not_reproduce_skips_the_rerun_and_says_why(self):
         cases = {"--integration": (["--integration"], None, "--integration"),
                  "--config": (["--config", "ci.yml"], None, "ci.yml"),
-                 "a config file that sets test flags": ([], "workers: 2\ntest-flags: -short\n", ".gomutants.yml")}
+                 "a config file that sets test flags": ([], "workers: 2\ntest-flags: -short\n", ".gomutants.yml"),
+                 "a config file that sets tags, quoted": ([], 'workers: 2\n"tags": db\n', ".gomutants.yml")}
         for case, (args, config, named) in cases.items():
             with self.subTest(case=case):
                 argv, _, status, _, _ = self.run_fragment(args, config)
@@ -989,7 +990,9 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 self.assertTrue(status.startswith("skipped: ") and named in status, status)
 
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
-        argv, _, status, _, _ = self.run_fragment(config="workers: 2\nonly: CONDITIONALS_BOUNDARY\n")
+        # gomutants' example config lists those keys commented out: a comment sets nothing
+        argv, _, status, _, _ = self.run_fragment(config='workers: 2\n# tags: "integration,debug"\n'
+                                                         '# test-flags: "-short"\n# integration: true\n')
         self.assertEqual((argv, status), (["test", "-count=1", "./a", "./b/..."], "exit 1"))
 
 

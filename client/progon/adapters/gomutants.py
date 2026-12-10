@@ -690,7 +690,8 @@ RERUN_LOG = "baseline-rerun.log"  # progon's rerun of the go test of a failed ba
 RERUN_STATUS = "baseline-rerun.status"  # `exit <code>`, or `skipped: <why>`
 CONFIG_FILE = ".gomutants.yml"  # gomutants' config file, read from its working directory unless --config names one
 # the keys of gomutants' config that change its baseline's go test (its packages, -tags, the test flags)
-CONFIG_SCOPE_RE = r"(^|[^A-Za-z_-])(tags|test-flags|integration)[[:space:]]*:"
+# (top-level keys of a YAML mapping, plain or quoted; a comment is none)
+CONFIG_SCOPE_RE = r"""^["']?(tags|test-flags|integration)["']?[[:space:]]*:"""
 
 
 def _baseline_rerun(args, targets, report_dir):

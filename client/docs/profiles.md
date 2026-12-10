@@ -1218,7 +1218,8 @@ Notes per tool:
   run's time, into `results/gomutants/baseline-rerun.log`: its failed tests are listed too (`initial-run`, their
   package, `file:line` and message); its message says when that run passed (the failure did not repeat), failed
   without a test progon can name (its last lines), or was skipped and why: with `--integration` or `--config` in
-  `args`, or a `.gomutants.yml` that names `tags`, `test-flags` or `integration` (gomutants' baseline scope then is
+  `args`, or a `.gomutants.yml` with a top-level key `tags`, `test-flags` or `integration`, plain or quoted, a comment
+  being none (gomutants' baseline scope then is
   one progon does not reproduce). A test that passes once and fails when run again usually depends on what its
   first run left (a database, a file).
 - gomutants, a test process killed: gomutants reports `INFRA ERROR` (a RuntimeError without a reason) for a mutant
