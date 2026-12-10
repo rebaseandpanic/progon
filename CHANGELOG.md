@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.23.0 - 2026-12-10
 
 - Added: profile keys `image_build` (a folder of `.progon/images/` whose Dockerfile builds the runner image) and `image_build_timeout_seconds` (60..86400, default 5400); a kind's own `image` or `image_build` replaces the other from `[defaults]`, both in one table conflict, an inherited time limit goes with its `image_build`, and `image_setup` or `prepare_image = false` with `image_build` is refused naming the table it came from (progon-164)
 - Added: the folder of an `image_build` is taken from `.progon/images/<name>/` beside the profile (whatever `root` and `[[source]]` say), in a git working tree, with the files a snapshot would take; symlinks, devices, setuid/setgid files, a missing `Dockerfile` and the content limits (128 MiB sent, 512 MiB, 10000 entries) are refused with their rule and path; each file is read once into a normalized gzip tar (times and owners 0) and the canonical `tree` of protocol §5; `.progon/images/` is in no snapshot of the sources nor `--since` diff (progon-164)
@@ -315,7 +315,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.13.0 - 2026-12-10
 
 - Added: the image store, the state of project images shared by every root on a Docker daemon: the `server.toml` keys `image_store` (an absolute path, default `$HOME/.local/state/progon-image-store` of the server user) and `context_keep_seconds` (default 604800); the store is bound to the daemon by its `anchor.json` and a labelled volume `progon-image-store`, and another daemon's store, a second store for one daemon, another format or owner, or a directory others may write make it unusable (`image_store_unusable`, `image_store_conflict`); a key image is ready only when its record reads and names the image under its tag (server/docs/protocol.md §2) (progon-164)
 - Added: `status` answers `image_build {state, reason, hint, evictable_mib, measured_at}`, whether the VM can build project images, read without Docker from the configuration, the subordinate id files and the image store's files; `acquire --image-build` checks again with the daemon and binds the image store, refuses with `image_builder_unavailable` (exit 10, `details{reason, hint}`) without making a grant, and names `image_build` in `features`; the error codes of a project image's stage (server/docs/protocol.md §3) (progon-164)
