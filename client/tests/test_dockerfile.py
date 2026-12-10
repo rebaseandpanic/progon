@@ -38,6 +38,12 @@ class CorpusTest(unittest.TestCase):
             self.assertEqual(caught.exception.code, "image_build_invalid")
             self.assertEqual({"rule": caught.exception.details["rule"], "line": caught.exception.details["line"]},
                              expected["refusal"])
+            self.assert_explained(caught.exception)
+
+    def assert_explained(self, error):
+        """`progon check` prints the message as the refusal's explanation: there is one, whatever its wording."""
+        self.assertIsInstance(error.message, str)
+        self.assertTrue(error.message.strip())
 
     def test_onbuild_triggers_are_read_against_the_stages_of_the_dockerfile_that_inherits_them(self):
         for case in EXPECTATIONS["triggers"]:
@@ -49,6 +55,9 @@ class CorpusTest(unittest.TestCase):
                     self.assertEqual(caught.exception.code, "image_build_invalid")
                     self.assertEqual(caught.exception.details["rule"], case["refusal"]["rule"])
                     self.assertEqual(caught.exception.details["trigger"], case["trigger"])
+                    self.assertIn("line", caught.exception.details)
+                    self.assertIsNone(caught.exception.details["line"])  # a trigger has no line of the Dockerfile
+                    self.assert_explained(caught.exception)
                 else:
                     refs = dockerfile.parse_trigger(case["trigger"], graph, case["stage"])
                     self.assertEqual([ref.document() for ref in refs], case["refs"])
