@@ -3526,10 +3526,15 @@ class ImageDescriptionRefusalTest(unittest.TestCase):
 
     def test_a_dockerfile_the_parser_refuses(self):
         self.kind('image_build = "ci"')
-        for dockerfile, rule, place in (("RUN true\n", "dockerfile_syntax", "Dockerfile"),
-                                        ("FROM --platform=linux/arm64 alpine\n", "platform", "Dockerfile line 1"),
-                                        ("FROM alpine\nCOPY --from=3 /a /b\n", "stage_index", "Dockerfile line 2"),
-                                        ("ARG BASE\nFROM $BASE\n", "arg_without_default", "Dockerfile line")):
+        # the place is the folder and `Dockerfile line N`, or `Dockerfile` alone for a refusal of no one line
+        for dockerfile, rule, place in (("RUN true\n", "dockerfile_syntax", "image folder ci: Dockerfile line 1: "),
+                                        ("ARG A=1\n", "dockerfile_syntax", "image folder ci: Dockerfile: "),
+                                        ("FROM --platform=linux/arm64 alpine\n", "platform",
+                                         "image folder ci: Dockerfile line 1: "),
+                                        ("FROM alpine\nCOPY --from=3 /a /b\n", "stage_index",
+                                         "image folder ci: Dockerfile line 2: "),
+                                        ("ARG BASE\nFROM $BASE\n", "arg_without_default",
+                                         "image folder ci: Dockerfile line ")):
             with self.subTest(rule=rule):
                 self.folder("ci", dockerfile)
                 self.assertFolderRefused(rule, place)
