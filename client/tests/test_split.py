@@ -446,7 +446,7 @@ class GroupResultTest(unittest.TestCase):
     def test_the_build_log_of_a_group_is_per_part_with_its_name(self):
         self.image_build_part("a")
         self.image_build_part("b")
-        group_dir = self.runs.parent / "group"
+        group_dir = temp_dir(self) / "group"
         group_dir.mkdir()
         store.write_json(group_dir / group.GROUP_FILE, self.info)
 
