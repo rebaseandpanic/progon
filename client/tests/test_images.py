@@ -180,6 +180,19 @@ class SelectionTest(Case):
         self.assertEqual([source["reserved"] for source in sources], [[".progon/accepted", ".progon/images"]])
         self.assertEqual(sorted(snapshot_files(sources)), [".progon/demo.toml", "app.py"])
 
+    def test_the_folders_are_in_no_snapshot_beside_a_profile_in_a_directory_with_a_space(self):
+        from progon.profile import load_profile
+        profile = self.repo / "a b" / ".progon" / "demo.toml"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(PROFILE % "../..")
+        self.write("Dockerfile", "FROM scratch\n", root=profile.parent / "images" / "ci")
+        self.write("app.py", "x", root=self.repo)
+        git(self.repo, "add", "-A")
+        sources = load_profile(profile, "unit").sources
+        self.assertEqual([source["reserved"] for source in sources], [["a b/.progon/accepted", "a b/.progon/images"]])
+        self.assertNotIn("a b/.progon/images/ci/Dockerfile", snapshot_files(sources))
+        self.assertIn("a b/.progon/demo.toml", snapshot_files(sources))
+
     def test_the_content_is_fixed_when_collected(self):
         folder = images.collect(self.profile, "ci")
         tree, archive = folder.tree, folder.archive
@@ -401,6 +414,22 @@ class FixationTest(Resolved):
         for run_dir in [in_front, behind] + parts:
             self.assertFalse((run_dir / "src" / ".progon" / "images").exists())
             self.assertTrue((run_dir / "src" / "go.mod").is_file())
+
+
+class ConfiguredNetrcTest(Resolved):
+    """`check` and a run refuse the configured netrc in an image folder under any name, before any VM."""
+
+    def test_the_configured_netrc_in_the_folder_is_refused(self):
+        netrc = self.directory / "netrc"
+        netrc.write_text("machine example.invalid password p\n")
+        os.link(netrc, self.folder / "auth")
+        self.config = Config([], None, None, "agent", self.directory / "home", [], None, "environment",
+                             netrc_file=str(netrc))
+        with self.assertRaises(ProgonError) as caught:
+            self.resolve()
+        self.assertEqual(caught.exception.exit_code, EXIT_USAGE)
+        self.assertIn("run.netrc_file", caught.exception.reason)
+        self.assertIn("auth", caught.exception.reason)
 
 
 class ChainTotalTest(Resolved):
