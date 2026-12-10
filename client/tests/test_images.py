@@ -193,6 +193,15 @@ class SelectionTest(Case):
         self.assertNotIn("a b/.progon/images/ci/Dockerfile", snapshot_files(sources))
         self.assertIn("a b/.progon/demo.toml", snapshot_files(sources))
 
+    def test_a_file_read_in_several_chunks_is_sent_and_counted_whole(self):
+        self.write("big.bin", "0123456789")
+        with mock.patch.object(images, "CHUNK", 4):  # 4 + 4 + 2 bytes
+            folder = images.collect(self.profile, "ci")
+        self.assertEqual(folder.unpacked, len("FROM scratch\n") + len("0123456789"))
+        with tarfile.open(fileobj=io.BytesIO(folder.archive), mode="r:gz") as archive:
+            member = archive.getmember("big.bin")
+            self.assertEqual((member.size, archive.extractfile(member).read()), (10, b"0123456789"))
+
     def test_the_content_is_fixed_when_collected(self):
         folder = images.collect(self.profile, "ci")
         tree, archive = folder.tree, folder.archive
@@ -254,6 +263,8 @@ class ContentRuleTest(Case):
             self.refused("member_count_limit", "d/x.txt")
         with mock.patch.object(images, "ENTRY_LIMIT", 4):
             images.collect(self.profile, "ci")
+        with mock.patch.object(images, "UNPACKED_LIMIT", len("FROM scratch\n") + len("1234") + len("x")):
+            self.assertEqual(images.collect(self.profile, "ci").unpacked, images.UNPACKED_LIMIT)
         with mock.patch.object(images, "UNPACKED_LIMIT", len("FROM scratch\n") + 3):
             self.refused("unpacked_limit", "a.txt")
         with mock.patch.object(images, "TRANSFER_LIMIT", 10):
@@ -271,8 +282,9 @@ class ContentRuleTest(Case):
             with self.subTest(rule=rule), mock.patch.object(images, limit, value):
                 with self.assertRaises(ProgonError) as caught:
                     images.check_total(folders)
-                self.assertIn(rule, caught.exception.reason)
-                self.assertIn("base", caught.exception.reason)
+                # the folder at which the sum passes the limit, and its path
+                self.assertIn("image folder base: %s: " % folders[1].path, caught.exception.reason)
+                self.assertIn("(image_build_invalid, rule %s)" % rule, caught.exception.reason)
 
 
 class TreeTest(Case):
@@ -290,6 +302,23 @@ class TreeTest(Case):
                    + b"bin/\x000750\x00"
                    + b"bin/run.sh\x000755\x00" + script.encode() + b"\x00")
         self.assertEqual(self.fixed().tree, "sha256:" + hashlib.sha256(records).hexdigest())
+
+    def test_a_name_that_is_not_utf_8_is_recorded_by_its_bytes(self):
+        directory = self.folder / os.fsdecode(b"d\xe9")
+        try:
+            self.write(os.fsdecode(b"d\xe9") + "/" + os.fsdecode(b"f\xe9.txt"), "f\n")
+        except (OSError, UnicodeError):
+            self.skipTest("this filesystem takes no name that is not UTF-8")
+        if sorted(os.listdir(os.fsencode(self.folder))) != [b"Dockerfile", b"d\xe9"] \
+                or os.listdir(os.fsencode(directory)) != [b"f\xe9.txt"]:
+            self.skipTest("this filesystem changes a name that is not UTF-8")
+        os.chmod(directory, 0o750)
+        dockerfile = hashlib.sha256(b"FROM scratch\n").hexdigest()
+        text = hashlib.sha256(b"f\n").hexdigest()
+        records = (b"Dockerfile\x000644\x00" + dockerfile.encode() + b"\x00"
+                   + b"d\xe9/\x000750\x00"
+                   + b"d\xe9/f\xe9.txt\x000644\x00" + text.encode() + b"\x00")
+        self.assertEqual(images.collect(self.profile, "ci").tree, "sha256:" + hashlib.sha256(records).hexdigest())
 
     def test_each_directory_on_a_deep_path_is_sent_with_its_own_mode(self):
         self.write("a/b/c.txt", "c\n")
