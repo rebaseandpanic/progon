@@ -159,6 +159,11 @@ def _resolve(config, project, kind, options, narrowing):
     from .snapshot import refuse_secret, secret_of
     secret = secret_of(config.netrc_file, "run.netrc_file")
     refuse_secret(profile.sources, secret)  # early, for `check` too; the snapshot checks each file it copies
+    if profile.image_build:
+        # The image's folders, read once here, before any VM: `check`, the run and every part of a group take them
+        from . import images
+        profile.image_description = images.describe(profile.file, profile.image_build,
+                                                     profile.image_build_timeout_seconds, secret)
     # The runner gives prepare steps the narrowing as a UTF-8 file of one argument per line (PROGON_NARROWING). A
     # refused argument is named by its place, never shown: it may be a value that should not reach a log.
     for number, token in enumerate(narrowing, 1):
@@ -508,6 +513,15 @@ def _run_split(config, profile, adapter, selections, works, options, stop_cancel
             signal.signal(sig, handler)
 
 
+def _image_text(profile):
+    if not profile.image_build:
+        return "image %s" % profile.image
+    folders = profile.image_description.folders
+    plural = "" if len(folders) == 1 else "s"
+    return "image_build %s: %d folder%s, tree %s" % (profile.image_build, len(folders), plural,
+                                                     folders[profile.image_build].tree)
+
+
 def cmd_check(config, project, kind, args):
     options, narrowing = _parse_run_args(args)
     try:
@@ -518,8 +532,9 @@ def cmd_check(config, project, kind, args):
               % (kind, project, exc))
         return 0
     plan = _plan(config, profile, adapter, selection, options, narrowing, since)
-    _emit("profile %s: kind %s is valid (adapter %s, image %s, selection: %s)"
-          % (profile.file, kind, adapter.name, profile.image, adapter.describe_selection(selection) or "default"))
+    _emit("profile %s: kind %s is valid (adapter %s, %s, selection: %s)"
+          % (profile.file, kind, adapter.name, _image_text(profile),
+             adapter.describe_selection(selection) or "default"))
     if _mode_line(since):
         _emit(_mode_line(since))
     for line in plan.lines:
@@ -531,7 +546,7 @@ def cmd_check(config, project, kind, args):
 
 
 SHOW_VIEWS = ("--failed", "--infra", "--skipped", "--survived", "--new", "--all", "--accepted", "--timeouts",
-              "--errors")
+              "--errors", "--build-log")
 # The views that take one value after them: a filter, which may also come after `--`.
 SHOW_VALUE_VIEWS = ("--skipped", "--survived", "--timeouts", "--errors")
 
@@ -850,6 +865,13 @@ def _resolve_ref(config, ref):
     return store.resolve(config.runs_dir, config.groups_dir, ref)
 
 
+def _build_log_text_only(as_json):
+    """`--build-log` prints the build logs as text: there is no JSON form of them."""
+    if as_json:
+        raise UsageError("show: --build-log is text only; drop --json (meta.image_build of the report has the stage "
+                         "as JSON: progon show <run> --json)")
+
+
 def cmd_show(config, args):
     from .summary import find_tests, on_disk, survivor_lines, test_detail_lines
     head = args[:args.index("--")] if "--" in args else args
@@ -876,6 +898,12 @@ def cmd_show(config, args):
         return _show_timeouts(report.get("mutation"), selector, as_json)
     if "--errors" in selector.views:
         return _show_errors(report.get("mutation"), selector, as_json)
+    if selector.only("--build-log"):
+        from .summary import build_log_lines
+        _build_log_text_only(as_json)
+        for line in build_log_lines(run_dir, report):
+            _emit(line)
+        return 0
     if selector.only("--infra"):
         from .summary import infra_lines
         if as_json:
@@ -1067,6 +1095,18 @@ def _show_group(config, group_dir, selector, as_json):
         view = (aggregate["completeness"], None, aggregate["done"], aggregate["plan_size"])
         show = _show_timeouts if "--timeouts" in selector.views else _show_errors
         return show(group.merged_mutation(parts), selector, as_json, view)
+    if selector.only("--build-log"):
+        from .summary import build_log_lines
+        _build_log_text_only(as_json)
+        # each part built or took its own image on its own VM: per part, named
+        for part in parts:
+            if part.report is None:
+                _emit("part %d %s: no report (%s)" % (part.number, part.run_id, part.status))
+                continue
+            _emit("part %d %s:" % (part.number, part.run_id))
+            for line in build_log_lines(part.run_dir, part.report):
+                _emit("  " + line)
+        return 0
     if selector.only("--infra"):
         from .summary import infra_lines
         # each part's own: memory and exports are per part, never summed

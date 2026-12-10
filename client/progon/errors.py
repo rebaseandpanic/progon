@@ -24,6 +24,12 @@ STAGES = (
 # Failures found before any VM contact: the caller's setup, not the infrastructure.
 CONFIGURATION_STAGES = ("config", "profile")
 
+# An image built from a folder of .progon/images/ lacks a utility progon's runner runs: the runner stopped before any
+# stage (the server's own refusal of such an image at start is `image_unusable`).
+IMAGE_TOOLS_MISSING = "image_tools_missing"
+IMAGE_TOOLS_HINT = ("install them in the image's PATH: progon's runner needs a POSIX sh and its utilities "
+                    "(\"Building the runner image\" in progon help profiles)")
+
 
 class ProgonError(Exception):
     """A failure that ends a run with a one-line reason naming its stage."""

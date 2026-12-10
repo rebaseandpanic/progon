@@ -114,7 +114,8 @@ From the repository root, follow `progon help setup`: it says what goes into
 private packages. Pick the stack from the repository: `go.mod` → `go`, `*.sln` or
 `*.csproj` → `dotnet`, `pyproject.toml` / `requirements.txt` / `test_*.py` → `python`,
 `package.json` with vitest or jest → `js`, `settings.gradle(.kts)` / `build.gradle(.kts)` or `pom.xml` → `jvm`. Use an image of the version the project
-builds with. Start with one kind, `unit`.
+builds with; a runner image that no registry has is built from the project's own Dockerfile (`image_build`:
+`progon help setup`, and "Building the runner image" in `progon help profiles`). Start with one kind, `unit`.
 
 ```sh
 progon check <project> unit
@@ -147,7 +148,7 @@ summary of about ten lines when green. The exit code is the verdict:
 | `server` | a reply that is not the protocol's, or no reply |
 | `config` (exit 64) | `client_outdated` (protocols differ): the line says what to update; `vm.env_script` is missing or fails; no `ssh`/`scp` on PATH; `run.netrc_file` unreadable |
 | `quota` | no VM answered (`no_server_reachable`: SSH access, `vm.root`, `vm.env_script`, step 3), or no VM has room: lower `cpu`, `memory_mib` or `disk_gib`, or wait with `--quota-wait S` (the message says when waiting cannot help) |
-| `image` | the image does not exist or the VM cannot pull it: fix `image` |
+| `image` | the image does not exist or the VM cannot pull it: fix `image`; with `image_build`, the project image's build: `progon show <run> --build-log`, and "Building the runner image" in `progon help profiles` |
 | `preparation`, `fixture` | a `prepare` command or a fixture failed: its log lines are in the summary |
 | `release` | the grant was not released (the reason names it, its VM and when it expires): the next `progon` command here (a run, `status`, `list`, `wait`) releases it; if the VM stays silent, the operator can (`release --grant ID --force --reason TEXT`) |
 

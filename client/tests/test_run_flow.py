@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import tarfile
 import tempfile
 import threading
@@ -15,7 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, cli, install, live, model, orchestrate, reach, store
+from progon import archive, cli, debts, install, live, model, orchestrate, reach, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
@@ -23,6 +24,7 @@ from progon.adapters.mutation import MutationAdapter
 from progon.config import IDENTITY_VARIABLES, Config, load_config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
 from progon.orchestrate import CALLS_LOG, supervise
+from progon.server import Interrupted
 from progon.summary import verdict
 from tests.test_mutation_modes import ModeCase, git
 
@@ -82,6 +84,22 @@ class Clock:
 
     def sleep(self, seconds):
         self.now += seconds
+
+
+class CancelInPauseClock(Clock):
+    """A Clock whose first sleep, a pause of the run (the quota wait's), brings SIGTERM as `progon cancel` does;
+    `calls` is the number of calls `fake` had made by then."""
+
+    def __init__(self):
+        super().__init__()
+        self.fake = None
+        self.calls = None
+
+    def sleep(self, seconds):
+        if self.calls is None:
+            self.calls = len(self.fake.calls)
+            os.kill(os.getpid(), signal.SIGTERM)
+        super().sleep(seconds)
 
 
 class FakeServer:
@@ -209,6 +227,58 @@ class RunFlowTest(RunFlowCase):
         self.assertNotIn("acquire", [c for h, c in fake.calls if h == "u@h2"])  # vm1 has the most memory room
         self.assertEqual((report["meta"]["vm"], report["meta"]["grant_id"], report["meta"]["cleanup"]),
                          ("vm1", "g-1", "released"))
+        state = store.read_state(self.run_dir)  # what `progon status` names the run's VM and grant from
+        self.assertEqual((state["vm"], state["grant_id"]), ("vm1", "g-1"))
+
+    def test_a_quota_wait_shows_in_the_live_lines(self):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, interval=0))  # every heartbeat prints
+        refused = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "retryable": True})
+        replies = default_replies()
+        replies["acquire"] = [refused, refused, default_replies()["acquire"]]  # both VMs busy in the first round
+        fake = FakeServer(self.clock, replies)
+        code, _ = self.run_with(fake, dict(SPEC, quota_wait_seconds=600))
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.commands().count("acquire"), 3)
+        self.assertTrue([line for line in self.lines if line.startswith("running: ") and "waiting for a grant" in line],
+                        self.lines)
+
+    def test_an_acquire_ended_by_a_server_error_fails_the_quota_stage_with_its_code(self):
+        replies = default_replies()
+        replies["acquire"] = fail("invalid_arguments", 2)
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "quota")
+        self.assertIn("invalid_arguments", stage["reason"])
+        self.assertNotIn("release", fake.commands())
+
+    def broker_run(self, diagnostics):
+        replies = default_replies()
+        replies["diagnostics"] = diagnostics
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, broker=True, network="grant")))
+        return fake, code, report
+
+    def test_a_green_broker_run_whose_diagnostics_were_not_read_after_the_release_fails_collection(self):
+        plain = ok(events=[], refusal_digest={"groups": [], "dropped": 0})
+        fake, code, report = self.broker_run([plain, fail("internal_error", 1)])  # the live read answers, the last not
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "collection")
+        self.assertTrue(stage["reason"].startswith("the grant diagnostics were not read after the release "
+                                                   "(internal_error)"), stage["reason"])
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+
+    def test_a_green_broker_run_whose_diagnostics_could_not_be_kept_fails_collection(self):
+        (self.run_dir / "server" / "diagnostics.json").mkdir(parents=True)  # where they go: kept nowhere
+        fake, code, report = self.broker_run(ok(events=[], refusal_digest={"groups": [], "dropped": 0}))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "collection")
+        self.assertTrue(stage["reason"].startswith("the grant diagnostics were not read after the release "
+                                                   "(IsADirectoryError)"), stage["reason"])
+        self.assertIn("release", fake.commands())
+        self.assertEqual(report["meta"]["cleanup"], "released")
 
     def test_a_release_refused_for_now_is_asked_again_with_the_same_credential_and_the_green_run_stays_green(self):
         replies = default_replies()
@@ -514,6 +584,9 @@ class RunFlowTest(RunFlowCase):
         self.assertNotIn("progon-report", [thread.name for thread in RecordingThread.made])  # no grant: no sender
         report = model.read_report(self.run_dir / "report.json")
         self.assertEqual((code, verdict(report)), (EXIT_INFRASTRUCTURE, (EXIT_INFRASTRUCTURE, "CANCELLED")))
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "quota")  # before any grant: the stage it waited in
+        self.assertTrue(str(failed["log"]).endswith(CALLS_LOG))
         self.assertEqual((fake.calls, settled.call_count), ([], 0))
         self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
         for sig, handler in self.previous.items():
@@ -599,6 +672,937 @@ CPU_JOURNAL = ("cgroup\tv2\n"
                "phase\ttest\tbegin\t1700000000\t0\t0\t0\t0\t0\t0\n"
                "phase\ttest\tend\t1700000020\t9000000\t200\t80\t6000000\t4000000\t2000000\n"
                "final\t1700000021\t9100000\t210\t80\t6000000\t4000000\t2000000\n").encode()
+
+
+IMAGE_ID = "sha256:" + "c" * 64
+FINAL_TREE, BASE_TREE = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+LONG_LOG = bytes(range(256)) * (4 * 4096 + 1)  # a snapshot longer than one `--log` answer (4 MiB)
+
+
+def poll(state="running", need=(), current=None, log=b"", at=0, outcome=None):
+    reply = {"stage_id": "s-1", "state": state, "need": list(need), "current": current,
+             "log": {"offset": at, "data_b64": base64.b64encode(log).decode()}}
+    if outcome is not None:
+        reply["outcome"] = outcome
+    return reply
+
+
+class ImageStageServer(FakeServer):
+    """FakeServer with `image-build`: `polls` answered in turn, each taking `poll_seconds` of the clock (a poll
+    `("reset", s)` fails as SSH does after s seconds, `("hang",)` gets no answer until its network timeout); `--log`
+    answers exactly [offset, offset + max-bytes) of `logs[folder]`, or fails as SSH does for a folder in `lost`.
+    `interrupt_on` (action, n): the n-th call of that action is interrupted (SIGTERM, then the call's interrupt);
+    (action, n, "answered"): SIGTERM comes during it, but the call answers as one that ended first does; an action
+    may also be a command of the grant (`upload`). `cancel`: the answer of `--cancel` instead of the cancelled stage;
+    `contexts` {host name: answer of `--context` there}."""
+
+    def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=(), chunk=None,
+                 cancel=None, contexts=None):
+        super().__init__(clock, replies)
+        self.cancel, self.contexts = cancel, dict(contexts or {})
+        self.cancelled_at = None  # the clock at the `--cancel`
+        self.polls, self.logs, self.need, self.poll_seconds = list(polls), logs, need, poll_seconds
+        # {folder: answers of `--log` before the connection breaks}; a folder alone breaks at once
+        self.lost = dict(lost) if isinstance(lost, dict) else dict.fromkeys(lost, 0)
+        self.chunk = chunk  # at most this many bytes in one `--log` answer
+        self.stage = []  # (action, argv, timeout) of every image-build call, in order
+        self.live_states = []  # live-state.json as each poll found it
+        self.run_dir = None
+        self.interrupt_on = None
+        self.seen = {}  # action: its calls so far
+        self.poll_calls = []  # (clock at the call, its network timeout) of every poll
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] == "status":
+            # a VM that can build project images now: the only kind a run of an image_build kind goes to
+            code, out, err = super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+            reply = json.loads(out)
+            reply["image_build"] = {"state": "ready", "reason": None, "hint": None, "evictable_mib": 0,
+                                    "measured_at": "2026-12-09T10:00:00Z"}
+            return code, json.dumps(reply).encode(), err
+        if argv[2] != "image-build":
+            if self.interrupt_on is not None and self.interrupt_on[0] == argv[2]:
+                self.seen[argv[2]] = self.seen.get(argv[2], 0) + 1
+                if self.interrupt_on[1] == self.seen[argv[2]]:
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    if interrupt is not None and interrupt():
+                        self.calls.append((host, argv[2]))
+                        raise Interrupted()
+            return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+        data = None if stdin is None else stdin if isinstance(stdin, bytes) else stdin.read()
+        action = next(a for a in ("--begin", "--context", "--poll", "--log", "--cancel") if a in argv)
+        self.calls.append((host, "image-build " + action))
+        self.argvs.append(list(argv))
+        self.stage.append((action, list(argv), timeout, data))
+        self.seen[action] = self.seen.get(action, 0) + 1
+        if self.interrupt_on is not None and self.interrupt_on[:2] == (action, self.seen[action]):
+            os.kill(os.getpid(), signal.SIGTERM)
+            answered = len(self.interrupt_on) > 2 and self.interrupt_on[2] == "answered"
+            if not answered and interrupt is not None and interrupt():
+                raise Interrupted()
+        if action == "--begin":
+            return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
+        if action == "--context":
+            if host.split("@")[-1] in self.contexts:
+                return self.contexts[host.split("@")[-1]]
+            return ok(tree=argv[argv.index("--tree") + 1], stored=True)
+        if action == "--poll":
+            path = self.run_dir / "live-state.json"
+            self.live_states.append(json.loads(path.read_text()) if path.is_file() else None)
+            self.poll_calls.append((self.clock.now, timeout))
+            item = self.polls.pop(0)
+            if isinstance(item, tuple):
+                if item[0] == "hang":
+                    self.clock.now += timeout
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                self.clock.now += item[1]
+                return 255, b"", b"ssh: connection reset"
+            self.clock.now += self.poll_seconds
+            return ok(**item)
+        if action == "--log":
+            folder = argv[argv.index("--folder") + 1]
+            if folder in self.lost:
+                if self.lost[folder] <= 0:
+                    return 255, b"", b"ssh: connection reset"
+                self.lost[folder] -= 1
+            start, size = int(argv[argv.index("--offset") + 1]), int(argv[argv.index("--max-bytes") + 1])
+            size = min(size, self.chunk or size)
+            whole = self.logs[folder]
+            return ok(folder=folder, offset=start, size=len(whole), complete=True,
+                      data_b64=base64.b64encode(whole[start:start + size]).decode())
+        self.cancelled_at = self.clock.now
+        return self.cancel or ok(stage_id="s-1", state="failed", cancelled=True)
+
+    def actions(self):
+        """The commands of h1 with each image-build call by its action, without the reads of the run's wait loop."""
+        return [c for h, c in self.calls if h == "u@h1" and c not in ("live", "diagnostics", "wait")]
+
+
+SUCCEEDED = {"images": [{"folder": "base", "key": "k" * 64, "image_id": "sha256:" + "b" * 64, "result": "built",
+                         "seconds": 400},
+                        {"folder": "ci", "key": "j" * 64, "image_id": IMAGE_ID, "result": "built", "seconds": 600}],
+             "image_id": IMAGE_ID, "seconds": 1000,
+             "logs": [{"folder": "base", "size": len(LONG_LOG), "complete": True},
+                      {"folder": "ci", "size": 12, "complete": True}]}
+
+
+class ImageStageCase(RunFlowCase):
+    """The layout of a run of a kind with image_build: its two folders stored, the runner without an image."""
+
+    def setUp(self):
+        super().setUp()
+        stored = self.run_dir / "images"
+        stored.mkdir()
+        for tree in (FINAL_TREE, BASE_TREE):
+            (stored / (tree[len("sha256:"):] + ".tar.gz")).write_bytes(b"archive of " + tree.encode())
+        folders = [{"name": "ci", "tree": FINAL_TREE, "bytes": 10, "entries": 1},
+                   {"name": "base", "tree": BASE_TREE, "bytes": 10, "entries": 1}]
+        store.write_json(self.run_dir / "plan.json",
+                         dict(PLAN, images={"final": "ci", "timeout_seconds": 1800, "folders": folders,
+                                            "dir": str(stored)}))
+        self.spec = dict(SPEC, runner=dict(RUNNER, image=None))
+
+    def fake(self, polls, logs=None, **more):
+        fake = ImageStageServer(self.clock, default_replies(), polls,
+                                logs if logs is not None else {"base": LONG_LOG, "ci": b"ci build log"}, **more)
+        fake.run_dir = self.run_dir
+        return fake
+
+    def green_polls(self):
+        return [poll(need=[BASE_TREE], current={"folder": "base", "mode": "awaiting_context", "elapsed": 1},
+                     log=b"resolving\n"),
+                poll(current={"folder": "base", "mode": "building", "step": 2, "steps": 5, "elapsed": 12},
+                     log=b"step 2\n", at=10),
+                poll(state="succeeded", outcome=SUCCEEDED, log=b"done\n", at=17)]
+
+
+class ImageStageFlowTest(ImageStageCase):
+    """A kind with image_build: the stage on the grant's VM before the sources go up, the run started from the image
+    id the stage answered, every folder's log read whole before the release."""
+
+    def test_the_stage_comes_before_the_upload_and_the_run_starts_from_its_image_id(self):
+        fake = self.fake(self.green_polls())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.actions(),
+                         ["status", "acquire", "image-build --begin", "image-build --context", "image-build --poll",
+                          "image-build --context", "image-build --poll", "image-build --poll", "image-build --log",
+                          "image-build --log", "image-build --log", "upload", "start", "results", "release"])
+        self.assertIn("--image-build", fake.argvs[fake.commands().index("acquire")])
+        runner = json.loads(fake.stdin["start"])
+        self.assertEqual(runner["image"], IMAGE_ID)  # the id, never a tag
+        # 1000 s of stage leave the tests' own limit as it was
+        self.assertEqual(runner["timeout_seconds"], RUNNER["timeout_seconds"])
+        begin = json.loads(fake.stage[0][3])
+        self.assertEqual((begin["final"], begin["timeout_seconds"], [f["tree"] for f in begin["folders"]]),
+                         ("ci", 1800, [FINAL_TREE, BASE_TREE]))
+        contexts = [(argv[argv.index("--tree") + 1], data) for action, argv, _, data in fake.stage
+                    if action == "--context"]
+        self.assertEqual(contexts, [(BASE_TREE, b"archive of " + BASE_TREE.encode())] * 2)  # only the folder needed
+        self.assertEqual(report["meta"]["image_build"]["final"], "ci")
+
+    def test_the_live_lines_name_the_stage_and_what_it_is_doing(self):
+        store.write_json(self.run_dir / "plan.json",
+                         dict(store.read_json(self.run_dir / "plan.json"), interval=0))  # every heartbeat prints
+        fake = self.fake(self.green_polls())
+        code, _ = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("stage: image", self.lines)
+        # after the second poll: two polls of 500 s since the run started
+        self.assertIn("running: image, 1000s; building image base (step 2/5, 12s)", self.lines)
+        self.assertLess(self.lines.index("stage: image"),
+                        self.lines.index("running: image, 1000s; building image base (step 2/5, 12s)"))
+
+    def test_a_poll_waits_25_seconds_on_the_server_and_45_on_the_network(self):
+        fake = self.fake(self.green_polls())
+        self.run_with(fake, self.spec)
+        polls = [(argv, timeout) for action, argv, timeout, _ in fake.stage if action == "--poll"]
+        self.assertEqual(len(polls), 3)
+        for argv, timeout in polls:
+            self.assertEqual((argv[argv.index("--seconds") + 1], timeout), ("25", 45))
+        offsets = [argv[argv.index("--log-offset") + 1] for argv, _ in polls]
+        self.assertEqual(offsets, ["0", "10", "17"])  # each from where the last log piece ended
+
+    def test_a_log_longer_than_one_answer_is_kept_whole_before_the_release(self):
+        fake = self.fake(self.green_polls())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+        self.assertEqual((self.run_dir / "server" / "image-stage.log").read_bytes(), b"resolving\nstep 2\ndone\n")
+        actions = fake.actions()
+        self.assertLess(max(i for i, c in enumerate(actions) if c == "image-build --log"), actions.index("release"))
+        self.assertEqual(report["meta"]["image_build"]["logs"],
+                         [{"folder": "base", "size": len(LONG_LOG), "kept": len(LONG_LOG), "complete": True},
+                          {"folder": "ci", "size": 12, "kept": 12, "complete": True}])
+        self.assertEqual(report["meta"]["image_build"]["log_incomplete"], [])
+
+    def stage_with_logs(self, logs, sizes):
+        """A green stage whose outcome names `sizes` {folder: size} of the logs the server holds as `logs`."""
+        polls = self.green_polls()
+        polls[-1] = dict(polls[-1], outcome=dict(SUCCEEDED, logs=[{"folder": folder, "size": size, "complete": True}
+                                                                  for folder, size in sizes.items()]))
+        fake = self.fake(polls, logs=logs)
+        code, report = self.run_with(fake, self.spec)
+        from progon.summary import summary_lines
+        return fake, code, report, "\n".join(summary_lines(report)[0])
+
+    def test_an_empty_folder_log_is_not_asked_for_and_is_whole(self):
+        fake, code, report, shown = self.stage_with_logs({"base": b"", "ci": b"ci build log"}, {"base": 0, "ci": 12})
+        self.assertEqual(code, EXIT_GREEN)
+        asked = [argv[argv.index("--folder") + 1] for action, argv, _, _ in fake.stage if action == "--log"]
+        self.assertEqual(asked, ["ci"])
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), b"")
+        self.assertEqual(report["meta"]["image_build"]["log_incomplete"], [])
+        self.assertNotIn("image base: the full build log did not arrive", shown)
+
+    def test_a_log_shorter_than_the_size_the_outcome_named_is_kept_and_marked_incomplete(self):
+        fake, code, report, shown = self.stage_with_logs({"base": b"base log\n", "ci": b"ci build log"},
+                                                         {"base": 9, "ci": 20})
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+        meta = report["meta"]["image_build"]
+        self.assertEqual(meta["log_incomplete"], ["ci"])
+        self.assertEqual(meta["logs"][1], {"folder": "ci", "size": 20, "kept": 12, "complete": True})
+        self.assertIn("image ci: the full build log did not arrive (12 of 20 bytes kept)", shown)
+
+    def test_a_log_directory_that_cannot_be_written_leaves_every_log_incomplete_and_the_run_green(self):
+        (self.run_dir / "image").write_text("a file where the logs go\n")
+        fake = self.fake(self.green_polls())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.actions()[-1], "release")
+        self.assertEqual(report["meta"]["image_build"]["log_incomplete"], ["base", "ci"])
+
+    def test_a_failed_stage_sends_no_sources_and_starts_nothing_but_keeps_its_logs(self):
+        failed = {"error": {"code": "image_build_failed", "message": "step 3 exited 1",
+                            "details": {"folder": "base", "step": 3, "tail": ["boom"]}},
+                  "logs": [{"folder": "base", "size": 12, "complete": True}]}
+        fake = self.fake([poll(current={"folder": "base", "mode": "building", "step": 3, "steps": None}),
+                          poll(state="failed", outcome=failed)], logs={"base": b"base log end"}, need=())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertIn("image_build_failed", stage["reason"])
+        self.assertIn("folder base, step 3", stage["reason"])
+        self.assertNotIn("upload", fake.commands())
+        self.assertNotIn("start", fake.commands())
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), b"base log end")
+        self.assertEqual(fake.actions()[-1], "release")
+
+    def test_a_log_read_lost_on_the_network_is_marked_incomplete_and_the_run_goes_on(self):
+        fake = self.fake(self.green_polls(), lost=("base",))
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("start", fake.commands())
+        self.assertIn("image log base: 0 of %d bytes kept: vm1 image-build: ssh_failed" % len(LONG_LOG),
+                      (self.run_dir / CALLS_LOG).read_text())
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+
+    def test_the_live_state_during_the_stage_names_where_it_is(self):
+        fake = self.fake(self.green_polls())
+        self.run_with(fake, self.spec)
+        # the first poll finds the state of none before it; the next ones the line of the poll before
+        self.assertEqual([s and (s["phase"], s["activity"]) for s in fake.live_states],
+                         [None, ("image", "preparing image base: awaiting_context (1s)"),
+                          ("image", "building image base (step 2/5, 12s)")])
+        states = [s for s in fake.live_states if s is not None]
+        self.assertEqual(len(states), 2)
+        for state in states:
+            self.assertRegex(state["updated"], r"\A\d\d:\d\d:\d\d\Z")  # `progon status`: `as of 13:24:54 UTC`
+        self.assertFalse((self.run_dir / "live-state.json").exists())
+
+
+# Hints a progon-server gives in `status.image_build` (server/progon_server/imageready.py), as it words them.
+SERVER_HINTS = {
+    "image_store_conflict": "every root on this Docker daemon must name the same image store, one made for this daemon "
+                            "(install.md §3, image_store)",
+    "image_store_unusable": "the image store must be a directory of the server user that no one else may write, in "
+                            "format 1 (install.md §3, image_store)",
+    "no_subordinate_ids": "allot the runner user 65536 subordinate ids in /etc/subuid and /etc/subgid (install.md §1)",
+}
+
+
+class UnreadyPoolServer(FakeServer):
+    """A pool whose every VM answers `status` with a builder that is not set up, each for its own reason."""
+
+    def __init__(self, clock, replies, reasons, hints=SERVER_HINTS):
+        super().__init__(clock, replies)
+        self.reasons = reasons  # {host: reason}
+        self.hints = hints  # {reason: hint}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[2] != "status":
+            return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+        self.calls.append((host, "status"))
+        reason = self.reasons[host.split("@")[-1]]
+        return ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[],
+                  image_build={"state": "unavailable", "reason": reason, "hint": self.hints[reason],
+                               "evictable_mib": 0, "measured_at": "2026-12-09T10:00:00Z"})
+
+
+class PoolRefusalTest(ImageStageCase):
+    """No VM of the pool can build the project image: the refusal keeps every VM's own reason and hint whole."""
+
+    def test_every_vm_and_every_hint_reach_the_summary_and_the_report(self):
+        self.config = Config(["u@h1", "u@h2", "u@h3"], ROOT, None, "agent", self.home, [], None, "environment")
+        reasons = {"h1": "image_store_conflict", "h2": "image_store_unusable", "h3": "no_subordinate_ids"}
+        fake = UnreadyPoolServer(self.clock, default_replies(), reasons)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertNotIn("acquire", fake.commands())
+        from progon.summary import summary_lines
+        stage = self.failed(report)
+        line = next(l for l in summary_lines(report)[0] if l.startswith("infrastructure failure: stage=image"))
+        for text in (stage["reason"], line,
+                     next(s for s in model.read_report(self.run_dir / "report.json")["stages"]
+                          if s["status"] == "fail")["reason"]):
+            self.assertIn("image_builder_unavailable", text)
+            for number, (host, reason) in enumerate(sorted(reasons.items()), 1):
+                self.assertIn("vm%d: cannot build project images (%s); %s" % (number, reason, SERVER_HINTS[reason]),
+                              text)
+            self.assertIn("kinds without image_build run there as before", text)  # the advice, whole
+
+    def test_a_vm_s_reason_longer_than_300_characters_is_cut_on_its_own(self):
+        self.config = Config(["u@h1", "u@h2"], ROOT, None, "agent", self.home, [], None, "environment")
+        # vm1's part exactly 300 characters, vm2's 357
+        hints = {"image_store_conflict": "x" * 243, "image_store_unusable": "y" * 300}
+        fake = UnreadyPoolServer(self.clock, default_replies(),
+                                 {"h1": "image_store_conflict", "h2": "image_store_unusable"}, hints)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        reason = self.failed(report)["reason"]
+        whole = "vm1: cannot build project images (image_store_conflict); " + "x" * 243
+        cut = "vm2: cannot build project images (image_store_unusable); " + "y" * 240 + "..."
+        self.assertIn("(" + whole + ", " + cut + ")", reason)
+
+
+class ImageStageFailureFlowTest(ImageStageCase):
+    """A failed stage of two folders whose logs come in short pieces, the connection lost while the second is read:
+    what came is kept, the failure's code stays as the server gave it, and the release comes after the reads."""
+
+    def failing(self, error):
+        logs = {"base": b"base " * 20, "ci": b"ci build output " * 4}
+        outcome = {"error": error, "logs": [{"folder": "base", "size": len(logs["base"]), "complete": True},
+                                            {"folder": "ci", "size": len(logs["ci"]), "complete": True}]}
+        fake = self.fake([poll(current={"folder": "base", "mode": "waiting", "elapsed": 3}),
+                          poll(state="failed", outcome=outcome)], logs=logs, need=(), chunk=7, lost={"ci": 2})
+        code, report = self.run_with(fake, self.spec)
+        return fake, code, report, logs
+
+    def check(self, error):
+        fake, code, report, logs = self.failing(error)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertTrue(self.failed(report)["reason"].startswith(error["code"] + ":"))  # the break changes no code
+        meta = report["meta"]["image_build"]
+        self.assertEqual((meta["error"]["code"], meta["log_incomplete"]), (error["code"], ["ci"]))
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), logs["base"])
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), logs["ci"][:14])  # two answers of 7
+        from progon.summary import build_log_lines, summary_lines
+        self.assertIn("image ci: the full build log did not arrive (14 of %d bytes kept)" % len(logs["ci"]),
+                      summary_lines(report)[0])
+        shown = "\n".join(build_log_lines(self.run_dir, report))
+        self.assertIn(logs["base"].decode(), shown)
+        self.assertIn(logs["ci"][:14].decode(), shown)
+        actions = fake.actions()
+        self.assertLess(max(i for i, c in enumerate(actions) if c == "image-build --log"), actions.index("release"))
+        self.assertNotIn("upload", actions)
+
+    def test_a_builder_refusal(self):
+        # one VM: a builder failure moves a run to the next VM (NextVmTest), and there is none here
+        self.config = Config(["u@h1"], ROOT, None, "agent", self.home, [], None, "environment")
+        self.check({"code": "image_builder_unavailable", "message": "the builder is gone",
+                    "details": {"folder": "base"}})
+
+    def test_a_wait_past_the_time_limit(self):
+        self.check({"code": "image_build_timeout", "message": "waited too long",
+                    "details": {"folder": "base", "mode": "wait", "started_steps": 0}})
+
+    def test_the_meta_of_a_stage_run_only_adds_its_own_field(self):
+        _, staged = self.run_with(self.fake(self.green_polls()), self.spec)
+        self.run_dir = self.home / "runs" / "demo-unit-2"  # the same run without the stage, in a directory of its own
+        (self.run_dir / "src").mkdir(parents=True)
+        (self.run_dir / "src" / "a.go").write_text("package p\n")
+        store.write_json(self.run_dir / "plan.json", PLAN)
+        _, ordinary = self.run_with(FakeServer(self.clock, default_replies()), SPEC)
+        self.assertLessEqual(set(ordinary["meta"]) - {"image"}, set(staged["meta"]))
+        self.assertEqual(set(staged["meta"]) - set(ordinary["meta"]), {"image_build"})
+
+
+class PoolStageServer(ImageStageServer):
+    """ImageStageServer of a pool: each host its own polls (`by_host`), its own acquire replies (`acquires`), and the
+    image-build calls of every host recorded."""
+
+    def __init__(self, clock, replies, by_host, logs, acquires=None, contexts=None):
+        super().__init__(clock, replies, [], logs, need=(), contexts=contexts)
+        self.by_host = {host: list(polls) for host, polls in by_host.items()}
+        self.acquires = {host: list(answers) for host, answers in (acquires or {}).items()}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        name = host.split("@")[-1]
+        if argv[2] == "status" and name not in ("h1", "h2"):  # FakeServer knows the room of h1 and h2 only
+            self.calls.append((host, "status"))
+            self.argvs.append(list(argv))
+            return ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[],
+                      image_build={"state": "ready", "reason": None, "hint": None, "evictable_mib": 0,
+                                   "measured_at": "2026-12-09T10:00:00Z"})
+        if argv[2] == "image-build" and "--poll" in argv:
+            self.polls = self.by_host[name]
+        if argv[2] == "acquire" and self.acquires.get(name):
+            self.records.append((host, "acquire", list(argv), None))
+            self.calls.append((host, "acquire"))
+            self.argvs.append(list(argv))
+            answers = self.acquires[name]
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+        return super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+
+    def on(self, host):
+        """The commands of `host`, without the reads of the run's wait loop."""
+        return [c for h, c in self.calls if h == "u@" + host and c not in ("live", "diagnostics", "wait")]
+
+
+def grant_reply(n):
+    return ok(grant_id="g-%d" % n, token="tok-SECRET-%d" % n, workdir=ROOT + "/runs/g-%d" % n, activation_deadline="d")
+
+
+MIB = 1024 * 1024
+# The failures of the stage that are a resource of the VM, as the server gives them, and the line the client makes.
+SHORT_OF_DISK = {"code": "image_insufficient_disk", "message": "the docker filesystem has 812 MiB above the line",
+                 "details": {"fs": "docker", "available_bytes": 812 * MIB, "required_bytes": 5632 * MIB,
+                             "evictable_bytes": 0, "folder": "base"}}
+VM_RESOURCE_FAILURES = {
+    "image_insufficient_disk": (SHORT_OF_DISK, "image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB, "
+                                               "evictable 0 MiB)"),
+    "image_disk_full": ({"code": "image_disk_full", "message": "a filesystem the build writes fell below its line",
+                         "details": {"folder": "base"}},
+                        "image_disk_full (a filesystem the build writes fell below its line)"),
+    "image_builder_unavailable": ({"code": "image_builder_unavailable", "message": "the builder did not start",
+                                   "details": {"folder": "base", "reason": "builder_failed"}},
+                                  "image_builder_unavailable (the builder did not start)"),
+}
+# Failures of the project's description, and a closed grant: never tried on another VM.
+DESCRIPTION_FAILURES = {
+    "image_build_invalid": {"rule": "from_platform", "line": 1},
+    "image_base_not_found": {"folder": "base", "base": "example.invalid/none:1"},
+    "image_build_failed": {"folder": "base", "step": 3},
+    "image_grant_closed": {"folder": "base", "reason": "released"},
+}
+
+
+class NextVmTest(ImageStageCase):
+    """A stage that fails for a resource of its VM releases the grant, leaves the VM out and acquires on the next VM
+    in the same call; a failure of the description is never tried elsewhere; with no VM left the run ends naming
+    every VM it was tried on, with the numbers each gave."""
+
+    LOGS = {"base": b"base log\n", "ci": b"ci build log"}
+
+    def green_polls(self):
+        """The stage of ImageStageCase, its logs as long as LOGS."""
+        logs = [{"folder": "base", "size": len(self.LOGS["base"]), "complete": True},
+                {"folder": "ci", "size": len(self.LOGS["ci"]), "complete": True}]
+        polls = super().green_polls()
+        polls[-1] = dict(polls[-1], outcome=dict(SUCCEEDED, logs=logs))
+        return polls
+
+    def failed_stage(self, error):
+        return [poll(state="failed", outcome={"error": error,
+                                              "logs": [{"folder": "base", "size": 9, "complete": True}]})]
+
+    def pool(self, by_host, acquires=None, hosts=("h1", "h2"), contexts=None):
+        self.config = Config(["u@" + h for h in hosts], ROOT, None, "agent", self.home, [], None, "environment")
+        replies = default_replies()
+        # every VM with the same room: the first in the configuration is asked first
+        replies["status"] = ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[])
+        fake = PoolStageServer(self.clock, replies, by_host, self.LOGS,
+                               acquires or {"h1": [grant_reply(1)], "h2": [grant_reply(2)], "h3": [grant_reply(3)]},
+                               contexts)
+        fake.run_dir = self.run_dir
+        return fake
+
+    def moves_on(self, code):
+        error, line = VM_RESOURCE_FAILURES[code]
+        fake = self.pool({"h1": self.failed_stage(error), "h2": self.green_polls()})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        # vm1 first: its stage, its log read, its release; it is not asked again, not even for its room
+        self.assertEqual(fake.on("h1"), ["status", "acquire", "image-build --begin", "image-build --poll",
+                                         "image-build --log", "release"])
+        self.assertEqual(fake.on("h2")[-4:], ["upload", "start", "results", "release"])
+        ordered = [(h, c) for h, c in fake.calls if c in ("acquire", "release")]
+        self.assertEqual(ordered, [("u@h1", "acquire"), ("u@h1", "release"), ("u@h2", "acquire"),
+                                   ("u@h2", "release")])  # release, leave out, then the next acquire
+        self.assertEqual(json.loads(fake.stdin["start"])["image"], IMAGE_ID)
+        self.assertIn("vm1: %s; ran on vm2" % line, report["meta"]["vm_notes"])
+        self.assertIn("vm1: %s; its grant is released, the run goes to the next VM" % line,
+                      (self.run_dir / CALLS_LOG).read_text())
+        self.assertIn("run demo-unit-1: vm1: %s; trying the next VM" % line, self.lines)
+
+    def test_a_disk_short_after_eviction_moves_the_run_to_the_next_vm_with_its_numbers(self):
+        self.moves_on("image_insufficient_disk")
+
+    def test_a_disk_full_during_the_build_moves_the_run_to_the_next_vm(self):
+        self.moves_on("image_disk_full")
+
+    def test_a_builder_that_failed_after_the_acquire_moves_the_run_to_the_next_vm(self):
+        self.moves_on("image_builder_unavailable")
+
+    def stays(self, code):
+        error = {"code": code, "message": "m", "details": DESCRIPTION_FAILURES[code]}
+        fake = self.pool({"h1": self.failed_stage(error), "h2": self.green_polls()})
+        status, report = self.run_with(fake, self.spec)
+        self.assertNotEqual(status, EXIT_GREEN)
+        self.assertEqual(fake.on("h2"), ["status"])  # asked for its room only, before the choice
+        self.assertEqual(fake.on("h1")[-1], "release")
+        self.assertEqual([c for _, c in fake.calls].count("acquire"), 1)
+        self.assertTrue(self.failed(report)["reason"].startswith(code + ":"))
+        self.assertNotIn("tried on every VM", self.failed(report)["reason"])
+        self.assertFalse([n for n in report["meta"].get("vm_notes") or [] if code in n])
+
+    def test_an_invalid_dockerfile_is_not_tried_on_another_vm(self):
+        self.stays("image_build_invalid")
+
+    def test_a_missing_base_is_not_tried_on_another_vm(self):
+        self.stays("image_base_not_found")
+
+    def test_a_failed_build_step_is_not_tried_on_another_vm(self):
+        self.stays("image_build_failed")
+
+    def test_a_closed_grant_is_not_tried_on_another_vm(self):
+        self.stays("image_grant_closed")
+
+    def test_an_acquire_refused_for_disk_goes_to_the_next_vm_in_the_same_call(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "retryable": True, "resources": ["disk_mib"],
+            "room": {"cpu": 8, "memory_mib": 16384, "disk_mib": 1024}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                  "disk_mib": 494880},
+            "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+        fake = self.pool({"h1": [], "h2": self.green_polls()}, acquires={"h1": [refused], "h2": [grant_reply(2)]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        self.assertEqual(fake.on("h1"), ["status", "acquire"])  # no grant there: nothing to release
+        self.assertEqual(fake.on("h2")[:2], ["status", "acquire"])
+        self.assertIn("start", fake.on("h2"))
+
+    def test_an_exhausted_pool_ends_with_every_vm_and_its_numbers(self):
+        second = {"code": "image_insufficient_disk", "message": "short",
+                  "details": {"fs": "image_store", "available_bytes": 100 * MIB, "required_bytes": 6144 * MIB,
+                              "evictable_bytes": 2048 * MIB}}
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": self.failed_stage(second)})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertEqual([c for _, c in fake.calls].count("acquire"), 2)
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1", "u@h2"])
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertTrue(stage["reason"].startswith("image_insufficient_disk: short"))
+        self.assertIn("tried on every VM that could take it: vm1: image_insufficient_disk on docker (free 812 MiB, "
+                      "needed 5632 MiB, evictable 0 MiB), vm2: image_insufficient_disk on image_store (free 100 MiB, "
+                      "needed 6144 MiB, evictable 2048 MiB)", stage["reason"])
+        self.assertNotIn("no other VM took it", stage["reason"])  # no VM left: none other was asked
+        self.assertEqual(report["meta"]["image_build"]["error"]["code"], "image_insufficient_disk")
+
+    def busy_after_vm1(self, h2_acquire):
+        """vm1's stage short of disk after its one poll of 500 s, then vm2's acquire answering `h2_acquire` every time,
+        within a quota wait of 600 s."""
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": []},
+                         acquires={"h1": [grant_reply(1)], "h2": [h2_acquire]})
+        if isinstance(self.clock, CancelInPauseClock):
+            self.clock.fake = fake
+        status, report = self.run_with(fake, dict(self.spec, quota_wait_seconds=600))
+        return fake, status, report
+
+    BUSY = fail("insufficient_capacity", 10, {
+        "kind": "transient_shortage", "retryable": True, "resources": ["memory_mib"],
+        "room": {"cpu": 8, "memory_mib": 1024, "disk_mib": 100000}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                "disk_mib": 494880},
+        "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+
+    def test_the_next_acquire_waits_only_what_is_left_of_the_quota_wait(self):
+        fake, status, report = self.busy_after_vm1(self.BUSY)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertGreater(fake.on("h2").count("acquire"), 1)  # the wait went on for vm2
+        # the 600 s count from the first acquire, vm1's 500 s of them included; one pause of 10 s at most past them
+        self.assertLessEqual(self.clock.now, 5000 + 600 + 10)
+        self.assertIn("no other VM took it: refused: insufficient_capacity", self.failed(report)["reason"])
+
+    def test_a_cancel_while_the_next_vm_is_waited_for_ends_cancelled_with_the_vm_left_out_named_first(self):
+        self.clock = CancelInPauseClock()
+        fake, status, report = self.busy_after_vm1(self.BUSY)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1"])
+        self.assertNotIn("acquire", [c for _, c in fake.calls[self.clock.calls:]])  # nothing more asked
+        self.assertEqual(report["meta"]["vm_notes"][0],
+                         "vm1: " + VM_RESOURCE_FAILURES["image_insufficient_disk"][1])
+
+    def test_a_server_error_on_the_next_acquire_ends_the_run_with_both(self):
+        fake, status, report = self.busy_after_vm1(fail("invalid_arguments", 2))
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertIn("; tried on every VM that could take it: vm1: "
+                      + VM_RESOURCE_FAILURES["image_insufficient_disk"][1], stage["reason"])
+        self.assertIn("; no other VM took it: ", stage["reason"])
+        others = stage["reason"].split("; no other VM took it: ", 1)[1]
+        self.assertIn("vm2", others)
+        self.assertIn("invalid_arguments", others)
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1"])
+
+    def test_when_the_rest_of_the_pool_takes_no_grant_the_run_ends_with_both(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "retryable": True, "resources": ["memory_mib"],
+            "room": {"cpu": 8, "memory_mib": 1024, "disk_mib": 100000}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                    "disk_mib": 494880},
+            "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": []},
+                         acquires={"h1": [grant_reply(1)], "h2": [refused]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        reason = self.failed(report)["reason"]
+        self.assertIn("tried on every VM that could take it: vm1: image_insufficient_disk on docker (free 812 MiB, "
+                      "needed 5632 MiB, evictable 0 MiB)", reason)
+        self.assertIn("no other VM took it: refused: insufficient_capacity (vm2: transient_shortage)", reason)
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1"])
+
+    def test_a_vm_left_out_is_not_asked_again_and_the_third_takes_the_run(self):
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK),
+                          "h2": self.failed_stage(VM_RESOURCE_FAILURES["image_disk_full"][0]),
+                          "h3": self.green_polls()}, hosts=("h1", "h2", "h3"))
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        acquires = [h for h, c in fake.calls if c == "acquire"]
+        self.assertEqual(acquires, ["u@h1", "u@h2", "u@h3"])
+        statuses = [h for h, c in fake.calls if c == "status"]
+        self.assertEqual(statuses.count("u@h1"), 1)  # left out: not even asked for its room again
+        self.assertEqual(report["meta"]["vm_notes"][:2],
+                         ["vm1: %s; ran on vm3" % VM_RESOURCE_FAILURES["image_insufficient_disk"][1],
+                          "vm2: %s; ran on vm3" % VM_RESOURCE_FAILURES["image_disk_full"][1]])
+
+    def test_a_vm_silent_on_the_acquire_after_the_one_left_out_is_named_in_the_notes(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "retryable": True, "resources": ["memory_mib"],
+            "room": {"cpu": 8, "memory_mib": 1024, "disk_mib": 100000}, "capacity": {"cpu": 14, "memory_mib": 61440,
+                                                                                    "disk_mib": 494880},
+            "requested": {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}, "holders": []})
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": [], "h3": []},
+                         acquires={"h1": [grant_reply(1)], "h2": [refused], "h3": [SILENT]}, hosts=("h1", "h2", "h3"))
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertIn("no other VM took it", self.failed(report)["reason"])
+        self.assertEqual([h for h, c in fake.calls if c == "release"], ["u@h1"])
+        # vm3 was first asked after vm1 was left out: the note of that second attempt stays with the run
+        self.assertEqual(len([n for n in report["meta"]["vm_notes"] if n.startswith("vm3 did not answer acquire (")]),
+                         1)
+
+    def test_a_folder_refused_for_the_vm_s_disk_moves_the_run_to_the_next_vm(self):
+        short = (10, json.dumps({"ok": False, "error": {
+            "code": "image_insufficient_disk", "message": "short",
+            "details": {"fs": "image_store", "available_bytes": 100 * MIB, "required_bytes": 900 * MIB,
+                        "evictable_bytes": 0}}}).encode(), b"")
+        fake = self.pool({"h1": [poll(need=[BASE_TREE])], "h2": self.green_polls()}, contexts={"h1": short})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_GREEN)
+        self.assertEqual(fake.on("h1")[-2:], ["image-build --context", "release"])
+        ordered = [(h, c) for h, c in fake.calls if c in ("acquire", "release")]
+        self.assertEqual(ordered, [("u@h1", "acquire"), ("u@h1", "release"), ("u@h2", "acquire"),
+                                   ("u@h2", "release")])
+        self.assertIn("vm1: image_insufficient_disk on image_store (free 100 MiB, needed 900 MiB, evictable 0 MiB); "
+                      "ran on vm2", report["meta"]["vm_notes"])
+
+
+CANCELLED_OUTCOME = {"error": {"code": "image_grant_closed", "message": "the image stage was cancelled",
+                               "details": {"folder": "base", "step": None, "reason": "cancelled"}},
+                     "logs": [{"folder": "base", "size": 12, "complete": True}]}
+CANCELLED_LOGS = {"base": b"base so far\n", "ci": b"ci build log"}
+
+
+class ImageStageInterruptTest(ImageStageCase):
+    """Ctrl-C or `progon cancel` anywhere in the stage (begin, a folder sent, a poll, a log read): one `--cancel`, the
+    stage followed to its outcome and every log read to it, none of it interrupted again, then the release; nothing
+    is packed, uploaded or started."""
+
+    def interrupted_at(self, action, n, polls, logs=CANCELLED_LOGS, **more):
+        fake = self.fake(polls, logs=dict(logs), poll_seconds=5, **more)
+        fake.interrupt_on = (action, n)
+        code, report = self.run_with(fake, self.spec)
+        actions = fake.actions()
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(actions.count("image-build --cancel"), 1)
+        cancel = actions.index("image-build --cancel")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual(actions[-1], "release")
+        self.assertIn("image-build --log", actions[cancel:])  # the logs are read after the cancel, before the release
+        # after the interrupt every call of the stage is bounded: the cancel, the polls and the log reads alike
+        stopping = fake.stage[[action for action, _, _, _ in fake.stage].index("--cancel"):]
+        self.assertTrue({"--cancel", "--log"} <= {action for action, _, _, _ in stopping})
+        for action, _, timeout, _ in stopping:
+            self.assertLessEqual(timeout, orchestrate.IMAGE_CALL_SECONDS, action)
+        meta = report["meta"]["image_build"]
+        self.assertEqual(meta["log_incomplete"], [])
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "image")  # the stage it happened in, in report.json ...
+        self.assertTrue(failed["cancelled"])
+        self.assertIn("during stage image", failed["reason"])
+        self.assertEqual(str(failed["log"]), str(self.run_dir / orchestrate.IMAGE_STAGE_LOG))  # the stage's own log
+        from progon.summary import summary_lines
+        self.assertIn("stage=image", "\n".join(summary_lines(report)[0]))  # ... and in the summary
+        return fake, actions[cancel:], meta
+
+    def test_an_interrupt_in_begin(self):
+        fake, after, meta = self.interrupted_at("--begin", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+        self.assertNotIn("image-build --context", fake.actions())  # the begin it cut short needed a folder: none sent
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), CANCELLED_LOGS["base"])
+        self.assertEqual(meta["error"]["code"], "image_grant_closed")
+        self.assertEqual(meta["state"], "failed")
+        self.assertEqual(meta["logs"], [{"folder": "base", "size": 12, "kept": 12, "complete": True}])
+
+    def test_a_cancel_lost_on_the_network_still_follows_the_stage_and_reads_its_logs(self):
+        _, after, _ = self.interrupted_at("--begin", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)],
+                                          cancel=(255, b"", b"ssh: connection reset"))
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), CANCELLED_LOGS["base"])
+
+    def test_a_poll_lost_after_the_cancel_is_tried_again_and_the_logs_are_read(self):
+        _, after, _ = self.interrupted_at("--begin", 1, [("reset", 0), poll(state="failed", outcome=CANCELLED_OUTCOME)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --poll",
+                                 "image-build --log", "release"])
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), CANCELLED_LOGS["base"])
+
+    def test_the_polls_after_the_cancel_go_on_from_the_end_of_the_stage_s_log(self):
+        fake, after, _ = self.interrupted_at(
+            "--begin", 1, [poll(log=b"x\n"), poll(state="failed", outcome=CANCELLED_OUTCOME, log=b"y\n", at=2)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --poll",
+                                 "image-build --log", "release"])
+        offsets = [argv[argv.index("--log-offset") + 1] for action, argv, _, _ in fake.stage if action == "--poll"]
+        self.assertEqual(offsets, ["0", "2"])
+        self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"x\ny\n")
+
+    def test_without_an_outcome_within_30_seconds_of_the_cancel_the_grant_is_released(self):
+        fake = self.fake([("reset", 0)] * 10, logs=dict(CANCELLED_LOGS), poll_seconds=5)
+        fake.interrupt_on = ("--begin", 1)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        # tried again every 5 s from the cancel, the last before its 30 s are over
+        self.assertEqual([at for at, _ in fake.poll_calls], [fake.cancelled_at + 5 * i for i in range(6)])
+        actions = fake.actions()
+        self.assertNotIn("image-build --log", actions)
+        self.assertEqual(actions[-1], "release")
+        self.assertNotIn("image_build", report["meta"])
+
+    def test_a_log_read_lost_after_the_cancel_is_marked_incomplete(self):
+        fake = self.fake([poll(state="failed", outcome=CANCELLED_OUTCOME)], logs=dict(CANCELLED_LOGS),
+                         poll_seconds=5, lost=("base",))
+        fake.interrupt_on = ("--begin", 1)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(fake.actions()[-1], "release")
+        self.assertEqual(report["meta"]["image_build"]["log_incomplete"], ["base"])
+        self.assertEqual(report["meta"]["image_build"]["logs"],
+                         [{"folder": "base", "size": 12, "kept": 0, "complete": True}])
+
+    def test_an_interrupt_after_the_stage_succeeded_names_the_calls_log(self):
+        fake = self.fake(self.green_polls(), poll_seconds=5)
+        fake.interrupt_on = ("upload", 1)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        actions = fake.actions()
+        self.assertIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual(actions[-1], "release")
+        failed = self.failed(report)
+        self.assertTrue(failed["cancelled"])
+        # the image stage had ended: its log is not the place of a cancel that came after it
+        self.assertTrue(str(failed["log"]).endswith(CALLS_LOG))
+
+    def test_an_interrupt_while_a_folder_is_sent(self):
+        _, after, _ = self.interrupted_at("--context", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+
+    def test_an_interrupt_while_the_first_of_two_folders_is_sent_sends_no_other(self):
+        fake, after, _ = self.interrupted_at("--context", 1, [poll(state="failed", outcome=CANCELLED_OUTCOME)],
+                                             need=(BASE_TREE, FINAL_TREE))
+        actions = fake.actions()
+        self.assertEqual(actions.count("image-build --context"), 1)
+        self.assertEqual(actions[actions.index("image-build --cancel") - 1], "image-build --context")
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+
+    def test_an_interrupt_in_a_poll(self):
+        fake, after, _ = self.interrupted_at(
+            "--poll", 2, [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
+                               log=b"step 1\n"),
+                          poll(state="failed", outcome=CANCELLED_OUTCOME, log=b"cancelled\n", at=7)])
+        self.assertEqual(after, ["image-build --cancel", "image-build --poll", "image-build --log", "release"])
+        self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"step 1\ncancelled\n")
+        self.assertEqual(fake.stage[-2][1][fake.stage[-2][1].index("--log-offset") + 1], "7")  # read on from its end
+
+    def test_an_interrupt_the_last_log_read_answered_is_not_lost(self):
+        outcome = dict(SUCCEEDED, logs=[{"folder": "base", "size": 8, "complete": True},
+                                        {"folder": "ci", "size": 6, "complete": True}])
+        polls = self.green_polls()[:-1] + [poll(state="succeeded", outcome=outcome, log=b"done\n", at=17)]
+        fake = self.fake(polls, logs={"base": b"base log", "ci": b"ci log"}, poll_seconds=5)
+        fake.interrupt_on = ("--log", 2, "answered")  # the stage's last call, answered whole with the flag set
+        with mock.patch.object(orchestrate.archive, "pack", wraps=archive.pack) as pack:
+            code, report = self.run_with(fake, self.spec)
+        pack.assert_not_called()
+        actions = fake.actions()
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual(actions.count("image-build --log"), 2)
+        self.assertEqual(actions.count("image-build --cancel"), 1)
+        self.assertLess(actions.index("image-build --log"), actions.index("image-build --cancel"))
+        self.assertEqual(actions[-1], "release")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci log")
+        self.assertEqual(self.failed(report)["name"], "image")
+
+    def test_an_interrupt_while_a_log_is_read_after_a_stage_that_succeeded(self):
+        _, after, meta = self.interrupted_at("--log", 1, self.green_polls(),
+                                             logs={"base": LONG_LOG, "ci": b"ci build log"})
+        self.assertNotIn("image-build --poll", after)  # the outcome is known: only the logs are read again
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
+        self.assertEqual(meta["state"], "succeeded")
+
+
+class ImageStageTimeoutTest(ImageStageCase):
+    """A stage past its limit: the build's own and a wait for another run's build say so differently; nothing runs."""
+
+    def timed_out(self, mode):
+        outcome = {"error": {"code": "image_build_timeout", "message": "the image stage took longer than its 1800 s",
+                             "details": {"folder": "base", "step": None, "mode": mode, "started_steps": True,
+                                         "tail": ["#3 RUN make"]}},
+                   "logs": [{"folder": "base", "size": 4, "complete": True}]}
+        fake = self.fake([poll(state="failed", outcome=outcome)], logs={"base": b"log\n"}, need=())
+        _, report = self.run_with(fake, self.spec)
+        self.assertNotIn("upload", fake.actions())
+        self.assertNotIn("start", fake.actions())
+        from progon.summary import summary_lines
+        return "\n".join(summary_lines(report)[0])
+
+    def test_a_build_past_its_limit(self):
+        shown = self.timed_out("build")
+        self.assertIn("image base: image_build_timeout (the build took longer than image_build_timeout_seconds)",
+                      shown)
+        self.assertNotIn("waited", shown)
+        # no step had begun: the line names none, and goes on to the tail
+        self.assertIn("image base: image_build_timeout (the build took longer than image_build_timeout_seconds), "
+                      "the last lines of its build:", shown.split("\n"))
+        self.assertNotIn("at step", shown)
+
+    def test_a_wait_past_its_limit(self):
+        shown = self.timed_out("wait")
+        self.assertIn("image base: image_build_timeout while it waited for another run's build of the image", shown)
+        self.assertNotIn("the build took longer", shown)
+
+    def past_the_clients_deadline(self, cancel=None):
+        """A stage that never ends: polls of 480 s each against the stage's 1800 s and the client's 120 s on top."""
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1})] * 6
+        fake = self.fake(polls, need=(), poll_seconds=480, cancel=cancel)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        # the 4th poll ends at exactly 1920 s, not past the deadline: a 5th, then the cancel
+        self.assertEqual(fake.actions(), ["status", "acquire", "image-build --begin"] + ["image-build --poll"] * 5
+                         + ["image-build --cancel", "release"])
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertIn("image_build_timeout_seconds=1800", stage["reason"])  # the profile key and its value
+
+    def test_a_stage_past_the_clients_deadline_is_cancelled_and_nothing_runs(self):
+        self.past_the_clients_deadline()
+
+    def test_a_cancel_past_the_deadline_lost_on_the_network_ends_the_run_the_same(self):
+        self.past_the_clients_deadline(cancel=(255, b"", b"ssh: connection reset"))
+
+
+class ImageStageSessionTest(ImageStageCase):
+    """Polls that get no answer: tried again every 5 s within 50 s of the last answer (the server's boundary is 60 s),
+    no call going past it; then the stage is given up and the grant released."""
+
+    def test_polls_without_an_answer_are_tried_every_5_seconds_and_the_same_stage_is_followed_to_its_outcome(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
+                      log=b"a\n"),
+                 ("reset", 0), ("reset", 0), ("reset", 0),
+                 poll(state="succeeded", outcome=SUCCEEDED, log=b"b\n", at=2)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        starts = [at for at, _ in fake.poll_calls]
+        self.assertEqual([b - a for a, b in zip(starts[1:], starts[2:])], [5, 5, 5])
+        actions = fake.actions()
+        self.assertEqual(actions.count("image-build --begin"), 1)  # the same stage, no second begin
+        self.assertEqual((self.run_dir / orchestrate.IMAGE_STAGE_LOG).read_bytes(), b"a\nb\n")
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), LONG_LOG)
+        self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+
+    def test_without_an_answer_for_50_seconds_the_client_gives_the_stage_up_before_the_servers_boundary(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1}),
+                 ("reset", 44), ("hang",)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        code, report = self.run_with(fake, self.spec)
+        answered = fake.poll_calls[0][0] + 5
+        last_start, last_timeout = fake.poll_calls[-1]
+        self.assertEqual(last_start - answered, 49)  # tried again at the 49th second ...
+        self.assertLessEqual(last_start + last_timeout, answered + 50)  # ... with a timeout that ends at the boundary
+        self.assertEqual(len(fake.poll_calls), 3)  # and none after it
+        self.assertLess(self.clock.now - answered, 60)
+        actions = fake.actions()
+        self.assertEqual(actions[-1], "release")
+        self.assertNotIn("upload", actions)
+        self.assertNotIn("start", actions)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed(report)["name"], "image")
+        self.assertIn("no answer of the image stage for 50 s", self.failed(report)["reason"])
+
+    def test_each_poll_waits_on_the_server_at_most_until_its_timeout_reaches_the_boundary(self):
+        polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1}),
+                 ("reset", 20), poll(state="succeeded", outcome=SUCCEEDED)]
+        fake = self.fake(polls, need=(), poll_seconds=5)
+        self.run_with(fake, self.spec)
+        held = [int(argv[argv.index("--seconds") + 1]) for action, argv, _, _ in fake.stage if action == "--poll"]
+        self.assertEqual(held[:2], [25, 25])  # a whole hold while the session has room for it and its slack
+        self.assertEqual(held[2], 5)  # 25 s left: 5 s on the server and 20 s of slack
+        self.assertEqual(fake.poll_calls[2][1], 25)
 
 
 class RunnerCpuTest(RunFlowCase):
@@ -886,6 +1890,66 @@ class VmChoiceNotesTest(RunFlowCase):
         self.assertEqual((code, report["meta"]["vm"]), (EXIT_GREEN, "vm2"))
         self.assertNotIn("u@h1", [h for h, _ in fake.calls])
         self.assertRegex(self.summary()[1], r"^vm1 skipped: unreachable since \d\d:\d\d, next probe \d\d:\d\d UTC$")
+
+    BUSY = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "retryable": True})
+
+    def silent_vm1(self, vm2_acquire=None, release=ok(state="released"), cancel=False):
+        """vm1 silent on its acquire, its grant then reclaimed (the repeat answers `replayed`), that release answering
+        `release`; vm2's acquire answers `vm2_acquire` (by default a grant). `cancel`: vm2 busy within a quota wait
+        of 600 s, and SIGTERM in its pause."""
+        replies = default_replies()
+        if vm2_acquire is not None:
+            replies["acquire"] = vm2_acquire
+        if cancel:
+            self.clock = CancelInPauseClock()
+        fake = PerHostServer(self.clock, replies, "u@h1", {
+            "acquire": [SILENT, SILENT, ok(grant_id="g-orphan", token="tok-O", replayed=True)], "release": release})
+        if cancel:
+            self.clock.fake = fake
+        code, report = self.run_with(fake, dict(SPEC, quota_wait_seconds=600) if cancel else None)
+        return fake, code, report
+
+    def test_a_cancel_during_the_quota_wait_ends_cancelled_and_reclaims_the_silent_vm_s_grant(self):
+        fake, code, report = self.silent_vm1(self.BUSY, cancel=True)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "quota")
+        self.assertTrue(failed["cancelled"])
+        # after the signal only the reclaim on vm1: no round of the wait asks again
+        self.assertEqual(fake.calls[self.clock.calls:], [("u@h1", "acquire"), ("u@h1", "release")])
+        self.assertEqual(report["meta"]["vm_notes"],
+                         ["vm1 did not answer acquire (the grant it made on vm1 is released)"])
+
+    def test_an_acquire_ended_by_a_server_error_reclaims_the_silent_vm_s_grant(self):
+        fake, code, report = self.silent_vm1(fail("invalid_arguments", 2))
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "quota")
+        self.assertIn("invalid_arguments", failed["reason"])
+        self.assertEqual([c for h, c in fake.calls if h == "u@h1"][-2:], ["acquire", "release"])
+        self.assertEqual(report["meta"]["vm_notes"],
+                         ["vm1 did not answer acquire (the grant it made on vm1 is released)"])
+
+    def reclaim_release_fails(self, **how):
+        """The reclaim's release gets no reply twice: the grant stays a release debt the next command releases."""
+        fake, code, report = self.silent_vm1(release=SILENT, **how)
+        self.assertEqual([c for h, c in fake.calls if h == "u@h1"][-3:], ["acquire", "release", "release"])
+        path = debts.directory(self.home) / "g-orphan.json"
+        self.assertTrue(path.is_file(), report["meta"].get("vm_notes"))
+        self.assertEqual((store.read_json(path)["grant_id"], store.read_json(path)["host"]), ("g-orphan", "u@h1"))
+        self.assertEqual(len([n for n in report["meta"]["vm_notes"] if n.startswith("vm1 did not answer acquire")]), 1)
+        return report
+
+    def test_a_reclaim_whose_release_fails_is_a_debt_when_another_vm_takes_the_run(self):
+        self.assertEqual(self.reclaim_release_fails()["meta"]["vm"], "vm2")
+
+    def test_a_reclaim_whose_release_fails_is_a_debt_when_no_vm_grants_the_run(self):
+        self.reclaim_release_fails(vm2_acquire=self.BUSY)
+
+    def test_a_reclaim_whose_release_fails_is_a_debt_when_the_acquire_ends_with_a_server_error(self):
+        self.reclaim_release_fails(vm2_acquire=fail("invalid_arguments", 2))
+
+    def test_a_reclaim_whose_release_fails_is_a_debt_when_the_run_is_cancelled_while_it_waits(self):
+        self.reclaim_release_fails(vm2_acquire=self.BUSY, cancel=True)
 
 
 

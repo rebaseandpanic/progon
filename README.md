@@ -99,7 +99,15 @@ per-grant Docker API proxy through which a run starts its own containers.
   there releases ([configuration](client/docs/configuration.md#where-state-is-kept));
   the VM's operator releases any grant by its id ([server/README.md](server/README.md)).
 - **Disk.** The server keeps a reserve free, counts the disk budgets of live
-  grants and refuses image preparation below a floor.
+  grants and refuses image preparation below a floor; before it refuses, it
+  evicts the project images and their inputs no live grant uses, least
+  recently used first.
+- **Project images.** A kind may name a Dockerfile in `.progon/images/<name>/`
+  instead of a registry image: whichever VM the run gets builds it there under
+  its key (the folders' content and the bases' digests), as the run's first
+  stage, and again only for a new key or when that VM has no usable cache of
+  the key, its image with the record of it; later runs on that VM, of any project and any root on its Docker
+  daemon, use it or wait for the build under way.
 - **Locally** progon only reads git, packs the snapshot, talks ssh and parses
   the downloaded reports. Its run cache cleans itself: raw results go after 2
   days, a run after 14, the 5 newest of each project and kind stay; `progon clean` does it now
@@ -152,6 +160,10 @@ share one line), and
 - Profile and targets checked before any VM is used (`progon check`)
 - What the pool did: `progon stats` asks every VM at once and prints at most 6 lines (runs, waits, verdict shares,
   yours); `--full` and `--json` add the aggregates by project, kind and base and a line per grant
+- The project's own runner image: `image_build = "<name>"` builds `.progon/images/<name>/Dockerfile` on the VM the
+  run gets (BuildKit syntax, multi-stage, folders built on each other as `progon.local/<name>`), checked by
+  `progon check` before any VM; a line per folder in the summary (`built`, `present`, `waited`) and
+  `progon show <run> --build-log`
 - Fixtures (databases, queues, stubs) and `docker` / `docker compose` / `docker build` inside the run through a per-grant Docker broker
 - Hardened run container: no capabilities, no network unless asked, the runner's uid
 - The client from PyPI (`uv tool install progon`) or as one file from the VMs; it keeps up with the VMs: a pyz updates itself, a package names its upgrade command
@@ -180,9 +192,12 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 | Elixir / Erlang | 🗓 ExUnit, Common Test | |
 | Swift | 🗓 `swift test` | |
 
-Also planned: disk autonomy on the VMs (eviction of unused runner images,
-free-space thresholds, disk state in `status`), a pool list served by the VMs
-so a client needs one address.
+Runner images, for every stack: ✅ an image of a registry (`image`, with `image_setup` commands on top) · ✅ the
+project's own Dockerfile, built on the VM (`image_build`: BuildKit syntax, multi-stage, chains of folders,
+linux/amd64).
+
+Also planned: disk autonomy on the VMs (eviction of the other unused runner images, as project images are evicted
+today; free-space thresholds, disk state in `status`), a pool list served by the VMs so a client needs one address.
 
 ## progon, CI and local runs
 
@@ -201,7 +216,8 @@ so a client needs one address.
 - **Client:** Python 3.11+, `git`, `ssh` and `scp` with key-based access to the VMs.
 - **VM:** Linux on amd64, rootful Docker at `/var/run/docker.sock` (Engine 26.0+ for binds below `/work/repo` or `/work/results` through the broker) with the
   compose plugin, Python 3.11+, an ssh user with Docker access (no root needed
-  for progon itself). BuildKit runs additionally need subordinate ids and unprivileged user namespaces.
+  for progon itself). BuildKit runs additionally need subordinate ids and unprivileged user namespaces; project
+  images (`image_build`) need the same and Docker's containerd image store.
   Details: [server/docs/install.md](server/docs/install.md).
 
 ## Limitations
@@ -213,6 +229,12 @@ so a client needs one address.
   sandbox for untrusted code.
 - There is no server-side queue: waiting for room is the client polling, up to
   `--quota-wait`.
+- A project image is built again when its key changes, and under the same key when the VM no longer has it: its image
+  or record is gone (evicted when a filesystem lacked room, removed from the daemon, or its build never completed).
+  There is no forced rebuild, no build argument or target from the profile (the last stage, every `ARG` at its
+  default), and no layer cache between two keys, so a new key is a cold build on each VM. Key images are shared by
+  every project on a Docker daemon: hidden from other runs by name and id, but not secret from them
+  ([SECURITY.md](SECURITY.md)).
 - Which process the kernel killed for memory is not known to progon: such a kill is reported with the runner's
   memory, and the Killed and Timeout results it may have affected are flagged, not changed.
 

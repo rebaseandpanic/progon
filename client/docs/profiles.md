@@ -190,7 +190,9 @@ HEAD and whether it was dirty.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
-| `image` | string | required | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `image` | string | required unless `image_build` | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `image_build` | string | — | instead of `image`: the name of a folder `.progon/images/<name>/` whose Dockerfile builds the runner image on the VM ("Building the runner image" below); one path component that is also a component of a Docker reference, `[a-z0-9]+([._-][a-z0-9]+)*`, 1 to 64 characters. A kind has `image` or `image_build`; a kind's own one replaces the other inherited from `[defaults]` |
+| `image_build_timeout_seconds` | integer | 5400 | only with `image_build`: the longest the whole image stage may take, sending the folders, waiting for another run's build of the same image and the builds of the chain included, 60 to 86400; inherited only with the `image_build` it is set with |
 | `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it, or when its tag was not checked with the registry within `image_check_seconds` (`image`; without `image_setup` a cached image checked within that time, or pinned by digest, is answered at once, without waiting for another run's image preparation; a check waits for it). The run starts from the image id the VM answered; when the registry cannot be asked, the image the VM has is used and the summary says `registry not checked`. `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
 | `cpu` | number | 2 | runner CPUs |
 | `memory_mib` | int | 2048 | runner memory |
@@ -235,6 +237,134 @@ or a build through the broker that does not fit what is left of it
 (`budget_exceeded`, `build_budget_exceeded`); the runner and the fixtures use
 their full share, so a run that builds images or starts its own containers
 declares that room.
+
+### Building the runner image
+
+`image_build = "<name>"` takes the runner image from the folder `.progon/images/<name>/` of the profile's
+directory instead of a registry: the folder (its Dockerfile and what it copies) goes to the VM, the VM builds its last
+stage for linux/amd64, and the run starts from that image. The build is the run's first step; one folder's image is
+kept on a VM under a key and built again only when the key changes: the folder's content, the digests its
+external images resolve to, the keys of the folders it names, the VM's builder and the key's format. An image
+of that key the VM no longer has is built again under the same key.
+
+Such a kind goes only to a VM whose progon-server says it can build project images now (`status`): an older
+progon-server (update it), one whose builder is not set up (its reason and what to set up, install.md) and one whose
+reason passes (a builder that failed to start, a check it could not make) are passed over, and the VM is chosen among
+the rest by the usual rule. With none ready the run is refused before any grant, `image_builder_unavailable` with
+each VM's reason; a passing reason keeps a quota wait going (`--quota-wait`), the others end it at once. Kinds without
+`image_build` go to every VM as before.
+
+On that VM the image is a stage of the run, `image`, before the sources go up: the VM is told the image's folders and
+sent only those it lacks (also one whose stored copy it dropped meanwhile); it uses an image it already has for the
+same key, waits for one another run on the VM is building, or builds the chain, neighbours first. The run starts from
+the final image by its id, never a tag, and the tests' `timeout_seconds` is theirs whatever the stage took. While it
+goes on, `progon status` says where it is: `building image <folder> (step <i>/<n>, <elapsed>)` (`/<n>` once the
+number of steps is known), `waiting for image <folder>: built by another run on this VM (<elapsed>)`, `freeing disk
+for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whole build log is read before the grant
+is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
+that could not be read whole is noted in `server/calls.log` and in the summary. A stage that fails ends the run at
+stage `image` with its code, the folder and the step, and the summary adds the last 20 lines of its build output;
+nothing is uploaded or started. A stage that fails for a resource of its VM, `image_builder_unavailable` (the builder failed to start
+after the grant was made), `image_insufficient_disk` (the disk was short even after eviction) or `image_disk_full`,
+moves the run on: the grant is released, that VM is left out, and the same call acquires on the rest of the pool
+(within what is left of `--quota-wait`); the summary notes `vm1: image_insufficient_disk on docker (free 812 MiB,
+needed 5632 MiB, evictable 0 MiB); ran on vm2`. An acquire the VM refuses for disk goes to the next VM the same way.
+A failure of the project's description (`image_build_invalid`, `image_base_not_found`, `image_build_failed`) or a
+closed grant (`image_grant_closed`) is never tried on another VM, nor is a grant whose release failed. With no VM
+left, the run fails at stage `image` with the last failure, `tried on every VM that could take it:` each VM with its
+numbers, and why the rest of the pool took no grant. Past `image_build_timeout_seconds` the line says which limit ran out: `image
+<folder>: image_build_timeout (the build took longer than image_build_timeout_seconds)`, or `... while it waited for
+another run's build of the image (...; that build goes on)` with what that build had logged so far. Ctrl-C or
+`progon cancel` during the stage cancels it on the VM, reads the logs it has to its end, then releases the grant
+(`CANCELLED`, the line `image <folder>: image_grant_closed (the run was cancelled)`). A poll of the stage that gets no
+answer is tried again every 5 s; with no answer for 50 s (the VM stops the stage 60 s after its last heartbeat, protocol §3) the run
+fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. The summary has a line per folder of the chain: `image <folder>: built <key12> in
+<N>s`, `image <folder>: present <key12>` or `image <folder>: waited <key12> <N>s` (`, registry not checked` when the
+VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
+part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an
+image the VM had or another run built, that the build had not started its steps, or, for a log that did not
+arrive, the failure's code and its last lines; for a group, per part. Of a failed stage only the folder the failure
+names is `not built`; the VM reports no result of the others, so their log is headed `result not reported`. `report.json` has the stage in
+`meta.image_build` (model.md).
+
+The folder is the one beside the profile file (for `--profile <file>`, beside that file), whatever `root`,
+`[[source]]`, `dest` and `exclude` say, and must lie in a git working tree. It sends what a snapshot would take from
+it: tracked files (ignored ones too) and untracked files that are not ignored; never `.git`, `.owner`, `.mcp.json`,
+`.netrc`, nor the configured netrc under any name. An empty directory is not sent; a directory that holds a file is,
+with its mode. Only regular files and directories: a symlink, a device or fifo, a setuid or setgid file, a folder
+without a `Dockerfile` at its top, or the folders of one image together past 128 MiB compressed, 512 MiB of files or
+10000 entries are refused with the rule and the path, exit 64. Each file is read once, before any VM is asked: a
+file changed afterwards waits for the next command. The folder's identity (`tree`) is its paths, file contents and modes
+(directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
+
+A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
+written as a literal, without a tag or digest; that folder is built first and goes with this one. A chain reaches no
+folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
+sent and counted once. `progon check` and the start of every run refuse before any VM is asked, exit 64, with the
+code `image_build_invalid`, the rule, the place and a hint: a missing folder or `Dockerfile`, a folder outside git, a
+`progon.local` reference to a missing folder, with a tag or through a variable, a cycle or a chain too deep, a
+Dockerfile its parser refuses (syntax, an `ARG` without a default in a reference, a `COPY --from` index past the
+stages, a reference that is no image reference, `RUN --network=host`, `--security=insecure`, a literal `--platform`
+other than `linux/amd64`), and the content rules above; what only a base image shows (its ONBUILD triggers, a
+frontend that refuses the Dockerfile) comes from the VM with the same code before any step runs. The folders are
+read once, by that check: a run in front, one with `--background` and every part of a group take that one copy (kept
+in the run's or the group's directory). `progon check` names the image as `image_build <name>: <n> folders, tree
+sha256:<hex>`.
+
+Inheritance (the same for `progon check`, a run in front or with `--background`, and the parts of a group):
+
+- `image_build` in a kind replaces an `image` of `[defaults]`, and an `image` in a kind replaces an `image_build` of
+  `[defaults]`: with `image = "golang:1.27"` in `[defaults]` and `image_build = "ci"` in `[kind.unit]`, `unit` builds
+  `ci` and every other kind runs in `golang:1.27`;
+- `image` and `image_build` in one table are refused;
+- `image_build_timeout_seconds` goes with its `image_build`: a kind's `image` drops one inherited from `[defaults]`;
+  one with no `image_build` to apply to is refused;
+- `image_setup` and `prepare_image = false` are about a pulled image: with an `image_build` they are refused, and the
+  refusal names the table each key came from (`[defaults]` or the kind).
+
+The image and its Dockerfile:
+
+- the image's PATH has a POSIX `sh` and the utilities of progon's runner script, at least `mkdir`, `date`, `cut`,
+  `mv`, `rm`, `cat`, `tail`, `wc`, `sleep`, `kill`; `git` for `--since`; `git` or `patch` for a baseline; with
+  `broker = true` glibc (the broker's Docker CLI) or a `docker` of its own; and what the kind's adapter needs (its
+  section below). The runner of such a kind looks for the utilities it runs before anything else (also `cp` for a
+  tool's state, `chmod` and `env` for `--since`, `awk`, `sort` and `head` for a selection of lines, `awk` and `chmod`
+  for netrc): the run fails at its start, stage `image`, with `image_tools_missing`, the missing ones named with
+  what needs them, and this list as the hint; an image without `sh` is refused by the server, `image_unusable`, with
+  the same hint;
+- everything the tests need is readable and executable by any uid; tools go to system paths and `ENV PATH`, not to a
+  home directory (a run's HOME is `/work/home`); the runner's groups are its own gid and, when that is not
+  progon's shared gid, the shared gid: never the supplementary groups the image gives a user;
+- with `broker = true` the broker's tools come first in PATH at every step: the PATH of the image's `ENV`, of the
+  kind's `env` or the one a prepare step gives through `$PROGON_ENV` follows them, so the tests find what such a
+  directory holds, and `docker` is looked up in the broker's tools first (a kind without `image_build` keeps the
+  PATH its `env` or `$PROGON_ENV` sets as it is);
+- nothing under `/work`: the project's sources come to `/work/repo` with every run. A `VOLUME` outside `/work`
+  becomes a volume of the run, filled from the image; one under `/work` is the same directory of the run's work
+  directory;
+- the build context is the folder alone; ignored untracked files are not in it; keep secrets out of it: the folder
+  goes to the VM whole;
+- the last stage is built; every `ARG` needs its default;
+- `USER`, `WORKDIR`, `ENTRYPOINT`, `CMD` and `HEALTHCHECK` do not apply to a run (an initialization done by an
+  entrypoint goes into the kind's `prepare`); no setuid files or capabilities; no `RUN --network=host` nor
+  `--security=insecure`; linux/amd64 only;
+- the build has the network, a run only as its kind says (often none): install what the tests download into the image;
+- pin what `RUN` downloads and a remote `ADD` (`ARG` with the version, `ADD --checksum`): an update then comes from a
+  change of the folder;
+- base images come from a registry the VMs can pull from, or `progon.local/<name>` for another folder's image.
+
+A minimal folder, `.progon/images/ci/Dockerfile`:
+
+```dockerfile
+FROM python:3.12-bookworm
+ARG RUFF_VERSION=0.6.9
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+RUN python3 -m pip install --no-cache-dir "ruff==${RUFF_VERSION}"
+```
+
+A Dockerfile from CI or a devcontainer moves as a folder of its own: copy it and the files it copies into
+`.progon/images/<name>/`, make the stage the run needs the last one, give every `ARG` a default, and move what its
+entrypoint initializes into `prepare`.
 
 ### Project files
 

@@ -5,6 +5,7 @@ States: offered -> running -> exited -> released; expired when the activation de
 """
 
 import contextlib
+import dataclasses
 import hashlib
 import json
 import math
@@ -14,7 +15,7 @@ import secrets
 import uuid
 from pathlib import Path
 
-from . import admission, drain, history, store, tree
+from . import admission, diskledger, drain, history, imagestore, store, tree
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -27,6 +28,7 @@ STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`.
 FEATURES = ("export_paths", "token_stdin", "report", "stats")
+MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
@@ -35,8 +37,11 @@ def _network_ipv6(ctx):
     return network_ipv6(ctx)
 
 
-def features(ctx):
-    return list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
+def features(ctx, grant=None):
+    """The optional capabilities `acquire` names: `image_build` for a grant whose acquire passed its check."""
+    from .imageready import FEATURE as IMAGE_BUILD  # imageready imports buildkit, which imports this module
+    return (list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
+            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else []))
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -106,16 +111,19 @@ def _budget(cpu, memory_mib, disk_mib):
 
 # ---- acquire ------------------------------------------------------------------
 
-def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
+def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build=False):
     validate_text("owner", owner)
     validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
     validate_text("project", project)
     validate_text("task", task)
     requested = _budget(cpu, memory_mib, disk_mib)
     key_hash = request_key_hash(owner, request_key)
-    fingerprint = sha256_hex(json.dumps({"project": project, "task": task, **requested}, sort_keys=True))
+    request = {"project": project, "task": task, **requested}
+    if image_build:
+        request["image_build"] = True  # absent otherwise: a request without the flag keeps its fingerprint
+    fingerprint = sha256_hex(json.dumps(request, sort_keys=True))
 
-    from . import release  # release depends on this module
+    from . import imageready, release  # release depends on this module, imageready through buildkit
     store.ensure_layout(ctx.root)
     # Other grants' expiries and cleanups run in a detached gc pass, never in this request: a stuck cleanup must not
     # delay admission on the VM (what it frees is admitted by a later acquire).
@@ -138,6 +146,11 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+    if image_build:
+        # A new request only (a replay answers as its grant does, whatever readiness is now), outside the root's
+        # locks: checked again whatever `status` said, the configuration and the image store bound with the daemon
+        # (Docker is asked; a refusal makes no grant).
+        imageready.require(ctx)
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
     while True:
@@ -147,14 +160,52 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib):
                 existing = _find_request(grants, owner, key_hash)
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
-                    admission.admit(sample, grants, ctx.config.reserve, ctx.now(), requested, ctx.config.cpu_floor)
-                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint)
+                    now = ctx.now()
+                    try:
+                        admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
+                                        admission.evictable_mib(ctx.config, ctx.root, now))
+                    except ProgonError as exc:
+                        if not _measure_again(ctx, exc, now):
+                            raise
+                        # Refused for disk alone on a snapshot that counted nothing: the evictable space is measured
+                        # under ledger.lock (_secure), which claims what the grant needs of it or refuses again.
+                        secure = True
+                    else:
+                        # Admitted only with the evictable space: that part is claimed under ledger.lock (_secure).
+                        secure = admission.claim_mib(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
+                                                     requested["disk_mib"]) > 0
+                    return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
+                                   (sample, grants) if secure else None)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             raise
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
             return result
+
+
+def _measure_again(ctx, exc, now):
+    """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
+    `transient_shortage` of `disk_mib` alone, on an image store bound to a daemon whose snapshot is missing or older
+    than its 300 s (so the room counted nothing evictable). A fresh snapshot is never measured again."""
+    details = exc.details or {}
+    if exc.code != "insufficient_capacity" or details.get("kind") != admission.TRANSIENT_SHORTAGE \
+            or details.get("resources") != ["disk_mib"]:
+        return False
+    return _snapshot_stale(ctx, now)
+
+
+def _snapshot_stale(ctx, now):
+    """Whether the image store is bound to a daemon (its files usable, its anchor there) and its evictable snapshot
+    is missing or older than its 300 s, so the room counts nothing evictable (protocol §4). Read without Docker; a
+    store that cannot be read now is not stale here."""
+    from . import imageready  # imageready imports buildkit, which imports this module
+    try:
+        path = diskledger.store_path(ctx.config)
+        return path is not None and os.path.isfile(path / "anchor.json") \
+            and not imageready.inventory_fresh(path, now)
+    except OSError:
+        return False
 
 
 def _note_refusal(ctx, exc, owner, project, requested):
@@ -221,22 +272,23 @@ def _replay(ctx, gid, fingerprint):
     return result
 
 
-def _create(ctx, owner, project, task, requested, key_hash, fingerprint):
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
     try:
-        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint)
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
                 tree.remove(workdir_of(ctx, gid))
+            diskledger.withdraw(ctx.config, ctx.root, gid)
             with contextlib.suppress(OSError):
                 store.delete_grant(ctx.root, gid)
         raise
 
 
-def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -282,19 +334,71 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint):
         "events_dropped": False,
         "open_file": True,  # closed by removing state/grants/<gid>.open (store.close_grant)
     }
+    if image_build:
+        grant["image_build"] = True  # its acquire passed the check of `--image-build`: it may build project images
     record(ctx, grant, "acquired")
     store.make_grant_files(ctx.root, gid)
+    # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
+    # reserve whenever it exists.
+    if secure is None:
+        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
+    else:
+        _secure(ctx, gid, requested, *secure)
     store.write_grant(ctx.root, grant)
     result = _acquire_result(ctx, grant, token)
     result["replayed"] = False
     return result
 
 
+def _secure(ctx, gid, requested, sample, grants):
+    """The grant's reserve, and the claim of the evictable space its admission counted on, or that a refusal for
+    disk on a stale snapshot is decided again on (_measure_again; protocol §4), under `ledger.lock`: the free space
+    and the evictable space are measured again there (the latter writes the store's snapshot), so two roots
+    admitting at once never count on the same bytes. Short of them now, the acquire is refused
+    (`insufficient_capacity`, `transient_shortage`, `disk_mib`, with these numbers) before the grant's record."""
+    path = diskledger.store_path(ctx.config)
+    if path is not None and not path.is_dir():
+        path = None  # a store not made yet: no snapshot, nothing evictable, no lock to take
+    reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
+    with contextlib.ExitStack() as stack:
+        if path is not None:
+            stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
+        info = ctx.statvfs(ctx.root)
+        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB)
+        now = ctx.now()
+        need = admission.claim_mib(fresh, grants, reserve, now, floor, requested["disk_mib"])
+        if need > 0:
+            fs = diskledger.filesystem(ctx.root)
+            evictable = _measured_evictable(ctx, path, fs, now) if path is not None else 0
+            net = max(0, evictable - diskledger.held(path, fs, ctx.root)) if path is not None else 0
+            if need * MIB > net:
+                raise admission.refusal(
+                    admission.TRANSIENT_SHORTAGE, "not enough room on this host for disk_mib now", ["disk_mib"],
+                    admission.room(fresh, grants, reserve, now, floor, net / MIB),
+                    admission.static_capacity(fresh, reserve), requested, grants)
+            diskledger.claim(path, ctx.root, gid, fs, need * MIB)
+        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
+
+
+def _measured_evictable(ctx, path, fs, now):
+    """The evictable bytes on `fs` measured now (imagedisk.snapshot, which writes `inventory.json`); 0 when the store
+    is not bound or the daemon does not answer."""
+    from . import imagedisk  # imagedisk imports the image modules, some of which import this one
+    try:
+        anchor = imagestore.read_json(path / "anchor.json")
+        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+            return 0
+        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now)
+    except (imagestore.Unusable, OSError, ValueError, ProgonError):
+        return 0
+    return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)
+
+
 def _acquire_result(ctx, grant, token):
     # `features` names the optional protocol capabilities of this server (protocol §3), so a client knows before
     # `start` whether a key it would send is understood; a server without the field has none of them.
     return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
-            "activation_deadline": grant["activation_deadline"], "features": features(ctx)}
+            "activation_deadline": grant["activation_deadline"], "features": features(ctx, grant)}
 
 
 # ---- authentication, reconcile, deadlines ---------------------------------------
@@ -425,6 +529,12 @@ def require_state(grant, *states):
 
 def status(ctx, owner):
     validate_text("owner", owner)
+    if _snapshot_stale(ctx, ctx.now()):
+        # Nothing else refreshes the snapshot on an idle VM, and a room that counts nothing evictable keeps clients
+        # from its acquire: the detached gc pass of `acquire` (one at a time) measures it, and a later `status` counts
+        # it. This answer is not held up and asks Docker nothing.
+        from . import release  # release depends on this module
+        (ctx.spawn_gc or release.spawn_gc)(ctx)
     grants = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, grants)
     grants = store.list_grants(ctx.root)
@@ -435,10 +545,16 @@ def status(ctx, owner):
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
-    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor),
+    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor,
+                                   admission.evictable_mib(ctx.config, ctx.root, ctx.now())),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
-            "network_ipv6": _network_ipv6(ctx)}
+            "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx)}
+
+
+def _image_build(ctx):
+    from .imageready import status_field  # imageready imports buildkit, which imports this module
+    return status_field(ctx)
 
 
 def diagnostics(ctx, gid, token):

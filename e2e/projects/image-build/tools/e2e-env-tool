@@ -1,0 +1,4 @@
+#!/bin/sh
+# A tool the run's prepare step copies into a directory of its own and names in PATH through $PROGON_ENV
+# (e2e/.progon/image-build-run.toml): it runs a container through the run's broker and prints what it printed.
+exec docker run --rm busybox:latest echo e2e-through-the-broker

@@ -1,0 +1,49 @@
+# Kinds of e2e/projects/image-build (e2e/.progon/image-build.toml): `image` in [defaults], `image_build` in some kinds.
+# unit: the chain base -> app (e2e/.progon/images), built on its VM each set (a new file in base: a key no VM has).
+#   base names its external image through an ARG with its default (debian:${DEBIAN_TAG}, bookworm-slim), uses a cache
+#   mount, a heredoc file with --chmod and an ONBUILD trigger; app has a stage 0, a stage named `alpine` like the
+#   external image, COPY --from by index, by that name, from busybox:musl (static) and from alpine:3.20, a mount of
+#   alpine:3.20, COPY --chmod and a heredoc RUN. checks/image.sh passes only when each marker of those is in the image
+#   with its own content: one test, exit 0, both folders built. (Two roots of one VM have a row of their own, one
+#   folder: e2e/expect/image-build-roots.toml.)
+# again: the same key on the same VM, once unit's grant is released: nothing built, both folders present, the same
+#   image ids as unit's.
+# plain: a kind without image_build runs in the image of [defaults]: the run's image is debian:bookworm-slim as the
+#   profile writes it (meta.image), it has no image stage (no meta.image_build), checks/plain.sh passes there.
+project = "image-build"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "base"
+
+[[row]]
+kind = "unit"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["dash"]
+images = { base = "built", app = "built" }
+summary_lines = ["image base: built ", "image app: built "]
+
+[[row]]
+kind = "again"
+same_vm_as = "image-build unit"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["dash"]
+images = { base = "present", app = "present" }
+same_image_ids = true
+summary_lines = ["image base: present ", "image app: present "]
+
+[[row]]
+kind = "plain"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+versions = ["dash"]
+image_reference = "debian:bookworm-slim"
+no_image_build = true

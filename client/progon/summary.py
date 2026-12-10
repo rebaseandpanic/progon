@@ -229,6 +229,8 @@ def summary_lines(report):
     lines += ["WARNING: " + warning for warning in meta.get("warnings") or []]
     if meta.get("image"):
         lines.append(image_line(meta["image"]))
+    lines += image_build_lines(meta.get("image_build"))
+    lines += image_failure_lines(meta.get("image_build"), meta["run_id"])
     if meta.get("tool"):
         lines.append("tool: %s %s" % (meta["tool"]["name"], meta["tool"]["version"]))
 
@@ -1144,3 +1146,103 @@ def live_survivor_line(row):
     if row["replacement"]:
         text += " -> " + row["replacement"]
     return text
+
+
+def image_build_lines(image_build):
+    """One line per folder of the image stage's chain: `image <folder>: built <key12> in <N>s`, `present <key12>`,
+    `waited <key12> <N>s`, with `, registry not checked` when the VM could not ask a base's registry."""
+    lines = []
+    for image in (image_build or {}).get("images") or []:
+        key = (image.get("key") or "?")[:12]
+        seconds = int(image.get("seconds") or 0)
+        result = image.get("result")
+        if result == "built":
+            text = "image %s: built %s in %ds" % (image["folder"], key, seconds)
+        elif result == "waited":
+            text = "image %s: waited %s %ds" % (image["folder"], key, seconds)
+        else:
+            text = "image %s: present %s" % (image["folder"], key)
+        if image.get("registry_checked") is False:
+            text += ", registry not checked"
+        lines.append(text)
+    return lines
+
+
+def image_failure_lines(image_build, run_id):
+    """A failed image stage: the folder and step it failed at, the last lines of its build output, the folders whose
+    full log did not arrive, and where the full log is."""
+    image_build = image_build or {}
+    error = image_build.get("error")
+    lines = []
+    if error:
+        folder = error.get("folder") or image_build.get("final")
+        at = " at step %s" % error["step"] if error.get("step") is not None else ""
+        why = ""
+        if error.get("code") == "image_build_timeout":
+            why = (" while it waited for another run's build of the image (image_build_timeout_seconds; that build "
+                   "goes on)" if error.get("mode") == "wait" else " (the build took longer than "
+                   "image_build_timeout_seconds)")
+        elif error.get("code") == "image_grant_closed" and "cancel" in (error.get("message") or ""):
+            why = " (the run was cancelled)"
+        lines.append("image %s: %s%s%s%s" % (folder, error.get("code"), why, at,
+                                            ", the last lines of its build:" if error.get("tail") else ""))
+        lines += ["  | " + line for line in error.get("tail") or []]
+    logs = {log["folder"]: log for log in image_build.get("logs") or []}
+    for folder in image_build.get("log_incomplete") or []:
+        log = logs.get(folder) or {}
+        lines.append("image %s: the full build log did not arrive (%s of %s bytes kept)"
+                     % (folder, log.get("kept", 0), log.get("size", "?")))
+    if lines:
+        lines.append("build log: progon show %s --build-log" % run_id)
+    return lines
+
+
+def build_log_lines(run_dir, report):
+    """`progon show <run> --build-log`: each folder of the image stage, its build log as the run kept it, or why
+    there is none: no build in this run (present, waited for) with its key, a build that had not started its steps,
+    a log that did not arrive (with the failure's code and its last lines). Of a failed stage only the folder its
+    error names (the final one when it names none) is `not built`: the outcome of a failed stage reports no result
+    of the other folders, so their heading claims none."""
+    meta = report.get("meta") or {}
+    image_build = meta.get("image_build")
+    if not image_build:
+        return ["run %s has no image stage: its kind builds no image (image_build), or the stage never began"
+                % meta.get("run_id")]
+    images = {image["folder"]: image for image in image_build.get("images") or []}
+    logs = {log["folder"]: log for log in image_build.get("logs") or []}
+    error = image_build.get("error") or {}
+    failed = (error.get("folder") or image_build.get("final")) if error else None  # the folder the failure names
+    folders = list(images) + [folder for folder in logs if folder not in images]
+    if error.get("folder") and error["folder"] not in folders:
+        folders.append(error["folder"])
+    lines = []
+    for folder in folders:
+        image, log = images.get(folder), logs.get(folder)
+        if image and image.get("result") in ("present", "waited"):
+            lines.append("image %s: no build in this run (%s), key %s"
+                         % (folder, "the VM had the image" if image["result"] == "present"
+                            else "another run on the VM built it", image.get("key")))
+            continue
+        path = Path(run_dir) / "image" / (folder + ".log")
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        if image:
+            state = "built, key %s" % image.get("key")
+        elif folder == failed:
+            state = "not built (%s)" % (error.get("code") or "failed")
+        else:
+            state = "result not reported (the stage failed)"
+        incomplete = folder in (image_build.get("log_incomplete") or [])
+        if log is None or (incomplete and not text):
+            lines.append("image %s: %s; the full build log did not arrive" % (folder, state))
+            if folder == failed:
+                lines += ["  | " + line for line in error.get("tail") or []]
+            continue
+        lines.append("== image %s: %s%s ==" % (folder, state, ", log incomplete (%s of %s bytes)"
+                                                % (log["kept"], log["size"]) if incomplete else ""))
+        if text:
+            lines += text.splitlines()
+        elif folder == failed and (error.get("mode") == "wait" or not error.get("step")):
+            lines.append("(the build had not started its steps)")
+        else:
+            lines.append("(the log is empty)")
+    return lines

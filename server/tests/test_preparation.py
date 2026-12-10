@@ -613,6 +613,10 @@ class PullTest(unittest.TestCase):
                     preparation.pull(self.root, self.grant, reference, native=native)
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(native.pulls, [])
+                if free is not None:  # refused after an eviction that found nothing, with the numbers
+                    self.assertEqual(caught.exception.details, {"available_bytes": free,
+                                                                "required_bytes": 5 * GIB + 1024 * 1024 * 1024,
+                                                                "evictable_bytes": 0})
 
     def test_closed_grant_cannot_prepare(self):
         write_grant(self.root, state="released")
@@ -654,6 +658,126 @@ class PullTest(unittest.TestCase):
         with self.assertRaises(BrokerError) as caught:
             preparation.reference_from_query({"fromSrc": ["-"]})
         self.assertEqual(caught.exception.code, "invalid_pull")
+
+
+class AdmissionEvictionTest(unittest.TestCase):
+    """The ordinary steps' threshold (the floor plus the grant's budget on the root's filesystem) is today's whatever
+    the other grants' reserves; short of it, what the image store keeps there is evicted first; the image steps' line
+    counts the other live reserves of the same filesystem only."""
+
+    def setUp(self):
+        from types import SimpleNamespace
+        from progon_server import config, diskledger, imagestore, store
+        from tests.support import FakeClock, FakeDocker
+        self.root = make_root(disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root, disk_mib=1024)
+        self.config = config.load(self.root)
+        directory = Path(self.config.image_store)
+        directory.mkdir(mode=0o700)
+        (directory / "format").write_text("%d\n" % imagestore.FORMAT)
+        self.docker = FakeDocker(FakeClock())
+        self.docker.info["DockerRootDir"] = str(self.root)  # the daemon's data on the root's filesystem
+        (directory / "anchor.json").write_text(json.dumps({"daemon_id": self.docker.info["ID"],
+                                                           "path": str(directory)}))
+        self.bound = imagestore.Store(directory, self.docker.info["ID"])
+        self.native = FakeNative()
+        self.native.eviction_docker = self.docker
+        self.required = preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(self.grant).disk_bytes
+        untag = self.docker.untag_image
+
+        def freeing(tag):  # the daemon's filesystem gets the image's bytes back
+            size = (self.docker.images.get(tag) or {}).get("Size", 0)
+            done = untag(tag)
+            if done:
+                self.native.free_bytes += size
+            return done
+        self.docker.untag_image = freeing
+        diskledger.publish(self.config, self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
+        store.open_path(self.root, GID).touch()
+        self.SimpleNamespace, self.diskledger, self.store = SimpleNamespace, diskledger, store
+
+    def key(self, n, size):
+        from progon_server import imagestore
+        key, image = ("%x" % n) * 64, "sha256:" + ("%x" % (n + 1)) * 64
+        self.docker.images[imagestore.image_reference(key)] = {"Id": image, "Size": size, "Config": {"Labels": {}}}
+        self.bound.write_record(key, {"key": key, "image_id": image, "used_at": "2026-01-0%dT00:00:00Z" % n,
+                                      "projects": [["demo", "app"]]})
+        return key
+
+    def keys(self):
+        return sorted(tag for tag in self.docker.images if tag.startswith("progon-image:"))
+
+    def neighbour(self, budget, fs=None):
+        """A live ordinary grant of another root of the daemon, its reserve on `fs` (default the root's)."""
+        other = self.root / "other-root"
+        (other / "state" / "grants").mkdir(parents=True, exist_ok=True)
+        self.store.open_path(other, "f" * 32).touch()
+        self.diskledger.publish(self.config, other, "f" * 32, budget)
+        if fs is not None:
+            path = self.diskledger.reserve_path(self.bound.path, other, "f" * 32)
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), fs=fs)))
+
+    def admit(self, free):
+        self.native.free_bytes = free
+        with preparation.preparation_lock(self.root, self.grant):
+            preparation._admit(self.root, preparation.Grant.from_record(self.grant), self.native)
+
+    def room(self, free):
+        from progon_server import imagedisk
+        statvfs = lambda path: self.SimpleNamespace(f_bavail=self.native.free_bytes, f_frsize=1)  # noqa: E731
+        self.native.free_bytes = free
+        return imagedisk.Room(self.bound, self.docker, GID, "demo", preparation.DISK_FLOOR_BYTES, statvfs=statvfs)
+
+    def test_on_the_same_data_the_image_line_refuses_and_the_ordinary_threshold_admits_without_eviction(self):
+        epsilon = 1024 * 1024
+        self.neighbour(preparation.Grant.from_record(self.grant).disk_bytes + 2 * epsilon)  # its unused reserve is more than the slack
+        key = self.key(1, 64 * GIB)
+        self.admit(self.required + epsilon)  # today's threshold: admitted, nothing evicted
+        self.assertEqual(self.keys(), ["progon-image:" + key])
+        room = self.room(self.required + epsilon)
+        room.require("docker", str(self.root))  # the image step's line: it evicts to reach it
+        self.assertEqual(self.keys(), [])
+        with self.assertRaises(Exception) as raised:
+            self.room(self.required + epsilon).require("docker", str(self.root))  # nothing left to evict
+        self.assertEqual(raised.exception.code, "image_insufficient_disk")
+        self.assertEqual(raised.exception.details["fs"], "docker")
+        self.assertEqual(raised.exception.details["required_bytes"],
+                         preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(self.grant).disk_bytes + 2 * epsilon)
+        self.assertEqual(raised.exception.details["evictable_bytes"], 0)
+
+    def test_the_ordinary_threshold_holds_on_both_sides_of_its_boundary(self):
+        self.neighbour(500 * GIB)
+        self.admit(self.required)  # admitted as today, whatever the other reserves
+        with self.assertRaises(BrokerError) as raised:
+            self.admit(self.required - 1)  # nothing evictable: refused with the numbers
+        self.assertEqual(raised.exception.code, "insufficient_disk")
+        self.assertEqual(raised.exception.details, {"available_bytes": self.required - 1,
+                                                    "required_bytes": self.required, "evictable_bytes": 0})
+
+    def test_reserves_of_another_filesystem_change_neither_threshold(self):
+        self.neighbour(500 * GIB, fs=os.stat(self.root).st_dev + 1)
+        self.admit(self.required)
+        self.room(preparation.DISK_FLOOR_BYTES).require("docker", str(self.root))
+
+    def test_an_ordinary_pull_short_of_room_evicts_and_goes_on_in_the_same_call(self):
+        self.key(1, 2 * GIB)
+        self.native.free_bytes = self.required - GIB
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(self.keys(), [])
+        self.assertEqual(len(self.native.pulls), 1)
+        self.assertEqual(ids(result), {"image_id": image_id("c"), "pulled": True})
+        events = self.store.read_grant(self.root, GID).get("events") or []
+        evicted = [event for event in events if event["kind"] == "image_evicted"]
+        self.assertEqual(evicted[0]["details"]["evicted"], 1)
+
+    def test_an_ordinary_step_eviction_cannot_help_is_refused_with_the_numbers(self):
+        self.key(1, GIB // 2)
+        with self.assertRaises(BrokerError) as raised:
+            self.admit(self.required - GIB)
+        self.assertEqual(raised.exception.code, "insufficient_disk")
+        self.assertEqual(raised.exception.details, {"available_bytes": self.required - GIB // 2,
+                                                    "required_bytes": self.required, "evictable_bytes": 0})
 
 
 class RecoveryTest(unittest.TestCase):

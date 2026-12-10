@@ -6,14 +6,19 @@ import fcntl
 import json
 import os
 import re
+import shutil
+import tempfile
 import threading
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import grants, history, store
 from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, held_history_lock, host_sample,
                            make_tar)
 
+MIB = 1024 * 1024
 REFUSAL_KEYS = {"v", "kind", "at", "owner", "project", "cpu", "memory_mib", "disk_mib", "refusal", "resources"}
 
 
@@ -103,6 +108,332 @@ class AcquireTest(unittest.TestCase):
     def test_invalid_budget_is_a_usage_error(self):
         code, document = self.site.acquire(cpu="0")
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
+
+class AcquireReserveTest(unittest.TestCase):
+    """A grant's reserve in the daemon's disk ledger (protocol §4): one per grant, whatever its replays."""
+
+    def setUp(self):
+        self.site = Site(self)
+
+    def reserves(self):
+        directory = self.site.image_store / "reserves"
+        return sorted(os.listdir(directory)) if directory.is_dir() else []
+
+    def acquire(self, *extra):
+        code, document, _ = self.site.call("acquire", "--owner", "alice", "--request-key", "request-1", "--project",
+                                           "demo", "--task", "unit", "--cpu", "2", "--memory-mib", "2048",
+                                           "--disk-mib", "1024", *extra)
+        return code, document
+
+    def test_an_acquire_publishes_the_grants_whole_budget_on_its_roots_filesystem(self):
+        code, document = self.acquire()
+        self.assertEqual(code, 0, document)
+        names = self.reserves()
+        self.assertEqual(len(names), 1)
+        self.assertTrue(names[0].endswith("-%s.json" % document["grant_id"]))
+        reserve = json.loads((self.site.image_store / "reserves" / names[0]).read_text())
+        self.assertEqual((reserve["grant_id"], reserve["budget_bytes"], reserve["used_bytes"]),
+                         (document["grant_id"], 1024 * 1024 * 1024, 0))
+        self.assertEqual(reserve["fs"], os.stat(self.site.root).st_dev)
+        self.assertEqual(reserve["marker_path"], str(store.open_path(self.site.root, document["grant_id"])))
+
+    def test_a_replay_with_or_without_the_image_build_flag_writes_no_second_reserve(self):
+        code, first = self.acquire()
+        self.assertEqual(code, 0, first)
+        code, document = self.acquire("--image-build")  # the flag changed: not the same request
+        self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
+        self.assertEqual(len(self.reserves()), 1)
+        code, document = self.acquire()  # the same request again: the same grant
+        self.assertEqual((code, document["grant_id"], document["replayed"]), (0, first["grant_id"], True))
+        self.assertEqual(len(self.reserves()), 1)
+        self.assertEqual(len(store.list_grants(self.site.root)), 1)  # no grant of the other flag was made
+
+
+class EvictableAdmissionTest(unittest.TestCase):
+    """Admission counts what the image store could evict on the root's filesystem (protocol §4): two roots of one
+    daemon and one filesystem, the claim of a grant that fits only with it, from its acquire to its release."""
+
+    def setUp(self):
+        from progon_server import buildkit, imagestore
+        from tests.test_buildkit import BUILDKIT_TOML
+        from tests.test_imageready import SUBIDS
+        files = Path(tempfile.mkdtemp(prefix="progon-subid-"))
+        self.addCleanup(shutil.rmtree, files, True)
+        for name in ("subuid", "subgid"):  # the runner has subordinate ids: `status.image_build` is ready
+            (files / name).write_text(SUBIDS)
+            patcher = mock.patch.object(buildkit, "SUB%s_FILE" % name[3:].upper(), str(files / name))
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.a = Site(self, toml=BUILDKIT_TOML)
+        self.b = Site(self, toml="image_store = %s\n%s" % (json.dumps(str(self.a.image_store)), BUILDKIT_TOML))
+        self.b.docker, self.b.clock, self.b.elapsed = self.a.docker, self.a.clock, self.a.elapsed  # one daemon
+        self.docker, self.clock = self.a.docker, self.a.clock
+        self.docker.info["DockerRootDir"] = str(self.a.root)  # its images on the roots' filesystem
+        directory = self.a.image_store
+        (directory / "format").write_text("%d\n" % imagestore.FORMAT)
+        (directory / "anchor.json").write_text(json.dumps({"daemon_id": self.docker.info["ID"],
+                                                           "path": str(directory)}))
+        self.bound = imagestore.Store(directory, self.docker.info["ID"])
+        self.free = (5120 + 1024) * MIB  # the reserve of server.toml plus 1 GiB: each root's room is 1024 MiB
+        self.fact = {}  # tag -> the bytes its removal really frees (default: its Size)
+        self.samples = 0
+        untag = self.docker.untag_image
+
+        def freeing(tag):
+            size = self.fact.get(tag, (self.docker.images.get(tag) or {}).get("Size", 0))
+            done = untag(tag)
+            if done:
+                self.free += size
+            return done
+        self.docker.untag_image = freeing
+        self.statvfs = lambda path: SimpleNamespace(f_bavail=self.free, f_frsize=1)
+        for site in (self.a, self.b):
+            self.wire(site)
+
+    def wire(self, site):
+        make = site.context
+
+        def sample(ctx, grants):
+            self.samples += 1
+            return host_sample(disk_free_mib=self.free / MIB)
+
+        def context(root, config):
+            ctx = make(root, config)
+            ctx.sampler, ctx.statvfs = sample, self.statvfs
+            return ctx
+        site.context = context
+
+    def key(self, n, size_mib):
+        from progon_server import imagestore
+        key = ("%x" % n) * 64
+        image = "sha256:" + ("%x" % (n + 1)) * 64
+        self.docker.images[imagestore.image_reference(key)] = {"Id": image, "Size": size_mib * MIB,
+                                                               "Config": {"Labels": {}}}
+        self.bound.write_record(key, {"key": key, "image_id": image, "used_at": "2026-01-0%dT00:00:00Z" % n,
+                                      "projects": [["demo", "app"]]})
+        return imagestore.image_reference(key)
+
+    def step(self, gid, extra_mib):
+        """An image step of grant `gid` on the roots' filesystem that adds `extra_mib` (imagedisk.Room)."""
+        from progon_server import imagedisk
+        room = imagedisk.Room(self.bound, self.docker, gid, "demo", 5120 * MIB, statvfs=self.statvfs,
+                              device=lambda path: os.stat(path).st_dev, clock=self.clock)
+        room.require("docker", str(self.a.root), extra_mib * MIB)
+
+    def acquire(self, site, disk_mib, key="request-1"):
+        return site.acquire(key=key, disk=str(disk_mib))
+
+    def status(self, site):
+        return site.ok(site.call("status", "--owner", "alice"))
+
+    def claims(self):
+        directory = self.a.image_store / "claims"
+        return {json.loads(path.read_text())["grant_id"]: json.loads(path.read_text())["bytes"] // MIB
+                for path in sorted(directory.glob("*.json"))} if directory.is_dir() else {}
+
+    def test_one_claim_from_acquire_through_its_step_to_its_release(self):
+        self.key(1, 8192)
+        self.key(2, 8192)
+        self.step("0" * 32, 0)  # a step that needs nothing: the snapshot is written all the same
+        # (a) the room counts the evictable space: 1024 MiB free beyond the reserve, 16384 MiB evictable
+        self.assertEqual(self.status(self.a)["room"]["disk_mib"], 1024 + 16384)
+        # (b) two roots at once count on the same bytes: b is admitted on the snapshot, a claims first, and b's
+        # claim, measured again under ledger.lock, would be more than is left
+        real, made = grants.admission.claim_mib, {}
+
+        def a_first(*arguments):
+            if not made:  # b's first call, right after its admission: a's whole acquire comes in between
+                made["started"] = True
+                made["a"] = self.acquire(self.a, 3072)
+            return real(*arguments)
+        with mock.patch.object(grants.admission, "claim_mib", a_first):
+            code, refused = self.acquire(self.b, 16384)
+        code_a, first = made["a"]
+        self.assertEqual(code_a, 0, first)
+        self.assertEqual(code, 10, refused)
+        self.assertEqual((refused["error"]["code"], refused["error"]["details"]["kind"],
+                          refused["error"]["details"]["resources"]),
+                         ("insufficient_capacity", "transient_shortage", ["disk_mib"]))
+        self.assertEqual(store.list_grants(self.b.root), [])
+        self.assertEqual(self.claims(), {first["grant_id"]: 3072 - 1024})  # b left no claim
+        # (a) the grant's step goes on: it evicts the older key, which frees 1024 MiB instead of its 8192 estimate
+        reference = "progon-image:" + "1" * 64
+        self.fact[reference] = 1024 * MIB
+        self.step(first["grant_id"], 1536)
+        self.assertNotIn(reference, self.docker.images)
+        # (c) the claim is smaller by what was freed as measured, not by the estimate: the other root sees that rest
+        self.assertEqual(self.claims(), {first["grant_id"]: 2048 - 1024})
+        room_b = self.status(self.b)["room"]["disk_mib"]
+        self.assertEqual(room_b, (2048) + (8192 - 1024 - 3072))  # free beyond the reserve + evictable − claim − a's
+        code, refused = self.acquire(self.b, 10240)
+        self.assertEqual((code, refused["error"]["code"]), (10, "insufficient_capacity"))
+        # (d) the grant is released before any other step: its claim and reserve go, the other root gets that volume
+        self.a.ok(self.a.call("release", *self.a.cred(first)))
+        self.assertEqual(self.claims(), {})
+        self.assertEqual(self.status(self.b)["room"]["disk_mib"], 2048 + 8192)
+        code, second = self.acquire(self.b, 10240)
+        self.assertEqual(code, 0, second)
+        self.assertEqual(self.claims(), {second["grant_id"]: 10240 - 2048})
+
+    def test_the_snapshot_is_written_by_a_step_and_by_a_claiming_acquire_and_status_only_reads_it(self):
+        from tests.test_imageready import CountingDocker
+        self.a.spawned = []  # the gc pass status or acquire starts is recorded, not run: only their own writes count
+        self.key(1, 4096)
+        field = self.status(self.a)["image_build"]
+        self.assertEqual((field["state"], field["evictable_mib"], field["measured_at"]), ("ready", 0, None))
+        self.step("0" * 32, 0)  # no eviction: written all the same
+        stepped = store.iso(self.clock())
+        field = self.status(self.a)["image_build"]
+        self.assertEqual((field["evictable_mib"], field["measured_at"]), (4096, stepped))
+        self.clock.advance(10)
+        code, document = self.acquire(self.a, 2048)  # fits only with the evictable space: measured again
+        self.assertEqual(code, 0, document)
+        claimed = store.iso(self.clock())
+        self.assertEqual(self.claims(), {document["grant_id"]: 1024})
+        counting = CountingDocker(self.docker)
+        self.a.docker = counting
+        samples = self.samples
+        reply = self.status(self.a)
+        self.assertEqual((reply["image_build"]["evictable_mib"], reply["image_build"]["measured_at"]),
+                         (4096, claimed))
+        self.assertEqual(counting.calls, [])  # status asks Docker nothing for it
+        self.assertEqual(self.samples, samples + 1)  # and samples the host once, as before
+        room = reply["room"]["disk_mib"]
+        self.clock.advance(300)  # 300 s after the snapshot: still fresh
+        self.assertEqual(self.status(self.a)["room"]["disk_mib"], room)
+        self.clock.advance(1)  # 301 s: stale, nothing added
+        self.assertEqual(self.status(self.a)["room"]["disk_mib"], room - (4096 - 1024))
+        self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)
+
+    def inventory(self):
+        path = self.a.image_store / "inventory.json"
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def write_inventory(self, seconds_ago, evictable_bytes):
+        store.write_json(self.a.image_store / "inventory.json", {
+            "measured_at": store.iso(self.clock() - seconds_ago),
+            "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": evictable_bytes}]})
+
+    def counted_status(self):
+        """`status` of root a with every Docker call recorded: (reply, the calls)."""
+        from tests.test_imageready import CountingDocker
+        counting = CountingDocker(self.docker)
+        self.a.docker = counting
+        try:
+            return self.status(self.a), counting.calls
+        finally:
+            self.a.docker = self.docker
+
+    def test_a_disk_refusal_on_a_missing_or_stale_snapshot_measures_again_and_admits_with_a_claim(self):
+        self.a.spawned = []  # no gc pass in acquire: nothing else refreshes the snapshot
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                self.free = (5120 + 1024) * MIB
+                reference = self.key(1, 4096)
+                if seconds_ago is not None:
+                    self.step("0" * 32, 0)  # the snapshot counts the key...
+                    self.clock.advance(seconds_ago)  # ...until it is stale
+                self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)  # the room counts nothing
+                code, document = self.acquire(self.a, 2048, key="request-%d" % n)  # 1024 MiB beyond the free room
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.claims(), {document["grant_id"]: 1024})
+                self.assertEqual(self.inventory(), {
+                    "measured_at": store.iso(self.clock()),
+                    "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": 4096 * MIB}]})
+                # an ordinary step of the grant then evicts the key and settles its claim
+                self.step(document["grant_id"], 1536)
+                self.assertNotIn(reference, self.docker.images)
+                self.assertEqual(self.claims(), {})
+                self.a.ok(self.a.call("release", *self.a.cred(document)))
+
+    def test_a_disk_refusal_on_a_missing_or_stale_snapshot_with_nothing_evictable_stands_on_the_fresh_numbers(self):
+        self.a.spawned = []
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                (self.a.image_store / "inventory.json").unlink(missing_ok=True)
+                if seconds_ago is not None:
+                    self.write_inventory(seconds_ago, 4096 * MIB)  # what it counted is gone since
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["image_build"]["evictable_mib"], calls), (0, []))  # status measures nothing
+                code, refused = self.acquire(self.a, 2048, key="request-%d" % n)
+                self.assertEqual(code, 10, refused)
+                details = refused["error"]["details"]
+                self.assertEqual((refused["error"]["code"], details["kind"], details["resources"],
+                                  details["room"]["disk_mib"]),
+                                 ("insufficient_capacity", "transient_shortage", ["disk_mib"], 1024))
+                self.assertEqual(self.inventory(), {"measured_at": store.iso(self.clock()), "filesystems": []})
+                self.assertEqual(store.list_grants(self.a.root), [])
+                self.assertEqual(self.claims(), {})
+                self.clock.advance(1)
+
+    def test_a_disk_refusal_on_a_fresh_snapshot_is_not_measured_again(self):
+        self.a.spawned = []
+        self.key(1, 4096)  # evictable now, but the fresh snapshot says nothing is
+        self.write_inventory(10, 0)
+        written = self.inventory()
+        code, refused = self.acquire(self.a, 2048)
+        self.assertEqual((code, refused["error"]["details"]["resources"]), (10, ["disk_mib"]))
+        self.assertEqual(self.inventory(), written)
+        self.assertEqual(self.claims(), {})
+
+    def test_gc_writes_the_snapshot_after_its_lifecycle_and_a_failure_to_write_it_does_not_fail_the_pass(self):
+        from progon_server.errors import ProgonError
+        self.a.spawned = []  # only the test's own passes run
+        self.key(1, 4096)
+        self.assertIsNone(self.inventory())
+        document = self.a.ok(self.a.call("gc"))
+        self.assertIsNotNone(document["image_store"]["removed"])
+        self.assertEqual(self.inventory(), {
+            "measured_at": store.iso(self.clock()),
+            "filesystems": [{"st_dev": os.stat(self.a.root).st_dev, "evictable_bytes": 4096 * MIB}]})
+        reply, calls = self.counted_status()
+        self.assertEqual((reply["image_build"]["evictable_mib"], calls), (4096, []))
+        written = self.inventory()
+        self.clock.advance(301)
+
+        def unanswered():
+            raise ProgonError("docker_unavailable", "the daemon does not answer")
+        with mock.patch.object(self.docker, "unique_sizes", unanswered):
+            document = self.a.ok(self.a.call("gc"))
+        self.assertIsNotNone(document["image_store"]["removed"])
+        self.assertEqual(self.inventory(), written)  # left to the next pass
+        self.assertEqual(self.status(self.a)["image_build"]["evictable_mib"], 0)
+        self.a.ok(self.a.call("gc"))
+        self.assertEqual(self.inventory()["measured_at"], store.iso(self.clock()))
+
+    def test_status_on_a_missing_or_stale_snapshot_starts_the_gc_pass_and_a_later_status_counts_what_it_measured(self):
+        """A VM whose room for the budget exists only through evictable images, with nothing that refreshed the
+        snapshot: clients choose VMs by `status`, so `status` starts the detached gc pass that measures it."""
+        self.a.spawned = []  # a started pass is recorded; the test runs it as the detached process would
+        for n, (label, seconds_ago) in enumerate((("missing", None), ("older than 300 s", 301))):
+            with self.subTest(label):
+                self.a.spawned.clear()
+                self.key(1, 4096)
+                (self.a.image_store / "inventory.json").unlink(missing_ok=True)
+                if seconds_ago is not None:
+                    self.write_inventory(seconds_ago, 4096 * MIB)
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["room"]["disk_mib"], reply["image_build"]["evictable_mib"]), (1024, 0))
+                self.assertEqual(calls, [])  # its own answer asks Docker nothing
+                self.assertEqual(self.a.spawned, [self.a.root])  # the pass is started, not waited for
+                self.a.ok(self.a.call("gc", "--detached"))  # that pass
+                self.clock.advance(300)  # what it wrote is still fresh
+                reply, calls = self.counted_status()
+                self.assertEqual((reply["room"]["disk_mib"], reply["image_build"]["evictable_mib"], calls),
+                                 (1024 + 4096, 4096, []))
+                self.assertEqual(self.a.spawned, [self.a.root])  # a fresh snapshot starts no pass
+                code, document = self.acquire(self.a, 2048, key="request-%d" % n)  # 1024 MiB beyond the free room
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.claims(), {document["grant_id"]: 1024})
+                self.a.ok(self.a.call("release", *self.a.cred(document)))
+                self.clock.advance(1)
+
+    def test_status_starts_no_gc_pass_without_a_bound_image_store(self):
+        self.a.spawned = []
+        (self.a.image_store / "anchor.json").unlink()
+        self.status(self.a)
+        self.assertEqual(self.a.spawned, [])
 
 
 class DeadlineTest(unittest.TestCase):

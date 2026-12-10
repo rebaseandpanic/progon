@@ -11,8 +11,9 @@ through the grant's Docker broker and removed on exit, failure and interruption.
 """
 
 import shlex
+from pathlib import Path
 
-from . import since, state
+from . import errors, since, state
 from .adapters.base import TestContext
 from .profile import BUILDKIT_ENV, RUNNER_PREFIXES, RUNNER_VARIABLES
 
@@ -20,6 +21,9 @@ RESULTS = "/work/results"
 PROGON_RESULTS = RESULTS + "/progon"
 SCRATCH = "/work/.progon"
 REPO = "/work/repo"
+# The broker's tools (its docker CLI, the compose plugin, the build transport): the server puts them first on the
+# run container's PATH (protocol §3).
+TOOLS = "/work/.progon-tools"
 SCRIPT_DIR = ".progon-run"  # inside the snapshot, i.e. /work/repo/.progon-run
 SCRIPT_NAME = "run.sh"
 SINCE_PATCH = "since.patch"  # in SCRIPT_DIR, with --since for a tool that sets needs_patch
@@ -475,6 +479,19 @@ STOP_LINES = [
     "trap 'progon_stop 143 TERM' TERM",
     "trap 'progon_stop 130 INT' INT",
 ]
+# The commands progon's runner script runs beside the shell's builtins, by what a run uses (the use names it in
+# MISSING_TOOLS). A kind with image_build checks them first, before any of them runs: its image is the project's own.
+RUNNER_TOOLS = ("mkdir", "date", "cut", "mv", "rm", "cat", "tail", "wc", "sleep", "kill")  # every run
+SINCE_TOOLS = ("git", "chmod", "env")  # --since with a tool that asks git for the change
+SINCE_LINES_TOOLS = ("awk", "sort", "head")  # and with a selection of lines
+STATE_TOOLS = ("cp",)  # a tool's state from the last run
+NETRC_TOOLS = ("awk", "chmod")  # credentials for downloads
+BASELINE_TOOLS = ("git", "patch")  # the baseline: either one
+# In the results directory when the image lacks some: one `<use>:<tool>` per line, `baseline:git|patch` for both.
+MISSING_TOOLS = "missing-tools.txt"
+USES = {"runner": "", "since": " for --since", "baseline": " for the baseline", "state": " for the tool's state",
+        "netrc": " for netrc credentials"}
+
 ACTIVITY_MAX = 300  # characters of activity.txt
 ACTIVITY_SECONDS = 5
 
@@ -487,8 +504,9 @@ class Paths:
     """Container paths the script uses. The defaults are the progon-server runner layout (/work, /work/repo, /work/results)."""
 
     def __init__(self, repo=REPO, results=RESULTS, scratch=SCRATCH, cgroup=CGROUP, proc_cgroup=PROC_CGROUP,
-                 host_psi=HOST_PSI):
+                 host_psi=HOST_PSI, tools=TOOLS):
         self.repo = repo
+        self.tools = tools  # the broker's tools directory (a test points it at a directory of its own)
         self.results = results
         self.progon = results + "/progon"
         self.scratch = scratch
@@ -512,9 +530,62 @@ def fixture_container(run_id, fixture):
     return "progon-%s-%s" % (run_id[-12:], fixture.name)
 
 
+def required_tools(profile, selection, state_files, baseline_patch):
+    """[(use, (tool, ...))] the runner script of this run runs: each one needed, or for the baseline either one."""
+    needed = [("runner", (tool,)) for tool in RUNNER_TOOLS]
+    since_tools = SINCE_TOOLS + (SINCE_LINES_TOOLS if selection.get("lines") else ())
+    if (selection.get("since") or {}).get("needs_patch") or selection.get("lines"):
+        needed += [("since", (tool,)) for tool in since_tools]
+    if state_files:
+        needed += [("state", (tool,)) for tool in STATE_TOOLS]
+    if getattr(profile, "netrc", False):
+        needed += [("netrc", (tool,)) for tool in NETRC_TOOLS]
+    if baseline_patch:
+        needed.append(("baseline", BASELINE_TOOLS))
+    return needed
+
+
+def _tools_check_lines(needed):
+    """Before anything else runs: the tools of `needed` the image's PATH lacks go to $R/MISSING_TOOLS and the runner
+    stops. Only the shell's builtins run here (`command -v`, `printf`, `[`)."""
+    lines = ["progon_missing="]
+    for use, alternatives in needed:
+        found = " || ".join("command -v %s >/dev/null 2>&1" % q(tool) for tool in alternatives)
+        lines.append("{ %s; } || progon_missing=\"$progon_missing %s:%s\"" % (found, use, "|".join(alternatives)))
+    lines += [
+        'if [ -n "$progon_missing" ]; then',
+        '  for progon_tool in $progon_missing; do printf \'%%s\\n\' "$progon_tool"; done > "$R/%s"' % MISSING_TOOLS,
+        "  exit %d" % STAGE_FAILED_EXIT,
+        "fi",
+    ]
+    return lines
+
+
+def missing_tools(results_dir):
+    """[(use, (tool, ...))] from the results of a runner that stopped for want of them; [] without the file."""
+    path = Path(results_dir) / MISSING_TOOLS
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return []
+    found = []
+    for line in text.splitlines():
+        use, colon, tools = line.strip().partition(":")
+        if colon and use in USES and tools:
+            found.append((use, tuple(tools.split("|"))))
+    return found
+
+
+def missing_tools_reason(missing):
+    """`image_tools_missing: the image lacks mkdir, git for --since; <hint>`: the start refusal of such a runner."""
+    named = ", ".join(" or ".join(tools) + USES[use] for use, tools in missing)
+    return "%s: the image lacks %s; %s" % (errors.IMAGE_TOOLS_MISSING, named, errors.IMAGE_TOOLS_HINT)
+
+
 def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=None, paths=None, narrowing=()):
     """The runner script. `narrowing`: the caller's narrowing arguments as the adapter took them, written one per line
-    to the file $PROGON_NARROWING names (empty without narrowing) for every stage."""
+    to the file $PROGON_NARROWING names (empty without narrowing) for every stage. A kind with image_build first
+    checks that its image has the tools the script runs (required_tools)."""
     paths = paths or Paths()
     state_files = state.files(adapter, profile, selection)
     state_dir = paths.results + "/" + state.RESULTS_DIR if state_files else None
@@ -529,6 +600,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "progon_cg=%s" % q(paths.cgroup),
         "progon_cg_self=%s" % q(paths.proc_cgroup),
         "progon_psi_host=%s" % q(paths.host_psi),
+    ]
+    if getattr(profile, "image_build", None):
+        lines += _tools_check_lines(required_tools(profile, selection, state_files, baseline_patch))
+    lines += [
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
         "PROGON_STAGE=none",
@@ -592,7 +667,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     ] + PROGON_RUN + PROGON_BOUNDED + PROGON_TOOL + STOP_LINES
     lines += _stop_collect_lines(adapter.stop_fragment(profile, selection, ctx))
     lines += _progress_function(adapter)
-    uses_broker = bool(profile.fixture) or bool(getattr(profile, "broker", False))
+    uses_broker = _uses_broker(profile)
     if uses_broker:
         lines += _network_function()
     if getattr(profile, "internal_network", False):
@@ -606,6 +681,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     env.update(profile.env)
     for name in sorted(env):
         lines.append("export %s=%s" % (name, q(env[name])))
+    lines += broker_path_lines(profile, paths)
     lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
     lines += [
         # A runtime directory of the user's own, unless the image or the profile names one (an empty one too: it
@@ -650,7 +726,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         lines += PREPARE_ENV_BEGIN
         for command in preparation:
             lines.append("run_step sh -c %s" % q("set -u; cd %s && %s" % (q(ctx.workdir), command)))
-        lines += prepare_env_load(profile)
+        lines += prepare_env_load(profile, paths)
         # a value $PROGON_ENV gave replaced the one with the words for IPv6: they are appended to it as well
         lines += _ipv6_lines(adapter.ipv6_options(profile, ctx))
         lines.append("stage_ok")
@@ -749,12 +825,29 @@ def _waited(fragment):
     return ["(", fragment, ") &", "progon_child=$!", 'wait "$progon_child"', "progon_child="]
 
 
+def _uses_broker(profile):
+    return bool(profile.fixture) or bool(getattr(profile, "broker", False))
+
+
+def broker_path_lines(profile, paths=None):
+    """In a kind with image_build and the broker: the broker's tools directory back in front of PATH when what was
+    just exported (the profile's `env`, a prepare step's $PROGON_ENV) put another directory there, so the broker's
+    docker is the one found at every step and the directories that PATH names follow it. Other kinds keep PATH as it
+    is set."""
+    if not (getattr(profile, "image_build", None) and _uses_broker(profile)):
+        return []
+    tools = q((paths or Paths()).tools)
+    return ['case "${PATH-}" in %s|%s:*) ;; "") PATH=%s; export PATH ;; *) PATH=%s:$PATH; export PATH ;; esac'
+            % (tools, tools, tools, tools)]
+
+
 # A `prepare` command runs in its own shell, so what it exports is lost. It can instead append `NAME=value`
 # lines to the file $PROGON_ENV; when the stage ends, the runner exports them for the tests (and the baseline).
 PREPARE_ENV_BEGIN = ['PROGON_ENV="$P/prepare.env"; : > "$PROGON_ENV"; export PROGON_ENV']
-def prepare_env_load(profile):
+def prepare_env_load(profile, paths=None):
     """Export the `NAME=value` lines a prepare step appended to $PROGON_ENV, but the names the profile may not set
-    either (profile.runner_variable, and the BuildKit variables of a buildkit run), which are logged and skipped."""
+    either (profile.runner_variable, and the BuildKit variables of a buildkit run), which are logged and skipped; then
+    put the broker's tools first in PATH again where broker_path_lines applies."""
     reserved = list(RUNNER_VARIABLES) + [prefix + "*" for prefix in RUNNER_PREFIXES]
     if getattr(profile, "buildkit", False):
         reserved += [name for name in BUILDKIT_ENV if not name.startswith(RUNNER_PREFIXES)]
@@ -767,7 +860,7 @@ def prepare_env_load(profile):
         % ("|".join(reserved), shlex.quote("progon: $PROGON_ENV sets %s, which progon sets itself; not exported\\n")),
         '  export "$progon_line"',
         'done < "$PROGON_ENV"',
-    ]
+    ] + broker_path_lines(profile, paths)
 
 
 def _state_lines(names, paths, state_dir):

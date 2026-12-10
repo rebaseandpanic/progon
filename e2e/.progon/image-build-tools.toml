@@ -1,0 +1,40 @@
+# e2e: what an image built from .progon/images must hold for progon's runner (e2e/projects/image-build): a minimal
+# image passes; one without sh, without a utility of the runner, without git (--since), without git and patch (a
+# baseline) is refused with the reason. The rows run this profile in its scenario tree (e2e/.work/image-build-tools):
+# `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+
+[kind.minimal]
+image_build = "minimal"
+prepare = [
+    '''v=$(busybox --help 2>&1 | head -n 1 | cut -d' ' -f2) && [ -n "$v" ] && echo "e2e-version: busybox $v"''',
+]
+[kind.minimal.selection]
+default = ["checks/minimal.sh"]
+
+[kind.no-sh]
+image_build = "no-sh"
+[kind.no-sh.selection]
+default = ["checks/unreached.sh"]
+
+[kind.no-wc]
+image_build = "no-wc"
+[kind.no-wc.selection]
+default = ["checks/unreached.sh"]
+
+# Cosmic Ray asks git for the change of --since in the run.
+[kind.since]
+adapter = "cosmic-ray"
+image_build = "no-git"
+
+# A baseline (--baseline-without) reverts its patch with git or patch.
+[kind.baseline]
+adapter = "python"
+image_build = "no-git-patch"
+[kind.baseline.options]
+mode = "unittest-files"
+pattern = "test_*.py"

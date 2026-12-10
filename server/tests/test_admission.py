@@ -1,6 +1,7 @@
 """Admission (protocol §4): room = measured free - reserve - startup debt - CPU floor debt; disk also minus unused
 budgets."""
 
+import os
 import shutil
 import tempfile
 import tomllib
@@ -156,6 +157,73 @@ class AdmitTest(unittest.TestCase):
             admission.admit(sample, [], RESERVE, NOW, {"cpu": 1.0, "memory_mib": 1024, "disk_mib": 1024}, FLOOR)
         self.assertEqual(caught.exception.details["resources"], ["inodes"])
         self.assertEqual(caught.exception.details["kind"], "transient_shortage")
+
+
+class EvictableRoomTest(unittest.TestCase):
+    """The disk room counts what the image store could evict on the root's filesystem (protocol §4): the fresh
+    snapshot's estimate there, less the live claims there and the other roots' unused reserves there, never below 0."""
+
+    GIB = 1024 ** 3
+
+    def setUp(self):
+        from progon_server import diskledger, imagestore
+        self.diskledger = diskledger
+        self.root = Path(tempfile.mkdtemp(prefix="progon-admission-root-")).resolve()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.image_store = Path(tempfile.mkdtemp(prefix="progon-admission-store-")).resolve()
+        self.addCleanup(shutil.rmtree, self.image_store, True)
+        (self.image_store / "format").write_text("%d\n" % imagestore.FORMAT)
+        (self.root / "server.toml").write_text('image_store = "%s"\n%s' % (self.image_store, SERVER_TOML))
+        self.config = config.load(self.root)
+        self.fs = os.stat(self.root).st_dev
+        self.sample = host_sample(disk_free_mib=100000)
+        self.base = admission.room(self.sample, [], RESERVE, NOW, FLOOR)["disk_mib"]  # 94880
+
+    def snapshot(self, seconds_ago, filesystems):
+        store.write_json(self.image_store / "inventory.json", {
+            "measured_at": store.iso(NOW - seconds_ago),
+            "filesystems": [{"st_dev": fs, "evictable_bytes": size} for fs, size in filesystems]})
+
+    def live(self, root, gid):
+        (root / "state" / "grants").mkdir(parents=True, exist_ok=True)
+        store.open_path(root, gid).touch()
+
+    def disk_room(self):
+        return admission.room(self.sample, [], RESERVE, NOW, FLOOR,
+                              admission.evictable_mib(self.config, self.root, NOW))["disk_mib"]
+
+    def test_the_fresh_evictable_space_of_the_roots_filesystem_alone_is_added(self):
+        cases = [
+            ("on the root's filesystem", 10, [(self.fs, 10 * self.GIB)], 10240),
+            ("on another filesystem only", 10, [(self.fs + 1, 10 * self.GIB)], 0),
+            ("each filesystem its own", 10, [(self.fs + 1, 50 * self.GIB), (self.fs, 2 * self.GIB)], 2048),
+            ("a snapshot 300 s old", 300, [(self.fs, 10 * self.GIB)], 10240),
+            ("a snapshot 301 s old", 301, [(self.fs, 10 * self.GIB)], 0),
+        ]
+        for label, seconds_ago, filesystems, added in cases:
+            with self.subTest(label):
+                self.snapshot(seconds_ago, filesystems)
+                self.assertEqual(self.disk_room(), self.base + added)
+
+    def test_without_a_snapshot_or_with_nothing_evictable_the_room_is_todays(self):
+        self.assertEqual(self.disk_room(), self.base)
+        self.snapshot(10, [(self.fs, 0)])
+        self.assertEqual(self.disk_room(), self.base)
+        self.assertEqual(admission.room(self.sample, [], RESERVE, NOW, FLOOR, 0)["disk_mib"], self.base)
+
+    def test_live_claims_and_other_roots_unused_reserves_are_taken_off_and_the_addition_never_goes_below_0(self):
+        self.snapshot(10, [(self.fs, 10 * self.GIB)])
+        other = self.root / "other-root"
+        self.live(other, "b" * 32)
+        self.diskledger.publish(self.config, other, "b" * 32, 5 * self.GIB, used_bytes=1 * self.GIB)  # 4 GiB unused
+        self.live(self.root, "a" * 32)
+        self.diskledger.claim(self.image_store, self.root, "a" * 32, self.fs, 3 * self.GIB)
+        self.diskledger.publish(self.config, self.root, "a" * 32, 8 * self.GIB)  # the root's own: not taken off
+        self.assertEqual(self.disk_room(), self.base + (10 - 4 - 3) * 1024)
+        self.diskledger.claim(self.image_store, other, "b" * 32, self.fs, 9 * self.GIB)
+        self.assertEqual(self.disk_room(), self.base)  # 10 − 4 − 3 − 9 < 0: nothing added, nothing taken
+        store.open_path(other, "b" * 32).unlink()  # the other grant closed: its records hold nothing
+        self.assertEqual(self.disk_room(), self.base + (10 - 3) * 1024)
 
 
 class FakeTime:

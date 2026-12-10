@@ -12,11 +12,13 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import admission, grants, history, preparation, release, store
+from progon_server import (admission, diskledger, grants, history, imagebuilder, imagestage, imagestore, preparation,
+                           release, store)
 from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
@@ -24,6 +26,7 @@ from tests.broker_fakes import FakeDocker as FakeDaemon
 from tests.broker_fakes import FakeNative
 from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, force_remove, foreign_directory,
                            held_history_lock, make_tar)
+from tests.test_imagestage import ALPINE, CHAIN, Case
 
 O_DIR = os.O_RDONLY | os.O_DIRECTORY
 # Deeper than Python's recursion limit, and its path longer than PATH_MAX.
@@ -94,6 +97,14 @@ class ReleaseTest(unittest.TestCase):
         self.gid = self.grant["grant_id"]
         self.cred = self.site.cred(self.grant)
         self.labels = {"progon.grant": self.gid, "progon.owner": "alice"}
+
+    def reserves(self):
+        """The names of `reserves/` in the daemon's ledger."""
+        directory = Path(self.site.image_store) / diskledger.RESERVES
+        return sorted(os.listdir(directory)) if directory.is_dir() else []
+
+    def reserve(self):
+        return diskledger.reserve_path(self.site.image_store, self.site.root, self.gid)
 
     def test_release_removes_everything_the_grant_holds(self):
         self.site.ok(self.site.start(self.grant, network="grant", broker=True))
@@ -288,6 +299,7 @@ class ReleaseTest(unittest.TestCase):
         stored = self.site.stored(self.grant)
         self.assertEqual((stored["state"], stored["cleanup_pending"]), ("released", False))
         self.assertEqual(self.site.docker.containers, {})
+        self.assertFalse(self.reserve().exists())  # the finished cleanup withdrew the grant's reserve
 
     def test_a_grant_of_an_older_server_gets_its_open_marker_and_a_full_disk_release_of_it_is_finished(self):
         # Recorded before the open marker existed: no `open_file`, no `.open`.
@@ -382,14 +394,18 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(document["pending"], [{"grant_id": self.gid, "code": "state_corrupt"}])
 
     def test_an_acquire_that_fails_before_its_record_leaves_nothing_and_can_be_repeated(self):
-        before = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
+        before = (sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root))),
+                  self.reserves())
+        self.assertEqual(before[2], [self.reserve().name])  # the first grant's reserve, published by its acquire
         with full_disk():
             code, document = self.site.acquire(key="request-2")
         self.assertNotEqual(code, 0, document)
-        after = sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root)))
-        self.assertEqual(after, before)
+        after = (sorted(os.listdir(self.site.root / "runs")), sorted(os.listdir(store.grants_dir(self.site.root))),
+                 self.reserves())
+        self.assertEqual(after, before)  # no second reserve either
         code, document = self.site.acquire(key="request-2")
         self.assertEqual((code, document["replayed"]), (0, False))
+        self.assertEqual(len(self.reserves()), 2)
 
     def test_an_unreadable_grant_record_refuses_admission_and_names_the_file(self):
         store.grant_path(self.site.root, self.gid).write_text("{not json")
@@ -463,9 +479,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "expired", "reason": "lease"}])
         stored = self.site.stored(self.grant)
         self.assertEqual((stored["state"], stored["cleanup_pending"]), ("expired", False))
+        self.assertEqual(self.reserves(), [])  # withdrawn, not lost: no reserve outlives the finished cleanup
 
     def test_a_release_on_a_full_disk_removes_and_answers_cleanup_pending(self):
         self.site.ok(self.site.start(self.grant))
+        self.assertTrue(self.reserve().exists())
         with full_disk():
             code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["error"]["code"]), (10, "cleanup_pending"))
@@ -473,6 +491,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse((self.site.root / "runs" / self.gid).exists())
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertFalse(self.reserve().exists())
 
     def test_release_removes_the_tags_of_the_grants_namespace_and_no_other(self):
         # A loaded image carries the labels its archive gave it: it is found by the grant's tags, removed by tag.
@@ -1576,6 +1595,137 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertIn({"grant_id": gid, "action": "deleted"}, swept["removed"])
                 self.assertEqual([line["kind"] for line in history_lines(site.root, gid)], ["grant", "update"])
 
+
+class ImageStageCleanupTest(Case):
+    """Release and expiry of a grant whose image stage builds (protocol §3 `release`, `gc`): no work of the grant is
+    left on the VM, the key images outlive it. The executor runs in the test's thread (`imagestage.execute`), the
+    release or the gc pass in a thread of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.image(ALPINE)
+        self.stage_grant = self.grant()
+        self.gid = self.stage_grant["grant_id"]
+        # a claim the grant's admission counted on, written as acquire writes it (protocol §4 "Disk reserves")
+        diskledger.claim(self.site.image_store, self.site.root, self.gid, diskledger.filesystem(self.site.root),
+                         1 << 20)
+        self.ledger = [diskledger.reserve_path(self.site.image_store, self.site.root, self.gid),
+                       diskledger.claim_path(self.site.image_store, self.site.root, self.gid)]
+        self.assertEqual([path.exists() for path in self.ledger], [True, True])
+        self.uses = imagestage.uses_path(self.site.image_store, self.site.root, self.gid)
+        self.seen = {}
+
+    def builders(self):
+        """The names of the containers and networks labelled `progon.role=image-build` on the daemon."""
+        docker = self.site.docker
+        return (sorted(info["Name"].lstrip("/") for info in docker.containers.values()
+                       if info["Config"]["Labels"].get("progon.role") == "image-build"),
+                sorted(info["Name"] for info in docker.networks.values()
+                       if info["Labels"].get("progon.role") == "image-build"))
+
+    def close_while_app_builds(self, close):
+        """Run the stage of the chain base → app. While app builds, its builder's container and network up and
+        labelled as the image builder labels them, `close()` runs in a thread of its own; the build goes on until the
+        grant is closed and then stops at its stop, as the builder does. Returns what `close` returned and whether the
+        executor had ended by then."""
+        ended = threading.Event()
+        closer = {}
+
+        def closing():
+            try:
+                closer["result"] = close()
+            finally:
+                closer["executor_ended"] = ended.is_set()
+        thread = threading.Thread(target=closing, daemon=True)
+
+        def closed():
+            return store.is_closing(self.site.root, self.site.stored(self.stage_grant))
+
+        def waits(_seconds):
+            if threading.current_thread() is thread and closed():  # the closing side waits: the executor runs
+                ended.wait(30)
+        self.on_sleep = waits
+
+        def during(job):
+            if job.folder == "base":
+                self.seen["base"] = job.key
+                return
+            reference = imagestore.image_reference(self.seen["base"])
+            self.seen.update(key=job.key, image=self.site.docker.image_inspect(reference)["Id"],
+                             record=self.store().read_record(self.seen["base"]), uses=self.uses.exists())
+            labels = imagebuilder.labels(job.grant, "0" * 16, job.key)
+            self.site.docker.create_network(imagebuilder.name(self.gid), labels)
+            self.site.docker.add_container(imagebuilder.name(self.gid), labels)
+            self.seen["builders"] = self.builders()
+            thread.start()
+            deadline = time.monotonic() + 30
+            while not closed():
+                if time.monotonic() > deadline:
+                    raise AssertionError("the grant was not closed")
+                time.sleep(0.01)
+            self.seen["stop"] = job.stop()
+            raise imagestore.Stopped(self.seen["stop"])
+        self.builder.during = during
+        self.begin(self.stage_grant, CHAIN, "app")
+        try:
+            self.execute(self.stage_grant)
+        finally:
+            ended.set()
+        thread.join(60)
+        self.assertFalse(thread.is_alive())
+        return closer
+
+    def assert_nothing_of_the_grant_runs_and_the_key_image_stays(self, closer):
+        name = imagebuilder.name(self.gid)
+        self.assertEqual(self.seen["builders"], ([name], [name]))
+        self.assertTrue(self.seen["uses"])
+        self.assertEqual(self.seen["stop"], "grant_closed")
+        self.assertTrue(closer["executor_ended"])  # the cleanup went on only once the executor had ended
+        self.assertEqual(self.builders(), ([], []))
+        self.assertEqual([path.exists() for path in [self.uses] + self.ledger], [False, False, False])
+        self.assertIsNone(self.record(self.stage_grant))
+        base = self.seen["base"]
+        self.assertEqual(self.site.docker.image_inspect(imagestore.image_reference(base))["Id"], self.seen["image"])
+        self.assertEqual(self.store().read_record(base), self.seen["record"])
+
+    def test_release_stops_the_executor_and_removes_the_builder_and_the_grants_lines_and_keeps_key_images(self):
+        closer = self.close_while_app_builds(lambda: self.site.call("release", *self.site.cred(self.stage_grant)))
+        code, document, _ = closer["result"]
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assert_nothing_of_the_grant_runs_and_the_key_image_stays(closer)
+        live = self.grant()  # a live grant's stage, beside what is left of the released one
+        self.begin(live, CHAIN, "app", send=False)
+        # what is left after the cleanup: the flock file of an `image-stage` started late, a log line it wrote, an
+        # attempt at the key that no build runs
+        self.assertEqual(self.execute(self.stage_grant), {"grant_id": self.gid, "skipped": "stage_ended"})
+        imagestage.Log(imagestage.logs_dir(self.site.root, self.gid), "app").write(b"a line after the cleanup\n")
+        left = sorted(name for name in os.listdir(imagestage.stages_dir(self.site.root)) if name.startswith(self.gid))
+        self.assertEqual(left, [self.gid, self.gid + ".run"])
+        orphan = self.store().attempt_dir(self.seen["key"], "f" * 16)
+        orphan.mkdir(parents=True)
+        (orphan / "build.head").write_bytes(b"#1 step 1\n")
+        document = self.site.ok(self.site.call("gc"))
+        self.assertEqual(document["image_store"]["removed"]["attempts"], 1)
+        self.assertFalse(orphan.exists())
+        self.assertEqual([name for name in os.listdir(imagestage.stages_dir(self.site.root))
+                          if name.startswith(self.gid)], [])
+        self.assertEqual(self.record(live)["grant_id"], live["grant_id"])
+        base = self.seen["base"]
+        self.assertEqual(self.site.docker.image_inspect(imagestore.image_reference(base))["Id"], self.seen["image"])
+        self.assertEqual(self.store().read_record(base), self.seen["record"])
+
+    def test_expiry_by_the_gc_pass_of_an_acquire_gives_the_guarantees_of_release(self):
+        def expire():
+            activation = store.epoch(self.site.stored(self.stage_grant)["activation_deadline"])
+            self.site.clock.advance(activation - self.site.clock() + 1)
+            return self.site.acquire(key="request-after")  # its gc pass (Site.spawn_gc, run in place) expires it
+
+        closer = self.close_while_app_builds(expire)
+        self.assertEqual(closer["result"][0], 0, closer["result"])
+        stored = self.site.stored(self.stage_grant)
+        self.assertEqual((stored["state"], stored["expired_reason"], stored["cleanup_pending"]),
+                         ("expired", "activation", False))
+        self.assert_nothing_of_the_grant_runs_and_the_key_image_stays(closer)
 
 
 if __name__ == "__main__":

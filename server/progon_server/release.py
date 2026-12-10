@@ -1,8 +1,10 @@
 """Release, expiry cleanup and garbage collection.
 
-Cleanup order: broker components of the grant (broker, gateway, relay) first, then
-containers, networks and volumes found by label, the root reclaim helper for
-directories left by other uids, and finally the workdir. A cleanup that
+Cleanup order: the executor of the grant's image stage ended (and kept from running until the
+cleanup is done), broker components of the grant (broker, gateway, relay), then containers,
+networks and volumes found by label (the stage's builder container and network among them), the
+root reclaim helper for directories left by other uids, and finally the workdir, the stage's
+records and the grant's lines of the disk ledger. Key images are never the grant's: they stay. A cleanup that
 cannot finish leaves `cleanup_pending` set; `release` and `gc` retry it.
 
 Release and expiry close the grant to image preparation (`closing`) before the
@@ -25,7 +27,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import grants, history, hostimage, preparation, store, tree
+from . import diskledger, grants, history, hostimage, imagestage, preparation, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -153,7 +155,10 @@ def cleanup(ctx, gid, final_state):
     The grant is closed to image preparation (`closing`) before anything is removed, and
     `preparation.cleanup_fence` then refuses while a preparation of the grant is pending:
     no pull, build or commit of the grant can run during the Docker cleanup. The VM-wide
-    preparation flock is not taken. Workdir removal follows.
+    preparation flock is not taken. Then the executor of the grant's image stage is waited for
+    (imagestage.executor_stopped: it sees the closed grant and ends) and kept from running to the
+    end of the cleanup; one that does not end in time leaves the cleanup pending, cause
+    `image_stage_running`. Workdir removal follows.
     """
     with store.cleanup_lock(ctx.root, gid):
         with store.grant_lock(ctx.root, gid):
@@ -172,40 +177,54 @@ def cleanup(ctx, gid, final_state):
                 pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
             # An expiring grant is closed now (no new preparation is admitted); gc retries the cleanup.
             raise pending if final_state == "expired" else refusal
-        broker_error = None
+        with contextlib.ExitStack() as stage:
+            try:
+                # the image stage's executor ended, and none of the grant runs until the cleanup is done
+                stage.enter_context(imagestage.executor_stopped(ctx, gid))
+            except Exception as exc:
+                with store.grant_lock(ctx.root, gid):
+                    raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
+            return _clean(ctx, gid, final_state, snapshot)
+
+
+def _clean(ctx, gid, final_state, snapshot):
+    """The cleanup once the grant is closed and nothing of its own runs: the broker, its Docker objects (by label: the
+    image stage's builder container and network too), its files, its image stage's records and its disk ledger lines;
+    the key images it built or used stay (imagestore)."""
+    broker_error = None
+    try:
+        ctx.broker.cleanup(ctx.root, snapshot)
+    except Exception as exc:  # any failure of the component leaves the cleanup pending
+        broker_error = exc
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
         try:
-            ctx.broker.cleanup(ctx.root, snapshot)
-        except Exception as exc:  # any failure of the component leaves the cleanup pending
-            broker_error = exc
-        with store.grant_lock(ctx.root, gid):
-            grant = store.read_grant(ctx.root, gid)
-            try:
-                if broker_error is not None:
-                    known = from_component(broker_error)
-                    raise ProgonError(known.code if known else "broker_failed", "broker cleanup failed: %s: %s"
-                                      % (type(broker_error).__name__, broker_error))
-                grants.reconcile(ctx, grant)
-                _remove_docker_objects(ctx, grant)
-            except Exception as exc:
-                raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
-            _write(ctx, grant)
-        with store.grant_lock(ctx.root, gid):
-            grant = store.read_grant(ctx.root, gid)
-            try:
-                _remove_files(ctx, grant)
-            except Exception as exc:
-                raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
-            grant["cleanup_pending"] = False
-            if not grants.is_terminal(grant):
-                _finish(ctx, grant, final_state)
-            grants.record(ctx, grant, "cleaned")
-            if not _write(ctx, grant):
-                # Everything is removed, but the record still says otherwise: the next cleanup finds nothing left
-                # and writes it.
-                raise ProgonError("cleanup_pending", "cleanup is not complete: the grant record cannot be written",
-                                  {"grant_id": gid, "cause": "state_write_failed"})
-            history.sync_quietly(ctx, gid)  # the terminal state is on record: its lines follow, never ahead of it
-            return grant["state"]
+            if broker_error is not None:
+                known = from_component(broker_error)
+                raise ProgonError(known.code if known else "broker_failed", "broker cleanup failed: %s: %s"
+                                  % (type(broker_error).__name__, broker_error))
+            grants.reconcile(ctx, grant)
+            _remove_docker_objects(ctx, grant)
+        except Exception as exc:
+            raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
+        _write(ctx, grant)
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        try:
+            _remove_files(ctx, grant)
+        except Exception as exc:
+            raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
+        grant["cleanup_pending"] = False
+        if not grants.is_terminal(grant):
+            _finish(ctx, grant, final_state)
+        grants.record(ctx, grant, "cleaned")
+        if not _write(ctx, grant):
+            # Everything is removed, but the record still says otherwise: the next cleanup finds nothing left
+            # and writes it.
+            raise ProgonError("cleanup_pending", "cleanup is not complete: the grant record cannot be written",
+                              {"grant_id": gid, "cause": "state_write_failed"})
+        history.sync_quietly(ctx, gid)  # the terminal state is on record: its lines follow, never ahead of it
+        return grant["state"]
 
 
 def _write(ctx, grant):
@@ -253,6 +272,8 @@ def _finish(ctx, grant, state):
 def _remove_files(ctx, grant):
     workdir = grants.workdir_of(ctx, grant["grant_id"])
     _remove_workdir(ctx, grant, workdir)
+    imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record
+    diskledger.withdraw(ctx.config, ctx.root, grant["grant_id"])  # its disk reserve and claim (protocol §4)
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
     if uploads.is_symlink():
         uploads.unlink()
@@ -543,6 +564,7 @@ def gc(ctx):
             _sync_history(ctx, gid, errors)
         except Exception as exc:
             pending.append({"grant_id": gid, "code": _as_error(exc).code})
+    _sweep_stages(ctx)
     removed_months = []
     try:
         history.require_enabled(ctx.root)
@@ -556,7 +578,44 @@ def gc(ctx):
         errors.setdefault(None, _as_error(exc).code)
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
-                        "removed_months": removed_months}}
+                        "removed_months": removed_months},
+            "image_store": _gc_image_store(ctx, now)}
+
+
+def _sweep_stages(ctx):
+    """The image stage files of the grants whose cleanup is done, or whose record is gone (imagestage.sweep): what an
+    `image-stage` started late wrote after the cleanup removed them. A live grant's stage, and one of a grant whose
+    cleanup is pending, stay. What cannot be read or removed now is left to the next pass, as nothing of a run."""
+    for gid in imagestage.stage_grant_ids(ctx.root):
+        try:
+            grant = store.read_grant(ctx.root, gid)
+            if grant is None or (grants.is_terminal(grant) and not grant.get("cleanup_pending")):
+                imagestage.sweep(ctx, gid)
+        except (OSError, ValueError, ProgonError):
+            continue
+
+
+def _gc_image_store(ctx, now):
+    """The lifecycle of the image store the daemon's roots share (imagedisk.gc): {removed} or {error}. A store not
+    made or not bound yet has nothing to remove; one that cannot be used, or is another daemon's, is left as it is:
+    nothing is written in it, not even a lock. After the lifecycle the store's snapshot of what is evictable
+    (`inventory.json`, protocol §4) is written anew, so the passes that acquires start keep it fresh for admission
+    and `status`; a snapshot that cannot be written now is left to the next pass, the pass's answer unchanged."""
+    from . import imagedisk, imagestore
+    try:
+        info = ctx.docker.daemon_info()
+        path, daemon_id, anchored, _ = imagestore.check_binding(ctx.config, ctx.docker, info)
+        if not anchored:
+            return {"removed": None}
+        bound = imagestore.Store(path, daemon_id)
+        removed = imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            imagedisk.snapshot(bound, ctx.docker, ctx.device, ctx.now(), info)
+        return {"removed": removed}
+    except imagestore.Unusable as exc:
+        return {"error": exc.reason}
+    except (OSError, ValueError, ProgonError):
+        return {"error": "image_store_unavailable"}
 
 
 def _sync_history(ctx, gid, errors):

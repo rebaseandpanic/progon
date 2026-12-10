@@ -15,7 +15,9 @@ from unittest import mock
 from progon.adapters.base import Adapter
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
+from progon import errors, orchestrate, script
 from progon.script import PROGON_BOUNDED, STAGE_FAILED_EXIT, STAGE_STOPPED, TOOL_OOM_SCORE_ADJ, Paths, generate
+from progon.server import ServerError
 
 # A stand-in for the docker CLI the broker provides; DOCKER_STUB_MODE picks the fixture's behaviour.
 # With DOCKER_STUB_LOG each call writes `start <command>` and, when it ends of itself, `end <command>`: a call stopped
@@ -399,6 +401,247 @@ class BoundedTest(unittest.TestCase):
                 self.fail("a cancelled watchdog was waited for until its deadline")
             self.assertEqual((result.returncode, result.stderr), (0, ""))
             self.assertFalse(os.path.exists(os.path.join(directory, "bounded-stopped")))
+
+
+class ImageProfile(Profile):
+    image_build = "ci"
+
+
+# What an image built from a project's folder must have in its PATH, as the requirements of such an image name them:
+# the runner's utilities, git for --since, git or patch for a baseline.
+RUNNER_UTILITIES = ("mkdir", "date", "cut", "mv", "rm", "cat", "tail", "wc", "sleep", "kill")
+
+
+class ImageToolsTest(ScriptCase):
+    """The runner of a kind with image_build first looks for the utilities it runs in the image's PATH; what lacks is
+    named in the results and the run is refused at its start with the hint on such an image."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "results").mkdir()
+        self.sh = shutil.which("sh")
+        if self.sh is None:
+            self.skipTest("sh is not installed in this environment")
+
+    def bin_with(self, tools):
+        """A directory for PATH with links to these tools of this machine, and nothing else."""
+        directory = Path(tempfile.mkdtemp(dir=self.root))
+        for tool in tools:
+            found = shutil.which(tool)
+            if found is None:
+                self.skipTest("%s is not installed in this environment" % tool)
+            os.symlink(found, directory / tool)
+        return directory
+
+    def builtin(self, tool):
+        """Whether this sh has `tool` of its own: then no PATH lacks it."""
+        empty = Path(tempfile.mkdtemp(dir=self.root))
+        found = subprocess.run([self.sh, "-c", "command -v %s" % tool], capture_output=True, text=True,
+                               env={"PATH": str(empty)})
+        return found.returncode == 0 and "/" not in found.stdout
+
+    def run_with(self, path, profile=None, selection=None, baseline_patch=None, adapter=None):
+        text = generate(profile or ImageProfile(), adapter or FakeAdapter(), selection or {},
+                        "demo-unit-20260101-000000-abcd", "fake", baseline_patch=baseline_patch, paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        return subprocess.run([self.sh, str(self.root / "run.sh")], capture_output=True, text=True,
+                              timeout=HANG_GUARD_SECONDS, env={"PATH": str(path), "HOME": str(self.root)})
+
+    def missing(self):
+        return script.missing_tools(self.root / "results")
+
+    def test_each_runner_utility_the_image_lacks_is_named_and_nothing_else_runs(self):
+        for tool in RUNNER_UTILITIES:
+            with self.subTest(tool=tool):
+                if self.builtin(tool):
+                    self.skipTest("this sh has %s of its own" % tool)
+                marker = self.root / "results" / script.MISSING_TOOLS
+                if marker.exists():
+                    marker.unlink()
+                result = self.run_with(self.bin_with([t for t in RUNNER_UTILITIES if t != tool]))
+                self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+                self.assertEqual(self.missing(), [("runner", (tool,))])
+                self.assertFalse((self.root / "results" / "progon").exists())  # stopped before its first stage
+                reason = script.missing_tools_reason(self.missing())
+                self.assertTrue(reason.startswith(errors.IMAGE_TOOLS_MISSING + ":"))
+                self.assertIn(tool, reason)
+                self.assertIn(errors.IMAGE_TOOLS_HINT, reason)
+
+    def test_an_image_with_just_the_checked_utilities_runs_the_whole_runner(self):
+        # the check covers what the runner runs: with exactly those in PATH it reaches its end
+        needed = sorted({tool for _, tools in script.required_tools(ImageProfile(), {}, [], None) for tool in tools})
+        result = self.run_with(self.bin_with(needed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("not found", result.stderr)
+        stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertIn(["test", "done", "0"], stages)
+        self.assertEqual(self.missing(), [])
+
+    def test_a_kind_without_image_build_gets_no_check(self):
+        result = self.run_with(self.bin_with([t for t in RUNNER_UTILITIES if t != "wc"]), profile=Profile())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / "results" / script.MISSING_TOOLS).exists())
+
+    def test_since_without_git_is_refused_naming_git_and_since(self):
+        tools = list(RUNNER_UTILITIES) + ["chmod", "env"]
+        result = self.run_with(self.bin_with(tools), selection={"since": {"needs_patch": True}})
+        self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+        self.assertEqual(self.missing(), [("since", ("git",))])
+        reason = script.missing_tools_reason(self.missing())
+        self.assertTrue(reason.startswith(errors.IMAGE_TOOLS_MISSING + ":"))
+        self.assertIn("git for --since", reason)
+
+    def test_a_baseline_without_git_and_patch_is_refused_naming_both(self):
+        result = self.run_with(self.bin_with(RUNNER_UTILITIES), baseline_patch=str(self.root / "base.patch"))
+        self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+        self.assertEqual(self.missing(), [("baseline", ("git", "patch"))])
+        self.assertIn("git or patch for the baseline", script.missing_tools_reason(self.missing()))
+
+    def test_the_checked_tools_follow_what_the_run_uses(self):
+        # profiles.md, "The image and its Dockerfile": git, chmod and env for --since; awk, sort and head for a selection
+        # of lines; cp for a tool's state; awk and chmod for netrc; git or patch for a baseline
+        runner = [("runner", (tool,)) for tool in RUNNER_UTILITIES]
+        since = [("since", ("git",)), ("since", ("chmod",)), ("since", ("env",))]
+        lines = [("since", ("awk",)), ("since", ("sort",)), ("since", ("head",))]
+        netrc_profile = ImageProfile()
+        netrc_profile.netrc = True
+        for name, profile, selection, state_files, baseline_patch, extra in (
+                ("plain", ImageProfile(), {}, [], None, []),
+                ("--since", ImageProfile(), {"since": {"needs_patch": True}}, [], None, since),
+                ("a selection of lines", ImageProfile(), {"lines": {"a.go": [[1, 2]]}}, [], None, since + lines),
+                ("state", ImageProfile(), {}, ["x"], None, [("state", ("cp",))]),
+                ("netrc", netrc_profile, {}, [], None, [("netrc", ("awk",)), ("netrc", ("chmod",))]),
+                ("baseline", ImageProfile(), {}, [], "base.patch", [("baseline", ("git", "patch"))])):
+            with self.subTest(name):
+                self.assertEqual(script.required_tools(profile, selection, state_files, baseline_patch),
+                                 runner + extra)
+
+    def test_a_run_with_state_or_netrc_lacking_their_tools_is_refused_naming_them(self):
+        netrc_profile = ImageProfile()
+        netrc_profile.netrc = True
+        for name, profile, adapter, selection, missing in (
+                ("state", ImageProfile(), StatefulAdapter(), BASELINE, [("state", ("cp",))]),
+                ("netrc", netrc_profile, FakeAdapter(), {}, [("netrc", ("awk",)), ("netrc", ("chmod",))])):
+            with self.subTest(name):
+                for _, tools in missing:
+                    if self.builtin(tools[0]):
+                        self.skipTest("this sh has %s of its own" % tools[0])
+                marker = self.root / "results" / script.MISSING_TOOLS
+                if marker.exists():
+                    marker.unlink()
+                result = self.run_with(self.bin_with(RUNNER_UTILITIES), profile=profile, selection=selection,
+                                       adapter=adapter)
+                self.assertEqual(result.returncode, STAGE_FAILED_EXIT)
+                self.assertEqual(self.missing(), missing)
+
+    def test_several_lacks_are_named_in_one_list(self):
+        self.assertEqual(script.missing_tools_reason([("runner", ("mkdir",)), ("since", ("git",))]),
+                         "%s: the image lacks mkdir, git for --since; %s"
+                         % (errors.IMAGE_TOOLS_MISSING, errors.IMAGE_TOOLS_HINT))
+
+    def test_a_baseline_with_patch_and_without_git_passes_the_check(self):
+        result = self.run_with(self.bin_with(list(RUNNER_UTILITIES) + ["patch"]),
+                               baseline_patch=str(self.root / "base.patch"))
+        self.assertEqual(self.missing(), [])
+        self.assertTrue((self.root / "results/progon/stages.tsv").is_file(), result.stderr)  # went on to its stages
+
+    def test_the_servers_image_unusable_gets_the_same_hint(self):
+        refusal = ServerError("vm1", "start", "image_unusable", "the image has no sh",
+                              {"missing": ["sh"], "hint": "add sh"}, exit_code=4)
+        error = orchestrate._server_error("image", refusal)
+        self.assertEqual(error["stage"], "image")
+        self.assertIn("image_unusable", error["reason"])
+        self.assertIn(errors.IMAGE_TOOLS_HINT, error["reason"])
+
+
+class PathAdapter(FakeAdapter):
+    """Records the test stage's PATH, the docker it finds there and what `path-probe` found there prints."""
+
+    def test_fragment(self, profile, selection, ctx):
+        return "\n".join(['mkdir -p "%s"' % ctx.report_dir,
+                          'printf "%%s\\n" "$PATH" > "%s/path.txt"' % ctx.report_dir,
+                          'command -v docker > "%s/docker.txt"' % ctx.report_dir,
+                          'path-probe > "%s/probe.txt" 2>/dev/null || printf "not found\\n" > "%s/probe.txt"'
+                          % (ctx.report_dir, ctx.report_dir),
+                          "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+
+class BrokerPathTest(ScriptCase):
+    """A kind with image_build and the broker has the broker's tools directory first in PATH once $PROGON_ENV is loaded,
+    whether PATH came from the image, the profile's env or $PROGON_ENV, and the rest of PATH as it was given after it;
+    a kind without image_build keeps the PATH it is given. The server starts the runner with the tools directory in
+    front of the image's PATH; here a directory of the test stands for /work/.progon-tools."""
+
+    def setUp(self):
+        super().setUp()
+        if shutil.which("sh") is None:
+            self.skipTest("sh is not installed in this environment")
+        self.base = os.environ["PATH"]
+        self.tools = self.bin_dir("tools")  # the broker's
+        self.declared = self.bin_dir("declared", probe=True)  # a directory a prepare step adds through $PROGON_ENV
+        self.profile_dir = self.bin_dir("profile")  # a directory the profile's PATH names
+        self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
+                           tools=str(self.tools))
+
+    def bin_dir(self, name, probe=False):
+        """A directory with a docker of its own (the stand-in of the broker's CLI) and, with `probe`, `path-probe`."""
+        directory = self.root / name
+        directory.mkdir()
+        (directory / "docker").write_text(DOCKER_STUB)
+        (directory / "docker").chmod(0o755)
+        if probe:
+            (directory / "path-probe").write_text("#!/bin/sh\nprintf 'from declared\\n'\n")
+            (directory / "path-probe").chmod(0o755)
+        return directory
+
+    def run_kind(self, profile, profile_path=None, env_path=None, fixture=False):
+        """(PATH, docker, path-probe's output) the test stage of a broker kind sees; with `fixture`, one stub fixture
+        (a run with fixtures and no prepare has no preparation stage)."""
+        profile.broker = True
+        if profile_path is not None:
+            profile.env = dict(profile.env, PATH=profile_path)
+        if env_path is not None:
+            profile.prepare = ["printf 'PATH=%%s\\n' %s >> \"$PROGON_ENV\"" % shlex.quote(env_path)]
+        if fixture:
+            profile.fixture = [Fixture({"name": "tg", "image": "stub:1", "cpu": 1, "memory_mib": 64, "env": {},
+                                        "command": [], "ready": [], "ready_timeout_seconds": 5, "init": [],
+                                        "pull": False, "tmpfs": []})]
+        text = generate(profile, PathAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+        (self.root / "run.sh").write_text(text)
+        env = dict(os.environ, PATH="%s:%s" % (self.tools, self.base), HOSTNAME="runner",
+                   DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_MODE="ready")
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        seen = lambda name: (self.root / "results" / "fake" / name).read_text().rstrip("\n")
+        return seen("path.txt"), seen("docker.txt"), seen("probe.txt")
+
+    def test_an_image_build_kind_has_the_broker_s_tools_first_wherever_path_comes_from(self):
+        tools, declared, profile_dir = str(self.tools), str(self.declared), str(self.profile_dir)
+        for source, profile_path, env_path, path, probe in (
+                ("image", None, None, [tools, self.base], "not found"),
+                ("profile", profile_dir + ":" + self.base, None, [tools, profile_dir, self.base], "not found"),
+                ("$PROGON_ENV", None, declared + ":" + self.base, [tools, declared, self.base], "from declared"),
+                ("$PROGON_ENV over the profile", profile_dir + ":" + self.base, declared + ":" + self.base,
+                 [tools, declared, self.base], "from declared")):
+            with self.subTest(source=source):
+                self.assertEqual(self.run_kind(ImageProfile(), profile_path, env_path),
+                                 (":".join(path), tools + "/docker", probe))
+
+    def test_with_a_fixture_and_no_prepare_the_broker_s_tools_come_before_the_profile_s_path(self):
+        tools, profile_dir = str(self.tools), str(self.profile_dir)
+        self.assertEqual(self.run_kind(ImageProfile(), profile_dir + ":" + self.base, fixture=True),
+                         (":".join([tools, profile_dir, self.base]), tools + "/docker", "not found"))
+
+    def test_a_kind_without_image_build_keeps_the_path_it_is_given(self):
+        declared, profile_dir = str(self.declared), str(self.profile_dir)
+        for source, profile_path, env_path, path, docker, probe in (
+                ("profile", profile_dir + ":" + self.base, None, profile_dir + ":" + self.base,
+                 profile_dir + "/docker", "not found"),
+                ("$PROGON_ENV", None, declared + ":" + self.base, declared + ":" + self.base,
+                 declared + "/docker", "from declared")):
+            with self.subTest(source=source):
+                self.assertEqual(self.run_kind(Profile(), profile_path, env_path), (path, docker, probe))
 
 
 class ScriptTest(ScriptCase):

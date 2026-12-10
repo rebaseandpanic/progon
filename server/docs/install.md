@@ -9,7 +9,8 @@ progon-server is a one-shot command, not a daemon: every call is `ssh <host> pyt
 <root>/bin/progon-server.pyz <command> --protocol 1`, run as the SSH user. There is no
 cron job and no service unit: expired grants are cleaned up by the gc pass that
 `gc` and `drain --status` run and that `acquire` starts in the background (`gc --detached`,
-one at a time), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
+one at a time; `status` starts it too while the image store's snapshot of evictable space is
+missing or stale), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
 `broker = true` starts a per-grant broker process, which ends with the grant.
 
 ## 1. Host requirements
@@ -26,19 +27,33 @@ one at a time), and by any credentialed command that finds its grant past a dead
 | for `buildkit` runs only: a non-root SSH user (uid and gid not 0) with at least 65536 subordinate uids and gids | the BuildKit daemon maps its build users to the runner's own ranges (`buildkit_unavailable`, reason `runner_is_root` / `no_subordinate_ids`, otherwise) | `grep -E "^($(id -un)\|$(id -u)):" /etc/subuid /etc/subgid`: the server uses the first matching line of each file (by login or by uid); its third field must be ≥ 65536 |
 | for `buildkit` runs only: unprivileged user namespaces | rootless BuildKit; nothing on the host is changed for it | `cat /proc/sys/user/max_user_namespaces` → greater than 0 (a preliminary check: the daemon proves it at its first start) |
 | for `buildkit` runs whose `--load` must keep attestations: the containerd image store | buildx loads an OCI image index with its attestations only into a containerd image store; the classic store keeps the image without them | `docker info --format '{{json .DriverStatus}}'` names `driver-type` `io.containerd.snapshotter.v1` |
+| for project images (`image_build` of a profile) | the same as `buildkit` runs: `buildkit_image` in `server.toml` (§3), a non-root runner with 65536 subordinate ids, unprivileged user namespaces; Docker's containerd image store (the classic store exports an image with a rewritten manifest, so a base image pinned to its registry digest cannot be used; `acquire --image-build` refuses such a daemon with `image_store_not_containerd`, and `status` names it for 600 s after an acquire has seen it; once the operator switches the daemon to the containerd store, the VM is `ready` again in `status` within those 600 s and the next `acquire --image-build` asks the daemon anew; a binding conflict of the image store is checked before that record is written: it is refused as `image_store_conflict` and leaves the store's directory unchanged, even when the daemon's store is classic); and the image store (`image_store`, §3), a directory of the server user that no one else may write, the same for every root on the Docker daemon. `progon-server status` answers `image_build.state` `ready`, or `unavailable` / `unknown` with a `reason` and a `hint` naming this table or §3: `buildkit_image_missing`, `runner_is_root`, `no_subordinate_ids`, `image_store_not_containerd`, `image_store_unusable`, `image_store_conflict` are fixed by the operator; `builder_failed` (a builder start failed within the last 600 s: see the grant's events, it clears by itself) and `check_unavailable` (the image store's files or Docker did not answer) pass. The builder image is pulled when absent; nothing is installed on the VM for it | `progon-server status --protocol 1 --owner me` → `"image_build": {"state": "ready", ...}`; `docker info --format '{{json .DriverStatus}}'` names `driver-type` `io.containerd.snapshotter.v1`; for the store: `ls -ld <image_store>` shows the SSH user and no group or other write bit |
 | cgroup v2 (recommended) | admission measures the containers of a grant through their cgroup; without it a starting grant counts with its whole budget, a later `running` one with its CPU floor (`cpu_floor`), an `exited` one with no CPU past the startup window | `docker info --format '{{.CgroupVersion}}'` → `2` |
 | outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the SSH user) | `docker pull --platform linux/amd64 <an image the projects use>` |
 
-Disk: workdirs live under the root, images in Docker's data root. Two checks read
-only the filesystem of the root; a separate Docker data filesystem is not measured:
+Disk: workdirs live under the root, images in Docker's data root, project images'
+inputs in the image store. Admission and ordinary image preparation read only the
+filesystem of the root; a separate Docker data filesystem is not measured by them:
 
 - admission (`acquire`): the disk budget must be below the static capacity (total
-  minus `reserve.disk_mib`) and fit the room now; fewer than 1000 free inodes also
+  minus `reserve.disk_mib`) and fit the room now (which counts what the image store
+  could evict on the root's filesystem, protocol.md §4); fewer than 1000 free inodes also
   refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
-- image preparation (a pull or build that is not cached): the root's filesystem must
-  have 5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
-  `details{available_bytes, required_bytes}`). With the default budget that is 9 GiB
-  free at the first run of an uncached image.
+- ordinary image preparation (a pull of `image` or a build that is not cached, `image_setup`,
+  a commit, an image archive a run loads through the broker, before its body is read): the
+  root's filesystem must have 5 GiB plus the grant's disk budget free. When it is short,
+  the image store's data on the root's filesystem is evicted first (protocol.md §4
+  "Eviction"); still short, `insufficient_disk` (exit 10,
+  `details{available_bytes, required_bytes, evictable_bytes}`). While a loaded archive
+  is spooled the same threshold is watched, and below it the load stops with
+  `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default
+  budget that is 9 GiB free at the first run of an uncached image.
+
+The steps of a project image's stage (`image_build`) measure each filesystem they write,
+the image store's and Docker's data root (`DockerRootDir`), separate or not: each must keep
+its line free, `reserve.disk_mib` plus the unused reserves and claims of the other live
+grants on it (protocol.md §4 "Disk reserves"), evicting there first; else
+`image_insufficient_disk`, or `image_disk_full` when a running step falls below it.
 
 Access to the Docker socket is root on the host: give SSH access to that user only
 to people and agents you trust with the VM. SSH access is the whole trust boundary,
@@ -129,6 +144,25 @@ history_months = 6
 # Only on a host with an IPv6 default route: without one it changes nothing (`status`
 # answers network_ipv6: "unavailable"). Check below before you turn it on.
 # run_network_ipv6 = true
+
+# Optional: the image store, an absolute path. Project images built from a project's
+# Dockerfile belong to the Docker daemon, not to a root: every root of progon-server on
+# this daemon shares their records, locks and cached inputs through this directory, so
+# give every root on the daemon the same path (the default is the same for roots of one
+# user). All those roots run as one user, the directory's owner; others may not write it.
+# One uid per daemon: the disk reserves of every grant of those roots live here too, so
+# each root's image steps leave room for the others' grants (protocol §4 "Disk reserves").
+# A running build, export or import is measured every 2 s: between two measures it may
+# briefly use room below that line before it is stopped and its result removed.
+# The first root to use it binds it to the daemon (an anchor.json there and a labelled
+# Docker volume `progon-image-store`); another daemon's directory, or a second directory
+# for one daemon, makes the VM unable to build project images (`image_store_conflict`).
+# Default: $HOME/.local/state/progon-image-store of the server user.
+# image_store = "/srv/progon-image-store"
+
+# Seconds (>= 0) the image store keeps a project image folder's content after its last
+# use; gc removes it afterwards. Default 604800 (7 days).
+context_keep_seconds = 604800
 
 # What admission keeps free for the host itself: room = measured free - reserve (all >= 0).
 [reserve]
@@ -346,6 +380,35 @@ until the checks after it, is planned to close that window.
 Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
+
+### Rollback
+
+A server older than project images (its `acquire` names no `image_build` feature) builds none:
+clients with an `image_build` profile take the VMs that do. Two things the newer server kept stay on
+the VM. The key images `progon-image:<key>` on the Docker daemon outlive grants on any version: no
+release, expiry or gc removes them, only the newer server's eviction. The image store (`image_store`,
+default `$HOME/.local/state/progon-image-store` of the server user) is a cache whose contexts,
+roots and attempts the newer server's gc reclaims; the older server's gc does not know it, so what
+was in it at the rollback stays until removed. Choose one of the two:
+
+- remove them, as the server's SSH user, once no root on that Docker daemon runs a server with
+  project images (drained and empty, as for an upgrade). Each tag goes by its name, unforced, so an
+  image that another name still holds stays:
+
+  ```sh
+  docker image ls --filter reference=progon-image --format '{{.Repository}}:{{.Tag}}' | xargs -r -n 1 docker image rm
+  rm -rf <image_store>
+  ```
+
+- or keep them and accept two things. The server's SSH user, like anyone with access to the Docker
+  daemon, can read, run, retag or remove the key images directly (the SSH trust model, §1). The
+  older server's broker does not reserve the repository `progon-image`, so to a run the key images
+  are ordinary local images of the daemon under its ordinary rules: a run reaches one only through
+  an image its own grant prepared (a profile `image` that names a key image is taken like any local
+  image), never tags it, and never removes an image another grant may use
+  ([SECURITY.md](../../SECURITY.md)). A newer server installed again later
+  takes back what is left: a key image without its record, or a record whose image is gone, is
+  built again, never adopted.
 
 Clients update themselves: before a run, an installed client asks the VMs' `hello`
 and replaces itself with a newer `ROOT/dist/progon.pyz` when it may (rules:

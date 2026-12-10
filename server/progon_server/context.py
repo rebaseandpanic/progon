@@ -5,6 +5,7 @@ preparation components) is held here so that tests can replace it.
 """
 
 import importlib
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +39,16 @@ class Context:
     spawn_gc: Any = None  # starts the detached gc pass of `acquire`; None: release.spawn_gc
     ipv6_route: Callable[[], bool] = admission.ipv6_default_route  # whether the host has an IPv6 default route
     monotonic: Callable[[], float] = time.monotonic  # elapsed time within one command, whatever the wall clock does
+    sleep: Callable[[float], None] = time.sleep
+    statvfs: Callable[..., Any] = os.statvfs  # the room of a filesystem the image stage writes
+    device: Callable[[Any], int] = lambda path: os.stat(path).st_dev  # the filesystem of a path (imagedisk)
+    # The image stage (imagestage): the registry and daemon of external images, the builder of a folder, the start
+    # of its executor (None: imagestage._spawn) and the start ticks of a pid (None: /proc)
+    registry: Any = None  # None: imageresolve.Registry()
+    image_daemon: Any = None  # None: imageexternal.Daemon()
+    image_builder: Any = field(default_factory=lambda: LazyModule("progon_server.imagebuilder"))
+    spawn_stage: Any = None
+    stage_ticks: Any = None
 
     def now(self):
         return self.clock()

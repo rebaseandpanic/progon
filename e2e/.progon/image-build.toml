@@ -1,0 +1,28 @@
+# e2e: kinds of e2e/projects/image-build with `image` in [defaults] and `image_build` in some kinds. The rows run this
+# profile in its scenario tree (e2e/.work/image-build: the project, this file at .progon/image-build.toml and the
+# image folders beside it), never a copy: `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+image = "debian:bookworm-slim"
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+
+# The chain base -> app: the Dockerfile features of the image path, checked in the built image.
+[kind.unit]
+image_build = "app"
+[kind.unit.selection]
+default = ["checks/image.sh"]
+
+# The same image again, on the VM where `unit` built it, once its grant is released.
+[kind.again]
+image_build = "app"
+[kind.again.selection]
+default = ["checks/image.sh"]
+
+# No image_build: the kind runs in the `image` of [defaults].
+[kind.plain.selection]
+default = ["checks/plain.sh"]

@@ -18,7 +18,7 @@ class ReceiveCase(unittest.TestCase):
         self.addCleanup(remove_root, self.root)
 
     def receive(self, data, budget=1024**3):
-        return imageload.receive(self.root, GID, io.BytesIO(data), lambda: budget)
+        return imageload.receive(self.root, GID, io.BytesIO(data), lambda: budget, lambda spooled: None)
 
     def refused(self, data, budget=1024**3):
         with self.assertRaises(BrokerError) as caught:

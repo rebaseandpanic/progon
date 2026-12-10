@@ -145,8 +145,9 @@ class DockerClient:
             raise DockerError(status, error_message(value, status))
         return value
 
-    def open_stream(self, method, path, raw, content_type, timeout):
-        """Start a request whose response is read incrementally (build output)."""
+    def open_stream(self, method, path, raw, content_type, timeout, opened=None):
+        """Start a request whose response is read incrementally (build output). `opened(connection)` is called once
+        the connection is made, before the request is sent: a caller may close it from another thread."""
         connection = _UnixConnection(self.socket_path, timeout)
         try:
             connection.connect()
@@ -155,6 +156,8 @@ class DockerClient:
             if transport_failure(error):
                 raise DaemonTransportError(method, path, error, sent=False) from error
             raise
+        if opened is not None:
+            opened(connection)
         try:
             connection.request(method, path, body=raw,
                                headers={"Content-Type": content_type, "Connection": "close"})

@@ -1,0 +1,4 @@
+ARG DIR=C:\src
+ARG PROMPT=at\$HOME
+ARG COST=a$
+FROM alpine

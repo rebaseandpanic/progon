@@ -10,8 +10,7 @@ from unittest import mock
 
 from progon_server import buildkit
 from progon_server.errors import ProgonError
-from tests.support import SERVER_TOML, Site
-from tests.test_runs import option_values
+from tests.support import SERVER_TOML, Site, option_values
 
 BUILDKIT_IMAGE = "moby/buildkit:v0.35.1-rootless"
 BUILDKIT_TOML = SERVER_TOML.replace("logs_max_bytes = 4096\n",

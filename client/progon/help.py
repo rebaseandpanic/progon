@@ -28,9 +28,10 @@ FILES = tuple(name for name, _ in TOPICS.values())
 COMMAND_HELP = {
     "show": """\
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
-                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>] | --build-log] [--json]
+                   [-- <value>]
 progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] | --timeouts [<file>] |
-                     --errors [<file>] | --infra] [--json] [-- <value>]
+                     --errors [<file>] | --infra | --build-log] [--json] [-- <value>]
 
 Details of a run or of a group (--split); without a view, its summary.
   <test>                 every test whose name contains it: status, assertion, stack, last output
@@ -46,6 +47,9 @@ Details of a run or of a group (--split); without a view, its summary.
                          the run), each with its id, reason and the command that drops it; no other view with it
   --timeouts [<file>]    the mutants that timed out
   --errors [<file>]      the mutants the tool could not measure, with its error text
+  --build-log            a kind with image_build: each image folder's build log as the run kept it, or why there is
+                         none (nothing built: the key; no step begun; the log did not arrive: the code and its tail);
+                         a group's per part; text only, not with --json
   --json                 the view (or the whole report) as JSON
 A group's other views take a part's run id. A test name or a filter that starts with "-" goes after `--`, where
 nothing is read as a view: progon show <run> --skipped -- --slow, progon show <run> -- --failed""",

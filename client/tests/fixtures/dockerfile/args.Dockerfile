@@ -1,0 +1,6 @@
+ARG BASE=debian
+ARG TAG=bookworm-slim
+ARG UNUSED
+FROM ${BASE}:${TAG} AS one
+ARG BASE
+FROM $BASE

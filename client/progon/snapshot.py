@@ -81,17 +81,29 @@ def excluded(path, patterns):
     return False
 
 
+def reserved(profile_dir, repo):
+    """The literal paths in the tree of the source `repo` that no snapshot nor diff takes, sorted: the directories
+    next to the profile that are progon's own, the registry of accepted mutants (`accepted/`, registry.reserved) and
+    the folders of project images (`images/`, images.DIRECTORY); ["."] when the tree is one of them or lies below
+    one, [] when neither meets it."""
+    from . import images, registry  # local import: both read this module
+    paths = {registry.reserved(profile_dir, repo, directory) for directory in (registry.DIRECTORY, images.DIRECTORY)}
+    paths.discard(None)
+    return ["."] if "." in paths else sorted(paths)
+
+
 def source_excluded(name, source):
     """True when `name` (POSIX, relative to the tree of `source`) is not taken from that source: the profile's
-    `exclude` (`excluded`), or the source's `reserved` path (the registry's directory, `registry.reserved`) or a path
-    below it. `reserved` is compared part by part, never as a pattern; a source without it reserves nothing."""
+    `exclude` (`excluded`), or one of the source's `reserved` paths (`reserved`) or a path below one. They are
+    compared part by part, never as patterns; a source without them reserves nothing."""
     if excluded(name, source["exclude"]):
         return True
-    reserved = source.get("reserved")
-    if reserved is None:
-        return False
-    kept = PurePosixPath(reserved).parts
-    return PurePosixPath(name).parts[:len(kept)] == kept
+    parts = PurePosixPath(name).parts
+    for path in source.get("reserved") or ():
+        kept = () if path == "." else PurePosixPath(path).parts
+        if parts[:len(kept)] == kept:
+            return True
+    return False
 
 
 def link_inside(name, target):

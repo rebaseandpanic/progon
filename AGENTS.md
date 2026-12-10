@@ -25,7 +25,8 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
-  `diagnostics`, `errors`, `help`, `stats` (`progon stats`: the poll of the VMs,
+  `diagnostics`, `errors`, `help`, `images` (the folders of `.progon/images/`: selection, `tree`, archive, the chain),
+  `dockerfile` (the client's copy of the server's Dockerfile parser, held to it by one corpus in both `tests/fixtures/dockerfile/`), `stats` (`progon stats`: the poll of the VMs,
   the pool, its output), `install` (how progon runs: pyz, package,
   checkout, and how each updates), `pyzimage` (a pyz runs from the image of its
   archive read at its start, so replacing the file cannot break it; standard
@@ -132,7 +133,7 @@ where `.progon/` is found:
 | unit (client) | enabled | stdlib unittest over the core and the adapters, with real tool output as fixtures | `progon client unit` | `progon client unit tests.test_go_adapter` (modules, classes or test ids) | `client/tests/` |
 | unit (server) | enabled | stdlib unittest of `progon_server` through its command line, with Docker, broker and preparation replaced by doubles | `progon server unit` | `progon server unit tests.test_runs` | `server/tests/` |
 | integration | not provided | — | — | — | — |
-| e2e | enabled | the acceptance set: a real project per adapter and mutation tool, the latest tool versions, run through progon on the VMs and compared with expectations; run by hand: before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM (`RELEASING.md` step 2), and when an adapter, the runner script or the protocol client changes; not per commit (`e2e/README.md`) | `e2e/run.sh` (`PROGON_VM_ROOT=<root>` for another root; `--each-vm` for each VM alone) | `e2e/run.sh <name>...` | `e2e/` |
+| e2e | enabled | the acceptance set: a real project per adapter and mutation tool, the latest tool versions, run through progon on the VMs and compared with expectations; run by hand: before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM (`RELEASING.md` step 2), and when an adapter, the runner script or the protocol client changes; not per commit (`e2e/README.md`) | `e2e/run.sh` (`PROGON_VM_ROOT=<root>` for another root; `--each-vm` for each VM alone; `--also-root <root2> 'image-build-roots roots'` for one image key asked from two roots of one VM) | `e2e/run.sh <name>...` | `e2e/` |
 | smoke (image contract) | not provided | no image is shipped | — | — | — |
 | mutation | enabled for the client | mutmut 3.8.1, once at the end of a body of work | `progon client mutation "progon.<module>.<function>*"` | — | `.progon/client.toml` (`kind.mutation`), `client/setup.cfg` |
 | checks that read code | not provided | — | — | — | — |

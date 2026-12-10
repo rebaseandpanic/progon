@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from progon_server import preparation, store
-from progon_server.broker import serve
+from progon_server.broker import policy, serve
 from progon_server.broker.policy import Broker, Request
 from progon_server.broker.docker_api import DockerClient
 from progon_server.broker.serve import BrokerServer
@@ -23,12 +23,16 @@ from tests.broker_fakes import (
     PREFIX,
     RUNNER_IMAGE,
     FakeDocker,
+    FakeStreamConnection,
+    FakeStreamResponse,
+    HeldSave,
     image_id,
     FakeNative,
     make_root,
     oci_archive,
     own_labels,
     remove_root,
+    write_grant,
 )
 
 
@@ -232,6 +236,106 @@ class ServeTest(ServeCase):
                                         % (3 * 1024 * 1024))
         self.assertEqual(status.split(" ")[1], "413")
         self.assertEqual(json.loads(payload)["code"], "request_too_large")
+
+
+def dechunked(body):
+    """The data of a `Transfer-Encoding: chunked` body, and whether it ended with its last (empty) chunk."""
+    data = b""
+    while True:
+        size, found, rest = body.partition(b"\r\n")
+        if not found:
+            return data, False
+        size = int(size, 16)
+        if size == 0:
+            return data, rest == b"\r\n"
+        if len(rest) < size + 2:
+            return data + rest[:size], False
+        data, body = data + rest[:size], rest[size + 2:]
+
+
+def members_end(archive):
+    """The offset where a tar's members end and its end blocks begin (its last member is JSON, never zeros)."""
+    return -(-len(archive.rstrip(b"\0")) // tarfile.BLOCKSIZE) * tarfile.BLOCKSIZE
+
+
+def header_offset(archive, name):
+    """The offset of the header of the member `name` of a tar."""
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        return tar.getmember(name).offset
+
+
+ZERO_BLOCK = b"\0" * tarfile.BLOCKSIZE
+NOT_A_HEADER = (b"no tar header here " * 30)[:tarfile.BLOCKSIZE]
+
+
+class SaveEndTest(ServeCase):
+    """`docker image save` through the socket (protocol §6 "Saving images"): the archive gets its last chunk only once
+    the daemon's tar has ended with both end blocks and the daemon's answer has ended after them; an archive cut or
+    broken at a member's boundary, which a tar reader takes as ended, reaches the client without it."""
+
+    REQUEST = b"GET /v1.43/images/get?names=pulled/by-grant:1 HTTP/1.1\r\nHost: docker\r\n\r\n"
+
+    def setUp(self):
+        super().setUp()
+        self.docker.add_image("pulled/by-grant:1", "7")
+        preparation.pull(self.root, write_grant(self.root), "pulled/by-grant:1", native=FakeNative(self.docker))
+
+    def answer(self, body):
+        """The daemon answers a save with `body(archive)` and ends its answer there."""
+        self.docker.save_answer = lambda archive: (FakeStreamConnection(), FakeStreamResponse(200, body(archive)))
+
+    def last_refusal(self):
+        event = store.read_grant(self.root, GID)["events"][-1]
+        return event["kind"], event["code"]
+
+    def test_a_whole_archive_ends_with_its_last_chunk(self):
+        self.answer(lambda archive: archive)
+        status, body = self.exchange(self.REQUEST)
+        data, ended = dechunked(body)
+        self.assertEqual((status, ended), ("HTTP/1.1 200 OK", True))
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            manifest = json.loads(tar.extractfile("manifest.json").read())
+        self.assertEqual([entry["RepoTags"] for entry in manifest], [["pulled/by-grant:1"]])
+
+    def test_an_archive_that_does_not_end_as_a_tar_ends_gets_no_last_chunk(self):
+        before_manifest = lambda archive: archive[:header_offset(archive, "manifest.json")]
+        last_member = lambda archive: archive[:members_end(archive)]
+        for case, body in (
+                ("the answer ends after the last member", last_member),
+                ("the answer ends after a member before manifest.json", before_manifest),
+                ("the answer ends after one end block", lambda archive: last_member(archive) + ZERO_BLOCK),
+                ("one end block after a member before manifest.json",
+                 lambda archive: before_manifest(archive) + ZERO_BLOCK),
+                ("garbage instead of a header", lambda archive: last_member(archive) + NOT_A_HEADER + 2 * ZERO_BLOCK),
+                ("the daemon's error after the end blocks",
+                 lambda archive: last_member(archive) + 2 * ZERO_BLOCK + b'{"message":"export failed"}\n')):
+            with self.subTest(case):
+                self.answer(body)
+                status, body_sent = self.exchange(self.REQUEST)
+                _, ended = dechunked(body_sent)
+                self.assertEqual((status, ended), ("HTTP/1.1 200 OK", False))
+                self.assertEqual(self.last_refusal(), ("broker_refusal", "broker_error"))
+
+    def test_a_grant_that_ends_at_a_members_boundary_gets_no_last_chunk(self):
+        held, answered = [], threading.Event()
+
+        def hold(archive):
+            held.append(HeldSave(archive[:members_end(archive)]))
+            answered.set()
+            return held[0], held[0]
+
+        self.docker.save_answer = hold
+        with mock.patch.object(policy, "SAVE_CHECK_SECONDS", 0.05):
+            sock = self.connect()
+            sock.sendall(self.REQUEST)
+            # The daemon has sent every member and holds its answer open at that boundary before the grant ends.
+            self.assertTrue(answered.wait(10) and held[0].held.wait(10))
+            path = self.root / "state" / "grants" / f"{GID}.json"
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), closing="released")))  # its release starts
+            head, _, body = receive_all(sock).partition(b"\r\n\r\n")
+        _, ended = dechunked(body)
+        self.assertEqual((head.split(b"\r\n")[0], ended), (b"HTTP/1.1 200 OK", False))
+        self.assertEqual(self.last_refusal(), ("broker_refusal", "grant_closed"))
 
 
 class LargeBodyTest(ServeTest):

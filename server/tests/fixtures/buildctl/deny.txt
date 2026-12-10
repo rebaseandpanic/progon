@@ -1,0 +1,10 @@
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 63B done
+#1 DONE 0.0s
+Dockerfile:1
+--------------------
+   1 | >>> FROM alpine:3.20
+   2 |     RUN true
+   3 |     
+--------------------
+error: failed to solve: alpine:3.20: failed to resolve source metadata for docker.io/library/alpine:3.20: could not resolve image due to policy: source "docker-image://docker.io/library/alpine:3.20" denied by policy: source denied by policy

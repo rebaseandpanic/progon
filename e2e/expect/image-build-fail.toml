@@ -1,0 +1,69 @@
+# A build that fails (.progon/images/fail-build, e2e/.progon/image-build-fail.toml; a new file in the folder each
+# set): a long step, then a step that prints 32 lines and exits 3: 30 numbered lines, `attempt-token <uuid>` (a value
+# of its own on each attempt at the key) and the last line `e2e-failing-step 42`.
+# broken: a pair, the run that builds the key and one that starts on its VM while it builds and waits for that build.
+#   Both fail at stage image, no test runs; each summary names the folder and the failed step (2, the number BuildKit
+#   gives it, `[2/3]` after the long step's `[1/3]`; the base comes as a named context and is not counted, protocol §5)
+#   with the last lines of the build, at most 20 of them, the step's last line among them and none of its
+#   first twelve (a tail of at most 20 lines ends before them, whatever few lines the build prints after the step's
+#   output; their absence alone does not bound the tail, the count does);
+#   `progon show <run> --build-log` of each prints the folder's whole log: every line the step prints, each a line of
+#   it, in the step's order (the 30 numbered lines and the last; the attempt token, whose value differs on each
+#   attempt, is checked by `attempt_token`). Both show one attempt token, the same: the waiter joined the builder's
+#   attempt and did not build the key itself to the same failure.
+# again: the next run of the same key on the same VM, once the pair is released: the failure is not remembered, the
+#   key is built again and fails the same way, with its own build log and another attempt token than the pair's.
+project = "image-build-fail"
+
+[workspace]
+copy = "e2e/projects/image-build"
+nonce = "fail-build"
+
+[[row]]
+kind = "broken"
+pair = true
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stages = { test = "absent" }
+images = { fail-build = "absent" }
+summary_lines = ["image fail-build: image_build_failed at step 2, the last lines of its build:", "e2e-failing-step 42"]
+summary_absent_lines = ["e2e-failing-step line 1", "e2e-failing-step line 12"]
+summary_tail_max = 20
+build_log = ["== image fail-build: not built (image_build_failed) =="]
+build_log_sequence = [
+  "e2e-failing-step line 1", "e2e-failing-step line 2", "e2e-failing-step line 3", "e2e-failing-step line 4",
+  "e2e-failing-step line 5", "e2e-failing-step line 6", "e2e-failing-step line 7", "e2e-failing-step line 8",
+  "e2e-failing-step line 9", "e2e-failing-step line 10", "e2e-failing-step line 11", "e2e-failing-step line 12",
+  "e2e-failing-step line 13", "e2e-failing-step line 14", "e2e-failing-step line 15", "e2e-failing-step line 16",
+  "e2e-failing-step line 17", "e2e-failing-step line 18", "e2e-failing-step line 19", "e2e-failing-step line 20",
+  "e2e-failing-step line 21", "e2e-failing-step line 22", "e2e-failing-step line 23", "e2e-failing-step line 24",
+  "e2e-failing-step line 25", "e2e-failing-step line 26", "e2e-failing-step line 27", "e2e-failing-step line 28",
+  "e2e-failing-step line 29", "e2e-failing-step line 30", "e2e-failing-step 42",
+]
+attempt_token = "attempt-token"
+
+[[row]]
+kind = "again"
+same_vm_as = "image-build-fail broken"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+failed_stages = ["image"]
+stages = { test = "absent" }
+images = { fail-build = "absent" }
+summary_lines = ["image fail-build: image_build_failed at step 2, the last lines of its build:", "e2e-failing-step 42"]
+summary_absent_lines = ["e2e-failing-step line 1", "e2e-failing-step line 12"]
+summary_tail_max = 20
+build_log = ["== image fail-build: not built (image_build_failed) =="]
+build_log_sequence = [
+  "e2e-failing-step line 1", "e2e-failing-step line 2", "e2e-failing-step line 3", "e2e-failing-step line 4",
+  "e2e-failing-step line 5", "e2e-failing-step line 6", "e2e-failing-step line 7", "e2e-failing-step line 8",
+  "e2e-failing-step line 9", "e2e-failing-step line 10", "e2e-failing-step line 11", "e2e-failing-step line 12",
+  "e2e-failing-step line 13", "e2e-failing-step line 14", "e2e-failing-step line 15", "e2e-failing-step line 16",
+  "e2e-failing-step line 17", "e2e-failing-step line 18", "e2e-failing-step line 19", "e2e-failing-step line 20",
+  "e2e-failing-step line 21", "e2e-failing-step line 22", "e2e-failing-step line 23", "e2e-failing-step line 24",
+  "e2e-failing-step line 25", "e2e-failing-step line 26", "e2e-failing-step line 27", "e2e-failing-step line 28",
+  "e2e-failing-step line 29", "e2e-failing-step line 30", "e2e-failing-step 42",
+]
+attempt_token = "attempt-token"
+new_attempt = true

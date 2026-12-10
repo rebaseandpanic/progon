@@ -1,0 +1,16 @@
+# e2e: a file of an image folder with mode 0600 in the working tree (e2e/expect/image-build-mode.toml), checked in
+# the built image (e2e/projects/image-build). The row runs this profile in its scenario tree
+# (e2e/.work/image-build-mode): `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+
+[kind.mode]
+image_build = "mode"
+prepare = [
+    '''v=$(busybox --help 2>&1 | head -n 1 | cut -d' ' -f2) && [ -n "$v" ] && echo "e2e-version: busybox $v"''',
+]
+[kind.mode.selection]
+default = ["checks/mode.sh"]

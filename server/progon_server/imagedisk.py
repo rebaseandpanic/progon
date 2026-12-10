@@ -1,0 +1,493 @@
+"""What the feature keeps on the disk of a Docker daemon, what of it may go, and its eviction (protocol §4
+"Eviction").
+
+The candidates, per filesystem (the bytes are freed where they lie):
+  neighbour  an exported neighbour image, root `key:<key>` of `oci/`, on the filesystem of the image store; its
+             estimate is what that root alone reaches (imageoci.unique_sizes), its use the key record's `used_at` (a
+             stage that builds on the key settles it first and notes that use), none when the key has no record
+  external   a saved external image, root `ext:<digest>` of `oci/`, on the filesystem of the image store; its
+             estimate is what that root alone reaches (imageoci.unique_sizes), its use the time of its manifest record
+             (a stage that resolves the base or reads it touches that record, the record of the image a pinned index
+             stands for too)
+  key        a key image `progon-image:<key>` with its record, on the filesystem of the daemon's `DockerRootDir`; its
+             estimate is the daemon's unique size of the image (Size − SharedSize), its use the record's `used_at`
+  context    a received image folder `contexts/<x>/`, on the filesystem of the image store; its estimate is what
+             the directory holds, its use the time its syntactic graph `contexts/meta/<x>.json` was last used (a
+             stage touches it: the content's own times are fixed at 0)
+Nothing else is ever a candidate: no plain `image`, fixture or grant image, no other image of the daemon.
+
+Protected, never evicted (whichever root holds it): an image, root or tree a live `uses/` record of any root names
+(the final image of a grant from its hand-out to its release; the folders of a running stage and the inputs it pinned:
+its external bases' digests, its neighbours' key images and their roots `key:<key>`), a key whose build is held (its
+flock in `keys/`) with its root `key:<key>`, and the root `key:<key>` of a key whose image is protected. A record whose
+open marker is gone protects nothing.
+
+Eviction holds `evict.lock` exclusive, so no image is handed out meanwhile (a hand-out holds it shared: check the
+record, write `uses/`, check again). It takes the candidates in order (neighbour roots, which the daemon's own key
+image gives again without a registry, then external images, then key images, then folders' content; the least
+recently used first within each, a neighbour root whose key has no record before any other), reads every root's
+`uses/` again right before each removal, skips what is protected or cannot be removed (a daemon that refuses `image
+rm --no-prune` uses the image), and measures the filesystem after each removal: what was freed is that measure, apart
+from the estimate. It stops once the target is met or nothing is left to try.
+
+`inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
+of what is not protected, per filesystem. Each room check of an image step writes it (a folder's, once the
+folder is received, not for each file), every eviction of a step after it, an acquire that claims and every `gc`
+pass too.
+
+The lifecycle (`gc`, run by `progon-server gc` under `evict.lock` exclusive, protection read under it):
+  contexts/<x>/          removed once unused for `context_keep_seconds`; its graph in `contexts/meta/` stays
+  contexts/meta/<x>.json, externals/tags/*, externals/manifests/*  removed once unused for COMPACT_KEEP_SECONDS
+                         (a manifest record while its `oci/` root is there, or a live grant names it, stays)
+  keymeta/<key>.json     kept while the key's record is there, whatever its age; without a record, removed once
+                         COMPACT_KEEP_SECONDS have passed since the record went (eviction touches it then)
+  oci/ root `key:<key>`  removed once the key has no record (its image was evicted: the export is of an image that is
+                         gone, and a stage that builds on the key again settles it first and exports it anew), unless
+                         a build of the key is held or a live `uses/` record pins it; then the blobs no root and no
+                         living writer reaches are swept, with what a dead writer left (imageoci)
+  attempts/<key>/<a>/    removed once no build of the key runs (its flock is free) and nothing reads it: an attempt
+                         that is not the key's current one at once, the current one once no stage of any root runs
+"""
+
+import contextlib
+import json
+import os
+import shutil
+import time
+from pathlib import Path
+
+from . import diskledger, imagecontext, imageoci, imagestore, store
+from .errors import ProgonError
+
+NEIGHBOUR, EXTERNAL, KEY, CONTEXT = "neighbour", "external", "key", "context"
+ORDER = {NEIGHBOUR: 0, EXTERNAL: 1, KEY: 2, CONTEXT: 3}
+INVENTORY_FILE = "inventory.json"
+COMPACT_KEEP_SECONDS = 90 * 24 * 3600
+ROOTS_AT_ONCE = 64  # roots `key:<key>` gc removes in one pass of the index, each under its key's flock
+WATCH_SECONDS = 2  # how often a running build, export or import has its filesystems measured
+DISK_FULL = "disk_full"  # the stop reason of a step whose filesystem fell below its line
+
+
+def device(path):
+    """The filesystem of a path (`st_dev`)."""
+    return os.stat(path).st_dev
+
+
+def available(statvfs, path):
+    info = statvfs(path)
+    return info.f_bavail * info.f_frsize
+
+
+def touch(path, now=None):
+    """Note a use of a file whose time says when it was last used; a missing or unwritable one is left."""
+    with contextlib.suppress(OSError):
+        os.utime(path, None if now is None else (now, now))
+
+
+def _marker_live(document):
+    marker = document.get("marker_path") if isinstance(document, dict) else None
+    return isinstance(marker, str) and os.path.exists(marker)
+
+
+def protected(store_path):
+    """(images, trees) that the live `uses/` records of every root name. `images` holds each record's `images` (a
+    final image's id) and its running stage's `inputs`: the digests of external images, the ids of neighbours' key
+    images and the names of `oci/` roots (`key:<key>`)."""
+    images, trees = set(), set()
+    directory = Path(store_path) / "uses"
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        return images, trees
+    for name in names:
+        document = imagestore.read_json(directory / name)
+        if not _marker_live(document):
+            continue
+        for field in ("images", "inputs"):
+            images.update(item for item in document.get(field) or [] if isinstance(item, str))
+        trees.update(item for item in document.get("trees") or [] if isinstance(item, str))
+    return images, trees
+
+
+def _mtime(path):
+    try:
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _moment(text):
+    try:
+        return store.epoch(text) or 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def candidates(bound, docker, device, info=None):
+    """Every candidate of the store and the daemon: [{kind, name, fs, estimate_bytes, used, image_id, projects}],
+    in the order eviction takes them on one filesystem."""
+    store_fs = device(bound.path)
+    found = []
+    keys_dir = bound.path / "keys"
+    records = []
+    for entry in sorted(keys_dir.glob("*.json")) if keys_dir.is_dir() else []:
+        key = entry.name[:-len(".json")]
+        if imagestore.valid_key(key):
+            record = bound.read_record(key)
+            if record is not None:
+                records.append((key, record))
+    recorded = dict(records)
+    sizes = imageoci.unique_sizes(bound)
+    for name, size in sizes.items():
+        if name.startswith("ext:"):
+            digest = name[len("ext:"):]
+            found.append({"kind": EXTERNAL, "name": name, "fs": store_fs, "estimate_bytes": size,
+                          "used": _mtime(bound.manifest_path(digest)), "image_id": digest, "projects": []})
+        elif name.startswith("key:") and imagestore.valid_key(name[len("key:"):]):
+            record = recorded.get(name[len("key:"):])  # the key's image, while there is one, protects its root
+            found.append({"kind": NEIGHBOUR, "name": name, "fs": store_fs, "estimate_bytes": size,
+                          "used": _moment(record.get("used_at")) if record is not None else 0.0,
+                          "image_id": record["image_id"] if record is not None else None, "projects": []})
+    if records:
+        daemon = info if info is not None else docker.daemon_info()
+        try:
+            docker_fs = device(daemon.get("DockerRootDir"))
+        except (OSError, TypeError):
+            records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
+        unique = docker.unique_sizes() if records else {}
+        for key, record in records:
+            image_id = record["image_id"]
+            found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": unique.get(image_id, 0),
+                          "used": _moment(record.get("used_at")), "image_id": image_id,
+                          "projects": [pair[0] for pair in record.get("projects") or []
+                                       if isinstance(pair, list) and pair]})
+    contexts = bound.path / "contexts"
+    for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+        tree = imagecontext.TREE_PREFIX + entry.name
+        if entry.is_dir() and imagecontext.valid_tree(tree):
+            from .tree import directory_bytes
+            found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
+                          "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
+    found.sort(key=lambda item: (ORDER[item["kind"]], item["used"], item["name"]))
+    return found
+
+
+def is_protected(candidate, guard):
+    images, trees = guard
+    if candidate["kind"] == CONTEXT:
+        return candidate["name"] in trees
+    return candidate["image_id"] in images or candidate["name"] in images
+
+
+def snapshot(bound, docker, device, now, info=None):
+    """Write `inventory.json`: per filesystem, the estimate of every candidate nothing protects."""
+    guard = protected(bound.path)
+    totals = {}
+    for candidate in candidates(bound, docker, device, info):
+        if not is_protected(candidate, guard):
+            totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
+    document = {"measured_at": store.iso(now),
+                "filesystems": [{"st_dev": fs, "evictable_bytes": total} for fs, total in sorted(totals.items())]}
+    store.write_json(bound.path / INVENTORY_FILE, document)
+    return document
+
+
+def _remove(bound, docker, candidate, guard):
+    """Remove one candidate; False when it cannot go now (its build is held, the daemon uses it, it went already)."""
+    if candidate["kind"] == KEY:
+        key = candidate["name"]
+        with bound.try_key_lock(key) as held:
+            if not held:
+                return False  # a build of the key runs
+            if not docker.untag_image(imagestore.image_reference(key)):
+                return False  # the daemon uses it
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(bound.record_path(key))
+            touch(bound.keymeta_path(key))  # its keymeta stays COMPACT_KEEP_SECONDS from now
+        return True
+    if candidate["kind"] == EXTERNAL:
+        return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
+    if candidate["kind"] == NEIGHBOUR:
+        with bound.try_key_lock(candidate["name"][len("key:"):]) as held:
+            if not held:
+                return False  # a build of the key runs
+            return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
+    path = imagecontext.content_path(bound, candidate["name"])
+    if not path.is_dir():
+        return False
+    shutil.rmtree(path)  # its meta (the syntactic graph) stays
+    return True
+
+
+def _pinned_roots(bound, guard):
+    """The roots of `oci/` that the protection `guard` names: by their name, an external one by its digest too."""
+    images, _ = guard
+    return [name for name in imageoci.roots(bound)
+            if name in images or (name.startswith("ext:") and name[len("ext:"):] in images)]
+
+
+def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
+          info=None):
+    """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
+    try. The report: {count, estimate_bytes, freed_bytes, keys, enough}; `keys` names an evicted key only when the
+    grant's `project` is among the projects of its record (the others are counted, not named)."""
+    report = {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": [], "enough": False}
+    tried = set()
+    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
+        while free() < target_bytes:
+            guard = protected(bound.path)  # every root's, read again under the exclusive lock before each removal
+            options = [candidate for candidate in candidates(bound, docker, device, info)
+                       if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
+                       and not is_protected(candidate, guard)]
+            if not options:
+                break
+            candidate = options[0]
+            tried.add((candidate["kind"], candidate["name"]))
+            before = free()
+            if not _remove(bound, docker, candidate, guard):
+                continue
+            report["count"] += 1
+            report["estimate_bytes"] += candidate["estimate_bytes"]
+            report["freed_bytes"] += max(0, free() - before)
+            if candidate["kind"] == KEY and project in candidate["projects"]:
+                report["keys"].append(candidate["name"])
+        report["enough"] = free() >= target_bytes
+    return report
+
+
+def evictable(bound, docker, device, fs, info=None):
+    """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
+    guard = protected(bound.path)
+    return sum(candidate["estimate_bytes"] for candidate in candidates(bound, docker, device, info)
+               if candidate["fs"] == fs and not is_protected(candidate, guard))
+
+
+class Room:
+    """The room of a grant's image steps (protocol §4 "Disk reserves"): each step needs, on the filesystem it writes,
+    the line of the grant (the floor, the other live grants' unused reserves and claims there) plus what it adds.
+    Short of it, eviction frees that filesystem up to the line and no further, so what secures other grants is never
+    taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted;
+    `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch.
+    `evicting()` is a context manager held while an eviction runs (a stage reports it as its mode)."""
+
+    def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
+                 stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
+                 evicting=contextlib.nullcontext):
+        self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
+        self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
+        self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
+        self.evicting = evicting
+        self.evicted = _empty()
+        self.shortage = None
+
+    def line(self, path):
+        return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes)
+
+    def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
+        """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short; else
+        `code` with details {fs, available_bytes, required_bytes, evictable_bytes}. The snapshot is written after an
+        eviction and, with `publish`, in any case: a step that checks its room many times (a folder, file by file)
+        passes `publish=False` and calls `publish()` once at its end."""
+        fs = self.device(path)
+        required = self.line(path) + extra
+        free = lambda: available(self.statvfs, path)  # noqa: E731
+        evicted = free() < required
+        if evicted:
+            with self.evicting():
+                report = evict(self.bound, self.docker, self.device, fs, free, required, self.project,
+                               stop=self.stop, sleep=self.sleep)
+            for field in ("count", "estimate_bytes", "freed_bytes"):
+                self.evicted[field] += report[field]
+            self.evicted["keys"] += report["keys"]
+            if report["freed_bytes"]:
+                # the grant's claim there is settled by what its eviction freed, as measured (diskledger.settle)
+                with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+                    diskledger.settle(self.bound.path, self.gid, fs, report["freed_bytes"])
+        if publish or evicted:
+            self.publish()
+        have = free()
+        if have < required:
+            raise ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
+                fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
+                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)})
+
+    def publish(self):
+        """Write the snapshot `status` and admission read: what is evictable now; one that cannot be written is left
+        to the next writer."""
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            snapshot(self.bound, self.docker, self.device, self.clock())
+
+    def after(self, places):
+        """After a step wrote, before its result is published: each filesystem of `places` [(fs name, path)] at its
+        line, evicting there when short; else image_disk_full with that filesystem's numbers."""
+        for fs_name, path in places:
+            self.require(fs_name, path, code="image_disk_full")
+
+    def watch(self, stop, places):
+        """`stop` with a watch on the filesystems of `places` [(fs name, path)]: every WATCH_SECONDS (the first call
+        measures), DISK_FULL when one of them is below the line, its numbers kept in `shortage`. A step is given it
+        only once `require` checked those filesystems: the watch never evicts, so it is no preflight."""
+        measured = []
+
+        def watched():
+            reason = stop()
+            if reason:
+                return reason
+            now = self.monotonic()
+            if measured and now - measured[-1] < WATCH_SECONDS:
+                return None
+            measured.append(now)
+            for fs_name, path in places:
+                have, line = available(self.statvfs, path), self.line(path)
+                if have < line:
+                    self.shortage = {"fs": fs_name, "available_bytes": have, "required_bytes": line}
+                    return DISK_FULL
+            return None
+        return watched
+
+    def disk_full(self, folder):
+        """The failure of a step the watch stopped: image_disk_full with the filesystem and its numbers."""
+        details = dict(self.shortage or {}, folder=folder)
+        if self.shortage is None:
+            return ProgonError("image_disk_full", "a filesystem the image stage writes fell below its line", details)
+        return ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, %d needed" % (
+            self.shortage["fs"], self.shortage["available_bytes"], self.shortage["required_bytes"]), details)
+
+    def take(self):
+        """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""
+        taken, self.evicted = self.evicted, _empty()
+        return {"count": taken["count"], "bytes": taken["freed_bytes"], "estimate_bytes": taken["estimate_bytes"],
+                "keys": taken["keys"]}
+
+
+def _empty():
+    return {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []}
+
+
+def event(report):
+    """The grant's event of an eviction: counts, bytes as estimated and as freed, the keys it may name."""
+    return {"evicted": report["count"], "estimate_bytes": report["estimate_bytes"],
+            "freed_bytes": report["freed_bytes"], "keys": list(report["keys"])}
+
+
+# ---- the lifecycle --------------------------------------------------------------------------------------------------
+
+def _stages_run(store_path):
+    """Whether a stage of any root runs: a live `uses/` record that names folders."""
+    directory = Path(store_path) / "uses"
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return False
+    for name in names:
+        document = imagestore.read_json(directory / name)
+        if _marker_live(document) and document.get("trees"):
+            return True
+    return False
+
+
+def _old(path, now, keep):
+    try:
+        return now - os.stat(path).st_mtime > keep
+    except FileNotFoundError:
+        return False
+
+
+def _unlink(path, counts, name):
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+        counts[name] += 1
+
+
+def _files(directory, suffix):
+    return sorted(directory.glob("*" + suffix)) if directory.is_dir() else []
+
+
+def _gc_roots(bound, guard, counts, stop, sleep):
+    """Under `evict.lock` exclusive: the roots `key:<key>` of `oci/` whose key has no record, nothing protects and no
+    build holds (each checked under its key's flock, held until its root is gone) removed, ROOTS_AT_ONCE at a time;
+    then the sweep of the blobs nothing reaches and of what dead writers left. Returns the names of the roots left, or
+    None when the index cannot be read: nothing is removed or swept on it then (imageoci)."""
+    if not imageoci.layout_path(bound).is_dir():
+        return set()
+    try:
+        images, _ = guard
+        orphans = [name for name in imageoci.roots(bound) if name.startswith("key:")
+                   and imagestore.valid_key(name[len("key:"):]) and name not in images]
+        swept = False
+        for start in range(0, len(orphans), ROOTS_AT_ONCE):
+            with contextlib.ExitStack() as held:
+                going = []
+                for name in orphans[start:start + ROOTS_AT_ONCE]:
+                    key = name[len("key:"):]
+                    if held.enter_context(bound.try_key_lock(key)) and not bound.record_path(key).exists():
+                        going.append(name)
+                if going:
+                    counts["roots"] += len(imageoci.remove_roots(bound, going, protected=_pinned_roots(bound, guard),
+                                                                 stop=stop, sleep=sleep))
+                    swept = True
+        if not swept:
+            imageoci.collect(bound, stop=stop, sleep=sleep)
+        return set(imageoci.roots(bound))
+    except imageoci.LayoutError:
+        return None
+
+
+def gc(bound, now, context_keep_seconds, stop=imagestore.never, sleep=time.sleep):
+    """The lifecycle of what the feature keeps (module docstring): {contexts, meta, externals, keymeta, attempts,
+    roots} removed."""
+    counts = {"contexts": 0, "meta": 0, "externals": 0, "keymeta": 0, "attempts": 0, "roots": 0}
+    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
+        images, trees = protected(bound.path)
+        contexts = bound.path / "contexts"
+        for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+            tree = imagecontext.TREE_PREFIX + entry.name
+            if not (entry.is_dir() and imagecontext.valid_tree(tree)) or tree in trees:
+                continue
+            if now - _mtime(imagecontext.meta_path(bound, tree)) > context_keep_seconds:
+                shutil.rmtree(entry, ignore_errors=True)
+                counts["contexts"] += 1
+        for path in _files(contexts / "meta", ".json"):
+            if imagecontext.TREE_PREFIX + path.name[:-len(".json")] not in trees \
+                    and _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "meta")
+        for path in _files(bound.path / "externals" / "tags", ".json"):
+            if _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "externals")
+        saved = _gc_roots(bound, (images, trees), counts, stop, sleep)
+        for path in _files(bound.path / "externals" / "manifests", ".json"):
+            digest = "sha256:" + path.name[:-len(".json")]
+            if saved is not None and digest not in images and "ext:" + digest not in saved \
+                    and _old(path, now, COMPACT_KEEP_SECONDS):
+                _unlink(path, counts, "externals")
+        for path in _files(bound.path / "keymeta", ".json"):
+            key = path.name[:-len(".json")]
+            if not imagestore.valid_key(key) or not _old(path, now, COMPACT_KEEP_SECONDS):
+                continue
+            with bound.try_key_lock(key) as held:
+                if held and not bound.record_path(key).exists():
+                    _unlink(path, counts, "keymeta")
+        running = _stages_run(bound.path)
+        attempts = bound.path / "attempts"
+        for directory in sorted(attempts.iterdir()) if attempts.is_dir() else []:
+            key = directory.name
+            if not imagestore.valid_key(key):
+                continue
+            with bound.try_key_lock(key) as held:
+                if not held:
+                    continue  # a build of the key runs
+                current = bound.read_attempt(key)
+                for attempt in sorted(directory.iterdir()):
+                    if attempt.name != current or not running:
+                        shutil.rmtree(attempt, ignore_errors=True)
+                        counts["attempts"] += 1
+                with contextlib.suppress(OSError):
+                    directory.rmdir()  # only once it is empty
+    return counts
+
+
+def read_inventory(store_path):
+    try:
+        return json.loads((Path(store_path) / INVENTORY_FILE).read_text())
+    except (OSError, ValueError):
+        return None

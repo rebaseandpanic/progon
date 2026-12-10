@@ -3549,5 +3549,318 @@ class NarrowingThroughTheCommandLineTest(unittest.TestCase):
             self.assertEqual(main_(["check"], "./billing/...", "-run=TestBilling")[0], 0)
             self.assertEqual((main_([], "./billing/...", "-run=TestBilling")[0], len(prepared)), (EXIT_INFRASTRUCTURE, 1))
 
+
+IMAGE_PROFILE = """\
+schema = 1
+root = ".."
+[defaults]
+adapter = "go"
+cpu = 1
+memory_mib = 1024
+timeout_seconds = 900
+test_timeout_seconds = 300
+[kind.unit]
+%s
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class ImageDescriptionRefusalTest(unittest.TestCase):
+    """Every refusal of the local list, by `progon check` and by the start of a run, before any VM
+    is asked: exit 64, the code, the rule (or the profile key) and the hint, no transport made."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.repo = self.root / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
+        (self.repo / "go.mod").write_text("module example.com/demo\n")
+        self.profile = self.repo / ".progon" / "demo.toml"
+        self.profile.parent.mkdir()
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.root / "none.toml"), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_OWNER": "agent", "PROGON_VM_HOSTS": "tester@vm.invalid", "PROGON_VM_ROOT": "/srv/progon"})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def folder(self, name, dockerfile="FROM alpine:3.20\n"):
+        folder = self.profile.parent / "images" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        if dockerfile is not None:
+            (folder / "Dockerfile").write_text(dockerfile)
+        return folder
+
+    def outcome(self, *command):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("progon.server.SshTransport") as ssh, mock.patch("progon.server.local_transport") as local, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([*command, "--profile", str(self.profile)])
+        self.assertEqual((ssh.call_count, local.call_count), (0, 0))  # no VM was asked
+        return code, out.getvalue() + err.getvalue()
+
+    def assertRefused(self, fragments):
+        for command in (("check", "demo", "unit"), ("demo", "unit")):
+            with self.subTest(command=command):
+                code, text = self.outcome(*command)
+                self.assertEqual(code, EXIT_USAGE, text)
+                for fragment in fragments:
+                    self.assertIn(fragment, text)
+
+    def assertFolderRefused(self, rule, place):
+        self.assertRefused(["image_build_invalid", "rule %s" % rule, place, "Building the runner image"])
+
+    def kind(self, keys):
+        self.profile.write_text(IMAGE_PROFILE % keys)
+
+    def test_a_valid_description_passes_check(self):
+        self.kind('image_build = "ci"')
+        self.folder("ci", "FROM progon.local/base\n")
+        self.folder("base")
+        code, text = self.outcome("check", "demo", "unit")
+        self.assertEqual(code, 0, text)
+        self.assertIn("image_build ci: 2 folders, tree sha256:", text)
+
+    def test_the_profile_keys(self):
+        self.folder("ci")
+        for keys, key in (('image_build = "Bad"', "kind.unit.image_build"),
+                          ('image = "alpine:3.20"\nimage_build = "ci"', "kind.unit.image_build"),
+                          ('image_build = "ci"\nimage_setup = ["true"]', "kind.unit.image_setup"),
+                          ('image_build = "ci"\nprepare_image = false', "kind.unit.prepare_image"),
+                          ('image_build = "ci"\nimage_build_timeout_seconds = 59', "image_build_timeout_seconds"),
+                          ('image_build = "ci"\nimage_build_timeout_seconds = 86401', "image_build_timeout_seconds"),
+                          ('image = "alpine:3.20"\nimage_build_timeout_seconds = 600', "image_build_timeout_seconds")):
+            with self.subTest(keys=keys):
+                self.kind(keys)
+                self.assertRefused(["configuration error", key])
+
+    def test_no_folder_and_no_dockerfile(self):
+        self.kind('image_build = "ci"')
+        self.assertFolderRefused("folder_missing", "ci")
+        self.folder("ci", dockerfile=None)
+        (self.profile.parent / "images" / "ci" / "README").write_text("r")
+        self.assertFolderRefused("dockerfile_missing", "Dockerfile")
+
+    def test_a_folder_outside_a_git_working_tree(self):
+        outside = self.root / "plain" / ".progon"
+        outside.mkdir(parents=True)
+        self.profile = outside / "demo.toml"
+        self.kind('image_build = "ci"')
+        self.folder("ci")
+        self.assertFolderRefused("not_in_git", "ci")
+
+    def test_the_references_to_neighbour_folders(self):
+        self.kind('image_build = "ci"')
+        # the place: the folder whose Dockerfile names the reference, and its line
+        for dockerfile, rule, place in (("FROM progon.local/absent\n", "folder_missing",
+                                         "image folder ci: Dockerfile line 1"),
+                                        ("FROM progon.local/base:1\n", "local_reference",
+                                         "image folder ci: Dockerfile line 1"),
+                                        ("ARG L=progon.local/base\nFROM $L\n", "local_reference_variable",
+                                         "image folder ci: Dockerfile line 2")):
+            with self.subTest(rule=rule):
+                self.folder("ci", dockerfile)
+                self.assertFolderRefused(rule, place)
+
+    def test_a_chain_that_reaches_a_folder_again(self):
+        self.kind('image_build = "ci"')
+        self.folder("ci", "FROM progon.local/base\n")
+        self.folder("base", "FROM progon.local/ci\n")
+        self.assertFolderRefused("chain_cycle", "image folder ci: ci -> base -> ci")
+
+    def test_a_chain_deeper_than_eight_folders(self):
+        self.kind('image_build = "f0"')
+        for index in range(8):
+            self.folder("f%d" % index, "FROM progon.local/f%d\n" % (index + 1))
+        self.folder("f8")
+        self.assertFolderRefused("chain_depth", "image folder f0: f0 -> f1")
+        self.folder("f7")  # eight folders: the deepest chain there may be
+        code, text = self.outcome("check", "demo", "unit")
+        self.assertEqual(code, 0, text)
+
+    def test_a_dockerfile_the_parser_refuses(self):
+        self.kind('image_build = "ci"')
+        # the place is the folder and `Dockerfile line N`, or `Dockerfile` alone for a refusal of no one line
+        for dockerfile, rule, place in (("RUN true\n", "dockerfile_syntax", "image folder ci: Dockerfile line 1: "),
+                                        ("ARG A=1\n", "dockerfile_syntax", "image folder ci: Dockerfile: "),
+                                        ("FROM --platform=linux/arm64 alpine\n", "platform",
+                                         "image folder ci: Dockerfile line 1: "),
+                                        ("FROM alpine\nCOPY --from=3 /a /b\n", "stage_index",
+                                         "image folder ci: Dockerfile line 2: "),
+                                        ("ARG BASE\nFROM $BASE\n", "arg_without_default",
+                                         "image folder ci: Dockerfile line ")):
+            with self.subTest(rule=rule):
+                self.folder("ci", dockerfile)
+                self.assertFolderRefused(rule, place)
+
+    def test_the_content_of_a_folder(self):
+        self.kind('image_build = "ci"')
+        os.symlink("Dockerfile", self.folder("ci") / "link")
+        self.assertFolderRefused("link", "link")
+
+class ShowBuildLogTest(unittest.TestCase):
+    """`progon show <run> --build-log` for each way the image stage can end: a log when there was one, the key when
+    nothing was built, and what is known when the log did not arrive."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+
+    def run_with(self, stage, logs=(), files=None):
+        run_dir = finished_run(self.config, "demo-unit-1", "unit", 0, [], 5, "vm1")
+        report = model.read_report(run_dir / "report.json")
+        if stage is not None:
+            report["meta"]["image_build"] = model.new_image_build("ci", stage,
+                                                                  [dict({"error": None}, **l) for l in logs])
+        model.write_report(run_dir / "report.json", report)
+        for folder, data in (files or {}).items():
+            (run_dir / "image").mkdir(exist_ok=True)
+            (run_dir / "image" / (folder + ".log")).write_bytes(data)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cmd_show(self.config, ["demo-unit-1", "--build-log"]), 0)
+        return out.getvalue()
+
+    def image(self, result, folder="ci"):
+        return {"folder": folder, "key": "k" * 64, "result": result, "seconds": 3, "registry_checked": True}
+
+    def test_a_built_image_prints_its_log(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                            [{"folder": "ci", "size": 12, "kept": 12, "complete": True}], {"ci": b"#1 RUN make\nok\n"})
+        self.assertIn("#1 RUN make", out)
+        self.assertIn("k" * 64, out)
+
+    def test_present_and_waited_say_no_build_ran_and_name_the_key(self):
+        for result in ("present", "waited"):
+            with self.subTest(result=result):
+                shutil.rmtree(self.config.runs_dir / "demo-unit-1", ignore_errors=True)
+                out = self.run_with({"state": "succeeded", "images": [self.image(result)]})
+                self.assertIn("no build in this run", out)
+                self.assertIn("k" * 64, out)
+                self.assertNotIn("==", out)  # no log printed, empty or not
+
+    def test_a_failed_timed_out_or_cancelled_build_prints_the_partial_log(self):
+        for code in ("image_build_failed", "image_build_timeout", "image_grant_closed"):
+            with self.subTest(code=code):
+                shutil.rmtree(self.config.runs_dir / "demo-unit-1", ignore_errors=True)
+                stage = {"state": "failed", "error": {"code": code, "details": {"folder": "ci", "step": 2,
+                                                                               "mode": "build"}}}
+                out = self.run_with(stage, [{"folder": "ci", "size": 8, "kept": 8, "complete": True}],
+                                    {"ci": b"#2 RUN x\n"})
+                self.assertIn("#2 RUN x", out)
+                self.assertIn(code, out)
+
+    def test_a_wait_that_timed_out_prints_what_came_or_that_no_step_had_begun(self):
+        stage = {"state": "failed", "error": {"code": "image_build_timeout", "details": {"folder": "ci",
+                                                                                        "mode": "wait"}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 0, "kept": 0, "complete": True}], {"ci": b""})
+        self.assertIn("had not started its steps", out)
+        shutil.rmtree(self.config.runs_dir / "demo-unit-1")
+        out = self.run_with(stage, [{"folder": "ci", "size": 9, "kept": 9, "complete": True}], {"ci": b"#1 FROM x\n"})
+        self.assertIn("#1 FROM x", out)
+
+    def test_a_refusal_before_the_first_step_prints_the_resolution_log(self):
+        stage = {"state": "failed", "error": {"code": "image_base_not_found", "details": {"folder": "ci"}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 20, "kept": 20, "complete": True}],
+                            {"ci": b"resolving golang:9.9\n"})
+        self.assertIn("resolving golang:9.9", out)
+
+    def test_a_log_that_did_not_arrive_gives_the_code_and_the_tail(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {
+            "folder": "ci", "step": 4, "tail": ["make: *** [all] Error 2"]}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 50, "kept": 0, "complete": True, "error": "lost"}])
+        self.assertIn("image_build_failed", out)
+        self.assertIn("make: *** [all] Error 2", out)
+        self.assertIn("did not arrive", out)
+
+    def test_a_run_without_the_stage_says_so(self):
+        out = self.run_with(None)
+        self.assertIn("no image stage", out)
+        self.assertTrue(out.startswith("run demo-unit-1 has no image stage"), out)
+
+    def fresh(self):
+        shutil.rmtree(self.config.runs_dir / "demo-unit-1", ignore_errors=True)
+
+    def test_an_empty_log_is_said_empty_unless_the_failed_build_had_not_started_its_steps(self):
+        empty = [{"folder": "ci", "size": 0, "kept": 0, "complete": True}]
+        for name, stage, after in (
+                ("built", {"state": "succeeded", "images": [self.image("built")]}, "(the log is empty)"),
+                ("failed at a step", {"state": "failed", "error": {"code": "image_build_failed", "details": {
+                    "folder": "ci", "step": 2, "mode": "build"}}}, "(the log is empty)"),
+                ("refused before its steps", {"state": "failed", "error": {"code": "image_base_not_found",
+                                                                           "details": {"folder": "ci"}}},
+                 "(the build had not started its steps)")):
+            with self.subTest(name):
+                self.fresh()
+                lines = self.run_with(stage, empty, {"ci": b""}).splitlines()
+                heading = next(i for i, line in enumerate(lines) if line.startswith("== image ci: "))
+                self.assertEqual(lines[heading + 1:], [after])
+
+    def test_the_folder_a_failure_names_or_else_the_final_one_is_not_built(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {"folder": "base"}}}
+        out = self.run_with(stage, [{"folder": "base", "size": 4, "kept": 4, "complete": True}], {"base": b"#1 x"})
+        self.assertIn("== image base: not built (image_build_failed) ==", out.splitlines())
+        self.fresh()
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 4, "kept": 4, "complete": True}], {"ci": b"#1 x"})
+        self.assertIn("== image ci: not built (image_build_failed) ==", out.splitlines())
+        self.assertNotIn("result not reported", out)
+
+    def test_every_folder_of_a_failed_stage_is_listed_also_without_its_log(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {
+            "folder": "ci", "step": 4, "tail": ["make: Error 2"]}}}
+        out = self.run_with(stage, [{"folder": "base", "size": 50, "kept": 0, "complete": True, "error": "lost"}])
+        self.assertEqual(out.splitlines(),
+                         ["image base: result not reported (the stage failed); the full build log did not arrive",
+                          "image ci: not built (image_build_failed); the full build log did not arrive",
+                          "  | make: Error 2"])
+
+    def test_present_and_waited_each_say_which_and_every_folder_follows(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("present", "base"), self.image("waited")]})
+        self.assertEqual(out.splitlines(),
+                         ["image base: no build in this run (the VM had the image), key " + "k" * 64,
+                          "image ci: no build in this run (another run on the VM built it), key " + "k" * 64])
+
+    def test_a_log_that_is_not_utf_8_is_shown(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                            [{"folder": "ci", "size": 12, "kept": 12, "complete": True}], {"ci": b"#1 RUN x\n\xff\xfe\n"})
+        self.assertIn("#1 RUN x", out.splitlines())
+        self.assertIn("�", out)
+
+    def test_a_log_kept_in_part_says_so_in_its_heading(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {"folder": "ci", "step": 2}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 64, "kept": 14, "complete": True}],
+                            {"ci": b"#2 RUN make\nx\n"})
+        self.assertIn("== image ci: not built (image_build_failed), log incomplete (14 of 64 bytes) ==",
+                      out.splitlines())
+
+    def test_the_build_log_is_text_only_and_json_is_refused(self):
+        self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                      [{"folder": "ci", "size": 3, "kept": 3, "complete": True}], {"ci": b"ok\n"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(UsageError) as caught:
+            cmd_show(self.config, ["demo-unit-1", "--build-log", "--json"])
+        self.assertIn("text only", str(caught.exception))
+        self.assertEqual(out.getvalue(), "")  # nothing printed before the refusal
+
+    def test_a_child_that_failed_does_not_label_the_parent_it_was_built_on(self):
+        # a failed stage's outcome names no image: the parent built, the child failed, both with a log
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "message": "step 4 exited 2",
+                                              "details": {"folder": "ci", "step": 4, "tail": ["make: Error 2"]}}}
+        logs = [{"folder": "base", "size": 10, "kept": 10, "complete": True},
+                {"folder": "ci", "size": 9, "kept": 9, "complete": True}]
+        out = self.run_with(stage, logs, {"base": b"#5 DONE 1s\n", "ci": b"#4 ERROR\n"})
+        self.assertIn("== image base: result not reported (the stage failed) ==", out)
+        self.assertIn("== image ci: not built (image_build_failed) ==", out)
+        self.assertNotIn("image base: not built", out)
+        from progon.summary import summary_lines
+        report = model.read_report(self.config.runs_dir / "demo-unit-1" / "report.json")
+        lines = [l for l in summary_lines(report)[0] if l.startswith("image ")]
+        self.assertEqual(lines, ["image ci: image_build_failed at step 4, the last lines of its build:"])
+        meta = report["meta"]["image_build"]
+        self.assertEqual((meta["error"]["folder"], meta["images"]), ("ci", []))
+
+
 if __name__ == "__main__":
     unittest.main()

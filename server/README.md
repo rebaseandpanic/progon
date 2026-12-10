@@ -12,7 +12,7 @@ object (contract: [docs/protocol.md](docs/protocol.md)). The root is the parent 
 the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md](docs/install.md),
 section 3, and [docs/protocol.md](docs/protocol.md) §2). There is no daemon and no cron job: `gc` and
 `drain --status` run the cleanup of expired grants (and move the facts of finished grants into the run history,
-`state/history/`, before their records are deleted; protocol §2), `acquire` starts it in the background (`gc --detached`), a command on a grant past its deadline ends that grant, and a
+`state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle"; key images go only by eviction, below), `acquire` starts it in the background (`gc --detached`), and so does `status` while the image store's snapshot of evictable space is missing or stale (protocol §4), a command on a grant past its deadline ends that grant, and a
 grant's broker process lives as long as the grant. On an idle VM a grant whose client died therefore stays until
 the next of these calls, or until the operator releases it by its id: `release --grant ID --force --reason TEXT`
 (no token; the grant's events keep the reason, `operator_release`).
@@ -46,6 +46,36 @@ history gets it with the grant's facts. A server that takes it names `report` in
 verdict buckets, OOM and expiries, your grants and projects, distributions of wait, preparation and run, capacity
 and peaks; `--full` adds the grants and the aggregates by name. It reads the grant records and the run history
 without a lock, and a server that has it names `stats` in `features` (protocol §3).
+
+A grant acquired with `--image-build` builds its project images before `start` with `image-build`: `--begin` records
+the stage (`state/image-stages/<gid>.json`) and starts its executor in a session of its own (`image-stage`), so a
+broken connection does not stop it; the client sends the folders the server lacks (`--context`), follows the stage
+with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads the full logs (`--log`) and may
+`--cancel`. A final key whose image is ready is present at once; what the stage's builds read (external bases,
+neighbours' images) is pinned in the image store's `uses/` while the stage runs, the final image until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
+Release and expiry wait for the executor to end (within 30 s, else `cleanup_pending`) and then remove the builder's
+container and network, the stage's records and the grant's `uses/`, `reserves/` and `claims/` lines; key images stay,
+for the next run to find `present` (protocol §3 `release`).
+Each folder is built by `buildctl` in a container of its own, `pg-<12>-imgbuild`, capped by the grant and with
+no registry reachable; its image is loaded into the daemon and tagged `progon-image:<key>` only once its id is checked
+(protocol §5 "Building a folder"). `start` of that final image's id runs it without its ENTRYPOINT and HEALTHCHECK,
+each VOLUME a volume of the grant or, under `/work`, the same directory of the work directory (protocol §3 `start`).
+
+Project images belong to the Docker daemon, not to a root: every root on the daemon, run by one uid, shares the image
+store (`image_store` in `server.toml`, default `$HOME/.local/state/progon-image-store` of the server user; bound to
+the daemon by the first `acquire --image-build`), which holds the key records and locks, the received folders, the
+external images and neighbours a build reads in one OCI layout, and the disk reserve of every live grant of those
+roots (protocol §2 "Image store", §4 "Disk reserves"). `status` says in `image_build{state, reason, hint,
+evictable_mib, measured_at}` whether the VM can build project images, and its room counts what the store could
+evict. Short of disk, the image steps and the ordinary preparation steps evict the feature's data on the filesystem
+that lacks room (neighbour roots, external images, key images, folders' content), least recently used first, never
+what a live grant of any root uses (protocol §4 "Eviction"). Eviction is how the server removes a key image; a key
+whose image or record is gone (evicted, removed from the daemon, or a build that never completed) is built again
+under the same key by the next stage that needs it (protocol §2 "Image store", records). `gc` never removes key
+images: it cleans the store's cache, that is folders' content unused for `context_keep_seconds`, graphs and external images'
+records unused for 90 days, a key's metadata 90 days after its record went, attempts no build reads, and the `oci/`
+roots of keys without a record (protocol §4 "Lifecycle"). Through the broker the repository `progon-image`
+does not exist (protocol §6).
 
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they

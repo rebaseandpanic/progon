@@ -75,6 +75,19 @@ class Docker:
     def _ids(self, args):
         return [line for line in self.run(args).stdout.decode().split() if line]
 
+    # ---- the daemon -----------------------------------------------------------
+
+    def daemon_info(self):
+        """The daemon's `GET /info` document (`docker info`): its `ID`, `DockerRootDir` and the rest."""
+        completed = self.run(["info", "--format", "{{json .}}"])
+        try:
+            document = json.loads(completed.stdout)
+        except ValueError:
+            document = None
+        if not isinstance(document, dict):
+            raise ProgonError("docker_error", "docker info gave no document", {"command": "info"})
+        return document
+
     # ---- images -------------------------------------------------------------
 
     def image_inspect(self, ref):
@@ -111,6 +124,25 @@ class Docker:
         for label in labels:
             args += ["--filter", "label=" + label]
         return sorted(set(self._ids(args)))
+
+    def unique_sizes(self):
+        """{image id: bytes only that image holds} from the daemon's disk usage (`GET /system/df`: Size − SharedSize;
+        an unknown SharedSize counts as none shared)."""
+        from .broker.docker_api import DockerError
+        try:
+            usage = DockerClient().json("GET", "/system/df")
+        except OSError as exc:  # the connection failed or timed out
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
+                              {"command": "system/df"}) from None
+        except DockerError as exc:
+            raise ProgonError("docker_error", "the daemon refused its disk usage: %s" % exc,
+                              {"command": "system/df"}) from None
+        sizes = {}
+        for image in (usage or {}).get("Images") or []:
+            if isinstance(image, dict) and isinstance(image.get("Id"), str):
+                size, shared = image.get("Size") or 0, image.get("SharedSize") or 0
+                sizes[image["Id"]] = max(0, int(size) - max(0, int(shared)))
+        return sizes
 
     def remove_image(self, image_id):
         """`docker image rm --no-prune <id>`, never forced: the daemon refuses while a container uses the image or
@@ -238,6 +270,41 @@ class Docker:
             raise ProgonError("docker_error", "docker stop failed", {"command": "stop", "status": status})
         return True
 
+    def exec_stream(self, cid, user, command, output, stopped, poll_seconds=0.2):
+        """Run `command` in the running container `cid` as `user` (`uid:gid`); its stdout and stderr, merged, go to
+        `output(bytes)` as they come. The exit code, or None once `stopped()` says so: `docker exec` is then killed,
+        and what it started in the container goes when the container is removed."""
+        argv = [self.binary, "exec", "--user", user, cid, *command]
+        try:
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as exc:
+            raise ProgonError("docker_unavailable", "docker cannot be executed: %s" % exc.strerror,
+                              {"command": "exec"})
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    if stopped():
+                        return None
+                    if not selector.select(poll_seconds):
+                        continue
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    output(chunk)
+            while True:
+                try:
+                    return process.wait(timeout=poll_seconds)
+                except subprocess.TimeoutExpired:
+                    if stopped():
+                        return None
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+
     def remove_container(self, cid):
         completed = self.run(["rm", "-f", "-v", cid], timeout=60, check=False)
         if completed.returncode != 0 and self.inspect_container(cid) is not None:
@@ -357,7 +424,7 @@ class Docker:
 # ---- the Engine API request of `docker create` arguments ---------------------------------------------------------
 
 def _mount(value):
-    """`type=bind,src=S,dst=D[,readonly]` → an API mount."""
+    """`type=bind|volume,src=S,dst=D[,readonly]` → an API mount (a volume's `src` is its name)."""
     fields = {}
     readonly = False
     for part in value.split(","):
@@ -368,9 +435,9 @@ def _mount(value):
             fields[key] = item
         else:
             raise ProgonError("internal_error", "unsupported mount option %r" % key)
-    if fields.get("type") != "bind" or not fields.get("src") or not fields.get("dst"):
-        raise ProgonError("internal_error", "a mount needs type=bind, src and dst")
-    return {"Type": "bind", "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
+    if fields.get("type") not in ("bind", "volume") or not fields.get("src") or not fields.get("dst"):
+        raise ProgonError("internal_error", "a mount needs type=bind or type=volume, src and dst")
+    return {"Type": fields["type"], "Source": fields["src"], "Target": fields["dst"], "ReadOnly": readonly}
 
 
 def _nano_cpus(value):
@@ -392,6 +459,7 @@ def _ulimit(value):
     return {"Name": name, "Soft": int(soft), "Hard": int(hard or soft)}
 
 
+VALUELESS_OPTIONS = ("--no-healthcheck",)  # `docker create` options without a value: the image's HEALTHCHECK off
 CLI_EMPTY_LISTS = ("BlkioDeviceReadBps", "BlkioDeviceReadIOps", "BlkioDeviceWriteBps", "BlkioDeviceWriteIOps",
                    "BlkioWeightDevice", "Devices", "DnsOptions", "DnsSearch")
 
@@ -407,6 +475,11 @@ def create_body(args):
     alias = []
     index = 0
     while index < len(args) and args[index].startswith("--"):
+        if args[index] in VALUELESS_OPTIONS:
+            if args[index] == "--no-healthcheck":
+                config["Healthcheck"] = {"Test": ["NONE"]}
+            index += 1
+            continue
         if index + 1 >= len(args):
             raise ProgonError("internal_error", "create option %s has no value" % args[index])
         flag, value = args[index], args[index + 1]
@@ -450,6 +523,10 @@ def create_body(args):
             host.setdefault("Mounts", []).append(_mount(value))
         elif flag == "--stop-signal":
             config["StopSignal"] = value
+        elif flag == "--entrypoint":
+            if value != "":
+                raise ProgonError("internal_error", "only an empty entrypoint is supported")
+            config["Entrypoint"] = []  # the image's ENTRYPOINT is not run (an empty list, not null: null keeps it)
         else:
             raise ProgonError("internal_error", "unsupported create option %s" % flag)
     if name is None or index >= len(args):

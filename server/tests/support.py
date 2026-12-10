@@ -79,6 +79,11 @@ class FakeDocker:
         self.pulls = []  # (reference, platform) of every `docker pull`
         self.reclaims = []  # container ids of reclaim helpers that ran
         self.buildkit_exit_code = None  # set: a buildkitd container exits with it at start
+        self.image_builder_exit_code = None  # set: an image build's container exits with it at start
+        self.run_start_stderr = None  # set: `docker start` of a run container fails with it (the daemon's words)
+        self.execs = []  # (container id, user, command) of every `docker exec`
+        # `docker exec`: handler(cid, command, output, stopped) -> exit code or None (stopped); None: exit 0
+        self.exec_handler = None
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
         self.removed_by_id = []  # ids of every `docker image rm <id>`
@@ -93,6 +98,12 @@ class FakeDocker:
         self.copies = []  # (cid, directory, {name: AccountFile}) of every `docker cp` into a container
         self.copy_timeouts = []  # ("read" or "write", path, timeout) of every `docker cp`
         self.copy_seconds = 0  # what each `docker cp` takes of the clock
+        # `GET /info` of the daemon: a containerd image store, which project image builds need
+        self.info = {"ID": "daemon-" + "f" * 12, "DockerRootDir": "/var/lib/docker",
+                     "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]}
+
+    def daemon_info(self):
+        return json.loads(json.dumps(self.info))
 
     # images
     def image_inspect(self, ref):
@@ -134,6 +145,10 @@ class FakeDocker:
     def list_image_tags(self, reference):
         import fnmatch
         return sorted(tag for tag in self.images if ":" in tag and fnmatch.fnmatchcase(tag, reference + "*"))
+
+    def unique_sizes(self):
+        """`GET /system/df` as {id: Size − SharedSize}: an image's `Size` and `SharedSize` as a test gives them."""
+        return {info["Id"]: max(0, info.get("Size", 0) - info.get("SharedSize", 0)) for info in self.images.values()}
 
     def untag_image(self, tag):
         return self.images.pop(tag, None) is not None
@@ -216,6 +231,10 @@ class FakeDocker:
         env = []
         index = 0
         while index < len(args) and args[index].startswith("--"):
+            if args[index] == "--no-healthcheck":  # the one option without a value
+                options[args[index]] = True
+                index += 1
+                continue
             flag, value = args[index], args[index + 1]
             if flag == "--label":
                 key, _, label_value = value.partition("=")
@@ -246,6 +265,9 @@ class FakeDocker:
         return self.create_container(args)
 
     def start(self, cid):
+        if self.run_start_stderr is not None and self.containers[cid]["Config"]["Labels"].get("progon.role") == "run":
+            raise ProgonError("docker_error", "docker start failed",
+                              {"command": "start", "returncode": 1, "stderr": self.run_start_stderr})
         state = self.containers[cid]["State"]
         state.update(Status="running", Running=True, StartedAt=store.iso(self.clock()))
         labels = self.containers[cid]["Config"]["Labels"]
@@ -253,6 +275,12 @@ class FakeDocker:
             self.reclaims.append(cid)
             self.finish(cid, 0)
             self.logs_data[cid] = b"ok"
+        if labels.get("progon.role") == "image-build":
+            if self.image_builder_exit_code is not None:
+                self.finish(cid, self.image_builder_exit_code)
+                self.logs_data[cid] = b"rootlesskit: permission denied"
+            else:
+                self.logs_data[cid] = b'level=info msg="running server on 127.0.0.1:1234"\n'
         if labels.get("progon.role") == "buildkit":
             if self.buildkit_exit_code is not None:
                 self.finish(cid, self.buildkit_exit_code)
@@ -270,6 +298,25 @@ class FakeDocker:
             return False
         self.finish(cid, 137)
         return True
+
+    def exec_stream(self, cid, user, command, output, stopped, poll_seconds=0.2):
+        if not self.containers.get(cid, {}).get("State", {}).get("Running"):
+            raise ProgonError("docker_error", "docker exec failed", {"command": "exec"})
+        self.execs.append((cid, user, list(command)))
+        if self.exec_handler is None:
+            return 0
+        return self.exec_handler(cid, command, output, stopped)
+
+    def mounts(self, cid):
+        """{target: (source, read-only)} of the `--mount` arguments a container was created with."""
+        name = self.containers[cid]["Name"].lstrip("/")
+        arguments = next(args for args in reversed(self.created) if args[args.index("--name") + 1] == name)
+        found = {}
+        for flag, value in zip(arguments, arguments[1:]):
+            if flag == "--mount":
+                fields = dict(item.partition("=")[::2] for item in value.split(","))
+                found[fields["dst"]] = (fields["src"], "readonly" in fields)
+        return found
 
     def remove_container(self, cid):
         self.containers.pop(cid, None)
@@ -506,6 +553,11 @@ class Site:
     def __init__(self, testcase, toml=SERVER_TOML):
         self.root = Path(tempfile.mkdtemp(prefix="progon-server-test-")).resolve()
         testcase.addCleanup(force_remove, self.root)
+        # the image store of the daemon, outside the root as on a VM; a test of two roots gives both the same one
+        self.image_store = Path(tempfile.mkdtemp(prefix="progon-image-store-test-")).resolve()
+        testcase.addCleanup(force_remove, self.image_store)
+        if "image_store" not in toml:
+            toml = "image_store = %s\n%s" % (json.dumps(str(self.image_store)), toml)
         (self.root / "server.toml").write_text(toml)
         self.clock = FakeClock()
         self.elapsed = self.clock  # Context.monotonic; a test may give it a clock of its own
@@ -579,3 +631,8 @@ class Site:
         spec = {"image": IMAGE, "command": ["sh", "/work/repo/.progon-run.sh"], "timeout_seconds": 100}
         spec.update(overrides)
         return self.call("start", *self.cred(grant), stdin=json.dumps(spec).encode())
+
+
+def option_values(arguments, flag):
+    """The values that follow each `flag` in a command line's `arguments`."""
+    return [arguments[i + 1] for i, value in enumerate(arguments[:-1]) if value == flag]

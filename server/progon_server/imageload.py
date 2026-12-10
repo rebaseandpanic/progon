@@ -4,7 +4,9 @@
 images daemon-wide, so the broker never passes one through as sent:
 
 - the body is spooled to `<root>/proxies/<gid>/load/` (not mounted into any container, so the run cannot change
-  it after the check), bounded by the grant's disk budget left beside its workdir and by `MAX_ARCHIVE_BYTES`;
+  it after the check), bounded by the grant's disk budget left beside its workdir and by `MAX_ARCHIVE_BYTES`; the
+  policy admits it by the ordinary disk threshold before the first byte is read and watches that threshold while
+  the body arrives;
 - the archive is checked: only directories `blobs/`, `blobs/<alg>/`, regular files `blobs/<alg>/<hex>`,
   `oci-layout`, `index.json`, `manifest.json` and `repositories`; no links, devices, absolute paths, `..`,
   duplicates or anything else; `oci-layout` and `index.json` are required (an OCI layout, as Docker 25+ saves and
@@ -319,11 +321,13 @@ def _spool_bytes(directory):
     return total
 
 
-def receive(root, gid, stream, budget_left, *, lock_seconds=SPOOL_LOCK_SECONDS):
+def receive(root, gid, stream, budget_left, room, *, lock_seconds=SPOOL_LOCK_SECONDS):
     """Spool the request body to the grant's load directory and check it. Returns the Archive.
 
     `budget_left()` is the grant's disk budget not used by its workdir. Spools of one grant run one at a time,
     so the spools already there (archives waiting for their load) count against that budget too.
+    `room(spooled)` watches the disk while the body arrives: it is asked with the bytes this spool will hold once the
+    next chunk is written, before that write, and raises to stop the spool; the partial archive is then removed.
     """
     directory = spool_dir(root, gid)
     directory.mkdir(mode=0o700, exist_ok=True)
@@ -352,6 +356,7 @@ def receive(root, gid, stream, budget_left, *, lock_seconds=SPOOL_LOCK_SECONDS):
                     size += len(chunk)
                     if size > limit:
                         raise too_large(limit)
+                    room(size)
                     output.write(chunk)
             if size == 0:
                 raise _unsafe("empty_archive")

@@ -1,0 +1,73 @@
+"""The key of a project image: the hash of what its build reads (protocol §5 "Image folders").
+
+    key = hex sha256 of the compact JSON (sorted keys, no spaces, ASCII) of
+          {format, builder, platform, tree, refs: {normalized reference: manifest digest}, neighbours: {folder: key}}
+
+`builder` is the id of the builder image (`buildkit.runner_image`), `tree` the folder's canonical tree, `refs` every
+external image the build reaches (its frontend and the references of its bases' triggers included), `neighbours`
+the key of every neighbour folder it reaches. Nothing else is an input: neither times nor owners (the tree has
+none), nor what is unreachable. Keys are computed bottom-up along the chain, from the trees, the registry's metadata
+and `keymeta`: no folder's content and no ancestor's image is read.
+"""
+
+import hashlib
+import json
+
+from . import dockerfile, imagegraph
+
+FORMAT = 1
+PLATFORM = "linux/amd64"
+
+
+def key_of(tree, builder, refs, neighbours, format=FORMAT, platform=PLATFORM):
+    document = {"format": format, "builder": builder, "platform": platform, "tree": tree, "refs": dict(refs),
+                "neighbours": dict(neighbours)}
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+class Keyed:
+    """A folder of the chain: its `key` (None while something it reaches is `pending`), the `refs` and `neighbours`
+    that went into it, and its `reach` (imagegraph.Reach)."""
+
+    def __init__(self, folder, key, refs, neighbours, pending, reach):
+        self.folder, self.key, self.refs, self.neighbours = folder, key, refs, neighbours
+        self.pending, self.reach = pending, reach
+
+
+def chain_keys(graphs, trees, final, builder, resolve_refs, image_store):
+    """{folder: Keyed} for `final` and every folder it reaches, neighbours first.
+
+    `graphs` {folder: dockerfile.Graph} and `trees` {folder: tree} describe the folders sent; `resolve_refs(names)`
+    gives {name: imageresolve.Resolved} for normalized external references (it may refuse: image_base_not_found,
+    image_registry_unavailable) and is asked only for what is reached. A base's triggers: an external image's from
+    its resolution (`onbuild`, None until its config was read), a neighbour's from the keymeta of its key, else from
+    the ONBUILD instructions of its last stage, which are what its image will carry. A folder whose reach has a base
+    with unknown triggers, or a neighbour without a key, has no key yet: `pending` names them.
+    """
+    resolved, keyed = {}, {}
+
+    def resolution(names):
+        missing = [name for name in names if name not in resolved]
+        if missing:
+            resolved.update(resolve_refs(missing))
+        return {name: resolved[name] for name in names}
+
+    def triggers_of(_folder, ref):
+        if ref.kind == dockerfile.LOCAL:
+            neighbour = keyed.get(ref.name)
+            if neighbour is None or neighbour.key is None:
+                return None
+            known = imagegraph.local_triggers(image_store, neighbour.key)
+            return known if known is not None else list(graphs[ref.name].stages[-1].onbuild)
+        return resolution([ref.name])[ref.name].onbuild
+
+    def settle(folder, reach):
+        refs = {name: item.manifest_digest for name, item in resolution(reach.externals()).items()}
+        neighbours = {name: keyed[name].key for name in reach.neighbours()}
+        pending = [ref.name for ref in reach.pending] + [name for name, key in neighbours.items() if key is None]
+        key = None if pending else key_of(trees[folder], builder, refs, neighbours)
+        keyed[folder] = Keyed(folder, key, refs, neighbours, list(dict.fromkeys(pending)), reach)
+
+    imagegraph.chain(graphs, final, triggers_of, settle)
+    return keyed

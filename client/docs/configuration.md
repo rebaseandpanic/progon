@@ -423,7 +423,7 @@ update.
 - `<home>/runs/<run-id>/` — one directory per run, see `progon/store.py`.
   A green run keeps only `plan.json`, `state.json` (with its `state.lock`),
   `report.json` and `summary.txt`, plus `progress.log` for a background run or a
-  split part; other runs, or runs with `--keep`, also keep
+  split part, and for a kind with `image_build` `image/<folder>.log` (each folder's build log); other runs, or runs with `--keep`, also keep
   `results/` (raw reports and logs, `runner.log`) and `server/` (`calls.log`: one line per
   server call, never the grant token; `live-errors.txt`; `diagnostics.json`) until the
   run cache removes them (`run.keep_results_days`, see [Run cache](#run-cache)).

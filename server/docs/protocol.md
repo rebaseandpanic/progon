@@ -19,10 +19,14 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
 - A started grant has a lease: `timeout_seconds` of the runner spec plus
   `lease_grace_seconds`; a grant past its lease (or, before `start`, past its activation
   deadline) is stopped and cleaned up by the next command that opens it or the next gc
-  pass (`gc`, `drain --status`, the detached pass `acquire` starts), so a killed client does not leak one. On an
-  idle VM nothing runs until then. Before `start`, `upload`, `secret`, `image` and
-  `start` itself refresh the activation deadline, so a slow pull or upload does not lose
+  pass (`gc`, `drain --status`, the detached pass `acquire` starts, and `status` while the image store's snapshot
+  is stale, §4), so a killed client does not leak one. On an
+  idle VM nothing runs until then. Before `start`, `upload`, `secret`, `image`, the heartbeats of `image-build` and
+  `start` itself refresh the activation deadline, so a slow pull, build or upload does not lose
   the grant.
+- A grant acquired with `--image-build` builds the project's images from the folders of `.progon/images/` before
+  `start` (`image-build`, §3 "Image stage"; §5 "Image folders", "Building a folder"). Its images are shared by every
+  root on the Docker daemon through the image store (§2 "Image store") and evicted when disk is short (§4).
 - The run container is created hardened (dropped capabilities, `no-new-privileges`, pids
   limit, labels, the runner uid, its ID recorded before start); after a crash the server
   reconciles by labels.
@@ -49,6 +53,10 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/image-checks/<sha256>.json  the last registry check of a floating image tag (§5)
+  state/image-stages/<gid>.json  the grant's project image stage: its request, session, progress and outcome (§3
+                             `image-build`); `<gid>.run` the flock its executor holds, `<gid>/` its logs; all removed
+                             at the grant's cleanup (release, expiry), which holds that flock meanwhile; what of them
+                             is there after it (an executor started late) goes with the next `gc`
   state/uploads/<gid>/       0700: where `upload` unpacks the sources before publishing them as repo/, and the
                              replaced tree before it is removed; never mounted into a container; removed at cleanup
   state/history/             0700: the run history of the root (below), only the server's user reads it
@@ -82,7 +90,8 @@ disk and Docker daemon without seeing each other's grants.
 with its registry, §5; 0 on every `image`), `cpu_floor` (number from 0 to 1, default 0.5: the share of its granted
 CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses),
 `history_months` (integer ≥ 1, default 6: how many whole months the run history keeps a month after its last moment,
-below). The six defaults are the only ones; any other missing or
+below), `context_keep_seconds` (integer ≥ 0, default 604800: how long the image store keeps a project image folder's
+content after its last use, below). The seven defaults are the only ones; any other missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -95,8 +104,178 @@ names no `network_ipv6` feature, a grant that creates its network records `netwo
 answers `network_ipv6: "unavailable"`. A `start` that finds the grant network an earlier start of the
 grant made with IPv6 tells the run IPv6 only while the host still has the route and the key is on; otherwise it
 records `network_ipv6_unavailable`. A run container an earlier start already made (its create got no answer) is
-started as it was made: the grant says what it was told, and the event says so when the route is gone. The protocol check comes before the config is read, and
-`hello` does not read it.
+started as it was made: the grant says what it was told, and the event says so when the route is gone. One optional
+string: `image_store`, an absolute path (another value → `config_invalid`), the image store below. The protocol check
+comes before the config is read, and `hello` does not read it.
+
+### Image store
+
+Images built from a project's Dockerfile (key images, `progon-image:<key>`, `<key>` 64 lowercase hex digits) belong
+to the Docker daemon, not to a root: every root on the daemon finds them, waits for their builds and records their use
+through one directory, the image store: `image_store` of `server.toml`, by default
+`$HOME/.local/state/progon-image-store` of the server's user. Every root on the daemon runs as one uid and names the
+same directory.
+
+```
+<image_store>/               owned by the server's uid, writable by nobody else (made 0700 when absent)
+  format                     `1`; another value is a store of another format: never read or changed
+  anchor.json                {daemon_id, path}: the daemon (`ID` of `GET /info`) the store serves and its own path
+  daemon.json                {image_store: containerd|classic, checked_at}: the daemon's image store, as the latest
+                             `acquire --image-build` saw it; a classic one counts for 600 s (§3)
+  health.json                {builder{ok, at, message}}: the latest start of a builder (§3)
+  inventory.json             {measured_at, filesystems[{st_dev, evictable_bytes}]}: what eviction could free (§3)
+  keys/<key>.json            the record of a key image: {key, image_id, ...}
+  keys/<key>.lock            flock held by the build of the key: its holder alone builds it
+  keys/<key>.attempt         the attempt `<a>` at the key that holder runs; only that attempt publishes (§5)
+  keymeta/<key>.json         {key, config_digest, onbuild[], ...}: what the key's result is made of; kept when its
+                             image is evicted
+  externals/tags/<h>.json    {ref, manifest_digest, config_digest, checked_at}: the registry's latest answer for an
+                             external reference, `<h>` the sha256 of its normalized name (below)
+  externals/manifests/<x>.json  {config_digest, onbuild[], size, image_digest}: what the image of manifest
+                             `sha256:<x>` is made of, known once its config has been read; `image_digest` is the
+                             linux/amd64 image manifest that stands for it in `oci/` (`sha256:<x>` itself, or the
+                             child of a multi-platform index pinned by its digest); both outlive the image's bytes
+  externals/incoming/<r>.tar an image's export while it is added to `oci/`; never read
+  externals/locks/<x>.lock   flock of the materialization of the image of manifest `sha256:<x>`, for every root
+  contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
+  contexts/meta/<x>.json     {tree, graph}: that folder's syntactic graph; kept when the folder is evicted
+  contexts/incoming/<r>/     a folder while it is received; never read
+  ledger.lock                flock of the disk ledger
+  evict.lock                 flock: shared while an image is handed out or protected, exclusive while one is evicted
+  reserves/<r>-<gid>.json    {grant_id, root, fs, budget_bytes, used_bytes, updated_at, marker_path}: the disk
+                             budget of grant `<gid>` of root `<r>` (below) on the filesystem `fs` (§4 "Disk reserves")
+  claims/<r>-<gid>.json      {grant_id, fs, bytes, marker_path}: space that grant was admitted on (§4)
+  uses/<r>-<gid>.json        {grant_id, root, images[], trees[], inputs[], marker_path, updated_at}: what grant
+                             `<gid>` of the root `<r>` (the first 16 hex of the sha256 of its resolved path) holds:
+                             its final image (`images`) until its release; the folders (`trees`) of its running
+                             stage and what that stage's builds read (`inputs`: the digests of its external bases,
+                             a pinned index's and its linux/amd64 image's, the ids of its neighbours' key images and
+                             the `oci/` roots `key:<key>` of those), both emptied when the stage ends; one whose
+                             `marker_path` (the grant's open marker) is gone holds nothing
+  oci.lock                   flock of the `oci/` index
+  oci/                       one OCI image layout of the images a builder reads by digest (below)
+  attempts/<key>/<a>/        one build of the key (§5 "Building a folder"): `df/Dockerfile`, `policy.json`, `out/` and
+                             its log `build.*`, removed when the build ends; a failed attempt that is still the key's
+                             keeps only `outcome.json` (its error) and its log, which the stages that waited for it
+                             read
+```
+
+Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
+`progon.image-store.path=<path>` and `progon.image-store.daemon=<daemon_id>`. A bind (each `acquire --image-build`,
+§3) first checks what is there, writing nothing: the directory, `format`, `anchor.json`, the volume's labels. Only then
+does the first one make the directory and write `format`, then the volume, then `anchor.json`, each only when absent
+(an existing one is kept), and check what won against a concurrent first bind.
+The store cannot serve, and the root does not build project images, when:
+
+| Reason | Cause (`details.cause`) |
+|---|---|
+| `image_store_unusable` | the directory cannot be made or written (`unavailable`), is not a directory (`not_directory`), belongs to another uid (`owner`), may be written by its group or others (`mode`), has another `format` (`format`), its `anchor.json` is unreadable (`anchor_unreadable`), the server user has no home for the default (`no_home`) |
+| `image_store_conflict` | `anchor.json` names another daemon (`anchor_daemon`) or another path (`anchor_path`); the volume names another directory (`volume_path`, also a volume without the label) or another daemon (`volume_daemon`) |
+
+Nothing is changed in a store that cannot serve.
+
+Writes. Every file is written whole to a temporary file next to it and fsynced, then published, then its directory
+is fsynced. A file written once (`format`, `anchor.json`, a blob of `oci/`) is published by a link, so an existing one
+wins and is never replaced; every other file (records, `keymeta/`, `daemon.json`, `health.json`, `inventory.json`,
+`oci/index.json`) by a rename over the previous one. A failed write (a full disk, a crash before the publication)
+leaves the previous file as it was; a temporary file left behind is never read.
+
+Records. A key's image is ready only when `keys/<key>.json` reads (a regular file, a JSON object whose `key` is the
+key and whose `image_id` is `sha256:` and 64 hex digits) and that id is the image under `progon-image:<key>`. A
+missing, unreadable, empty or diverging record, or the tag without a record, is no image: the key is built again, and
+an existing tag is never adopted.
+
+Locks. Store locks are flocks of their own open files: a holder in another root, process or thread conflicts alike.
+A wait tries a held lock again every second and stops within that second when what it waits for ends (a cancel, the
+grant closing, the session lost, the stage's limit); a wait that ends in the lock checks that once more and lets the
+lock go when it ended meanwhile. The order is a key's lock, then an external image's lock, then `evict.lock`, then
+`ledger.lock`, then `oci.lock`; a store lock is taken after any lock of a root and no root lock while one is held.
+
+External references. A build's external image is named as the builder names it: registry and `library/` explicit,
+`:latest` when it has neither tag nor digest (`docker.io/library/alpine:latest`). Before any key is computed, each one
+gets the digest of its linux/amd64 manifest and of that image's config, without layers and without any disk step:
+
+| Reference | Registry (`docker manifest inspect --verbose`, the server user's credentials) | Outcome |
+|---|---|---|
+| pinned by digest | not asked | that digest |
+| a tag answered within `image_check_seconds` | not asked | the recorded digest |
+| a tag | answers | its digest, recorded with the time |
+| a tag | `no such manifest`, or no linux/amd64 manifest | `image_base_not_found` (`details.ref`), whatever was recorded |
+| a tag | anything else: network, 5xx, refused or unauthorized, no answer in 120 s | the recorded digest, `registry_checked: false`; without one `image_registry_unavailable` (`details.ref`) |
+
+A reference pinned by digest keeps that digest as the key's input whether it names an image manifest or a
+multi-platform index, so a build of the pin has the same key before and after its image is materialized. A pinned
+index stands for its linux/amd64 child, which the daemon names once the pin is pulled: `GET /v1.48/images/<name>@<index
+digest>/json?manifests=1` gives the image's target (`Descriptor`, which must be the pin) and the children of that index
+(`Manifests`), of which the one available linux/amd64 image is taken (none is `image_base_not_found`). The daemon is
+asked rather than the registry because it is the copy that is exported, and the export of one platform holds that
+child as its root without the index. The record of the pin names the child as `image_digest`; a later resolution of
+the pin reads that record and asks neither the registry nor the daemon.
+
+The registry's answer is a list of manifests, one per platform, or a lone manifest. Of a list, the entry whose platform
+is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
+it names a platform.
+
+An image of the daemon is never an external image. Of several references the worst outcome stands,
+`image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
+when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
+ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
+
+Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key
+that is not ready, or for an image whose config was never read. Under the root's preparation flock and then the
+image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
+daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
+with the grant's line free on the daemon's filesystem and the store's (§4 "Disk reserves", evicting there first when
+short): `docker pull --platform
+linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
+process killed within a second of a stop; the image it stands for read from the daemon (above: the digest itself,
+or a pinned index's linux/amd64 child); `GET /images/get` of that name to `externals/incoming/`, whose root must be
+that image and nothing else (the image's referrers, attestations the daemon writes into the archive's index next to
+it with the annotation `io.containerd.manifest.subject`, are not roots and are not stored); removal of that
+name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
+touched); the export added to `oci/` as the root `ext:<image digest>` (the linux/amd64 image manifest); then
+`externals/manifests/<x>.json` from the image's config, which must be the one the registry named, under the digest
+resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>`
+is exported into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry
+answers with `manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it
+`image_registry_unavailable`.
+
+The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
+from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive
+of `GET /images/get` (§3 "Saving images"), never by unpacking the archive over the layout:
+
+```
+oci/oci-layout               {"imageLayoutVersion": "1.0.0"}
+oci/index.json               the roots: an image manifest's descriptor each (linux/amd64), annotated
+                             `progon.root=ext:<manifest digest>` or `progon.root=key:<key>`
+oci/blobs/sha256/<hex>       a blob, by its digest
+oci/incoming/<w>.lock        flock held by a writer `<w>` while it adds an image
+oci/incoming/<w>.json        {digests[]}: the blobs that writer needs, kept while its flock is held
+oci/incoming/<w>/            its temporary blob files
+```
+
+- A root is an image manifest whose image config says `os` linux and `architecture` amd64, whether the manifest is
+  named by its digest or chosen from the archive's index; a config of another platform or of none is refused. A
+  registry's multi-platform index, whose other platforms the archive does not hold, is never a root: its linux/amd64
+  manifest is.
+- Adding: under `oci.lock` the writer registers (its flock, claim and directory) and sees which blobs are missing; it
+  writes those outside the lock, each to a temporary file, checked against its digest and size and linked into
+  `blobs/sha256/` (an existing blob is never overwritten); then under `oci.lock` again it checks every blob of the
+  image and only then adds the root to `index.json` (written whole, as above). A root already in the index is kept;
+  the blobs it lacks are written again.
+- Removing roots and sweeping run under `oci.lock`; eviction and `gc` (§4 "Eviction", "Lifecycle") hold
+  `evict.lock` exclusive around it. A root a build
+  reads (`uses/`) is not removed. A blob goes only when no root of the index and no living writer's claim reaches it
+  through the descriptors (index, manifest, config, layers), so a layer another image shares stays.
+- Recovery: whoever takes `oci.lock` next removes what a dead writer left (its flock is free): its claim, temporary
+  files and directory, and a temporary `index.json`; blobs it linked without publishing its root reach nothing and go
+  with the next sweep. The index therefore never names a missing blob.
+- A missing `index.json` is an empty layout. One that cannot be read whole (a read error, larger than 4 MiB, not JSON,
+  not an image index, a root that is not a descriptor of a manifest or index by its `sha256:` digest) is an error:
+  nothing is recovered, added, removed or swept while it is so, since what it names is unknown; the holder of
+  `oci.lock` reads the index before it recovers anything. An index that would be larger than 4 MiB is never written.
+- The unique size of a root, what evicting it frees on the store's filesystem, counts its blobs that no other root
+  and no living writer reaches.
 
 ### Run history
 
@@ -200,9 +379,11 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 | Command | Input | Output (`ok` payload) | Notes |
 |---|---|---|---|
 | `hello` | — | `server_version, protocol, features, client_version, client_path` | no lock, does not read `server.toml`; `client_version` null as above; `features`: the optional capabilities that need no config (`export_paths`, `token_stdin`, `report`, `stats`; `network_ipv6` only in `acquire`), absent from a server before them |
-| `status` | `--owner O` | `room{cpu, memory_mib, disk_mib}, capacity{cpu, memory_mib, disk_mib}, active_grants (count), own[{grant_id, project, task, state, request_key_hash, cpu, memory_mib, disk_mib, created_at, activation_deadline, lease_deadline}], draining, network_ipv6` | a snapshot without any lock: grant files are read as written (atomically), around a 1 s CPU sample; `capacity` is the static capacity (total minus reserves); `own` lists the caller's live grants only (`lease_deadline` null before start); `draining`: `null`, or `{reason, since}` while the root is drained; `network_ipv6`: `off`, `on`, or `unavailable` (§2 `run_network_ipv6`; absent from an older server) |
-| `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib` | `grant_id, token, workdir, activation_deadline, features, replayed` | `features` (in a fresh reply and a replay): the optional capabilities of this server, today `["export_paths", "token_stdin", "report", "stats"]` (the runner spec key below; the token on stdin, above; the commands `report` and `stats`), and `network_ipv6` while grant networks get IPv6 (§2 `run_network_ipv6`; the run container then has `PROGON_NETWORK_IPV6=1`, §3 below); a client sends such a key only to a server that names it, and a server without the field has none of them. owner, project, task 1..N printable characters, request key ≤ 256. A grant record that cannot be read (only damage from outside: records are replaced atomically) refuses every acquire, and `status`, with `state_corrupt` (exit 12, `details{grant_id, path, reason}`): admission cannot count what that grant holds, so the root takes no grant until the operator repairs or removes the file; clients take the other VMs. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4), so is one past its activation or lease deadline that no gc pass has expired yet (`details.reason`), and one whose cleanup has begun (`cleanup_pending`, exit 10, while its end state is not recorded); none of these rotates the token, and a replay waits for the grant's own lock without holding up other acquires. A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. A refusal of a new grant (`draining`, `insufficient_capacity`) is also a `refusal` line of the run history (§2), unless the history is busy or failing: then it is lost silently. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
+| `status` | `--owner O` | `room{cpu, memory_mib, disk_mib}, capacity{cpu, memory_mib, disk_mib}, active_grants (count), own[{grant_id, project, task, state, request_key_hash, cpu, memory_mib, disk_mib, created_at, activation_deadline, lease_deadline}], draining, network_ipv6` | a snapshot without any lock: grant files are read as written (atomically), around a 1 s CPU sample; while the image store's snapshot is missing or stale it also starts the detached `gc` pass (§4), without waiting for it; `capacity` is the static capacity (total minus reserves); `own` lists the caller's live grants only (`lease_deadline` null before start); `draining`: `null`, or `{reason, since}` while the root is drained; `network_ipv6`: `off`, `on`, or `unavailable` (§2 `run_network_ipv6`; absent from an older server); `image_build` (absent from an older server): `{state, reason, hint, evictable_mib, measured_at}`, whether this VM can build project images, below |
+| `acquire` | `--owner --request-key --project --task --cpu --memory-mib --disk-mib [--image-build]` | `grant_id, token, workdir, activation_deadline, features, replayed` | `features` (in a fresh reply and a replay): the optional capabilities of this server, today `["export_paths", "token_stdin", "report", "stats"]` (the runner spec key below; the token on stdin, above; the commands `report` and `stats`), and `network_ipv6` while grant networks get IPv6 (§2 `run_network_ipv6`; the run container then has `PROGON_NETWORK_IPV6=1`, §3 below), and `image_build` for a grant acquired with `--image-build` (below); a client sends such a key only to a server that names it, and a server without the field has none of them. owner, project, task 1..N printable characters, request key ≤ 256. A grant record that cannot be read (only damage from outside: records are replaced atomically) refuses every acquire, and `status`, with `state_corrupt` (exit 12, `details{grant_id, path, reason}`): admission cannot count what that grant holds, so the root takes no grant until the operator repairs or removes the file; clients take the other VMs. Idempotent per (owner, request_key): a replay with the same project, task and budget returns the live grant with `replayed: true` and a new token, and the previous token stops working, so the caller keeps the token of the latest reply; a replay with other values → `idempotency_conflict` (exit 4); a replay of a released or expired grant → `grant_released` / `grant_expired` (exit 4), so is one past its activation or lease deadline that no gc pass has expired yet (`details.reason`), and one whose cleanup has begun (`cleanup_pending`, exit 10, while its end state is not recorded); none of these rotates the token, and a replay waits for the grant's own lock without holding up other acquires. A drained root refuses a new grant with `draining` exit 10, `details{reason, since, retryable: true}`, but still answers a replay. A refusal of a new grant (`draining`, `insufficient_capacity`) is also a `refusal` line of the run history (§2), unless the history is busy or failing: then it is lost silently. Refusal `insufficient_capacity` exit 10 with `details{kind, retryable, resources, room, capacity, requested, holders[≤8]{grant_id, task, cpu, memory_mib}}`, `kind` as below |
 | `image` | cred, `--image REF` [`--setup` [`--network none\|grant`, default `none`], stdin `{"run": [shell commands]}`] | `image_id, pulled (bool), refreshed (bool), repo_digest (string or null), checked_at (string or null)`, `check_failed` (a pull reason, §5) when the registry could not be asked; with `--setup` also `image_tag, built: true` | before `start` only; pull if absent, and a floating tag checked with its registry (§5); refreshes activation. `image_id` is the image the run should start (the client names it as `image` in `start`, so a tag another grant's check moves meanwhile does not change the run's image); `repo_digest` its registry digest (`name@sha256:...`, null for an image built or loaded on the VM); `refreshed`: the check found a newer image; `checked_at`: the last successful check (null for a pinned reference); `check_failed`: the registry could not be asked and the image the VM had is used. Without `--setup` an image already in the daemon and checked within `image_check_seconds` (or pinned) is answered at once (`pulled: false`) without the flock, admission or a job record, so a run whose image is cached and fresh (checked within the interval, or pinned) never waits for another grant's pull or build; a check of a stale tag waits for the flock. With `--setup` the runner image is built from the pulled image by its id: `image_id` is then the built image, `repo_digest` the base's. With `--setup` the base image always goes through the flock (a cached base is a job too), then the runner image is built: `REF` plus the commands, each run by `sh -c` as root, under the same flock, with the network of `--network` (`grant`: the default bridge). Its CPU and memory are the grant's, minus 1 CPU and 512 MiB of headroom when what is left still builds. The image is the grant's own `pg-<first 12 of the grant id>/build:<job>` (removed with the grant, §6); the client names it as `image` in `start`. stdin is read up to 128 KiB: malformed JSON or no `run` → `invalid_arguments` (exit 2) before anything runs; after the base is ready, a `run` that is not 1..32 non-empty strings of 65536 characters in all → `invalid_setup` (exit 2) |
+| `image-build` | cred, one of `--begin` (stdin JSON), `--context --tree T` (stdin tar.gz), `--poll [--seconds S] [--log-offset N]`, `--log --folder F [--offset N] --max-bytes M`, `--cancel` | as in "Image stage" below | a grant acquired with `--image-build`; `--begin` and `--context` before `start` only |
+| `image-stage` | `--grant G` (no credential) | `grant_id, state` or `grant_id, skipped: stage_running\|stage_ended` | internal: the executor of the grant's image stage, started by `image-build` in a session of its own (stdio on /dev/null); one at a time per grant (the flock `state/image-stages/<gid>.run`), nothing for a stage that has ended |
 | `upload` | cred, stdin tar.gz | `files, bytes` | before `start` only: refused (`grant_started`) once the run container is recorded, also after a start interrupted before `docker start`, and the sources are then left as they are; the archive is unpacked into `state/uploads/<gid>/` (never mounted into a container, so a run container that a concurrent `start` creates does not reach it) and published as `repo/` by a rename under the grant lock, which `start` holds while it creates the run container; `state/` and `runs/` of the root must be one filesystem (`unsafe_path` otherwise); safe extract into `repo/` (no absolute paths, no `..`, no links out: each link by its text as it arrives, and every link through every other in the whole tree before it is published, `unsafe_archive` otherwise; size cap from disk budget); creates `results/`, `home/`; refreshes activation |
 | `secret` | cred, `--kind netrc`, stdin ≤64 KiB | `kind` | before `start` only; mounted read-only as `$HOME/.netrc`; refreshes activation |
 | `start` | cred, stdin JSON runner spec (≤ 1 MiB) | `container_id, started_at, lease_deadline, replayed` | spec below; idempotent: the same spec again → the same container, `replayed: true`, also after a start whose create got no answer (the container it made is taken, not counted against the budget); another spec → `idempotency_conflict` (exit 4) |
@@ -213,14 +394,135 @@ Transport: `ssh -o BatchMode=yes <host> python3 <root>/bin/progon-server.pyz <co
 | `diagnostics` | cred | `grant_id, state, events[≤128]{at, kind, code, http_status, message, details?} (the newest, and the grant's first broker refusal a client counts, not routine: kept where it stood), refusal_digest{groups[{error_code, http_status, count, last_event_time}], dropped}, containers[≤128]{container_id (12), name, image, state, exit_code, oom_killed, recorded_at, removed}, containers_dropped, oom_killed_total, last_oom_container` | read-only, no reconcile (one exception below); allowed after release while the grant file exists; `message` ≤ 500 characters; `details` (object): the refusal's `details` (§6, errors) on a `broker_refusal` that had them, kept while its compact JSON is at most 1000 characters, absent otherwise and from an older server; a client reads events with and without it; `containers`: the last state of each container of the grant, inspected live while it exists, else as recorded by the last reconcile, the broker's removal of it or the release (a container created and removed between those, e.g. `docker run --rm`, is not seen); `exit_code` is null while the container has not finished; `oom_killed_total` (int): how many containers of the grant were OOM-killed over its life, each counted once, counted where a container state is recorded, when diagnostics sees one live, and, while the broker runs, at the daemon's `oom` event of the container: the broker takes the daemon's clock (`SystemTime` of `GET /info`) when it starts, or at the latest before the first request that creates effects (refused with `docker_unavailable`, 503, while the clock cannot be read), opens every events stream of the grant's containers with `since` that position or the daemon's time of the last event it read, so the daemon replays what came while no stream was open, and when it stops (release, expiry) reads once more up to the daemon's clock at that moment (`until`) before the core removes the containers; so a container the daemon removes itself (`docker run --rm`) is counted too; never going down (not when records are dropped, `containers_dropped`, nor when a container is removed); every counted id is kept for the grant's life; a grant recorded before these fields starts from its recorded container states. Not counted: an OOM-killed container removed while no broker watches (a run without the broker has no such containers: the runner itself is waited for; a broker that died is not restarted), or one whose event the daemon no longer has when the broker replays (its event buffer is bounded), or one whose event comes after the final read at stop; `last_oom_container` (string or null): the `name` of the last container counted there (its `container_id` when it has no name). Diagnostics writes the grant only to count an OOM-killed container it sees live for the first time |
 | `report` | cred, `--verdict V --waited-seconds N --base B` [`--passed N`] [`--failed N`] [`--skipped N`] [`--other N`]; arguments it does not know are taken and ignored | `grant_id, at, oseq, changed` | the client's outcome of the grant's run, sent only to a server that names `report` in `features`: `verdict` the label of its summary as printed (1..64 printable characters, kept as given; its bucket below), `waited_seconds` the seconds it waited for quota (whole, 0..2592000), `base` the owner's base (§2 run history; the rules of owner, 1..128, not starting with `-`), and the test counters it has, each optional (whole, 0..10⁹); numbers in decimal digits only. Anything else → `invalid_arguments` (exit 2), which changes nothing and is not an event of the grant; the grant is released as usual. Taken with the grant's credential before and after its end while its record exists (`unknown_grant` after gc deleted it), under its grant lock: the same outcome as the record holds (its `at` aside) changes nothing (`changed: false`, the recorded `at` and `oseq`); another one replaces it with `at` now and `oseq` + 1, so of two outcomes in one second the later taken wins (order `(at, oseq)`). `ok` means the record holds it: a record that cannot be written → `report_unrecorded` (exit 12). For a grant that has ended, its history lines follow without waiting (§2): an outcome taken before the grant line is inside it, one after is an `outcome` line. It changes neither the grant's state, deadlines nor release |
 | `stats` | [`--since YYYY-MM-DDTHH:MM:SSZ`] [`--base B`] [`--full`]; arguments it does not know are taken and ignored | the document below | what this root did in the window `[since, now)` (default: the last 7 days), by this VM's clock, sent only to a server that names `stats` in `features`: `--since` a moment in UTC in exactly that form, else `invalid_arguments` (exit 2); `--base` the caller's base (the rules of owner), for the grants that are the caller's; `--full` adds the grants and the aggregates by name. No lock is taken: not `state/lock`, not a cleanup or a grant lock, so it never holds up an `acquire`; it is not a credentialed command and leaves no event. A grant record that cannot be read → `state_corrupt` (exit 12, as `status` and `acquire`), never a document without that grant |
-| `release` | cred, or (operator) `--grant G --force --reason TEXT` (1..200 printable characters) | `state: released\|expired` | stop containers, broker, gateway, relay; remove networks/volumes by label; reclaim + remove workdir (the `.owner` marker last, so a removal stopped half way goes on at the next cleanup); idempotent (an expired grant keeps `expired`). A cleanup that cannot finish → `cleanup_pending` (exit 10, `details{grant_id, cause, ...}`; `cause` `remove_failed` for a file the server could not remove, `internal_error` for an unexpected failure); the grant keeps `cleanup_pending` and gc retries. A grant record that cannot be written (a full disk) does not stop the cleanup: the grant's objects are removed all the same, and the release answers `cleanup_pending`, cause `state_write_failed`, when the end could not be recorded; the next release, gc or command finds less to remove and records it |
-| `gc` | [`--detached` [`--lock-fd N`]] | `removed[{grant_id, action: cleaned\|expired\|deleted, reason}], pending[{grant_id, code}], history{errors[{grant_id, code}], removed_months[]}`; with `--detached` also `skipped: gc_running` when nothing was done | operator command, also run inside `drain --status`; `acquire` does not run it: it starts `gc --detached` in a session of its own (stdio on /dev/null) and goes on to admission at once, so another grant's cleanup (broker stop, `docker rm`, the reclaim helper and its image) never delays it, and what that pass frees is admitted by a later `acquire`. `--detached` holds `state/gc.lock` without waiting: while another detached pass holds it, `acquire` starts none and a `gc --detached` does nothing (`skipped: gc_running`); a plain `gc` does not take it. `acquire` takes the lock before it starts the pass and hands it over as descriptor 3 (`--lock-fd 3`, which must be that file of the root, `invalid_arguments` otherwise): the pass holds it to its end, so two acquires at once start one process. A lock file that cannot be opened (a full disk, a link in its place) skips the pass, as a start that fails does: `acquire` goes on to admission. The pass expires grants past a deadline (`reason`: `activation` or `lease`, with `expired` only), retries pending cleanups, deletes grant records `retention_days` after their release; `pending` names the cleanups it could not finish. Each grant is on its own: whatever fails for one (a full disk, a tree it cannot remove, an unexpected error: `code` `internal_error`) lands in `pending` and the pass goes on, so a cleanup that fails does not refuse `acquire` for the others. An unreadable record is `pending` too (`state_corrupt`), and refuses `acquire` and `status` as well (see `acquire`). A live grant recorded by an older server gets its lock files and open marker (§2) in this pass while the disk has room; one whose files cannot be made then (its first cleanup on an already full disk) is refused with `cleanup_pending`, cause `cleanup_lock_unavailable`, and waits until a file can be made, at the latest past its deadline: an accepted limit of the upgrade. A finished grant that Docker objects labelled for it still name (a start that raced its release) is cleaned again (`action: cleaned`); while Docker does not answer that inventory, every finished grant is `pending` with Docker's code (e.g. `docker_unavailable`) and no record is deleted, past its retention too. The run history (§2): the pass takes the history lock without waiting (it holds the grant's lock meanwhile) and writes the lines a finished grant's record holds and the history lacks, before it asks Docker about the grant; while another writer holds the history lock, the grant's lines, its deletion and the months wait for the next pass, and nothing is said; a record past its retention is deleted only under its grant lock, after the record read again has every fact and its client outcome in the history (missing lines written then) and the month files of its lines (`history_mark.files`) and `state/history/` are fsynced. When any of that fails the record stays and `history.errors` names it with `history_disabled` (no `meta.json`), `history_write_failed` or `history_fsync_failed`; such an error never lands in `pending` and changes nothing else of the pass (`drain --status` reads `pending` only). After the grants, the pass registers the current month and creates its file, then removes the months past `history_months` (§2): from `meta.months` first, then the file, a month only in one of them as well, a file already gone being no error; `removed_months` names them, and a failure there is a `history.errors` entry with `grant_id: null` |
+| `release` | cred, or (operator) `--grant G --force --reason TEXT` (1..200 printable characters) | `state: released\|expired` | wait for the executor of the grant's image stage to end (it sees the closed grant at its next look, within a second, and removes its builder) and keep any from running until the cleanup is done; stop containers, broker, gateway, relay; remove networks/volumes by label (the stage's builder container and network `pg-<12>-imgbuild`, `progon.role=image-build`, among them); reclaim + remove workdir (the `.owner` marker last, so a removal stopped half way goes on at the next cleanup); remove the stage's record and logs, the grant's line of `uses/` and its `reserves/` and `claims/` (§4); key images `progon-image:<key>` and their records are never the grant's and stay; idempotent (an expired grant keeps `expired`). Expiry cleans the same way. A cleanup that cannot finish → `cleanup_pending` (exit 10, `details{grant_id, cause, ...}`; `cause` `remove_failed` for a file the server could not remove, `image_stage_running` for an executor that has not ended within 30 s, `internal_error` for an unexpected failure); the grant keeps `cleanup_pending` and gc retries. A grant record that cannot be written (a full disk) does not stop the cleanup: the grant's objects are removed all the same, and the release answers `cleanup_pending`, cause `state_write_failed`, when the end could not be recorded; the next release, gc or command finds less to remove and records it |
+| `gc` | [`--detached` [`--lock-fd N`]] | `removed[{grant_id, action: cleaned\|expired\|deleted, reason}], pending[{grant_id, code}], history{errors[{grant_id, code}], removed_months[]}, image_store{removed{contexts, meta, externals, keymeta, attempts, roots}\|null}` or `image_store{error}`; with `--detached` also `skipped: gc_running` when nothing was done | operator command, also run inside `drain --status`; `acquire` does not run it: it starts `gc --detached` in a session of its own (stdio on /dev/null) and goes on to admission at once, so another grant's cleanup (broker stop, `docker rm`, the reclaim helper and its image) never delays it, and what that pass frees is admitted by a later `acquire`; `status` starts the same pass, the same way, while the image store's snapshot is missing or older than 300 s (§4). `--detached` holds `state/gc.lock` without waiting: while another detached pass holds it, `acquire` starts none and a `gc --detached` does nothing (`skipped: gc_running`); a plain `gc` does not take it. `acquire` takes the lock before it starts the pass and hands it over as descriptor 3 (`--lock-fd 3`, which must be that file of the root, `invalid_arguments` otherwise): the pass holds it to its end, so two acquires at once start one process. A lock file that cannot be opened (a full disk, a link in its place) skips the pass, as a start that fails does: `acquire` goes on to admission. The pass expires grants past a deadline (`reason`: `activation` or `lease`, with `expired` only), retries pending cleanups, deletes grant records `retention_days` after their release, and removes what is left of the image stage of a grant whose cleanup is done or whose record is gone (`state/image-stages/`, its line of `uses/`; not while an executor holds its flock), quietly; `pending` names the cleanups it could not finish. Each grant is on its own: whatever fails for one (a full disk, a tree it cannot remove, an unexpected error: `code` `internal_error`) lands in `pending` and the pass goes on, so a cleanup that fails does not refuse `acquire` for the others. An unreadable record is `pending` too (`state_corrupt`), and refuses `acquire` and `status` as well (see `acquire`). A live grant recorded by an older server gets its lock files and open marker (§2) in this pass while the disk has room; one whose files cannot be made then (its first cleanup on an already full disk) is refused with `cleanup_pending`, cause `cleanup_lock_unavailable`, and waits until a file can be made, at the latest past its deadline: an accepted limit of the upgrade. A finished grant that Docker objects labelled for it still name (a start that raced its release) is cleaned again (`action: cleaned`); while Docker does not answer that inventory, every finished grant is `pending` with Docker's code (e.g. `docker_unavailable`) and no record is deleted, past its retention too. The run history (§2): the pass takes the history lock without waiting (it holds the grant's lock meanwhile) and writes the lines a finished grant's record holds and the history lacks, before it asks Docker about the grant; while another writer holds the history lock, the grant's lines, its deletion and the months wait for the next pass, and nothing is said; a record past its retention is deleted only under its grant lock, after the record read again has every fact and its client outcome in the history (missing lines written then) and the month files of its lines (`history_mark.files`) and `state/history/` are fsynced. When any of that fails the record stays and `history.errors` names it with `history_disabled` (no `meta.json`), `history_write_failed` or `history_fsync_failed`; such an error never lands in `pending` and changes nothing else of the pass (`drain --status` reads `pending` only). After the grants, the pass registers the current month and creates its file, then removes the months past `history_months` (§2): from `meta.months` first, then the file, a month only in one of them as well, a file already gone being no error; `removed_months` names them, and a failure there is a `history.errors` entry with `grant_id: null`. Then the pass runs the lifecycle of the image store (§4 "Eviction") and writes the store's snapshot `inventory.json` anew (§4; a write that fails is left to the next pass): `removed` counts what went, `null` when no store is bound yet; `error` is the store's `image_store_unusable`, `image_store_conflict` or `image_store_unavailable` (its files could not be read), and changes nothing else of the pass |
 | `drain` | [`--reason TEXT`] (1..200 printable characters), [`--owner TOKEN`] (1..128 printable characters) | `draining, reason, since, owner, live_grants, empty, grants[{grant_id, task, state, cleanup_pending, deadline, lease_remaining_seconds}], gc_pending[{grant_id, code}]` | operator command, no grant credential: from now on `acquire` on this root refuses new grants with `draining`; every existing grant keeps working to its end (upload, start, wait, release, gc, broker). `--owner` is an opaque token of the caller's choosing; a drain without it has no owner (`owner: null`). Idempotent for the same owner (no owner counts as one): a second drain keeps `since` and replaces the reason only when one is given. A drain while the root is drained by another owner (or by none when one is named, or by one when none is named) is refused with `drain_owned` (exit 4, `details{reason, since, owner, requested_owner}`) and changes nothing. The state is `state/drain.json`, written under the global lock, so it survives restarts and an acquire either sees it or created its grant before it; the owner check is made under the same lock. The payload is that of `drain --status` |
 | `drain --status` | — | as `drain` | runs a gc pass first, then reports; `live_grants` counts the grants not yet released or expired plus those whose cleanup is pending (`cleanup_pending`), `empty` is true when there are none and the gc pass left nothing in `gc_pending` (an inventory Docker did not answer is not an empty one): then no grant of this root has a container, network, volume or workdir on the host. `grants` lists them, `lease_remaining_seconds` the seconds until a started grant's lease ends by the VM's clock, rounded up to a whole second (≥ 0; null before `start`), the latest its run can still go on; `gc_pending` names the cleanups the gc pass could not finish; takes neither `--reason` nor `--owner` |
 | `undrain` | [`--owner TOKEN` \| `--force`] | `draining: false, was_draining, owner` | operator command: `acquire` admits new grants again; idempotent (a root not drained answers `was_draining: false` for any caller). Only the drain's owner lifts it: `--owner` must name it, and a drain without an owner is lifted without `--owner`; anything else is refused with `drain_owned` (exit 4, details as for `drain`) and the drain stays. The check and the removal are made under the global lock. `--force` lifts the drain whatever its owner: the operator's way out (both together: `invalid_arguments`). `owner` is that of the drain lifted |
 | `preparation-clear` | `--job ID` | `job_id, kind, image, grant_id, state, started_at, reason: operator_cleared` | operator command, no grant credential: writes `failed` with `reason: operator_cleared` on an `unknown` preparation job under the preparation flock (§5). Refusals: an ID that is not 24 lowercase hex characters → `invalid_arguments` (exit 2); no record, or an unreadable one → `unknown_job` (exit 2); a job in another state → `job_not_unknown` (exit 4, the job's details); the flock not free within 45 s → `preparation_busy` (exit 10) |
 
 `release --grant G --force --reason TEXT` (operator, no token) releases a grant without its token (for one whose client lost it): every such call appends an `operator_release` event with the reason to the grant's events, then cleans up as the client's release does, idempotent too (an expired grant stays `expired`); `--force` with `--token`, `--force` without `--reason`, or neither `--token` nor `--force`: `invalid_arguments` (exit 2), nothing changed. A server before this form takes only `--token`. `--reason` is taken only with `--force`; `--reason` with `--token`, or with neither, is `invalid_arguments` too. The answer has `audit`: `recorded` when the event reached the grant's record (by the write before Docker is asked or the one after it), `not_recorded` when neither write could be made (a full disk): the cleanup is done all the same; a `cleanup_pending` refusal of the operator form has `audit` in its `details` too.
+
+Whether this VM can build project images (images from a project's Dockerfile, §2 "Image store"). `status.image_build`
+is read without Docker and without writing: from `server.toml`, the host's `/etc/subuid` and `/etc/subgid`, and the
+image store's files (its directory, `format`, `anchor.json`, `daemon.json`, `health.json`, `inventory.json`); the rest of `status`
+(the room's sample) is as without it.
+
+- `state`: `ready`; `unavailable` (the operator must change something); `unknown` (a reason that passes: retry later).
+- `reason` (null when ready) and `hint` (what to do, naming install.md):
+
+  | `reason` | `state` | When |
+  |---|---|---|
+  | `buildkit_image_missing` | `unavailable` | `server.toml` has no `buildkit_image` |
+  | `runner_is_root` | `unavailable` | `runner_uid` or `runner_gid` is 0 |
+  | `no_subordinate_ids` | `unavailable` | `/etc/subuid` or `/etc/subgid` allots the runner user fewer than 65536 ids |
+  | `image_store_unusable` | `unavailable` | the image store cannot serve (§2: owner, mode, format, unreadable anchor) |
+  | `image_store_not_containerd` | `unavailable` | the Docker daemon keeps its images in the classic image store, not in containerd (`DriverStatus` of `GET /info` has no `driver-type` `io.containerd.snapshotter.v1`): its image export writes a new manifest, so a base image pinned to its registry's manifest digest cannot be put in `oci/`. `status` knows it from `daemon.json`, which the latest `acquire --image-build` wrote in an existing store, while its `checked_at` is less than 600 s old; an older record, or one without a readable `checked_at`, counts nothing (the next `acquire --image-build` asks the daemon again) |
+  | `image_store_conflict` | `unavailable` | its anchor names another path; at `acquire` also another daemon, or the daemon's roots share another store |
+  | `builder_failed` | `unknown` | a builder start failed less than 600 s ago (`health.json`) |
+  | `check_unavailable` | `unknown` | `status`: a file of the image store could not be read (other than a missing one); `acquire`: Docker gave no answer |
+
+- `evictable_mib`: what eviction of the image store could free on the filesystem of this root, from the snapshot
+  `inventory.json` while it is at most 300 s old by `measured_at`; 0 for an older, missing or unreadable snapshot.
+  `measured_at`: the snapshot's time, or null. `room.disk_mib` counts it less the claims and other roots'
+  reserves (§4).
+
+A store not made or not bound yet is `ready`: the first `acquire --image-build` makes and binds it. A builder image
+missing from the VM is no reason: the image stage pulls it as a run with `buildkit` does.
+
+`acquire --image-build` of a new request does not trust `status`: it reads `server.toml` and the id files again, asks
+the daemon (`GET /info`) whether it keeps images in containerd, checks the image store as a bind does before it
+writes (§2: the directory, `format`, `anchor.json` against the daemon, the volume's labels; a store that cannot serve
+is refused for that, as `image_store_conflict` even when the daemon's store is classic, and left unchanged), records
+the answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`; a store not made
+yet is not made for it) and refuses a classic one before any binding, then binds the image store with the daemon (the
+volume, `anchor.json`; every later acquire checks the daemon against the anchor). A classic answer is written again
+at each such acquire, so `status` names it for the 600 s after the latest; a containerd answer over an unchanged
+containerd record keeps the record as it is. The 600 s expiry clears only `image_store_not_containerd`: every other
+reason of the table is checked as before. It does so outside the root's locks and before a grant is made.
+A refusal is `image_builder_unavailable` (exit 10, `details{reason, hint}`, with `cause` and `path` for a store reason)
+and makes no grant; the reasons are those of the table. A replay of a request that has a grant is not checked: it
+answers as that grant does (its token, `idempotency_conflict`, or the grant's own end), whatever readiness is now. A
+grant so acquired names `image_build` in `features` (in a replay too, which must repeat the flag: it is part of the
+request's fingerprint). An `acquire` without the flag does none of this, on a VM that cannot build too.
+
+### Image stage (`image-build`)
+
+A grant acquired with `--image-build` builds the project images of its run before `start`: the folders of
+`.progon/images/` that its final folder reaches (§5 "Image folders"). The stage runs in an executor of its own
+(`image-stage`), so a broken connection does not stop it; the client calls the server in short SSH calls only.
+
+- `--begin`, stdin `{final, folders:[{name, tree, bytes, entries}], timeout_seconds}` (≤ 64 KiB; 1..64 folders,
+  names as folders of `.progon/images/`, trees `sha256:<64 hex>`, `timeout_seconds` 60..86400; `bytes` and
+  `entries` of all folders together within the limits of one folder in §5, else `image_build_invalid` with
+  `transfer_limit` or `member_count_limit`) → `stage_id, state, need[tree], replayed`. A malformed request is
+  `invalid_arguments`. The same request again joins the stage and answers the same fields with `replayed: true` (the
+  outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
+- `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
+  stored`. The limits of §5 hold for the stage's folders together: a folder sent again replaces its own count.
+- `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
+  current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
+  answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
+  `mode`: `resolving` (the keys and the registries), `waiting` (another stage builds the key), `building` (`step` of
+  `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, §4 "Eviction";
+  then the mode it was in again; an eviction while `--context` receives a folder shows no mode), `materializing` (a
+  base pulled and stored, a neighbour exported), `awaiting_context` (a folder the client must send: in `need`, also when its content was evicted while the key must
+  be built), `present`; `folder` the folder of the chain it is at, `elapsed` the seconds in this mode and folder.
+  `log` is the stage's own log from `N`, at most 64 KiB: `offset` is where `data_b64` starts (past a dropped middle
+  of a long log, the start of what is kept), the next call asks from `offset` plus its length.
+- `--log --folder F --offset N --max-bytes M` (1..4 MiB) → `folder, offset, size, complete, data_b64`: exactly the
+  bytes `[N, N + M)` of the folder's full log (at most 16 MiB: past that its first 8 MiB, a line that says so and its
+  end); `complete` once the folder is done or the stage has ended, `size` then final.
+- `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
+- `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
+  evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
+  the folder's steps evicted, §4 "Eviction"), `image_id` (the final folder's),
+  `seconds`, `logs[{folder, size, complete}]` (the size of each log to read with `--log` before `release`). On failure
+  `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
+  `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
+  `details.reason` `cancelled`, `grant_closed` (the grant's record says `closing`, or its open marker is gone) or
+  `session_lost`; `image_insufficient_disk` (a step's check before it writes) and `image_disk_full` (a filesystem
+  that fell below the line while a step wrote, or after it) with `details.fs` (`docker` or `image_store`),
+  `available_bytes` and `required_bytes` (§4 "Disk reserves").
+
+The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
+are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
+deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
+grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
+for a lock or a folder (it asks every second). An executor that died is started again by the next call (`--begin`,
+`--poll`), from its pid and the pid's start ticks; after 3 starts the stage fails with `docker_error`.
+
+The executor's order: the folders' graphs; the builder's id (`buildkit_image` as the daemon has it, pulled only when
+absent, and its derived image, §6); the keys of the chain (§5; an external base whose ONBUILD triggers are unknown is
+stored first, its config being new). A final key whose image is ready is `present` then, with nothing pulled, exported
+or waited for (the registries unasked when the tags were checked within `image_check_seconds`, the bases neither
+stored nor asked otherwise). Else each folder of the chain, neighbours first: a ready key is `present`; a key another
+stage builds is waited for (`waited` when it got ready, below); else its bases are stored (§2 "Image store"; a base whose
+registry cannot be reached and that is not stored whole is `image_registry_unavailable`), its neighbours' images
+exported, and it is built (`built`). A folder that fails ends the stage: its dependants are not built, and the error
+names it. Each key the stage uses gets the grant's project and folder in its record (`projects`) and its `used_at`.
+What a build reads is pinned in the grant's `uses/` line (`inputs`) under `evict.lock` (shared) before the stage
+relies on it, and stays pinned until the stage ends: an external base's digest before it is stored (its root is
+protected the moment it is published) and a pinned index's linux/amd64 image once stored, checked before and after
+(gone in between, it is stored again); the image of a folder that another one is built on, under its key's lock as
+it is settled (present, waited for or built), checked before and after; that image's root `key:<key>` before it is
+exported. The final image is handed out under `evict.lock` (shared): its key checked, the grant's line in `uses/` written, the
+key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
+
+One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
+stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock finds the key's image (`waited`,
+its `used_at` written); or the failure of the attempt that ran while it waited (its `outcome.json`): it ends with
+that code and message and that attempt's log in its folder's log, and does not build the key again (a failure is not
+remembered: a stage that comes later builds it); or neither, when the holder left without an outcome (`--cancel`, a
+closed grant, a lost session, its time limit, a dead executor): then the waiter builds the key itself, from the start.
+A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
+A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
+gets what the attempt it waits for has logged so far (`started_steps: true`), or, before any attempt runs (the holder
+resolves or stores its bases), the message says that the build had not started its steps.
+
+Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
+`image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,
+`image_builder_unavailable`, `image_insufficient_disk`, `image_disk_full` (10).
 
 A `report` verdict's bucket, the one `stats` counts it in; any other label is `other`, kept as it is:
 
@@ -321,7 +623,7 @@ and one with Docker and a BuildKit daemon:
 
 | Field | Type, range | Default | Notes |
 |---|---|---|---|
-| `image` | image reference | required | present on the host (`image` first), else `image_missing` |
+| `image` | image reference | required | present on the host (`image` first), else `image_missing`; the id of the grant's own image stage's final image starts a project image (below); a reference to the repository of project images in any spelling (`progon-image:<t>`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, the registry host in any case) → `invalid_spec` with `details{field: image, reason: reserved}` |
 | `command` | non-empty list of strings | required | |
 | `timeout_seconds` | integer 1..86400 | required | the lease is this plus `lease_grace_seconds` |
 | `cpu` | number > 0, a whole number of nanoCPUs (at most 9 decimals) | the grant's | |
@@ -370,6 +672,22 @@ server user; the server never writes it); without it nothing is copied and the g
 `PROGON_SHARED_GID` or `PROGON_NETWORK_IPV6`, nor the names the server sets for an enabled feature (`invalid_spec`). It may set
 `PATH`: with the broker the tools directory is put in front of it (in front of the image's own `PATH`
 when `environment` has none).
+
+A project image: when `image` is the `image_id` of the outcome of this grant's own image stage (`image-build`,
+state `succeeded`), the run container is made as for any image, and besides: the image's ENTRYPOINT is not run
+(`Entrypoint []`) and its HEALTHCHECK is off (`Healthcheck {Test: ["NONE"]}`); its USER, WORKDIR and CMD never apply
+(the runner's user, `/work/repo` and `command`, as for any image); its ENV stays and `environment` is set over it. Each
+`VOLUME` of the image that no mount of progon's has: a path under `/work` is a bind of the same directory of the
+grant's work directory (made empty when absent; one that is not a directory, a symlink included, refuses
+`unsafe_path`), so no anonymous volume hides the run's files; any other path a volume `pg-<12>-vol-<n>` (by the
+paths' order) labelled for the grant, which Docker fills from the image and the grant's release removes. The same id
+named by another grant, or any other image of this grant, is an image like any other. When the image is no longer on
+the host, `image_missing` with `details{image, hint}`: the run is made again, nothing takes the image's place. When
+its container cannot start because the image lacks the command's executable (the OCI runtime's `exec: "<name>":
+executable file not found`, or `stat <path>: no such file or directory` for a path), the container is removed and
+`start` fails with `image_unusable` (exit 4) and `details{image, missing: [<name>], hint}`: a project image needs a
+POSIX `sh` and progon's utilities in its PATH. Any other failure to start, and this one for any other image, keeps its
+code.
 
 Declared exports (`results` of a run started with `export_paths`), in two steps:
 
@@ -451,6 +769,112 @@ unused part of disk budgets of live grants. Admission counts the grants of its o
 root only, and measures the filesystem of the root only. No server queue: the client polls
 `status`/`acquire` on all hosts and waits up to its `quota_wait_seconds`.
 
+Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
+filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
+entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
+reserve there of another root's grant (below), never less than 0. A grant that fits only with it gets a claim: under
+the image store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again
+(the latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written
+as its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
+roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
+and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
+writes no claim and is admitted as before. Each eviction for the grant's own steps makes its claim on that
+filesystem smaller by the bytes it freed as measured (not as estimated), and removes it at zero; the cleanup
+removes it with the reserve. The snapshot is written by every check an image step makes of its filesystems below
+(whether it evicts or not; receiving a folder writes it once, when the folder ends, not for each file), after every
+eviction of a step, by an acquire that claims, and by every `gc` pass after the image store's lifecycle (a
+snapshot that cannot be written then is left to the next pass and changes nothing of the pass's answer), so the pass each `acquire` starts keeps it
+fresh; `status` reads it and asks Docker nothing for it. A `status` that finds the snapshot of a bound image store
+missing or older than 300 s starts that detached `gc` pass as `acquire` does (§3 `gc`: one at a time, none while one
+runs) and answers at once with the room it has: on a VM no `acquire` reaches because its room counts nothing
+evictable (clients choose VMs by `status`), the pass measures the evictable space and a later `status` (the client's
+quota wait polls again) counts it. A fresh snapshot, or a store not bound or not usable, starts none. An `acquire` refused only for disk (`transient_shortage`,
+`resources` `[disk_mib]`) while the snapshot of a bound image store is missing or older than 300 s is decided again
+on fresh measures: under `ledger.lock`, as for a grant that claims, the root's free space is measured and, when it
+does not hold the budget, the evictable space too (with Docker, writing a new snapshot); a grant that fits then
+gets its claim, and otherwise the refusal stands with the room of those measures. Only that refusal asks Docker;
+a fresh snapshot is never measured again. So a VM left idle with its disk full of evictable images admits again.
+
+Disk reserves. Every grant of every root on the Docker daemon, with or without `--image-build`, publishes its disk
+budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,
+budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its root's filesystem; `used_bytes` (what
+its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
+record (an acquire that fails before its record removes it too; a replay writes none). A record whose `marker_path`
+(the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
+bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
+must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
+part (`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live
+claim there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The
+ordinary preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the preparation floor
+(5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
+
+Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
+plus the file about to be written), materializing an external image (the daemon's `DockerRootDir` and the image
+store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
+store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
+importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
+the line and no further, so what secures the other grants is never taken; still short, `image_insufficient_disk`
+with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
+passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
+the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
+ask only for a cancel, a closing grant, a lost session or the time limit). One below the line stops the step with
+`image_disk_full`, `details{fs, available_bytes, required_bytes}` of that filesystem as measured, its partial result
+removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
+publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the
+build, evicting when short; otherwise nothing is published (the new image goes, no record is written under the key)
+and the step fails with `image_disk_full`, `details{fs, available_bytes, required_bytes, evictable_bytes}`. A
+build's `image_disk_full` or `image_insufficient_disk`, details included, is the failure of its attempt, which the
+stages waiting for that build get as theirs (§3). The ordinary
+steps, short of their threshold, evict on the root's filesystem before they refuse: the step goes on in the same
+call, or `insufficient_disk` carries `details{available_bytes, required_bytes, evictable_bytes}`; a grant event
+`image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). The broker's `load` (§6
+"Loading images") is admitted by that threshold before the first byte of its body is read, and the threshold is
+watched while the body is spooled. A root without a usable
+image store (no home for the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+daemon publish no reserve.
+
+Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: exported
+neighbour images (roots `key:` of `oci/`, image store's filesystem), saved external images (roots `ext:` of `oci/`,
+image store's filesystem), key images `progon-image:<key>` with their records (the filesystem of the daemon's
+`DockerRootDir`), and the content of received folders `contexts/<x>/` (image store's filesystem; its syntactic graph
+in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any other image of the daemon is never
+touched. Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
+then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
+record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
+record, which every stage that resolves the base or reads it touches, the record of the image a pinned index stands
+for too, a key by its record's `used_at`, a folder by its graph), until the filesystem has the room asked for or
+nothing is left to try. Never evicted, whichever root of the daemon holds it: an image, `oci/` root or folder a live `uses/` record names
+(a grant's final image from its hand-out to its release, even before `start`; a running stage's folders and the
+inputs it pinned, §3 `image-build`: an external image whose digest is pinned, a neighbour's key image and its root
+`key:<key>`), a key whose build is held and its root `key:<key>` (removed under the key's flock, tried without
+waiting), and the root `key:<key>` of a key whose image is so protected. A record whose open marker is gone protects
+nothing. A hand-out holds `evict.lock` shared (check the key's
+record and tag, write `uses/`, check again; a record changed meanwhile gives no id); eviction holds it exclusive and
+reads every root's `uses/` again before each removal; a key image the daemon refuses to remove (`image rm
+--no-prune`) is in use and the next candidate is taken. What an eviction did is counted (`evicted`), estimated
+(`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
+measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
+only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
+evictable_bytes}]} in the image store is the estimate of what is not protected, per filesystem.
+
+Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
+writes nothing (not even a lock); a store not made or not bound yet is left alone (`removed: null`), and one that
+cannot be used or is another daemon's is left as it is with `image_store{error}` (§3 `gc`). On a bound store, `gc`
+(under `evict.lock` exclusive, the protection above read under it) removes: a folder's content
+unused for `context_keep_seconds` (its graph stays); a graph (`contexts/meta/`) and an external image's records
+(`externals/tags/`, `externals/manifests/`) unused for 90 days, except a manifest record whose `oci/` root is there or
+that a live grant names; a key's `keymeta/` 90 days after its record went (never while the record is there: a warm key
+stays `present` with its ONBUILD triggers); an attempt's directory once no build of the key runs and nothing reads it
+(an attempt other than the key's current one at once, the current one once no stage of any root runs); a root
+`key:<key>` of `oci/` once the key has no record (its image was evicted, so the export is of an image that is gone;
+a stage that builds on the key again settles it first and exports it anew), unless a live `uses/` record pins it or a
+build of the key holds its flock (each tried without waiting and held until the root is gone; `roots` counts them).
+Then the blobs of `oci/` that no root and no living writer's claim reach go, with what dead writers left (the sweep
+and recovery of "The OCI layout"); an `index.json` that cannot be read is left as it is, and so is every manifest
+record while it is. Roots `ext:` have no age: they go by eviction only. A folder's use
+is its graph's time (every stage that uses the folder sets it), an external image's the time of its manifest record
+(every stage that resolves it sets it).
+
 ## 5. Image preparation contract
 
 - A pull, build, commit or load is a job: its record `state/preparations/<job>.json`,
@@ -506,9 +930,10 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   leaves the daemon's own pull running maybe: it may move the tag after the reply; the run, started from the id it
   was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
-  root (`preparation_pending`), then the disk floor: the root's filesystem must have
-  5 GiB plus the grant's disk budget free, else `insufficient_disk` (exit 10,
-  `details{available_bytes, required_bytes}`).
+  root (`preparation_pending`), then the ordinary steps' threshold (§4 "Disk reserves"): the root's filesystem must
+  have 5 GiB plus the grant's disk budget free; short of it, the image store's data on the root's filesystem is
+  evicted first (§4 "Eviction", a grant event `image_evicted`), and still short is `insufficient_disk` (exit 10,
+  `details{available_bytes, required_bytes, evictable_bytes}`).
 - Recovery only by the holder of that flock, of `running` jobs as follows and of `unknown` ones as in the
   next item. A build, commit
   or load runs inside the request holding the flock and records `holder: "inprocess"`
@@ -556,6 +981,123 @@ root only, and measures the filesystem of the root only. No server queue: the cl
   A broker build (`POST /build`, §6) forwards the daemon's own build output as it comes (not
   sanitized), then ends as a broker stream (§6, "Errors").
 
+### Image folders
+
+A project image's folder (`.progon/images/<name>/`) reaches the image store as a gzip-compressed tar, one folder per
+`image-build --context`. The server checks it member by member while it streams, before it writes any of a member's
+bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing of the folder is kept:
+
+| Rule | Breach |
+|---|---|
+| `transfer_limit` | more than 128 MiB sent |
+| `unpacked_limit` | the folder's files hold more than 512 MiB |
+| `member_count_limit` | more than 10000 entries (files and directories) |
+| `link` | a symbolic or hard link |
+| `device` | a device or a fifo |
+| `setuid_setgid_mode` | a setuid or setgid bit |
+| `absolute_path`, `parent_traversal`, `nul_in_path` | a path that starts with `/`, has a `..` component or a NUL byte |
+| `duplicate_member`, `sparse_member`, `malformed_archive` | a path twice, a sparse file, no gzip tar |
+| `dockerfile_missing`, `dockerfile_too_large` | no regular `Dockerfile` at the top, or one over 1 MiB |
+| `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
+
+A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
+is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
+evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
+available_bytes, required_bytes, evictable_bytes}`).
+
+The canonical `tree` of a folder is `sha256:` and the hex sha256 of its records, sorted by path as UTF-8 bytes, each
+ending with a NUL byte:
+
+```
+a file                           <path> NUL <mode> NUL <hex sha256 of its bytes> NUL
+a directory that holds a file    <path>/ NUL <mode> NUL
+```
+
+`<path>` is relative and `/`-separated, without `./`; `<mode>` the permission bits as four octal digits (`0644`), a
+directory without an entry of its own in the archive counting `0755`. An empty directory is no record, and neither
+times nor owners are: two folders with the same files, names and modes have one tree.
+
+A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
+mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
+`contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
+the folder streams, the stage's session gets a heartbeat at least every 10 s.
+
+What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base
+runs its triggers at the start of the stage, so an image, a neighbour folder or a stage a trigger names
+(`COPY --from=<stage>`) is reached in its turn, until nothing is added. Only what is reached (and the `# syntax=`
+frontend) is resolved and goes into the key; a reference of a stage nothing reaches never goes to a registry. The
+triggers of a base come from metadata, never from an image: an earlier stage's ONBUILD instructions, an external
+image's `externals/manifests` record, a neighbour's `keymeta`; a base whose triggers are not known yet is fetched, or
+built, before the key that depends on it. Refused as `image_build_invalid`:
+
+| Rule | Cause |
+|---|---|
+| `folder_missing` | a `progon.local/<name>` reached, in the Dockerfile (`details{folder, line}`) or in a base's trigger (`details{folder, base, trigger}`), names a folder that was not sent |
+| `chain_cycle` | a folder reaches itself through its neighbours (`details.folders`) |
+| `chain_depth` | the chain is more than 8 folders deep (`details.folders`) |
+| `stage_cycle` | a stage needs itself, through its references or its base's triggers |
+| any rule of the Dockerfile's own | a trigger the parser refuses, with `details{base, stage}` |
+
+The key of a folder's image is the hex sha256 of the compact JSON (sorted keys, no spaces, ASCII) of
+`{format: 1, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
+<manifest digest>}, neighbours: {<folder>: <key>}}`: `refs` every external image the build reaches (the frontend and
+the references of its bases' triggers included), `neighbours` every neighbour folder it reaches. Keys are computed
+from the bottom of the chain up, from the trees, the registry's metadata and `keymeta`, without a folder's content
+or an ancestor's image; a neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions
+of its last stage. A folder edited changes its key and the keys of the folders that reach it, and only those; one
+folder used by two projects has one key.
+
+### Building a folder
+
+The stage that holds the key's flock builds the folder in one attempt `<a>` (16 hex digits):
+
+- Fence. Every container labelled `progon.image.keyhash` of the key with another `progon.image.attempt` (any grant,
+  any root of the daemon: a builder whose executor died runs on) is removed, and listed again until none is; only
+  then is `<a>` written to `keys/<key>.attempt` and the attempt started. The image is loaded, tagged and recorded only
+  while that file names `<a>`, so a late output of an earlier attempt is never published. The attempt's log is also
+  `attempts/<key>/<a>/build.*`, which its waiters read.
+
+- Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
+  `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
+  is not changed. Each image the build reaches is a named context of the image store's layout,
+  `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
+  root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's
+  ONBUILD trigger is named as the trigger writes it, unless a stage has that name. The source policy
+  `attempts/<key>/<a>/policy.json` denies `docker-image://*`: the builder reaches no registry.
+- The container `pg-<12>-imgbuild`, created by the server like the grant's BuildKit daemon (§6): the builder image
+  (`buildkit_image` derived for the runner) as the runner, the same confinement, capped by the `cpu` and `memory_mib`
+  of the grant whose stage builds (memory without swap), on its own network `pg-<12>-imgbuild`, labelled
+  `progon.grant`, `progon.owner`, `progon.role=image-build`, `progon.image.attempt=<a>` and
+  `progon.image.keyhash=<sha256 of the key>`. buildkitd listens on the container's loopback, TCP 1234. Mounted:
+  the folder (`contexts/<x>/`), the Dockerfile's directory, the policy and `oci/` read-only, `attempts/<key>/<a>/out/`
+  writable; nothing else of the host (no registry credentials, no other network). A start that fails within 30 s is
+  `image_builder_unavailable` (exit 10, `details.reason` `builder_failed`) and is recorded in `health.json`, so
+  `status` says `builder_failed`; the next start that succeeds records that it did.
+- The build: `buildctl build --frontend dockerfile.v0` with `--opt platform=linux/amd64` and
+  `--opt label:progon.image.format=1`, run with `docker exec` in that container as the server's uid and gid. buildctl
+  is the client that reads the folder, the Dockerfile and `oci/` and sends them to buildkitd, so only it needs the
+  image store's files; buildkitd and every RUN step stay the runner's, in the runner's user namespace. Its
+  `--progress rawjson` output is the folder's log as plain lines (`#<n> <step>`, what a step prints, `#<n> DONE`,
+  `#<n> ERROR: ...`, and the lines buildctl prints at its end), with every synthetic name given back as written; the
+  numbered step started last (`[<i>/<n>]`) is the stage's `step` of `steps`.
+- Failures. A source the policy denied is `image_build_invalid` with `details{rule: source_denied, ref, folder}` (an
+  image the Dockerfile reaches that the server's parser did not see); a refusal before any numbered step started (the
+  frontend) is `image_build_invalid` with `details{rule: frontend_refused, message}`; a failed step is
+  `image_build_failed` with `details{step, steps, instruction, error}`; any other failure `image_build_failed`. An
+  image for another platform than linux/amd64 (set by `ARG` or `--platform`) is `image_build_failed` with
+  `details{reason: platform, platform}`.
+- The import. The build writes an image archive (`type=docker`) to `out/`; it must hold one image, for linux/amd64. It
+  is loaded (`POST /images/load`) under a temporary name `progon-attempt:<a>`, and the loaded image's `Id` must be
+  the digest of the archive's root manifest (how the containerd image store names an image), else `docker_error`
+  with `details.reason` `image_mismatch`. Only then is it tagged `progon-image:<key>`, replacing whatever that name
+  named (a tag without a record is never adopted), the temporary name removed, and `keymeta/<key>.json` and the
+  record `keys/<key>.json` {key, image_id, projects, built_at, used_at, build_seconds} written.
+
+However an attempt ends, its container, network and directory are removed (what cannot be removed carries the
+grant's labels and goes with the grant), except that a failed attempt still the key's (`keys/<key>.attempt`) keeps
+its directory with `outcome.json` and its log `build.*`, nothing else, until gc: the stages that waited for it read
+them. One that failed or was stopped leaves no image under the key, no record, no keymeta and no temporary name.
+
 ## 6. Broker
 
 Per grant, started by `start` when `broker: true`, a process in its own session,
@@ -568,6 +1110,28 @@ filters `/info`. An image's `RepoTags` (list and inspect) are the names the run 
 shared tags, its `RepoDigests` the VM's shared ones and `<repository of a name the run gave>@<digest>` for those of
 the grant's own repositories: never a reference of another grant's namespace (`pg-<12>/`), though that grant made the
 same image. A reference in another grant's namespace is `not_found` to the run (inspect, removal, create, save).
+
+Project images. The repository of key images (`progon-image`, §2 "Image store") is the server's, in every spelling
+Docker reads as it (`progon-image[:<t>]`, `library/progon-image:<t>`, `docker.io/library/progon-image:<t>`,
+`index.docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, `progon-image:<t>@sha256:...`), its registry
+host in any case (`DOCKER.IO/library/progon-image:<t>`, `INDEX.DOCKER.IO/library/progon-image:<t>`). Under such a
+name an image is absent to a read, `not_found` (404): inspect, create (so `docker run` and `docker create`), save and
+`history`; and a change is refused `reserved_name` (403, `details{name}`), before anything reaches the daemon: a pull
+(`fromImage`), a build's tag (`t`), a commit's `repo`, a load whose archive names it (in `index.json` or
+`manifest.json`), a removal, and `tag` (the image, or `repo` as the new name) and `push`, which otherwise stay outside
+the allow-list (`unsupported_endpoint`). A grant whose run image its image stage made (`start` with the stage's image
+id, §3) sees that image by its id as its runner image: inspect, list, create from it and save it. No answer names the
+repository: it is left out of `RepoTags` and `RepoDigests` in list and inspect, and of a save's archive (below). A
+list's `reference` filter never reaches the daemon, which would match it against the names left out: the broker
+applies it to the names the list shows, as Docker does (each value a Go `path.Match` pattern over a name's familiar
+and full forms, with and without its tag or digest; several values match any; only the matching names are shown and
+an image with none is left out); a malformed pattern is `invalid_filters` (400). Other filters go to the daemon. Another
+project's key image is not one the grant sees: `not_found` by its id too. A name outside the repository goes the
+ordinary way, though its image is a key image (its id that of the run image): its own names are shown, never the key's.
+The config of a key image carries one label of progon, `progon.image.format=1`, beside those of its base and the
+project's `LABEL`s; key, folder and project are in the image store's record only, since the config's digest is the
+image's id. A broker build reads its base images from the daemon's local images as before: a Dockerfile's `FROM`
+is not checked against these names.
 
 `gateway` and `relay` need `broker: true` and `network: grant`; either one starts the
 relay. With `gateway`, `ExtraHosts: NAME:host-gateway` resolves to the gateway of
@@ -725,8 +1289,13 @@ container's `buildkit.cpu` and `buildkit.memory_mib`.
 `docker load -i x.tar` and `docker buildx build --load` send an image archive; a loaded archive names its images
 daemon-wide, so the broker never passes one through as sent ([imageload.py](../progon_server/imageload.py)):
 
+- before the first byte of the body is read, the disk is admitted by the ordinary preparation threshold (§4 "Disk
+  reserves": the floor plus the grant's disk budget free on the root's filesystem), evicting there when short; still
+  short, `insufficient_disk` (`details{available_bytes, required_bytes, evictable_bytes}`) and nothing is spooled;
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
-  check). Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
+  check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
+  write: below it the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
+  partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,
   `details.limit_bytes`). Spools of a grant run one at a time: one that waits 900 s for another is refused with
   `load_busy` (409);
@@ -777,6 +1346,19 @@ daemon gets the broker's canonical `{"architecture":"amd64","os":"linux"}`, neve
 caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older refuses it with
 `docker_engine_too_old` (503, `details{api_version, required: "1.48"}`, "Docker Engine 28.0+ required for image save
 --platform").
+
+The archive is the daemon's, passed on member by member as it arrives, with its names filtered: a name of the
+repository of key images or of another grant's namespace is left out of `manifest.json` (`RepoTags`) and of
+`index.json` (an image's `io.containerd.image.name` with its `org.opencontainers.image.ref.name`, which is that name's
+tag), and `repositories` keeps the other names or, with none left, is left out. Every blob, the config among them, is
+the daemon's byte for byte, so an image's id is what it was. A daemon's error before the archive is its status and
+message, as before; the archive is sent `Transfer-Encoding: chunked` (`application/x-tar`) and ends with its last chunk
+only once the daemon's archive has ended: its tar's two end blocks, then nothing but zeros up to the end of the
+daemon's answer. An archive the daemon breaks off (at a member's boundary too), one with a header that is not a tar
+header, one end block or none, or more than zeros after them (an error the daemon writes once its answer has
+started), or one that its grant's end stops (checked every 5 s, the connection to the daemon then shut), ends without
+it, which the Docker CLI reports as an error, and is the `broker_refusal` `broker_error` or `grant_closed` in the
+diagnostics.
 
 The host CLI is installed in the tools directory as `docker-cli/docker`: a process is named after the file it
 runs, so the CLI's processes show `comm` `docker` and the cmdline `/work/.progon-tools/docker-cli/docker <args>`

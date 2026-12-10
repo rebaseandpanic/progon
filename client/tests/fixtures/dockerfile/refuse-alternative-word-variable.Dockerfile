@@ -1,0 +1,2 @@
+ARG SET=1
+FROM alpine${SET:+$NOPE}

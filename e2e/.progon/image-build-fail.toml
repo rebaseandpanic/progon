@@ -1,0 +1,17 @@
+# e2e: an image whose build fails (.progon/images/fail-build), seen by the run that builds it and by one that waits for
+# that build, then built again by the next run of the key (e2e/expect/image-build-fail.toml). The test never runs.
+# The rows run this profile in their scenario tree (e2e/.work/image-build-fail): `root` is that tree.
+schema = 1
+root = ".."
+
+[defaults]
+adapter = "shell"
+image_build = "fail-build"
+
+# The builder and the waiter of one failed build.
+[kind.broken.selection]
+default = ["checks/unreached.sh"]
+
+# The next run of the same key on the same VM.
+[kind.again.selection]
+default = ["checks/unreached.sh"]

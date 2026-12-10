@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -289,6 +290,140 @@ class ProfileTest(unittest.TestCase):
         with self.assertRaises(ProgonError):
             find_profile("other", [first, second])
 
+
+
+IMAGE_BUILD_PROFILE = """
+schema = 1
+
+[defaults]
+adapter = "go"
+cpu = 2
+memory_mib = 2048
+timeout_seconds = 900
+test_timeout_seconds = 300
+{defaults}
+
+[kind.unit]
+{unit}
+
+[kind.lint]
+{lint}
+"""
+
+
+class ImageBuildTest(unittest.TestCase):
+    """The keys of a kind built from a folder of .progon/images/."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def write(self, defaults="", unit="", lint=""):
+        path = self.directory / "demo.toml"
+        path.write_text(IMAGE_BUILD_PROFILE.format(defaults=defaults, unit=unit, lint=lint))
+        return path
+
+    def refused(self, path, kind="unit"):
+        with self.assertRaises(ProgonError) as caught:
+            load_profile(path, kind)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("profile", EXIT_USAGE))
+        self.assertIn(str(path), caught.exception.reason)
+        return caught.exception.reason
+
+    def resolved(self, path, kind, *args):
+        """The profile as `check`, a run in front or in the background and the parts of a group take it: in a git
+        tree with the folder `ci` beside it, which they collect."""
+        if not shutil.which("git"):
+            self.skipTest("git is not installed in this environment")
+        if not (self.directory / ".git").exists():
+            subprocess.run(["git", "init", "-q", str(self.directory)], check=True)
+        (self.directory / "images" / "ci").mkdir(parents=True, exist_ok=True)
+        (self.directory / "images" / "ci" / "Dockerfile").write_text("FROM scratch\n")
+        options, narrowing = cli._parse_run_args(["--profile", str(path), *args])
+        config = Config([], None, None, "agent", self.directory, [], None, "environment")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli._resolve(config, "demo", kind, options, narrowing)[0]
+
+    def test_a_folder_name_is_one_path_component_and_one_docker_reference_component(self):
+        """The name: `[a-z0-9]+([._-][a-z0-9]+)*`, 1..64 characters."""
+        for name in ("a", "x" * 64, "go-1.27", "a_b.c-d", "0"):
+            with self.subTest(name=name):
+                profile = load_profile(self.write(unit='image_build = "%s"' % name), "unit")
+                self.assertEqual((profile.image_build, profile.image), (name, None))
+        for name in ("", "x" * 65, "Go", "a..b", "a/b", "../a", ".a", "a.", "-a", "a-", "a__b", "a b", "a\\n"):
+            with self.subTest(name=name):
+                self.assertIn("kind.unit.image_build", self.refused(self.write(unit='image_build = "%s"' % name)))
+
+    def test_the_build_time_limit_has_its_bounds_and_its_default(self):
+        """The time limit: an integer 60..86400, 5400 by default, only with image_build."""
+        self.assertEqual(load_profile(self.write(unit='image_build = "ci"'), "unit").image_build_timeout_seconds, 5400)
+        for value in (60, 86400):
+            with self.subTest(value=value):
+                profile = load_profile(self.write(unit='image_build = "ci"\nimage_build_timeout_seconds = %d' % value),
+                                       "unit")
+                self.assertEqual(profile.image_build_timeout_seconds, value)
+        for value in ("59", "86401", "600.5", '"600"', "true"):
+            with self.subTest(value=value):
+                reason = self.refused(self.write(unit='image_build = "ci"\nimage_build_timeout_seconds = %s' % value))
+                self.assertIn("kind.unit.image_build_timeout_seconds", reason)
+        reason = self.refused(self.write(defaults='image = "golang:1.27"', unit="image_build_timeout_seconds = 600"))
+        self.assertIn("kind.unit.image_build_timeout_seconds", reason)
+        self.assertIn("set image_build", reason)
+        # one in [defaults] with no image_build to go with is named by its own table
+        reason = self.refused(self.write(defaults='image = "golang:1.27"\nimage_build_timeout_seconds = 600'))
+        self.assertIn("defaults.image_build_timeout_seconds", reason)
+
+    def test_neither_image_nor_image_build_is_refused(self):
+        self.assertIn("kind.unit.image", self.refused(self.write()))
+
+    def test_a_kind_s_image_build_replaces_the_inherited_image(self):
+        """The kind builds, the others take the image of [defaults]."""
+        path = self.write(defaults='image = "golang:1.27"', unit='image_build = "ci"')
+        for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
+            with self.subTest(args=args):
+                unit, lint = self.resolved(path, "unit", *args), self.resolved(path, "lint", *args)
+                self.assertEqual((unit.image_build, unit.image), ("ci", None))
+                self.assertEqual((lint.image_build, lint.image), (None, "golang:1.27"))
+        self.assertEqual(load_profile(path, "unit").image_build, "ci")
+        self.assertEqual(load_profile(path, "lint").image, "golang:1.27")
+
+    def test_a_kind_s_image_replaces_the_inherited_image_build_and_its_time_limit(self):
+        """The inherited time limit goes with the image_build it came with, and is no refusal."""
+        path = self.write(defaults='image_build = "ci"\nimage_build_timeout_seconds = 600',
+                          unit='image = "golang:1.27"')
+        for args in ((), ("--background",)):  # the parts of a group take this one resolution (test_images)
+            with self.subTest(args=args):
+                unit, lint = self.resolved(path, "unit", *args), self.resolved(path, "lint", *args)
+                self.assertEqual((unit.image, unit.image_build, unit.image_build_timeout_seconds),
+                                 ("golang:1.27", None, 5400))
+                self.assertEqual((lint.image, lint.image_build, lint.image_build_timeout_seconds), (None, "ci", 600))
+
+    def test_both_in_one_table_conflict(self):
+        """A conflict is both keys in one table, never one inherited."""
+        self.assertIn("kind.unit.image_build", self.refused(self.write(unit='image = "a:1"\nimage_build = "ci"')))
+        self.assertIn("defaults.image_build", self.refused(self.write(defaults='image = "a:1"\nimage_build = "ci"')))
+
+    def test_an_image_setup_or_prepare_image_off_with_image_build_is_refused_where_it_comes_from(self):
+        """The refusal names the table the key came from and the table of image_build."""
+        cases = (
+            (dict(defaults='image_setup = ["apt-get install -y make"]', unit='image_build = "ci"'),
+             "defaults.image_setup", "image_build of kind.unit"),
+            (dict(defaults='image_build = "ci"', unit='image_setup = ["apt-get install -y make"]'),
+             "kind.unit.image_setup", "image_build of [defaults]"),
+            (dict(defaults="prepare_image = false", unit='image_build = "ci"'),
+             "defaults.prepare_image", "image_build of kind.unit"),
+            (dict(defaults='image_build = "ci"', unit="prepare_image = false"),
+             "kind.unit.prepare_image", "image_build of [defaults]"),
+        )
+        for tables, key, source in cases:
+            with self.subTest(key=key, source=source):
+                reason = self.refused(self.write(**tables))
+                self.assertIn(key, reason)
+                self.assertIn(source, reason)
+        # with the kind's own image the inherited image_build and its rule are gone
+        profile = load_profile(self.write(defaults='image_build = "ci"\nprepare_image = false',
+                                          unit='image = "golang:1.27"'), "unit")
+        self.assertEqual((profile.image, profile.prepare_image), ("golang:1.27", False))
 
 class ReservedNamesTest(unittest.TestCase):
     def setUp(self):

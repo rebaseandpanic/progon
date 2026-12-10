@@ -1,0 +1,8 @@
+[cosmic-ray]
+module-path = "calc"
+timeout = 5.0
+excluded-modules = []
+test-command = "python3 -m unittest -q test_calc"
+
+[cosmic-ray.distributor]
+name = "local"

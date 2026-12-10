@@ -1,0 +1,12 @@
+ARG SET=3.20
+ARG EMPTY=""
+FROM alpine:${UNSET:-$SET}
+FROM alpine:${EMPTY:-3.19}
+FROM alpine:${SET:-3.18}
+FROM alpine:3.20${EMPTY-rc}
+FROM alpine:${UNSET-$SET}
+FROM alpine:3.20${SET:+-$SET}
+FROM alpine:3.20${EMPTY:+-rc}
+FROM alpine:3.20${EMPTY+-$SET}
+FROM alpine:3.20${UNSET+-rc}
+FROM alpine:3.20${UNSET:-}

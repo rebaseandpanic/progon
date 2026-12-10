@@ -13,15 +13,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import export, runs, store
-from progon_server.errors import EXIT_INFRASTRUCTURE, ProgonError
-from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar
+from progon_server import docker, export, runs, store
+from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
+from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar, option_values
+from tests.test_imagestage import ALPINE, Case as StageCase
 
 MIB = 1024 * 1024
-
-
-def option_values(arguments, flag):
-    return [arguments[i + 1] for i, value in enumerate(arguments[:-1]) if value == flag]
 
 
 class UploadTest(unittest.TestCase):
@@ -1335,6 +1332,146 @@ class ExportResultsTest(unittest.TestCase):
         self.assertIsNone(marker)
         self.assertEqual([n for n in names if n.startswith(".progon-export")], [])
         self.assertEqual(contents["report.xml"], b"<testsuite/>")
+
+
+class StageImageStartTest(StageCase):
+    """`start` of the final image of the grant's own image stage (protocol §3 `start`): no ENTRYPOINT, no
+    HEALTHCHECK, its VOLUMEs as volumes of the grant or as the same directories of the work directory."""
+
+    VOLUMES = {"/var/lib/data": {}, "/cache": {}, "/work/repo/x": {}, "/work": {}, "/work/home/": {}}
+
+    def setUp(self):
+        super().setUp()
+        self.image(ALPINE)
+        self.grant_ = self.grant()
+        answer = self.run_stage(self.grant_, {"app": "FROM %s\nRUN true\n" % ALPINE}, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.image_id = answer["outcome"]["image_id"]
+        reference = next(tag for tag, info in self.site.docker.images.items() if info["Id"] == self.image_id)
+        self.site.docker.images[reference]["Config"] = {
+            "Env": ["PATH=/opt/tool/bin:/usr/bin:/bin", "FROM_IMAGE=image"], "Entrypoint": ["/entrypoint.sh"],
+            "Cmd": ["serve"], "User": "app", "WorkingDir": "/srv", "Volumes": dict(self.VOLUMES),
+            "Healthcheck": {"Test": ["CMD", "/health"], "Interval": 1000000000}}
+        self.gid = self.grant_["grant_id"]
+        self.workdir = self.site.root / "runs" / self.gid
+
+    def body(self, index=-1):
+        return docker.create_body(self.site.docker.created_through_api[index])[1]
+
+    def test_the_stage_image_starts_without_entrypoint_and_healthcheck_and_its_volumes_hide_no_run_file(self):
+        (self.workdir / "repo" / "x").mkdir(parents=True)
+        (self.workdir / "repo" / "x" / "kept.txt").write_text("the run's file")
+        self.site.ok(self.site.start(self.grant_, image=self.image_id, environment={"FROM_IMAGE": "profile"}))
+        body = self.body()
+        self.assertEqual(body["Entrypoint"], [])
+        self.assertEqual(body["Healthcheck"], {"Test": ["NONE"]})
+        self.assertEqual((body["User"], body["WorkingDir"]), ("4321:4322", "/work/repo"))
+        self.assertEqual(body["Cmd"], ["sh", "/work/repo/.progon-run.sh"])
+        self.assertIn("FROM_IMAGE=profile", body["Env"])  # the image's ENV the daemon keeps, the profile's on top
+        self.assertIn("HOME=/work/home", body["Env"])
+        mounts = {mount["Target"]: mount for mount in body["HostConfig"]["Mounts"]}
+        prefix = "pg-%s-" % self.gid[:12]
+        self.assertEqual({target: (m["Type"], m["Source"]) for target, m in mounts.items() if m["Type"] == "volume"},
+                         {"/cache": ("volume", prefix + "vol-0"), "/var/lib/data": ("volume", prefix + "vol-1")})
+        self.assertEqual((mounts["/work/repo/x"]["Type"], mounts["/work/repo/x"]["Source"]),
+                         ("bind", str(self.workdir / "repo" / "x")))
+        self.assertEqual((mounts["/work/home"]["Type"], mounts["/work/home"]["Source"]),
+                         ("bind", str(self.workdir / "home")))
+        self.assertEqual([m["Target"] for m in body["HostConfig"]["Mounts"]].count("/work"), 1)
+        self.assertEqual([t for t, m in mounts.items() if m["Type"] == "volume" and t.startswith("/work")], [])
+        self.assertEqual((self.workdir / "repo" / "x" / "kept.txt").read_text(), "the run's file")
+        for volume in (prefix + "vol-0", prefix + "vol-1"):
+            self.assertEqual(self.site.docker.volumes[volume]["Labels"],
+                             {"progon.grant": self.gid, "progon.owner": "alice"})
+            self.assertIn(volume, self.site.stored(self.grant_)["volumes"])
+        self.site.ok(self.site.call("release", *self.site.cred(self.grant_)))
+        self.assertNotIn(prefix + "vol-0", self.site.docker.volumes)
+        self.assertNotIn(prefix + "vol-1", self.site.docker.volumes)
+
+    def test_a_volume_under_work_that_is_absent_is_made_empty(self):
+        self.site.ok(self.site.start(self.grant_, image=self.image_id))
+        self.assertEqual(list((self.workdir / "repo" / "x").iterdir()), [])
+
+    def test_a_volume_under_work_through_a_symlink_is_refused(self):
+        (self.workdir / "repo").mkdir(parents=True, exist_ok=True)
+        os.symlink("/etc", self.workdir / "repo" / "x")
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual((code, document["error"]["code"]), (EXIT_CREDENTIAL, "unsafe_path"))
+        self.assertEqual(self.site.docker.created_through_api, [])
+
+    def test_a_plain_image_of_the_same_id_starts_as_any_image(self):
+        """The rule follows the grant's own stage, not the id: another grant naming the same image is unchanged."""
+        other = self.grant()
+        self.site.ok(self.site.start(other, image=self.image_id))
+        body = self.body()
+        self.assertNotIn("Entrypoint", body)
+        self.assertNotIn("Healthcheck", body)
+        self.assertEqual([m["Target"] for m in body["HostConfig"]["Mounts"]], ["/work"])
+        self.assertEqual([name for name in self.site.docker.volumes if "-vol-" in name], [])
+
+    def test_another_image_of_a_grant_with_a_stage_starts_as_before(self):
+        self.site.ok(self.site.start(self.grant_))
+        self.assertNotIn("Entrypoint", self.body())
+
+    def test_a_stage_image_gone_before_start_is_image_missing_and_nothing_takes_its_place(self):
+        for tag in [tag for tag, info in self.site.docker.images.items() if info["Id"] == self.image_id]:
+            del self.site.docker.images[tag]
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual(document["error"]["code"], "image_missing")
+        self.assertEqual(document["error"]["details"]["image"], self.image_id)
+        self.assertIn("run again", document["error"]["details"]["hint"])
+        self.assertEqual(self.site.docker.created_through_api, [])
+
+    NO_SH = ('Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime '
+             'create failed: runc create failed: unable to start container process: error during container init: exec: '
+             '"sh": executable file not found in $PATH: unknown')
+
+    def run_containers(self):
+        return [cid for cid, info in self.site.docker.containers.items()
+                if info["Config"]["Labels"].get("progon.role") == "run"]
+
+    def test_a_stage_image_without_sh_is_image_unusable_and_its_container_goes(self):
+        """The class "no interpreter" is told apart from other failures of the start."""
+        self.site.docker.run_start_stderr = self.NO_SH
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual((code, document["error"]["code"]), (4, "image_unusable"))
+        self.assertEqual(document["error"]["details"]["missing"], ["sh"])
+        self.assertIn("progon help setup", document["error"]["details"]["hint"])
+        self.assertEqual(len(self.site.docker.created_through_api), 1)
+        self.assertEqual(self.run_containers(), [])
+        stored = self.site.stored(self.grant_)
+        self.assertNotIn("run_container", stored)
+        self.assertEqual(stored["state"], "offered")
+
+    def test_another_failure_to_start_a_stage_image_keeps_its_code(self):
+        self.site.docker.run_start_stderr = "Error response from daemon: driver failed programming external connectivity"
+        code, document, _ = self.site.start(self.grant_, image=self.image_id)
+        self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_error"))
+
+    def test_a_plain_image_without_sh_keeps_its_code(self):
+        self.site.docker.run_start_stderr = self.NO_SH
+        code, document, _ = self.site.start(self.grant())
+        self.assertEqual((code, document["error"]["code"]), (EXIT_INFRASTRUCTURE, "docker_error"))
+
+
+class ReservedImageTest(unittest.TestCase):
+    def test_every_spelling_of_the_project_image_repository_is_refused(self):
+        site = Site(self)
+        grant = site.grant()
+        for reference in ("progon-image:" + "a" * 64, "docker.io/library/progon-image:t", "library/progon-image:t",
+                          "index.docker.io/library/progon-image:t", "docker.io/progon-image:t", "progon-image",
+                          "progon-image@sha256:" + "b" * 64, "progon-image:t@sha256:" + "c" * 64,
+                          "DOCKER.IO/library/progon-image:t", "INDEX.DOCKER.IO/library/progon-image:t",
+                          "Docker.Io/progon-image:t"):
+            with self.subTest(reference=reference):
+                code, document, _ = site.start(grant, image=reference)
+                self.assertEqual(document["error"]["code"], "invalid_spec")
+                self.assertEqual(document["error"]["details"], {"field": "image", "reason": "reserved"})
+        for reference in ("progon-images:t", "acme/progon-image:t", "registry.example/progon-image:t"):
+            with self.subTest(reference=reference):
+                code, document, _ = site.start(grant, image=reference)
+                self.assertEqual(document["error"]["code"], "image_missing")
+        self.assertEqual(site.docker.created, [])
 
 
 if __name__ == "__main__":

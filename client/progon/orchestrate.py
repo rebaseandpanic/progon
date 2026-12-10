@@ -7,6 +7,7 @@ progress, collects the results and releases the grant (progon.server). A
 background run is `supervise` in a detached process.
 """
 
+import base64
 import math
 import re
 import os
@@ -19,12 +20,13 @@ import threading
 import time
 from pathlib import Path
 
-from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, memory, model, policy, reach,
-               retention, script, server, state, store)
+from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, images, memory, model, policy,
+               reach, retention, script, server, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
 from .config import read_netrc
+from . import errors
 from .errors import EXIT_GREEN, ProgonError
 from .adapters.base import MUTANTS_FILE
 from .adapters.mutation import INITIAL_RUN
@@ -44,6 +46,7 @@ DIAGNOSTICS_INTERVAL = 30
 # Consecutive failed `wait` calls (no reply, or retryable) after which the run is given up.
 WAIT_FAILURES_MAX = 5
 REASON_MAX = 300
+VM_REASON_MAX = 300  # one VM's part of a refusal line: the line keeps every VM, so it is bounded by VM, not as a whole
 TAIL_LINES = 50  # kept per failed stage; the summary shows the last few
 TAIL_WIDTH = 300
 DROPPED_WARNING = ("older container records were dropped; an OOM kill among them is not visible: "
@@ -95,6 +98,13 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE, secret)
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
+        image_folders = None
+        if profile.image_build:
+            # the folders fixed when the profile was resolved, written once: a group's parts share the group's copy
+            description = profile.image_description or images.describe(
+                profile.file, profile.image_build, profile.image_build_timeout_seconds, secret)
+            stored = images.write(description, Path(config.groups_dir) / group["id"] if group else run_dir)
+            image_folders = dict(description.document(), dir=str(stored))
         state_files = state.files(adapter, profile, selection)
         state_dir = state.directory(config.home, profile.project, profile.kind)
         sources = [state_dir]
@@ -173,6 +183,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         }
         if group:
             plan["group"] = group
+        if image_folders is not None:
+            plan["images"] = image_folders
         if run_options.get("work"):
             plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
         if snapshot_files is not None:
@@ -424,7 +436,13 @@ def _server_error(stage, exc):
 def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
     """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest, delivery):
     delivery the grant, the seconds waited for quota and the owner's base for its outcome after the summary, or
-    None."""
+    None.
+
+    An image stage that fails for a resource of its VM (server.VM_RESOURCE_CODES: the builder, the disk after
+    eviction) moves the run on: its grant is released, that VM is left out, and the same call acquires on the rest of
+    the pool, within what is left of the quota wait. A failure of the description or a closed grant ends the run as
+    before, and so does a grant whose release failed (it still holds that VM). With no VM left, the run ends with the
+    last such failure, naming every VM it was tried on with the numbers each gave and why the rest took no grant."""
     if terminate["requested"]:
         # cancelled before any grant was asked for (while earlier debts were settled): none is
         outcome = new_outcome()
@@ -445,9 +463,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             pass
 
     servers = server.servers_from(config, transport, log, reach.HostMemory(config.home))
-    choice = server.Choice()
     printer = ProgressPrinter(emit, plan["interval"])
-    outcome = new_outcome()
     interrupted = lambda: terminate["requested"]  # noqa: E731
     quota_wait = spec["quota_wait_seconds"]
     if quota_wait:
@@ -465,62 +481,118 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     request = {"owner": spec["owner"], "request_key": spec["request_key"], "project": spec["project"],
                "task": spec["task"], "cpu": budget["cpu"], "memory_mib": budget["memory_mib"],
                "disk_mib": budget["disk_mib"]}
+    if plan.get("images"):
+        request["image_build"] = True  # only a VM that can build project images (server.acquire)
     asked = clock.monotonic()
-    try:
-        chosen, grant = server.acquire(servers, request, quota_wait, on_wait, interrupted, clock, choice)
-    except server.Refused as exc:
-        if exc.capacity_line:
-            log("refused: " + exc.capacity_line)
-        outcome["refusal"] = exc.refusal
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    except server.Interrupted:
-        outcome["run_state"] = "interrupted"
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    except server.ServerError as exc:
-        outcome["error"] = _server_error("quota", exc)
-        outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
-        return outcome, printer.activity, None, None
-    # The wait for quota: from the search's start to the reply of the grant the run takes, every attempt and VM.
-    # The grant (with the token of its latest reply) outlives its release and debt for the outcome after the summary;
-    # a reclaimed or a debt's grant never gets one.
-    delivery = None
-    if grant.takes_report and spec.get("owner_base"):
-        delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
-                    "base": spec["owner_base"], "log": log}
-    # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
-    debt = hold(chosen, grant)
-    reclaims = {}
-    try:
-        reclaims = _start_reclaims(choice, request, log, hold)
-        outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
-        emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
-        store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
-        printer.activity = "grant ready; preparing the runner (image, sources)"
-        outcome["broker"] = bool(spec["runner"].get("broker"))
-        _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
-    finally:
-        outcome["cleanup"] = _release(grant, emit, clock)
-        if outcome["cleanup"].startswith(RELEASE_FAILED):
-            record = debt.owe() if debt is not None else None
-            outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label, "kept": record is not None,
-                                       "expires": debts.latest_end(record) if record is not None else None,
-                                       "lease_known": bool(record and record.get("lease"))}
-        elif debt is not None:
-            debt.settle()
+
+    def attempt(pool, wait):
+        """Acquire on `pool`, run and release: ((outcome, activity, broker digest, delivery), the VM or None when
+        no grant was made)."""
+        choice = server.Choice()
+        outcome = new_outcome()
         try:
-            # After the release: it records the last state of every container it removes, OOM kills included, so
-            # this read is the whole request, also after a failed start (protocol §diagnostics allows it after release).
-            _final_diagnostics(grant, run_dir, outcome, log)
-        except Exception as exc:  # noqa: BLE001 - the release is done and recorded; a lost read is no verdict
-            outcome["diagnostics_error"] = type(exc).__name__
-            log("diagnostics not kept: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
-        for thread, _ in reclaims.values():
-            thread.join(RECLAIM_WAIT_SECONDS)
-        outcome["notes"] = vm_notes(choice, chosen.label, {label: result for label, (_, result) in reclaims.items()},
-                                    log)
-    return outcome, printer.activity, printer.broker, delivery
+            chosen, grant = server.acquire(pool, request, wait, on_wait, interrupted, clock, choice)
+        except server.Refused as exc:
+            if exc.capacity_line:
+                log("refused: " + exc.capacity_line)
+            outcome["refusal"] = exc.refusal
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        except server.Interrupted:
+            outcome["run_state"] = "interrupted"
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        except server.ServerError as exc:
+            outcome["error"] = _server_error("quota", exc)
+            outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
+            return (outcome, printer.activity, None, None), None
+        # The wait for quota: from the search's start to the reply of the grant the run takes, every attempt and VM.
+        # The grant (with the token of its latest reply) outlives its release and debt for the outcome after the
+        # summary; a reclaimed or a debt's grant never gets one.
+        delivery = None
+        if grant.takes_report and spec.get("owner_base"):
+            delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
+                        "base": spec["owner_base"], "log": log}
+        # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
+        debt = hold(chosen, grant)
+        reclaims = {}
+        try:
+            reclaims = _start_reclaims(choice, request, log, hold)
+            outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
+            emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
+            store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
+            printer.activity = "grant ready; preparing the runner (image, sources)"
+            outcome["broker"] = bool(spec["runner"].get("broker"))
+            _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
+        finally:
+            outcome["cleanup"] = _release(grant, emit, clock)
+            if outcome["cleanup"].startswith(RELEASE_FAILED):
+                record = debt.owe() if debt is not None else None
+                outcome["release_debt"] = {"grant_id": grant.grant_id, "vm": chosen.label,
+                                           "kept": record is not None,
+                                           "expires": debts.latest_end(record) if record is not None else None,
+                                           "lease_known": bool(record and record.get("lease"))}
+            elif debt is not None:
+                debt.settle()
+            try:
+                # After the release: it records the last state of every container it removes, OOM kills included,
+                # so this read is the whole request, also after a failed start (protocol §diagnostics allows it after
+                # release).
+                _final_diagnostics(grant, run_dir, outcome, log)
+            except Exception as exc:  # noqa: BLE001 - the release is done and recorded; a lost read is no verdict
+                outcome["diagnostics_error"] = type(exc).__name__
+                log("diagnostics not kept: %s: %s" % (type(exc).__name__, " ".join(str(exc).split())[:200]))
+            for thread, _ in reclaims.values():
+                thread.join(RECLAIM_WAIT_SECONDS)
+            outcome["notes"] = vm_notes(choice, chosen.label,
+                                        {label: result for label, (_, result) in reclaims.items()}, log)
+        return (outcome, printer.activity, printer.broker, delivery), chosen
+
+    # The VMs whose image stage lacked a resource of their own, {label: line with the numbers}, in the order met: the
+    # grant there is released and the same call acquires on the others; `last` is what that VM's grant came to.
+    left_out = {}
+    last = None
+    while True:
+        pool = [srv for srv in servers if srv.label not in left_out]
+        if last is not None and not pool:
+            return _left_out(last, left_out, None)
+        wait = quota_wait if last is None else max(0, quota_wait - int(clock.monotonic() - asked))
+        result, chosen = attempt(pool, wait)
+        outcome = result[0]
+        if last is not None and chosen is None:
+            if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
+                outcome["notes"] = list(left_out.values()) + outcome["notes"]
+                return result
+            other = _refusal_stage(outcome["refusal"], None)["reason"] if outcome["refusal"] else \
+                outcome["error"]["reason"]
+            return _left_out(last, left_out, other, outcome["notes"])
+        failure = outcome.get("image_failure")
+        if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
+                and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
+            line = server.resource_text(chosen.label, failure)
+            left_out[chosen.label] = line
+            log("%s; its grant is released, the run goes to the next VM" % line)
+            emit("run %s: %s; trying the next VM" % (plan["run_id"], line))
+            last = result
+            continue
+        if left_out:
+            outcome["notes"] = ["%s; ran on %s" % (line, chosen.label) for line in left_out.values()] + \
+                outcome["notes"]
+        return result
+
+
+def _left_out(last, left_out, other, notes=()):
+    """What a run comes to when no VM is left to try after the VM resource of its image stage was short on each it
+    ran on: the outcome of the last such grant, its error naming every VM it was tried on with the numbers each gave
+    (`tried`), and, when the rest of the pool took no grant, why (`others`)."""
+    outcome = last[0]
+    error = dict(outcome["error"] or _error("image", "the image stage failed"))
+    error["tried"] = list(left_out.values())
+    if other:
+        error["others"] = other
+    outcome["error"] = error
+    outcome["notes"] = list(outcome["notes"]) + list(notes)
+    return last
 
 
 def _reclaimed_notes(choice, request, ran_on, log, hold=None):
@@ -711,15 +783,270 @@ def _fingerprint(mutation, adapter, run_dir, plan):
             mutant.pop("_place", None)
 
 
+IMAGE_LOG_DIR = "image"  # in the run directory: `<folder>.log`, the full build log of each folder of the stage
+IMAGE_STAGE_LOG = "server/image-stage.log"  # the stage's own log, as `image-build --poll` gives it
+IMAGE_STAGE_SLACK = 120  # past the stage's own limit, the seconds the client waits for its outcome before cancelling
+# The stage's session (protocol §3): the server stops a stage 60 s after its last heartbeat. A poll that fails for want
+# of a connection is tried again every IMAGE_RETRY_SECONDS, and no call goes past IMAGE_SESSION_SECONDS from the last
+# answer: then the client gives the stage up and releases the grant, before the server's own boundary.
+IMAGE_RETRY_SECONDS = 5
+IMAGE_SESSION_SECONDS = 50
+# After an interrupt: the stage cancelled, its outcome awaited at most this long, each call at most IMAGE_CALL_SECONDS.
+IMAGE_STOP_SECONDS = 30
+IMAGE_CALL_SECONDS = 30
+
+
+def elapsed_text(seconds):
+    """`42s`, `3m 05s`, `1h 02m`."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return "%ds" % seconds
+    if seconds < 3600:
+        return "%dm %02ds" % divmod(seconds, 60)
+    return "%dh %02dm" % divmod(seconds // 60, 60)
+
+
+def image_activity(current):
+    """The activity line of `progon status` while the image stage is at `current` (the `current` of `--poll`)."""
+    if not isinstance(current, dict) or not current.get("folder"):
+        return "preparing the project image"
+    folder, mode = current["folder"], current.get("mode")
+    elapsed = elapsed_text(current.get("elapsed") or 0)
+    if mode == "building":
+        step, steps = current.get("step"), current.get("steps")
+        at = "step %s/%s, " % (step, steps) if step is not None and steps is not None else (
+            "step %s, " % step if step is not None else "")
+        return "building image %s (%s%s)" % (folder, at, elapsed)
+    if mode == "waiting":
+        return "waiting for image %s: built by another run on this VM (%s)" % (folder, elapsed)
+    if mode == "evicting":
+        return "freeing disk for image %s (%s)" % (folder, elapsed)
+    if mode == "present":
+        return "image %s: present" % folder
+    return "preparing image %s: %s (%s)" % (folder, mode or "starting", elapsed)
+
+
+def _append(path, data):
+    """Bytes appended to a file of the run directory; a failed write (a full disk) only loses the record."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as handle:
+            handle.write(data)
+    except OSError:
+        pass
+
+
+def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log):
+    """The project image's stage (protocol §3 "Image stage"): begin, the folders the server needs, polls until the
+    outcome, every folder's log read to the size the outcome names before the grant is released. Returns the final
+    image's id, or None when the stage failed (`outcome["error"]`). A server's refusal raises ServerError.
+
+    An interrupt (Ctrl-C, `progon cancel`) anywhere in it, in begin, a folder sent, a poll or a log read: one
+    `--cancel`, the stage followed to its outcome and its logs read to it, none of that interrupted again, then
+    Interrupted for the caller, which releases the grant: nothing is packed, uploaded or started."""
+    follow = {"offset": 0}
+    try:
+        image_id = _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
+                                    follow)
+        if interrupted():
+            raise server.Interrupted()  # one a call that answered hid: the same way out
+        return image_id
+    except server.Interrupted:
+        outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
+        _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
+        raise
+
+
+def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
+    log("image stage: interrupted; cancelling it")
+    _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
+    end = clock.monotonic() + IMAGE_STOP_SECONDS
+    while "image_stage" not in outcome and clock.monotonic() < end:
+        try:
+            reply = grant.image_build_poll(min(5, server.IMAGE_BUILD_POLL_MAX), follow["offset"],
+                                           timeout=IMAGE_CALL_SECONDS)
+        except server.ServerError as exc:
+            log("image stage after its cancel: %s" % exc.line())
+            if not exc.transport:
+                return  # no stage to follow (an interrupted begin), or the grant is gone
+            server.pause(min(IMAGE_RETRY_SECONDS, max(0, end - clock.monotonic())), None, clock)
+            continue
+        follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
+        if isinstance(reply.get("outcome"), dict):
+            outcome["image_stage"] = dict(reply["outcome"], state=reply.get("state"))
+    if "image_stage" not in outcome:
+        log("image stage: no outcome within %d s of its cancel" % IMAGE_STOP_SECONDS)
+        return
+    if outcome.get("image_logs") is not None and not any(entry["error"] for entry in outcome["image_logs"]):
+        return  # every log was read whole before the interrupt was seen
+    outcome["image_logs"] = _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), None, log,
+                                        timeout=IMAGE_CALL_SECONDS)
+
+
+def _append_stage_log(run_dir, reply, offset):
+    """The stage's own log of a poll's answer appended to IMAGE_STAGE_LOG; the offset after it."""
+    chunk = reply.get("log") if isinstance(reply.get("log"), dict) else {}
+    if not isinstance(chunk.get("data_b64"), str):
+        return offset
+    data = base64.b64decode(chunk["data_b64"])
+    _append(run_dir / IMAGE_STAGE_LOG, data)
+    return int(chunk.get("offset") or 0) + len(data)
+
+
+class _SessionLost(Exception):
+    """No answer of the stage for IMAGE_SESSION_SECONDS: the client gives it up."""
+
+
+def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, follow):
+    wanted = plan["images"]
+    document = {key: wanted[key] for key in ("final", "timeout_seconds", "folders")}
+    trees = {folder["tree"] for folder in wanted["folders"]}
+    stored = Path(wanted["dir"])
+    emit("stage: image")
+    printer.phase = "image"
+
+    def send(need):
+        for tree in need or ():
+            if tree not in trees:
+                continue  # never one of this stage's folders: nothing of the run's to send
+            printer.activity = "sending image folder %s" % tree
+            with open(images.archive_path(stored, tree), "rb") as folder_archive:
+                grant.image_build_context(tree, folder_archive, interrupt=interrupted)
+
+    begun = grant.image_build_begin(document, interrupt=interrupted)
+    answered = clock.monotonic()  # the last answer of the stage: its session counts from it
+    log("image stage %s: %s%s" % (begun.get("stage_id"), begun.get("state"), " (replayed)" if begun.get("replayed")
+                                                                              else ""))
+    send(begun.get("need"))
+    answered = clock.monotonic()
+    deadline = clock.monotonic() + int(wanted["timeout_seconds"]) + IMAGE_STAGE_SLACK
+
+    def poll():
+        """One answer of `--poll`; a call that gets none is tried again every IMAGE_RETRY_SECONDS, never past
+        IMAGE_SESSION_SECONDS from the last answer (its network timeout ends there too): _SessionLost then."""
+        while True:
+            left = IMAGE_SESSION_SECONDS - (clock.monotonic() - answered)
+            if left <= 0:
+                raise _SessionLost()
+            seconds = max(0, min(server.IMAGE_BUILD_POLL_MAX, int(left) - server.IMAGE_BUILD_POLL_SLACK))
+            try:
+                return grant.image_build_poll(seconds, follow["offset"], interrupt=interrupted, timeout=left)
+            except server.ServerError as exc:
+                if not exc.transport:
+                    raise
+                log("image stage poll: %s; trying again" % exc.line())
+                left = IMAGE_SESSION_SECONDS - (clock.monotonic() - answered)
+                if left <= 0:
+                    raise _SessionLost() from None
+                server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
+    reply = {}
+    try:
+        while True:
+            if interrupted():
+                raise server.Interrupted()
+            if clock.monotonic() > deadline:
+                _cancel_stage(grant, log)
+                outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
+                                                   "(image_build_timeout_seconds=%d); it was cancelled"
+                                          % (IMAGE_STAGE_SLACK, int(wanted["timeout_seconds"])))
+                return None
+            try:
+                reply = poll()
+            except _SessionLost:
+                outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
+                                                   "was lost; the stage stops on the VM and the grant is released"
+                                          % IMAGE_SESSION_SECONDS)
+                return None
+            answered = clock.monotonic()
+            follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
+            if isinstance(reply.get("outcome"), dict):
+                break
+            printer.activity = image_activity(reply.get("current"))
+            store.write_json(run_dir / LIVE_STATE, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
+                                                    "phase": "image", "activity": printer.activity,
+                                                    "failures": [], "survivors": []})
+            printer.heartbeat(int(clock.monotonic() - started))
+            send(reply.get("need"))
+    finally:
+        # the stage's live state is for `progon status` while it goes on only
+        state_path = run_dir / LIVE_STATE
+        if state_path.exists():
+            state_path.unlink()
+    result = reply["outcome"]
+    outcome["image_stage"] = dict(result, state=reply.get("state"))  # an interrupt from here reads the logs again
+    outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)
+    if reply.get("state") == "succeeded" and _IMAGE_ID.fullmatch(str(result.get("image_id") or "")):
+        log("image stage: %s" % result["image_id"])
+        return result["image_id"]
+    error = result.get("error") if isinstance(result.get("error"), dict) else {}
+    details = error.get("details") if isinstance(error.get("details"), dict) else {}
+    if error:
+        outcome["image_failure"] = {"code": error.get("code"), "message": error.get("message"), "details": details}
+    where = ", ".join("%s %s" % (key, details[key]) for key in ("folder", "step") if details.get(key) is not None)
+    if not error:
+        reason = "the image stage ended %s without the final image's id" % reply.get("state")
+    else:
+        reason = "%s: %s%s" % (error.get("code"), server._one_line(error.get("message") or ""),
+                               " (%s)" % where if where else "")
+    outcome["error"] = _error("image", reason)
+    return None
+
+
+def _cancel_stage(grant, log, timeout=None):
+    try:
+        grant.image_build_cancel(timeout=timeout)
+    except server.ServerError as exc:
+        log("image stage cancel: %s" % exc.line())
+
+
+def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
+    """Each folder's full build log, read with `--log` up to the size the outcome names, into image/<folder>.log:
+    [{folder, size, kept, complete, error}]. A call that fails leaves what was read and says so; an interrupt is
+    raised (the stage's interrupt reads the logs again, uninterrupted)."""
+    kept = []
+    for entry in sizes if isinstance(sizes, list) else ():
+        if not isinstance(entry, dict) or not isinstance(entry.get("folder"), str):
+            continue
+        folder, size = entry["folder"], int(entry.get("size") or 0)
+        path = run_dir / IMAGE_LOG_DIR / (folder + ".log")
+        record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"")
+            while record["kept"] < size:
+                part = grant.image_build_log(folder, record["kept"], interrupt=interrupted, timeout=timeout)
+                data = base64.b64decode(part.get("data_b64") or "")
+                if not data:
+                    break  # the server has no more than this: the record says what came
+                _append(path, data)
+                record["kept"] += len(data)
+        except server.ServerError as exc:
+            record["error"] = exc.line()
+            log("image log %s: %d of %d bytes kept: %s" % (folder, record["kept"], size, record["error"]))
+        except OSError as exc:
+            record["error"] = "cannot write %s: %s" % (path, exc)
+        if record["kept"] < size and record["error"] is None:
+            record["error"] = "the server gave %d of %d bytes" % (record["kept"], size)
+        kept.append(record)
+    return kept
+
+
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
     """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
 
-    `netrc` (bytes) goes to the server with `secret` and nowhere else: it is not logged or written locally.
+    The image of a kind with image_build comes from the image stage, before the sources go up; the tests' own
+    timeout_seconds is the runner's as it was, whatever the stage took. `netrc` (bytes) goes to the server with
+    `secret` and nowhere else: it is not logged or written locally.
     """
     stage = "image"
     try:
         runner = spec["runner"]
-        if spec["prepare_image"]:
+        if plan.get("images"):
+            image_id = _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log)
+            if image_id is None:
+                return
+            runner = dict(runner, image=image_id)
+        elif spec["prepare_image"]:
             reply = grant.image(runner["image"], setup=spec.get("image_setup"), network=runner["network"],
                                 interrupt=interrupted)
             outcome["image"] = image_meta(runner["image"], reply)
@@ -734,6 +1061,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
                 log("image %s: %s" % (spec["runner"]["image"], "pulled" if reply.get("pulled") else "present"))
             log(image_line(outcome["image"]))
         stage = "quota"
+        if interrupted():
+            raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
         with tempfile.TemporaryFile() as tar:
             archive.pack(run_dir / "src", tar)
             tar.seek(0)
@@ -757,6 +1086,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         outcome["run_state"] = "interrupted"
         return
     except server.ServerError as exc:
+        if stage == "image":
+            outcome["image_failure"] = {"code": exc.code, "message": exc.message, "details": exc.details}
         outcome["error"] = _server_error("image" if stage == "image" or _is_image_code(exc.code) else stage, exc)
         return
     except archive.ArchiveError as exc:
@@ -1064,6 +1395,9 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"]["vm_notes"] = list(outcome["notes"])
     if outcome and outcome.get("image"):
         report["meta"]["image"] = dict(outcome["image"])
+    if outcome and outcome.get("image_stage") is not None:
+        report["meta"]["image_build"] = model.new_image_build((plan.get("images") or {}).get("final"),
+                                                              outcome["image_stage"], outcome.get("image_logs"))
     _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
     _died_without_results(report, run_dir / "results", adapter)
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
@@ -1233,16 +1567,23 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         stages.insert(failed, stage)
     elif run_state == "interrupted" or cancelled:
         reason = "cancelled" if cancelled else "interrupted"
+        where = phase or outcome.get("interrupted_stage")
         if runner_stages.get("test", {}).get("status") == "done":
             reason += " after the tests had completed (stage %s, %ds)" % (phase, report["meta"].get("seconds") or 0)
-        elif phase:
-            reason += " during stage %s after %ds" % (phase, report["meta"].get("seconds") or 0)
-        log = _stage_log(results, phase, adapter) if phase else calls
-        stage = model.new_stage(phase or "quota", "fail", (reason + last)[:REASON_MAX], log)
+        elif where:
+            reason += " during stage %s after %ds" % (where, report["meta"].get("seconds") or 0)
+        image_log = run_dir / IMAGE_STAGE_LOG
+        log = _stage_log(results, phase, adapter) if phase \
+            else image_log if where == "image" and image_log.is_file() else calls
+        stage = model.new_stage(where or "quota", "fail", (reason + last)[:REASON_MAX], log)
         stage["cancelled"] = True
         stages.append(stage)
     elif error:
-        stages.append(model.new_stage(error["stage"], "fail", error["reason"][:REASON_MAX], calls))
+        stages.append(model.new_stage(error["stage"], "fail", _error_reason(error), calls))
+    elif not runner_stages and script.missing_tools(results):
+        # an image built from the project's folder without a utility the runner runs: it stopped before any stage
+        stages.append(model.new_stage("image", "fail", script.missing_tools_reason(script.missing_tools(results)),
+                                      results / script.MISSING_TOOLS))
     elif not runner_stages:
         reason = "the runner script did not start (%s)" % _container_text(outcome)
         stages.append(model.new_stage("image", "fail", reason, results / "runner.log"))
@@ -1642,6 +1983,9 @@ REFUSAL_ADVICE = {
     server.DRAINING: "the VMs are drained for maintenance; retry later, or wait for them with --quota-wait S "
                      "(quota_wait_seconds in the profile)",
     server.NO_SERVER: "no VM answered; check vm.hosts, vm.root, SSH access and vm.env_script",
+    "image_unusable": errors.IMAGE_TOOLS_HINT,
+    server.IMAGE_BUILDER_UNAVAILABLE: "no VM can build the project image now, for the reason named with "
+                                      "each; kinds without image_build run there as before",
 }
 
 
@@ -1650,6 +1994,8 @@ def _vm_reason(vm, info):
     info = info if isinstance(info, dict) else {}
     if info.get("reason") == server.DRAINING:
         return server.draining_text(vm, info)
+    if info.get("reason") == server.IMAGE_BUILDER_UNAVAILABLE:
+        return server.builder_text(vm, info)
     if info.get("reason") == server.UNREACHABLE and isinstance(info.get("next_probe"), (int, float)):
         return "%s: unreachable, skipped until %s UTC" % (vm, reach.clock_text(info["next_probe"]))
     return "%s: %s" % (vm, info.get("kind") or info.get("reason", "?"))
@@ -1666,8 +2012,31 @@ def _capacities(per_vm):
     return (": " + ", ".join(shown)) if shown else ""
 
 
+def _vm_part(vm, info):
+    """One VM's part of a refusal line, at most VM_REASON_MAX characters: a long one is shortened on its own."""
+    text = _vm_reason(vm, info)
+    return text if len(text) <= VM_REASON_MAX else text[:VM_REASON_MAX - 3] + "..."
+
+
+def _bounded(text):
+    return text if len(text) <= VM_REASON_MAX else text[:VM_REASON_MAX - 3] + "..."
+
+
+def _error_reason(error):
+    """An error's line, at most REASON_MAX characters; then, for a run its image stage took to every VM that could
+    take it, each of those VMs with its own reason, and why the rest of the pool took none, each bounded by itself:
+    the line keeps every VM."""
+    reason = error["reason"][:REASON_MAX]
+    if error.get("tried"):
+        reason += "; tried on every VM that could take it: " + ", ".join(_bounded(line) for line in error["tried"])
+    if error.get("others"):
+        reason += "; no other VM took it: " + error["others"]
+    return reason
+
+
 def _refusal_stage(refusal, log):
-    """A refused request: the image stage for image refusals, else quota. One line, with progon's advice."""
+    """A refused request: the image stage for image refusals, else quota. One line, with progon's advice: the code,
+    every VM's own reason (each bounded by itself, VM_REASON_MAX) and the advice are kept whole, never cut as one."""
     if not isinstance(refusal, dict):
         return model.new_stage("quota", "fail", "refused: %s" % str(refusal)[:REASON_MAX], log)
     code = refusal.get("code") or "unknown"
@@ -1675,7 +2044,7 @@ def _refusal_stage(refusal, log):
     reason = "refused: %s" % code
     per_vm = refusal.get("vm_reasons")
     if isinstance(per_vm, dict) and per_vm:
-        reason += " (%s)" % ", ".join(_vm_reason(vm, info) for vm, info in sorted(per_vm.items()))
+        reason += " (%s)" % ", ".join(_vm_part(vm, info) for vm, info in sorted(per_vm.items()))
     advice = REFUSAL_ADVICE.get(code)
     if refusal.get("never_fits"):
         advice = "waiting cannot help, the budget is not below what the VM can ever grant (total minus reserves%s); " \
@@ -1687,7 +2056,7 @@ def _refusal_stage(refusal, log):
         advice = "no VM had capacity within the quota wait; retry later or wait longer (--quota-wait S)"
     if advice:
         reason += "; " + advice
-    return model.new_stage(stage, "fail", reason[:REASON_MAX], log)
+    return model.new_stage(stage, "fail", reason, log)
 
 
 def _cleanup(run_dir, plan, code, files_meta=None):

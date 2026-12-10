@@ -31,6 +31,17 @@ EXIT_CODES = {
     "image_missing": EXIT_STATE,
     "upload_too_large": EXIT_STATE,
     "buildkit_unavailable": EXIT_STATE,
+    # the image stage of a project image (protocol §3 `image-build`)
+    "image_build_invalid": EXIT_USAGE,
+    "image_base_not_found": EXIT_STATE,
+    "image_build_failed": EXIT_STATE,
+    "image_build_timeout": EXIT_STATE,
+    "image_grant_closed": EXIT_STATE,
+    "image_unusable": EXIT_STATE,
+    "image_registry_unavailable": EXIT_RETRYABLE,
+    "image_builder_unavailable": EXIT_RETRYABLE,
+    "image_insufficient_disk": EXIT_RETRYABLE,
+    "image_disk_full": EXIT_RETRYABLE,
     # capacity or pending work: the client may retry
     "insufficient_capacity": EXIT_RETRYABLE,
     "budget_exceeded": EXIT_RETRYABLE,

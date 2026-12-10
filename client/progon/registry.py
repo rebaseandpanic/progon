@@ -80,20 +80,21 @@ def path(profile_file, project):
     return os.path.join(os.path.dirname(os.fspath(profile_file)), DIRECTORY, project + ".json")
 
 
-def reserved(profile_dir, repo):
-    """The literal path of the registry's directory in the tree of the source `repo` (POSIX, relative to the tree):
-    "." when the tree is that directory or lies below it (the whole source is the registry's), None when neither holds
-    (the source and the registry do not meet). The profile's directory and the tree are compared by their real paths;
-    the name `accepted` itself is not resolved, so a link in its place is what is left out."""
+def reserved(profile_dir, repo, name=DIRECTORY):
+    """The literal path of the directory `name` next to the profile (the registry's by default) in the tree of the
+    source `repo` (POSIX, relative to the tree): "." when the tree is that directory or lies below it (the whole source
+    is that directory's), None when neither holds (the source and the directory do not meet). The profile's directory
+    and the tree are compared by their real paths; `name` itself is not resolved, so a link in its place is what is
+    left out."""
     directory = os.path.realpath(os.fspath(profile_dir))
     tree = os.path.realpath(os.fspath(repo))
-    kept = os.path.join(directory, DIRECTORY)
+    kept = os.path.join(directory, name)
     if os.path.commonpath([kept, tree]) == kept:
         return "."
     if os.path.commonpath([directory, tree]) != tree:
         return None
     relative = os.path.relpath(directory, tree)
-    return DIRECTORY if relative == "." else str(PurePosixPath(*relative.split(os.sep), DIRECTORY))
+    return name if relative == "." else str(PurePosixPath(*relative.split(os.sep), name))
 
 
 def entry_problem(entry):

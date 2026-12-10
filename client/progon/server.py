@@ -60,11 +60,31 @@ RESOURCES = ("cpu", "memory_mib", "disk_mib")
 NO_SERVER = "no_server_reachable"
 # A VM its operator drained for maintenance (progon-server protocol §3 `drain`): no new grant until it is undrained.
 DRAINING = "draining"
+# A VM that cannot build project images now (protocol §3 `status.image_build`, `acquire --image-build`): a kind with
+# `image_build` takes another one.
+IMAGE_BUILDER_UNAVAILABLE = "image_builder_unavailable"
+# The states of a VM's `status.image_build`; `outdated` is the client's own for a server without the field.
+BUILDER_READY = "ready"
+BUILDER_UNAVAILABLE = "unavailable"
+BUILDER_UNKNOWN = "unknown"
+BUILDER_OUTDATED = "outdated"
+# The reasons of `status.image_build` that pass (protocol §3): the refusal of `acquire --image-build` has no state.
+BUILDER_TEMPORARY = ("builder_failed", "check_unavailable")
+# Failures of the image stage that are the VM's own resources (protocol §3, "Image stage"): the builder failed to start
+# after the acquire, or the disk was short even after eviction. The grant is released and the same call goes to the
+# next VM; a failure of the project's description or a closed grant is never tried elsewhere.
+VM_RESOURCE_CODES = (IMAGE_BUILDER_UNAVAILABLE, "image_insufficient_disk", "image_disk_full")
+MIB = 1024 * 1024
 
 CONNECT_TIMEOUT = 10
 # Local limits of one call, in seconds: the server bounds its own work, these only end a hung connection.
 TIMEOUTS = {"hello": 60, "status": 60, "acquire": 120, "image": 1800, "upload": 900, "secret": 60, "start": 180,
-            "live": 60, "stop": 90, "results": 900, "diagnostics": 60, "release": 600, "report": 10, "stats": 15}
+            "live": 60, "stop": 90, "results": 900, "diagnostics": 60, "release": 600, "report": 10, "stats": 15,
+            "image-build": 900}
+# An `image-build --poll --seconds S` waits up to S on the server: its call may take that long and this much more.
+IMAGE_BUILD_POLL_SLACK = 20
+IMAGE_BUILD_POLL_MAX = 25  # the longest S the server takes
+IMAGE_LOG_MAX_BYTES = 4 * 1024 * 1024  # the most one `image-build --log` answers
 # `report` after the summary holds the process at most this long (it never delays the summary).
 REPORT_MAX_SECONDS = TIMEOUTS["report"]
 WAIT_MAX_SECONDS = 300
@@ -259,6 +279,8 @@ class SshTransport:
                 out, err = process.communicate(input=data, timeout=1)
                 if feeder is not None:
                     feeder.join(timeout=5)  # ssh read all of its input: the feeder is at its end
+                if interrupt is not None and interrupt():
+                    raise Interrupted()  # the call ended, but an interrupt came during it: it stops the caller too
                 return process.returncode, out or b"", err or b""
             except subprocess.TimeoutExpired:
                 data = None  # communicate() keeps feeding the input given first; a retry must not pass it again
@@ -399,7 +421,8 @@ class Server:
         reply = self.call("acquire", ["--owner", request["owner"], "--request-key", request["request_key"],
                                       "--project", request["project"], "--task", request["task"],
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
-                                      "--disk-mib", str(request["disk_mib"])])
+                                      "--disk-mib", str(request["disk_mib"])]
+                          + (["--image-build"] if request.get("image_build") else []))
         if not all(isinstance(reply.get(key), str) and reply[key] for key in ("grant_id", "token")):
             # No usable grant in the reply: as for no reply, the VM may hold one, which the choice reclaims.
             raise self._failed("acquire", ServerError(self.label, "acquire", BAD_REPLY,
@@ -457,6 +480,33 @@ class Grant:
         if not isinstance(reply.get("image_tag"), str) or not reply["image_tag"]:
             raise ServerError(self.server.label, "image", BAD_REPLY, "the reply of a build names no image_tag")
         return reply
+
+    def image_build_begin(self, document, interrupt=None):
+        """`image-build --begin` (protocol §3 "Image stage"): `stage_id, state, need, replayed`."""
+        return self._call("image-build", ["--begin"], stdin=json.dumps(document, sort_keys=True).encode(),
+                          interrupt=interrupt)
+
+    def image_build_context(self, tree, archive, interrupt=None):
+        """`image-build --context --tree T`: `archive`, a binary file, is the gzip tar of the folder of `tree`."""
+        return self._call("image-build", ["--context", "--tree", tree], stdin=archive, interrupt=interrupt)
+
+    def image_build_poll(self, seconds, log_offset, interrupt=None, timeout=None):
+        """`image-build --poll`: the stage's state, the folders it needs, where it is, its log from `log_offset`, and
+        `outcome` once it has ended. The call may wait `seconds` on the server; its network timeout is `seconds` +
+        IMAGE_BUILD_POLL_SLACK, or `timeout` when that is shorter."""
+        seconds = max(0, min(int(seconds), IMAGE_BUILD_POLL_MAX))
+        limit = seconds + IMAGE_BUILD_POLL_SLACK
+        return self._call("image-build", ["--poll", "--seconds", str(seconds), "--log-offset", str(int(log_offset))],
+                          interrupt=interrupt, timeout=limit if timeout is None else min(limit, timeout))
+
+    def image_build_log(self, folder, offset, max_bytes=IMAGE_LOG_MAX_BYTES, interrupt=None, timeout=None):
+        """`image-build --log`: the bytes [offset, offset + max_bytes) of one folder's full build log."""
+        return self._call("image-build", ["--log", "--folder", folder, "--offset", str(int(offset)),
+                                          "--max-bytes", str(int(max_bytes))], interrupt=interrupt, timeout=timeout)
+
+    def image_build_cancel(self, timeout=None):
+        """`image-build --cancel`: the stage's executor stops within a second."""
+        return self._call("image-build", ["--cancel"], timeout=timeout)
 
     def upload(self, archive, interrupt=None):
         """`archive` is a binary file holding the tar.gz of the sources."""
@@ -656,6 +706,76 @@ def draining_text(label, reason):
     return "%s: draining (%s)" % (label, _one_line(text)) if text else "%s: draining" % label
 
 
+def builder_reason(status):
+    """None when the VM's status says it can build project images now, else its per-VM reason
+    `{reason: image_builder_unavailable, state, builder_reason, hint}`: `outdated` for a server without
+    `status.image_build`, else the state and reason the server gave (a malformed field passes as `unknown`)."""
+    field = status.get("image_build", None) if isinstance(status, dict) else None
+    if isinstance(status, dict) and "image_build" not in status:
+        return {"reason": IMAGE_BUILDER_UNAVAILABLE, "state": BUILDER_OUTDATED, "builder_reason": None, "hint": None}
+    state = field.get("state") if isinstance(field, dict) else None
+    if state == BUILDER_READY:
+        return None
+    reason = field.get("reason") if isinstance(field, dict) else None
+    hint = field.get("hint") if isinstance(field, dict) else None
+    return {"reason": IMAGE_BUILDER_UNAVAILABLE,
+            "state": state if state in (BUILDER_UNAVAILABLE, BUILDER_UNKNOWN) else BUILDER_UNKNOWN,
+            "builder_reason": reason if isinstance(reason, str) and reason else None,
+            "hint": hint if isinstance(hint, str) and hint else None}
+
+
+def builder_refusal(details):
+    """The per-VM reason of an `acquire --image-build` the server refused with `image_builder_unavailable`."""
+    details = details if isinstance(details, dict) else {}
+    reason, hint = details.get("reason"), details.get("hint")
+    reason = reason if isinstance(reason, str) and reason else None
+    return {"reason": IMAGE_BUILDER_UNAVAILABLE,
+            "state": BUILDER_UNKNOWN if reason in BUILDER_TEMPORARY or reason is None else BUILDER_UNAVAILABLE,
+            "builder_reason": reason, "hint": hint if isinstance(hint, str) and hint else None}
+
+
+def builder_text(label, reason):
+    """One VM's line on why it cannot build project images: an old server is to be updated, one not set up names
+    what to set up (its hint names install.md), a passing reason is said to pass."""
+    state, why, hint = reason.get("state"), reason.get("builder_reason"), reason.get("hint")
+    if state == BUILDER_OUTDATED:
+        return "%s: its progon-server cannot build project images; update it (progon-server install.md)" % label
+    named = " (%s)" % why if why else ""
+    if state == BUILDER_UNAVAILABLE:
+        return "%s: cannot build project images%s; %s" % (
+            label, named, _one_line(hint) if hint else "set it up as progon-server install.md says")
+    return "%s: cannot build project images now%s, a passing reason; %s" % (
+        label, named, _one_line(hint) if hint else "retry later")
+
+
+def vm_resource(failure):
+    """Whether a failure of the image stage is one of the VM's own resources (its builder, its disk after eviction):
+    then the run goes to the next VM. A refusal of the description or a closed grant is never tried elsewhere."""
+    return isinstance(failure, dict) and failure.get("code") in VM_RESOURCE_CODES
+
+
+def _mib(value):
+    """Bytes as whole MiB, `?` for anything but a number."""
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "?"
+    return "%d MiB" % (value // MIB)
+
+
+def resource_text(label, failure):
+    """One VM's line on the resource its image stage lacked, with the numbers the VM gave for the filesystem:
+    `vm1: image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB, evictable 0 MiB)`; a failure without
+    numbers keeps its message: `vm1: image_disk_full (a filesystem the build writes fell below its line)`."""
+    details = failure.get("details") if isinstance(failure.get("details"), dict) else {}
+    fs = details.get("fs")
+    text = "%s: %s%s" % (label, failure.get("code"), " on %s" % fs if isinstance(fs, str) and fs else "")
+    numbers = [(name, details[key]) for name, key in (("free", "available_bytes"), ("needed", "required_bytes"),
+                                                      ("evictable", "evictable_bytes")) if key in details]
+    if numbers:
+        return text + " (%s)" % ", ".join("%s %s" % (name, _mib(value)) for name, value in numbers)
+    message = failure.get("message")
+    return text + (" (%s)" % _one_line(message) if isinstance(message, str) and message else "")
+
+
 def _capacity_reason(details):
     """The per-VM reason of a capacity refusal; a never-fits one names the resources and the VM's capacity."""
     kind = details.get("kind")
@@ -679,13 +799,18 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
     wait ends at once when no VM is drained, every VM answered its status, and
     every VM that refused for capacity can never grant the request (its kind is
     exceeds_static_cap or measurement_boundary); the refusal then has
-    `never_fits: true`. A VM that did not answer because of the network (the
-    memory skips it, or its status or acquire failed as `reach.counts` takes a
+    `never_fits: true`. With `image_build` in the request only a VM whose status
+    says it can build project images is asked (`builder_reason`): an old server
+    or one not set up for it is passed over for good, one whose reason passes
+    keeps the wait going like a drained one, and a refusal
+    `image_builder_unavailable` of its acquire moves on to the next VM. A VM
+    that did not answer because of the network (the memory skips it, or its status or acquire failed as `reach.counts` takes a
     network failure: a connection reset or refused, sshd's MaxStartups) keeps the
     wait going too: it is asked again in the next round, and probed once its
     backoff ends; any other failure (authentication, a host key, a bad reply)
     ends the wait as before. The refusal code is `insufficient_capacity` when
     some VM lacked capacity, else `draining` when some VM was drained, else
+    `image_builder_unavailable` when some VM could not build project images, else
     no_server_reachable.
 
     A host its memory backs off (`progon.reach`) is skipped with the reason
@@ -762,6 +887,12 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     # stop a replay: the VM gives the grant of the key back before it looks at either
                     replays.append(srv)
                     continue
+                builder = builder_reason(status) if request.get("image_build") else None
+                if builder is not None:
+                    # never asked: its acquire would be refused, or an old server would make a grant without a build
+                    reasons[srv.label] = builder
+                    lines.append(builder_text(srv.label, builder))
+                    continue
                 details = _shortage(status, room, request)
                 drained = _draining(status)
                 if details["kind"] == TRANSIENT_SHORTAGE and drained is not None:
@@ -793,12 +924,16 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         elif _lasting(exc):
                             failed[srv.label] = reasons[srv.label]
                         continue
-                    if exc.code in (DRAINING, INSUFFICIENT_CAPACITY):
+                    if exc.code in (DRAINING, INSUFFICIENT_CAPACITY, IMAGE_BUILDER_UNAVAILABLE):
                         # The key is replayed before any admission: a refusal means this VM holds no grant of it.
                         choice.silent.pop(srv.label, None)
                     if exc.code == DRAINING:  # drained after its status was read
                         reasons[srv.label] = draining_reason(exc.details)
                         lines.append(draining_text(srv.label, reasons[srv.label]))
+                        continue
+                    if exc.code == IMAGE_BUILDER_UNAVAILABLE:  # the server's own check after a ready status
+                        reasons[srv.label] = builder_refusal(exc.details)
+                        lines.append(builder_text(srv.label, reasons[srv.label]))
                         continue
                     if exc.code != INSUFFICIENT_CAPACITY:
                         raise
@@ -809,17 +944,21 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                 return srv, grant
         refused = [r for r in reasons.values() if r["reason"] == INSUFFICIENT_CAPACITY]
         drained = [r for r in reasons.values() if r["reason"] == DRAINING]
-        # A VM that was skipped or did not answer may have the capacity the others lack.
-        never_fits = bool(refused) and not drained and not unknown and all(r["kind"] in NEVER_FITS for r in refused)
+        builders = [r for r in reasons.values() if r["reason"] == IMAGE_BUILDER_UNAVAILABLE]
+        passing = [r for r in builders if r["state"] == BUILDER_UNKNOWN]  # may build in a later round
+        # A VM that was skipped or did not answer, or whose builder reason passes, may have what the others lack.
+        never_fits = bool(refused) and not drained and not passing and not unknown and \
+            all(r["kind"] in NEVER_FITS for r in refused)
         remaining = deadline - clock.monotonic()
         # a VM the network kept from answering may answer in a later round: only a wait with time left asks again
-        waiting = bool(refused or drained or (unreached and remaining > 0))
-        code = INSUFFICIENT_CAPACITY if refused else DRAINING if drained else NO_SERVER
+        waiting = bool(refused or drained or passing or (unreached and remaining > 0))
+        code = INSUFFICIENT_CAPACITY if refused else DRAINING if drained else \
+            IMAGE_BUILDER_UNAVAILABLE if builders else NO_SERVER
         refusal = {"code": code, "vm_reasons": reasons, "quota_wait_expired": False, "never_fits": never_fits}
         line = "; ".join(lines) if lines else None
         if line:
             refusal["detail"] = line
-        expired = bool(refused or drained or unreached) and not never_fits and bool(quota_wait_seconds)
+        expired = bool(refused or drained or passing or unreached) and not never_fits and bool(quota_wait_seconds)
         if silent_error is not None and not waiting and not (unreached and quota_wait_seconds):
             raise silent_error  # no wait for it: the acquire's own error, as before
         if not waiting or never_fits or remaining <= 0:

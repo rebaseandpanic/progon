@@ -20,6 +20,8 @@ DEFAULTS = {
     "cpu_floor": 0.5,
     # how many whole months the run history keeps a month after its last moment (protocol §2, `state/history/`)
     "history_months": 6,
+    # seconds gc keeps a project image folder's content in the image store after its last use (protocol §2)
+    "context_keep_seconds": 7 * 24 * 3600,
 }
 
 
@@ -48,6 +50,10 @@ class Config:
     # Optional: grant networks with IPv6 (a ULA subnet of the daemon's, NAT66 egress) on a host with an IPv6 default
     # route (protocol §2)
     run_network_ipv6: bool = False
+    # Optional: the image store directory, shared by every root on the Docker daemon (protocol §2); absent: the
+    # default below the server user's home (imagestore.configured_path)
+    image_store: str | None = None
+    context_keep_seconds: int = 7 * 24 * 3600
     # The whole parsed document: other components (broker, gateway) read their own keys.
     raw: dict = field(default_factory=dict, compare=False)
 
@@ -102,6 +108,8 @@ def parse(document, path="server.toml"):
         history_months=_integer(document, "history_months", path, minimum=1),
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
         run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
+        image_store=_absolute_path(document, "image_store", path) if "image_store" in document else None,
+        context_keep_seconds=_integer(document, "context_keep_seconds", path, minimum=0),
         raw=document,
     )
 
@@ -141,6 +149,13 @@ def _string(table, key, path, prefix=""):
     value = _value(table, key, path, prefix)
     if not isinstance(value, str) or not value.strip():
         raise _invalid(path, prefix + key, "must be a non-empty string")
+    return value
+
+
+def _absolute_path(table, key, path):
+    value = _string(table, key, path)
+    if not value.startswith("/"):
+        raise _invalid(path, key, "must be an absolute path")
     return value
 
 

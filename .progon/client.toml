@@ -27,7 +27,10 @@ pattern = "test_*.py"
 adapter = "mutmut"
 network = "grant"
 cpu = 4
-memory_mib = 4096
+# mutmut generates the mutants of all of progon/ in a pool of 4 processes (one per CPU) before any test, whatever the
+# targets: the runner's memory peaks there, at about 4.8 GiB. A pool process the kernel kills for memory loses its file, and mutmut
+# then waits for it forever.
+memory_mib = 6144
 timeout_seconds = 7200
 test_timeout_seconds = 3600
 progress_interval_seconds = 30

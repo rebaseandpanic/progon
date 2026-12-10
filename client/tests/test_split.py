@@ -1,5 +1,7 @@
 """`--split N`: units per adapter, the partition, and the combined result of a group."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -349,7 +351,8 @@ class GroupResultTest(unittest.TestCase):
         self.runs = temp_dir(self)
         self.info = {"group_id": "demo-mutation-1", "project": "demo", "kind": "mutation", "parts": []}
 
-    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None, tool=None, files=None):
+    def add_part(self, state, stages=(), mutants=None, notes=None, warnings=None, image=None, tool=None, files=None,
+                 image_build=None):
         number = len(self.info["parts"]) + 1
         run_id = "demo-mutation-1-p%d" % number
         run_dir = self.runs / run_id
@@ -364,6 +367,8 @@ class GroupResultTest(unittest.TestCase):
                 report["meta"]["image"] = dict(image)
             if tool:
                 report["meta"]["tool"] = {"name": "gomutants", "version": tool}
+            if image_build:
+                report["meta"]["image_build"] = image_build
             if files:
                 report["meta"]["files"] = files
             report["mutation"] = None if mutants is None else {"tool": "gomutants", "mutants": mutants}
@@ -423,6 +428,76 @@ class GroupResultTest(unittest.TestCase):
         lines = self.summary()[0]
         self.assertIn("part 1: files: 1 in /runs/p1/results/gomutants/files: logs/a.log", lines)
         self.assertIn("part 2: files: 1 pattern(s) matched nothing: logs/*.log", lines)
+
+    def image_build_part(self, key):
+        image_build = model.new_image_build("ci", {"state": "succeeded", "images": [
+            {"folder": "ci", "key": key * 64, "result": "present", "registry_checked": True}]}, [])
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], image_build=image_build)
+
+    def test_the_image_stage_lines_once_when_every_part_has_the_same(self):
+        self.image_build_part("a")
+        self.image_build_part("a")
+        lines = self.summary()[0]
+        self.assertEqual([l for l in lines if "image ci" in l], ["image ci: present aaaaaaaaaaaa"])
+        # the image's line joins the group's other lines: the heading and each part's line stay
+        self.assertTrue(lines[0].startswith("progon demo mutation group "), lines[0])
+        self.assertEqual([l.split(":")[0] for l in lines if l.startswith("  part ")],
+                         ["  part 1 demo-mutation-1-p1", "  part 2 demo-mutation-1-p2"])
+        self.image_build_part("b")
+        self.assertEqual([l for l in self.summary()[0] if "image ci" in l],
+                         ["part 1: image ci: present aaaaaaaaaaaa", "part 2: image ci: present aaaaaaaaaaaa",
+                          "part 3: image ci: present bbbbbbbbbbbb"])
+
+    def test_the_build_log_of_a_group_is_per_part_with_its_name(self):
+        self.image_build_part("a")
+        self.image_build_part("b")
+        group_dir = temp_dir(self) / "group"
+        group_dir.mkdir()
+        store.write_json(group_dir / group.GROUP_FILE, self.info)
+
+        class Config:
+            runs_dir = self.runs
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli._show_group(Config, group_dir, cli._Selector.parse(["--build-log"]), False), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual([l for l in lines if l.startswith("part ")],
+                         ["part 1 demo-mutation-1-p1:", "part 2 demo-mutation-1-p2:"])
+        self.assertIn("a" * 64, lines[1])
+        self.assertIn("b" * 64, lines[3])
+
+    def show_build_log(self, as_json=False):
+        group_dir = temp_dir(self) / "group"
+        group_dir.mkdir()
+        store.write_json(group_dir / group.GROUP_FILE, self.info)
+
+        class Config:
+            runs_dir = self.runs
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli._show_group(Config, group_dir, cli._Selector.parse(["--build-log"]), as_json)
+        return code, out.getvalue().splitlines()
+
+    def test_a_part_without_a_report_is_named_and_the_next_part_s_log_follows(self):
+        self.image_build_part("a")
+        (self.runs / "demo-mutation-1-p1" / "report.json").unlink()  # finished, its report gone
+        image_build = model.new_image_build("ci", {"state": "succeeded", "images": [
+            {"folder": "ci", "key": "b" * 64, "result": "built", "seconds": 3, "registry_checked": True}]},
+            [{"folder": "ci", "size": 12, "kept": 12, "complete": True, "error": None}])
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)], image_build=image_build)
+        (self.runs / "demo-mutation-1-p2" / "image").mkdir()
+        (self.runs / "demo-mutation-1-p2" / "image" / "ci.log").write_bytes(b"#1 RUN make\n")
+        code, lines = self.show_build_log()
+        self.assertEqual(code, 0)
+        self.assertEqual([l for l in lines if l.startswith("part ")],
+                         ["part 1 demo-mutation-1-p1: no report (finished)", "part 2 demo-mutation-1-p2:"])
+        self.assertIn("  #1 RUN make", lines[lines.index("part 2 demo-mutation-1-p2:"):])
+
+    def test_the_build_log_of_a_group_is_text_only(self):
+        self.image_build_part("a")
+        with self.assertRaises(UsageError) as caught:  # exit 64
+            self.show_build_log(as_json=True)
+        self.assertIn("--build-log", str(caught.exception))
 
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,

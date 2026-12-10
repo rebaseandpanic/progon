@@ -1,0 +1,672 @@
+"""The feature's disk: its inventory per (daemon, filesystem), the snapshot `status` reads, and eviction (protocol §4
+"Eviction"): the order, what is never touched, what is protected across the roots of a daemon, the race with a
+hand-out, and what an event may name."""
+
+import os
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from progon_server import imagecontext, imagedisk, imageoci, imagestage, imagestore, store
+from progon_server.errors import ProgonError
+from progon_server.tree import directory_bytes
+
+from tests.support import IMAGE, FakeClock, FakeDocker
+from tests.test_imageoci import Image, quick
+
+ROOT_FS, STORE_FS, DOCKER_FS = 11, 22, 33  # the root, the image store and DockerRootDir: three filesystems
+CAPACITY = 10 ** 9
+PROJECT = "shop"
+
+
+def key_of(n):
+    return ("%x" % n) * 64 if n < 16 else "%064x" % n
+
+
+class Daemon(FakeDocker):
+    """The in-memory daemon with the size of each image on its filesystem; `refuses` lists tags it will not remove
+    (a container uses the image)."""
+
+    def __init__(self):
+        super().__init__(FakeClock())
+        self.refuses = set()
+        self.untagged = []
+
+    def untag_image(self, tag):
+        if tag in self.refuses:
+            return False
+        self.untagged.append(tag)
+        return super().untag_image(tag)
+
+    def used(self):
+        """What the daemon's filesystem holds: every image's whole Size, once per id."""
+        return sum({info["Id"]: info.get("Size", 0) for info in self.images.values()}.values())
+
+
+class DiskCase(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="progon-disk-test-")).resolve()
+        self.addCleanup(shutil.rmtree, self.base, True)
+        (self.base / "store").mkdir()
+        self.bound = imagestore.Store(self.base / "store", "daemon-" + "f" * 12)
+        self.docker = Daemon()
+        self.roots = []
+        for name in ("root-a", "root-b"):
+            root = self.base / name
+            (root / "state" / "grants").mkdir(parents=True)
+            self.roots.append(root)
+
+    # the filesystems ----------------------------------------------------------------------------------------------
+
+    def device(self, path):
+        text = str(path)
+        if text == self.docker.info["DockerRootDir"]:
+            return DOCKER_FS
+        if text.startswith(str(self.bound.path)):
+            return STORE_FS
+        return ROOT_FS
+
+    def free(self, fs):
+        if fs == DOCKER_FS:
+            return lambda: CAPACITY - self.docker.used()
+        return lambda: CAPACITY - directory_bytes(self.bound.path)
+
+    # what the store and the daemon hold -----------------------------------------------------------------------------
+
+    def key(self, n, size, used_at, projects=((PROJECT, "app"),), shared=0):
+        """A key image `progon-image:<key>` of `size` bytes (`shared` of them shared with another image) and its
+        record."""
+        key, image_id = key_of(n), "sha256:" + ("%x" % (n + 1)) * 64 if n < 15 else "sha256:" + "%064x" % (n + 1)
+        self.docker.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": size, "SharedSize": shared,
+                                                               "Config": {"Labels": {}}}
+        self.bound.write_record(key, {"key": key, "image_id": image_id, "used_at": store.iso(used_at),
+                                      "projects": [list(pair) for pair in projects]})
+        return key, image_id
+
+    def external(self, name, used_at):
+        image = Image(self.base, name, [(name + " layer ").encode() * 400])
+        imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest), sleep=quick)
+        manifest = self.bound.manifest_path(image.digest)
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text("{}")
+        os.utime(manifest, (used_at, used_at))
+        return image.digest
+
+    def context(self, n, size, used_at):
+        tree = imagecontext.TREE_PREFIX + "%064x" % n
+        path = imagecontext.content_path(self.bound, tree)
+        path.mkdir(parents=True)
+        (path / "Dockerfile").write_bytes(b"x" * size)
+        os.utime(path, (0, 0))  # as received: the content's times are fixed
+        meta = imagecontext.meta_path(self.bound, tree)
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        meta.write_text('{"tree": "%s", "graph": {}}' % tree)
+        os.utime(meta, (used_at, used_at))  # its use, as a stage notes it
+        return tree
+
+    def use(self, root, gid, images=(), trees=(), inputs=(), live=True):
+        """A grant's line in `uses/`, as the stage writes it; `live=False` leaves its open marker absent."""
+        marker = store.open_path(root, gid)
+        if live:
+            marker.touch()
+        store.write_json(imagestage.uses_path(self.bound.path, root, gid),
+                         {"grant_id": gid, "root": str(root), "images": list(images), "trees": list(trees),
+                          "inputs": list(inputs), "marker_path": str(marker), "updated_at": store.iso(0)})
+
+    def neighbour(self, key, layers):
+        """The root `key:<key>` of `oci/`, as a stage exports a neighbour's image: an image of `layers`."""
+        image = Image(self.base, "key-" + key[:12], layers)
+        imageoci.add(self.bound, image.path, imageoci.root_name("key", key), sleep=quick)
+        return image
+
+    def neighbour_roots(self):
+        return sorted(name for name in imageoci.roots(self.bound) if name.startswith("key:"))
+
+    def blob_files(self):
+        return set(os.listdir(imageoci.layout_path(self.bound) / "blobs" / "sha256"))
+
+    def evict(self, fs, target, project=PROJECT):
+        return imagedisk.evict(self.bound, self.docker, self.device, fs, self.free(fs), target, project, sleep=quick)
+
+    def keys_left(self):
+        return sorted(tag.split(":", 1)[1] for tag in self.docker.images if tag.startswith("progon-image:"))
+
+
+class InventoryTest(DiskCase):
+    def test_each_candidates_bytes_count_on_its_own_filesystem_and_the_snapshot_has_measured_at(self):
+        self.key(1, 5000, 100, shared=1000)
+        digest = self.external("ext", 50)
+        tree = self.context(2, 300, 70)
+        found = {item["name"]: item for item in imagedisk.candidates(self.bound, self.docker, self.device)}
+        self.assertEqual(found[key_of(1)]["fs"], DOCKER_FS)
+        self.assertEqual(found[key_of(1)]["estimate_bytes"], 4000)  # Size − SharedSize
+        self.assertEqual(found["ext:" + digest]["fs"], STORE_FS)
+        self.assertEqual(found["ext:" + digest]["estimate_bytes"], imageoci.unique_sizes(self.bound)["ext:" + digest])
+        self.assertGreater(found["ext:" + digest]["estimate_bytes"], 0)
+        held = directory_bytes(imagecontext.content_path(self.bound, tree))  # allocated, as the disk counts it
+        self.assertEqual((found[tree]["fs"], found[tree]["estimate_bytes"]), (STORE_FS, held))
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 1_000_000)
+        self.assertEqual(document["measured_at"], store.iso(1_000_000))
+        by_fs = {entry["st_dev"]: entry["evictable_bytes"] for entry in document["filesystems"]}
+        self.assertEqual(by_fs, {DOCKER_FS: 4000, STORE_FS: found["ext:" + digest]["estimate_bytes"] + held})
+        self.assertNotIn(ROOT_FS, by_fs)
+        self.assertEqual(imagedisk.read_inventory(self.bound.path), document)
+
+    def test_the_snapshot_leaves_out_what_a_live_grant_of_any_root_protects(self):
+        _, image_id = self.key(1, 5000, 100)
+        tree = self.context(2, 300, 70)
+        self.use(self.roots[1], "b" * 32, images=[image_id], trees=[tree])
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        self.assertEqual(document["filesystems"], [])
+        store.open_path(self.roots[1], "b" * 32).unlink()  # a closed grant protects nothing
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        self.assertEqual({entry["st_dev"] for entry in document["filesystems"]}, {DOCKER_FS, STORE_FS})
+
+
+class OrderTest(DiskCase):
+    def test_external_images_go_before_contexts_and_the_least_recently_used_key_first(self):
+        digest = self.external("ext", 500)
+        tree = self.context(2, 300, 10)  # older than the external image, yet taken after it
+        self.key(1, 4000, 200)
+        self.key(3, 4000, 100)
+        report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+        self.assertEqual(report["count"], 1)
+        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual((report["count"], self.keys_left()), (1, [key_of(1)]))
+
+    def test_neighbour_roots_go_before_external_images_one_whose_key_has_no_record_first(self):
+        digest = self.external("ext", 50)  # used before either neighbour, yet taken after them
+        key_k, _ = self.key(1, 4000, 200)
+        self.neighbour(key_k, [b"k layer " * 400])
+        orphan = key_of(3)  # its key image was evicted: no record
+        self.neighbour(orphan, [b"orphan layer " * 400])
+        found = {item["name"]: item for item in imagedisk.candidates(self.bound, self.docker, self.device)}
+        self.assertEqual(found["key:" + key_k]["fs"], STORE_FS)
+        self.assertEqual(found["key:" + key_k]["estimate_bytes"], imageoci.unique_sizes(self.bound)["key:" + key_k])
+        self.assertGreater(found["key:" + key_k]["estimate_bytes"], 0)
+        gone = []
+        for _ in range(3):
+            before = set(imageoci.roots(self.bound))
+            self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+            gone.extend(before - set(imageoci.roots(self.bound)))
+        self.assertEqual(gone, ["key:" + orphan, "key:" + key_k, "ext:" + digest])
+        self.assertEqual(self.keys_left(), [key_k])  # its image, on the daemon's filesystem, is not touched
+
+    def test_it_stops_once_enough_is_free_and_measures_what_was_freed_apart_from_the_estimate(self):
+        self.key(1, 4000, 100, shared=3000)
+        self.key(3, 4000, 200, shared=3000)
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 2000)
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["estimate_bytes"], 1000)
+        self.assertEqual(report["freed_bytes"], 4000)
+        self.assertTrue(report["enough"])
+        event = imagedisk.event(report)
+        self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (1000, 4000))
+
+    def test_only_key_images_oci_roots_and_contexts_go_never_other_images_of_the_daemon(self):
+        self.docker.images["fixture:1"] = {"Id": "sha256:" + "c" * 64, "Size": 9000, "Config": {"Labels": {}}}
+        self.docker.images["pg-0123456789ab/run:1"] = {"Id": "sha256:" + "d" * 64, "Size": 9000,
+                                                       "Config": {"Labels": {"progon.grant": "x"}}}
+        self.key(1, 4000, 100)
+        self.external("ext", 50)
+        tree = self.context(2, 300, 70)
+        meta = imagecontext.meta_path(self.bound, tree)
+        report = self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertFalse(report["enough"])
+        self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(sorted(self.docker.images), sorted(["fixture:1", "pg-0123456789ab/run:1", IMAGE,
+                                                              "reclaim:1"]))
+        self.assertEqual(imageoci.roots(self.bound), {})
+        self.assertFalse(imagecontext.content_path(self.bound, tree).exists())
+        self.assertTrue(meta.is_file())  # a folder's syntactic graph stays
+
+
+class ProtectionTest(DiskCase):
+    def test_another_roots_live_run_keeps_its_image_and_the_next_candidate_goes(self):
+        key_k, id_k = self.key(1, 4000, 100)  # the oldest, yet in use by root B's run
+        self.key(3, 4000, 200)
+        self.use(self.roots[1], "b" * 32, images=[id_k])
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual((report["count"], self.keys_left()), (1, [key_k]))
+
+    def test_a_grant_given_an_id_before_its_start_protects_it_and_a_closed_one_does_not(self):
+        key_k, id_k = self.key(1, 4000, 100)
+        self.use(self.roots[0], "a" * 32, images=[id_k])  # handed out; no run container yet
+        report = self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertEqual((report["count"], self.keys_left()), (0, [key_k]))
+        store.open_path(self.roots[0], "a" * 32).unlink()
+        self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertEqual(self.keys_left(), [])
+
+    def test_inputs_of_a_running_stage_and_a_key_under_build_stay(self):
+        digest = self.external("ext", 50)
+        tree = self.context(2, 300, 70)
+        key_k, _ = self.key(1, 4000, 100)
+        self.key(3, 4000, 200)
+        self.use(self.roots[0], "a" * 32, images=[digest], trees=[tree])
+        with self.bound.key_lock(key_k):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+            self.assertEqual((report["count"], self.keys_left()), (1, [key_k]))
+        report = self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 0)
+        self.assertIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
+
+    def test_a_neighbour_root_stays_while_pinned_while_its_keys_image_is_protected_and_while_its_key_is_built(self):
+        key_k, id_k = self.key(1, 4000, 100)
+        self.neighbour(key_k, [b"k layer " * 400])
+        pinned, built = key_of(3), key_of(4)  # neither has a record: the oldest candidates
+        self.neighbour(pinned, [b"pinned layer " * 400])
+        self.neighbour(built, [b"built layer " * 400])
+        self.use(self.roots[0], "a" * 32, images=[id_k])  # K's image handed out
+        self.use(self.roots[1], "b" * 32, inputs=["key:" + pinned])  # a running stage reads the root
+        with self.bound.key_lock(built):
+            report = self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 0)
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned, built)))
+        self.assertEqual(self.evict(STORE_FS, CAPACITY * 2)["count"], 1)  # the build ended
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned)))
+        for root, gid in ((self.roots[0], "a" * 32), (self.roots[1], "b" * 32)):
+            store.open_path(root, gid).unlink()  # released, the stage ended
+        self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(self.neighbour_roots(), [])
+        self.assertEqual(self.blob_files(), set())
+
+    def test_a_daemon_that_refuses_the_removal_moves_eviction_to_the_next_candidate(self):
+        key_k, _ = self.key(1, 4000, 100)
+        self.key(3, 4000, 200)
+        self.docker.refuses.add(imagestore.image_reference(key_k))
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual((report["count"], self.keys_left()), (1, [key_k]))
+        self.assertIsNotNone(self.bound.read_record(key_k))
+
+    def test_what_is_needed_does_not_fit_the_answer_carries_the_numbers(self):
+        _, id_k = self.key(1, 4000, 100)
+        self.key(3, 1000, 200)
+        self.use(self.roots[1], "b" * 32, images=[id_k])
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 3000)
+        self.assertFalse(report["enough"])
+        self.assertEqual((report["count"], report["estimate_bytes"], report["freed_bytes"]), (1, 1000, 1000))
+
+
+class RaceTest(DiskCase):
+    """Root A hands out key K while root B evicts: B is held between A's read of K's record and A's protection."""
+
+    def executor(self, root, gid):
+        executor = object.__new__(imagestage._Executor)
+        executor.ctx = SimpleNamespace(root=root, docker=self.docker, sleep=quick, now=lambda: 0)
+        executor.gid, executor.store, executor.stop = gid, self.bound, imagestore.never
+        executor.folders = {"app": "sha256:" + "e" * 64}
+        return executor
+
+    def test_an_eviction_waiting_on_a_hand_out_keeps_the_handed_image_and_takes_the_free_neighbour(self):
+        key_k, id_k = self.key(1, 4000, 100)
+        key_l, _ = self.key(3, 4000, 200)
+        store.open_path(self.roots[0], "a" * 32).touch()
+        executor = self.executor(self.roots[0], "a" * 32)
+        results, original = {}, executor.protect
+
+        def protect(trees, image_id=None):
+            if image_id is not None and "thread" not in results:
+                # B's eviction starts in the window between the check of K's record and A's line in uses/
+                results["thread"] = threading.Thread(
+                    target=lambda: results.update(report=self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)))
+                results["thread"].start()
+                results["thread"].join(0.3)
+                results["waited"] = results["thread"].is_alive()
+            original(trees, image_id)
+
+        executor.protect = protect
+        self.assertTrue(executor.hand_out(key_k, id_k))
+        results["thread"].join(10)
+        self.assertTrue(results["waited"], "eviction ran while a hand-out held the lock")
+        self.assertEqual(results["report"]["count"], 1)
+        self.assertEqual(self.keys_left(), [key_k])  # K was handed out and stays; L went
+        self.assertNotIn(key_l, self.keys_left())
+        store.open_path(self.roots[0], "a" * 32).unlink()  # A released
+        self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual(self.keys_left(), [])
+
+    def test_a_record_changed_before_the_hand_out_gives_no_old_id(self):
+        key_k, id_k = self.key(1, 4000, 100)
+        store.open_path(self.roots[0], "a" * 32).touch()
+        record = self.bound.read_record(key_k)
+        record["image_id"] = "sha256:" + "9" * 64
+        self.bound.write_record(key_k, record)
+        self.assertFalse(self.executor(self.roots[0], "a" * 32).hand_out(key_k, id_k))
+
+
+class NamesTest(DiskCase):
+    def test_an_evicted_key_is_named_only_when_the_grants_project_is_in_its_record(self):
+        own, _ = self.key(1, 4000, 100, projects=((PROJECT, "app"), ("other", "base")))
+        self.key(3, 4000, 200, projects=(("other", "base"),))
+        report = self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 2)
+        self.assertEqual(report["keys"], [own])
+        event = imagedisk.event(report)
+        self.assertEqual((event["evicted"], event["keys"]), (2, [own]))
+        self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (8000, 8000))
+
+
+DAY = 24 * 3600
+NOW = 1000 * DAY
+KEEP = 7 * DAY
+
+
+class LifecycleTest(DiskCase):
+    """What gc keeps and removes of the feature's data, and that eviction leaves what lets a folder be present."""
+
+    def aged(self, path, days, content="{}"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        os.utime(path, (NOW - days * DAY, NOW - days * DAY))
+        return path
+
+    def gc(self):
+        return imagedisk.gc(self.bound, NOW, KEEP, sleep=quick)
+
+    def test_after_edits_and_moved_bases_a_shortage_frees_contexts_and_oci_roots_and_keeps_the_graphs(self):
+        trees = [self.context(n, 2000, NOW - n) for n in (2, 3, 4)]  # one folder, three edits
+        digests = [self.external("base-%d" % n, NOW - n) for n in (1, 2)]  # a floating base that moved
+        report = self.evict(STORE_FS, CAPACITY * 2)
+        self.assertEqual(report["count"], 5)
+        self.assertEqual(imageoci.roots(self.bound), {})
+        for tree in trees:
+            self.assertFalse(imagecontext.content_path(self.bound, tree).exists())
+            self.assertTrue(imagecontext.meta_path(self.bound, tree).is_file())  # `--need` asks for no graph again
+        for digest in digests:
+            self.assertTrue(self.bound.manifest_path(digest).is_file())  # what the image was made of stays
+        self.assertEqual(directory_bytes(self.bound.path / "contexts") - directory_bytes(
+            self.bound.path / "contexts" / "meta"), 0)
+
+    def test_graphs_and_external_records_live_89_days_unused_and_not_91(self):
+        young = self.aged(self.bound.path / "contexts" / "meta" / ("%064x.json" % 1), 89)
+        old = self.aged(self.bound.path / "contexts" / "meta" / ("%064x.json" % 2), 91)
+        tag_young = self.aged(self.bound.path / "externals" / "tags" / ("%064x.json" % 3), 89)
+        tag_old = self.aged(self.bound.path / "externals" / "tags" / ("%064x.json" % 4), 91)
+        manifest_young = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 5), 89)
+        manifest_old = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 6), 91)
+        counts = self.gc()
+        self.assertEqual((counts["meta"], counts["externals"]), (1, 2))
+        for path in (young, tag_young, manifest_young):
+            self.assertTrue(path.is_file(), path)
+        for path in (old, tag_old, manifest_old):
+            self.assertFalse(path.exists(), path)
+
+    def test_a_saved_or_used_externals_record_stays_past_91_days(self):
+        digest = self.external("base", NOW)
+        os.utime(self.bound.manifest_path(digest), (NOW - 200 * DAY, NOW - 200 * DAY))
+        used = self.aged(self.bound.manifest_path("sha256:" + "%064x" % 7), 200)
+        self.use(self.roots[0], "a" * 32, images=["sha256:" + "%064x" % 7])
+        self.gc()
+        self.assertTrue(self.bound.manifest_path(digest).is_file())
+        self.assertTrue(used.is_file())
+
+    def test_keymeta_of_a_live_record_never_expires_and_without_a_record_lives_90_days(self):
+        warm, _ = self.key(1, 4000, NOW - 300 * DAY)  # a warm key with ONBUILD triggers in its keymeta
+        warm_meta = self.aged(self.bound.keymeta_path(warm), 300, '{"onbuild": ["RUN make"]}')
+        young = self.aged(self.bound.keymeta_path(key_of(3)), 89)
+        old = self.aged(self.bound.keymeta_path(key_of(4)), 91)
+        counts = self.gc()
+        self.assertEqual(counts["keymeta"], 1)
+        self.assertTrue(warm_meta.is_file())
+        self.assertTrue(young.is_file())
+        self.assertFalse(old.exists())
+        self.assertEqual(self.bound.ready_image(warm, self.docker), self.bound.read_record(warm)["image_id"])
+
+    def test_an_evicted_keys_keymeta_lives_90_days_from_its_eviction(self):
+        key, _ = self.key(1, 4000, NOW - 300 * DAY)
+        meta = self.aged(self.bound.keymeta_path(key), 300)
+        self.evict(DOCKER_FS, CAPACITY * 2)
+        self.assertIsNone(self.bound.read_record(key))
+        self.assertGreater(os.stat(meta).st_mtime, NOW)  # touched at the eviction, now
+        self.gc()
+        self.assertTrue(meta.is_file())
+
+    def test_gc_removes_the_root_of_a_key_without_a_record_and_sweeps_the_blobs_no_root_reaches(self):
+        shared = b"shared layer " * 400
+        key_k, _ = self.key(1, 4000, NOW - 300 * DAY)  # a key image unused for long: its record stays, so its root
+        kept = self.neighbour(key_k, [shared, b"k layer " * 400])
+        orphan, pinned, built = key_of(3), key_of(4), key_of(5)  # their key images were evicted: no record
+        going = self.neighbour(orphan, [shared, b"orphan layer " * 400])
+        self.neighbour(pinned, [b"pinned layer " * 400])
+        self.neighbour(built, [b"built layer " * 400])
+        self.use(self.roots[1], "b" * 32, inputs=["key:" + pinned])  # a running stage reads the root
+        stray = self.bound.path / "oci" / "blobs" / "sha256" / ("%064x" % 9)
+        stray.write_bytes(b"linked by a writer that died before it published its root")
+        with self.bound.key_lock(built):
+            self.assertEqual(self.gc()["roots"], 1)
+        self.assertEqual(self.neighbour_roots(), sorted("key:" + key for key in (key_k, pinned, built)))
+        self.assertTrue(imageoci.complete(self.bound, "key:" + key_k))  # the layer it shared with the orphan stays
+        self.assertFalse(stray.exists())
+        self.assertFalse({digest.split(":", 1)[1] for digest in going.digests - kept.digests} & self.blob_files())
+        store.open_path(self.roots[1], "b" * 32).unlink()  # the stage ended
+        self.assertEqual(self.gc()["roots"], 2)
+        self.assertEqual(self.neighbour_roots(), ["key:" + key_k])
+        self.assertEqual(self.blob_files(), {digest.split(":", 1)[1] for digest in kept.digests})
+        stray.write_bytes(b"another one")  # nothing to remove: the sweep runs all the same
+        self.assertEqual(self.gc()["roots"], 0)
+        self.assertFalse(stray.exists())
+        self.assertTrue(imageoci.complete(self.bound, "key:" + key_k))
+
+    def test_contexts_unused_past_context_keep_seconds_go_and_their_graphs_stay(self):
+        old = self.context(2, 300, NOW - KEEP - 1)
+        fresh = self.context(3, 300, NOW - KEEP + 60)
+        running = self.context(4, 300, NOW - KEEP - 1)
+        self.use(self.roots[1], "b" * 32, trees=[running])  # a stage of another root runs on it
+        counts = self.gc()
+        self.assertEqual(counts["contexts"], 1)
+        self.assertFalse(imagecontext.content_path(self.bound, old).exists())
+        self.assertTrue(imagecontext.meta_path(self.bound, old).is_file())
+        self.assertTrue(imagecontext.content_path(self.bound, fresh).is_dir())
+        self.assertTrue(imagecontext.content_path(self.bound, running).is_dir())
+
+    def attempt(self, key, name, current=False):
+        directory = self.bound.attempt_dir(key, name)
+        directory.mkdir(parents=True)
+        (directory / "build.log").write_text("log")
+        if current:
+            self.bound.write_attempt(key, name)
+        return directory
+
+    def test_attempts_go_after_their_end_and_their_readers(self):
+        key = key_of(1)
+        superseded = self.attempt(key, "1" * 16)
+        current = self.attempt(key, "2" * 16, current=True)
+        self.use(self.roots[0], "a" * 32, trees=["sha256:" + "e" * 64])  # a stage runs and may wait for the key
+        with self.bound.key_lock(key):  # the build runs: nothing of the key is touched
+            self.assertEqual(self.gc()["attempts"], 0)
+        self.assertEqual(self.gc()["attempts"], 1)
+        self.assertFalse(superseded.exists())
+        self.assertTrue(current.is_dir())  # its log and outcome are what a waiting stage reads
+        store.open_path(self.roots[0], "a" * 32).unlink()  # no stage runs any more
+        self.assertEqual(self.gc()["attempts"], 1)
+        self.assertFalse((self.bound.path / "attempts" / key).exists())
+
+    def test_gc_of_the_server_runs_the_lifecycle_of_a_bound_store(self):
+        from tests.support import Site
+        site = Site(self)
+        site.image_store.chmod(0o700)
+        (site.image_store / "format").write_text("1\n")
+        (site.image_store / "anchor.json").write_text(
+            '{"daemon_id": "%s", "path": "%s"}' % (site.docker.info["ID"], site.image_store))
+        bound = imagestore.Store(site.image_store, site.docker.info["ID"])
+        tree = imagecontext.TREE_PREFIX + "%064x" % 9
+        imagecontext.content_path(bound, tree).mkdir(parents=True)
+        meta = self.aged(imagecontext.meta_path(bound, tree), 0)
+        moment = site.clock() - KEEP - 60
+        os.utime(meta, (moment, moment))
+        code, document, _ = site.call("gc")
+        self.assertEqual(code, 0)
+        self.assertEqual(document["image_store"]["removed"]["contexts"], 1)
+        self.assertTrue(meta.is_file())
+
+
+class StepsTest(DiskCase):
+    """The image steps' line on the filesystem each step writes, its eviction there only, the watch of a running build,
+    export or import, and the check after an import."""
+
+    def setUp(self):
+        super().setUp()
+        self.frees = {DOCKER_FS: lambda: CAPACITY - self.docker.used(),
+                      STORE_FS: lambda: CAPACITY - directory_bytes(self.bound.path), ROOT_FS: lambda: CAPACITY}
+        self.clock = [0.0]
+
+    def statvfs(self, path):
+        return SimpleNamespace(f_bavail=self.frees[self.device(path)](), f_frsize=1)
+
+    def room(self, floor):
+        return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0])
+
+    def reserve(self, root, gid, fs, budget):
+        """A live grant of `root` whose reserve lies on `fs`."""
+        store.open_path(root, gid).touch()
+        store.write_json(self.bound.path / "reserves" / ("r-%s.json" % gid),
+                         {"grant_id": gid, "fs": fs, "budget_bytes": budget, "used_bytes": 0,
+                          "marker_path": str(store.open_path(root, gid))})
+
+    def test_each_step_evicts_and_measures_its_own_filesystem_and_stops_at_the_line(self):
+        self.key(1, 4000, 100)
+        self.key(3, 4000, 200)
+        tree = self.context(2, 3000, 50)
+        self.reserve(self.roots[1], "b" * 32, DOCKER_FS, 3000)  # the neighbour's unused reserve on the daemon's fs
+        room = self.room(CAPACITY - self.docker.used() - 3000 + 1)  # one byte short of the line on DOCKER_FS
+        room.require("docker", self.docker.info["DockerRootDir"])
+        self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
+        self.assertEqual(room.take()["count"], 1)
+
+    def test_a_step_short_of_its_line_is_refused_with_the_numbers_of_its_filesystem(self):
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 10 ** 6)
+        self.reserve(self.roots[1], "c" * 32, DOCKER_FS, 10 ** 8)  # another filesystem: not in this line
+        floor = 1000
+        with self.assertRaises(ProgonError) as raised:
+            self.room(floor).require("image_store", self.bound.path / "contexts", extra=CAPACITY)
+        details = raised.exception.details
+        self.assertEqual(raised.exception.code, "image_insufficient_disk")
+        self.assertEqual(details["fs"], "image_store")
+        self.assertEqual(details["required_bytes"], floor + 10 ** 6 + CAPACITY)
+        self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
+        self.assertEqual(details["evictable_bytes"], 0)
+
+    def test_the_watch_measures_every_two_seconds_and_stops_a_step_below_its_line(self):
+        room = self.room(0)
+        watched = room.watch(lambda: None, [("docker", self.docker.info["DockerRootDir"]),
+                                            ("image_store", self.bound.path)])
+        self.assertIsNone(watched())
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)  # the store's fs now below the line
+        self.clock[0] = 1.0
+        self.assertIsNone(watched())  # not measured again within 2 s
+        self.clock[0] = 2.0
+        self.assertEqual(watched(), imagedisk.DISK_FULL)
+        self.assertEqual(room.shortage, {"fs": "image_store", "available_bytes": self.frees[STORE_FS](),
+                                         "required_bytes": 2 * CAPACITY})
+        failure = room.disk_full("app")
+        self.assertEqual((failure.code, failure.details), ("image_disk_full", {
+            "fs": "image_store", "available_bytes": self.frees[STORE_FS](), "required_bytes": 2 * CAPACITY,
+            "folder": "app"}))
+        self.assertEqual(room.watch(lambda: "cancelled", [("image_store", self.bound.path)])(), "cancelled")
+
+    def executor(self, room):
+        executor = object.__new__(imagestage._Executor)
+        executor.ctx = SimpleNamespace(root=self.roots[0], docker=self.docker, sleep=quick, now=lambda: 10 ** 6,
+                                       monotonic=lambda: self.clock[0],
+                                       image_daemon=SimpleNamespace(root_dir=lambda: self.docker.info["DockerRootDir"]))
+        executor.gid, executor.store, executor.room, executor.project = "a" * 32, self.bound, room, PROJECT
+        executor.folders, executor.resolved, executor.images = {"app": "sha256:" + "e" * 64}, {}, []
+        executor.stop = lambda: None
+        executor.logs = {"app": SimpleNamespace(write=lambda data: None)}
+        executor.at = executor.mark_done = lambda *args, **kwargs: None
+        return executor
+
+    def item(self, key):
+        return SimpleNamespace(folder="app", key=key, refs=[], neighbours={}, reach=None)
+
+    def test_a_build_its_export_and_its_import_stop_on_the_watch_and_the_import_is_checked_after(self):
+        executor = self.executor(self.room(0))
+        job = imagestage.BuildJob(executor, self.item(key_of(5)), "builder")
+        self.assertIsNone(job.stop())  # what the builder's exec, the export and daemon.load poll
+        self.reserve(self.roots[1], "b" * 32, DOCKER_FS, 2 * CAPACITY)
+        self.clock[0] = 5.0
+        self.assertEqual(job.stop(), imagedisk.DISK_FULL)
+        other, _ = self.key(1, 4000, 100)
+        with self.assertRaises(ProgonError) as raised:
+            job.after_import()  # below the line after the import, eviction cannot help
+        self.assertEqual(raised.exception.code, "image_disk_full")
+        self.assertEqual(self.keys_left(), [])  # it tried: the other key went, still short
+
+    def test_after_an_import_below_the_line_eviction_brings_it_back(self):
+        self.key(1, 4000, 100)
+        self.frees[STORE_FS] = lambda: CAPACITY  # the image store's filesystem, checked after the import too, has room
+        executor = self.executor(self.room(CAPACITY - 2000))
+        imagestage.BuildJob(executor, self.item(key_of(5)), "builder").after_import()
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(executor.room.take()["count"], 1)
+
+    def written(self):
+        """The bytes of the files in the image store, as they are written (their sizes, not their blocks)."""
+        return sum(os.path.getsize(os.path.join(directory, name))
+                   for directory, _, names in os.walk(self.bound.path) for name in names)
+
+    def test_an_oci_copy_that_crosses_the_line_stops_and_publishes_nothing(self):
+        layer = os.urandom(4 * imageoci.COPY_CHUNK)
+        image = Image(self.base, "big", [layer])  # the archive lies outside the image store
+        self.frees[STORE_FS] = lambda: CAPACITY - self.written()
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK - imageoci.COPY_CHUNK // 2  # room for 1.5 chunks
+        ticks = iter(range(0, 10 ** 6, imagedisk.WATCH_SECONDS))  # every ask measures
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: next(ticks))
+        with self.assertRaises(imagestore.Stopped) as raised:
+            imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest),
+                         stop=room.watch(imagestore.never, [("image_store", self.bound.path)]), sleep=quick)
+        self.assertEqual(raised.exception.reason, imagedisk.DISK_FULL)
+        self.assertEqual(imageoci.roots(self.bound), {})  # nothing published
+        layer_hex = image.layers[0]["digest"].split(":", 1)[1]
+        self.assertNotIn(layer_hex, self.blob_files())  # stopped within the layer's copy, before its end
+        self.assertEqual(os.listdir(imageoci.layout_path(self.bound) / "incoming"), [])  # its partial file went
+        self.assertEqual((room.shortage["fs"], room.shortage["required_bytes"]), ("image_store", floor))
+        self.assertLess(room.shortage["available_bytes"], floor)
+
+    def test_an_oci_copy_that_ends_below_the_line_evicts_before_its_root_is_published_or_publishes_nothing(self):
+        image = Image(self.base, "big", [os.urandom(2 * imageoci.COPY_CHUNK)])
+        self.frees[STORE_FS] = lambda: CAPACITY - self.written()
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK  # the copy goes one chunk below the line
+        room = self.room(floor)  # the clock stands: the watch measures once, at the copy's start
+        place = [("image_store", self.bound.path)]
+        with self.assertRaises(ProgonError) as raised:
+            imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest),
+                         stop=room.watch(imagestore.never, place), sleep=quick, check=lambda: room.after(place))
+        self.assertEqual(raised.exception.code, "image_disk_full")
+        self.assertEqual((raised.exception.details["fs"], raised.exception.details["required_bytes"]),
+                         ("image_store", floor))
+        self.assertEqual(imageoci.roots(self.bound), {})
+        other = Image(self.base, "other", [os.urandom(2 * imageoci.COPY_CHUNK)])
+        tree = self.context(2, 3 * imageoci.COPY_CHUNK, 50)  # an unused folder on the same filesystem
+        floor = CAPACITY - self.written() - imageoci.COPY_CHUNK // 2
+        room = self.room(floor)
+        imageoci.add(self.bound, other.path, imageoci.root_name("ext", other.digest),
+                     stop=room.watch(imagestore.never, place), sleep=quick, check=lambda: room.after(place))
+        self.assertFalse(imagecontext.content_path(self.bound, tree).exists())  # evicted, then the root published
+        self.assertEqual(set(imageoci.roots(self.bound)), {"ext:" + other.digest})
+        self.assertEqual(room.take()["count"], 1)
+
+    def test_present_notes_the_use_so_the_other_key_goes_first(self):
+        key_a, id_a = self.key(1, 4000, 100)  # older
+        key_b, _ = self.key(3, 4000, 200)
+        executor = self.executor(self.room(0))
+        executor.present(self.item(key_a), id_a, "present", None)
+        self.assertEqual(self.bound.read_record(key_a)["used_at"], store.iso(10 ** 6))
+        self.assertEqual(self.bound.read_record(key_b)["used_at"], store.iso(200))  # no use without a present
+        self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual(self.keys_left(), [key_a])
+
+
+if __name__ == "__main__":
+    unittest.main()

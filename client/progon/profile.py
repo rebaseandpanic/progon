@@ -10,19 +10,25 @@ import re
 import tomllib
 from pathlib import Path
 
-from . import files, registry
+from . import files
 from .errors import ProgonError
+from .snapshot import reserved as reserved_paths
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ALIAS_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 MACHINE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$")
 IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_./:@+-]{0,254}$")
+# a folder of .progon/images/: one path component that is also a component of a Docker reference
+IMAGE_BUILD_RE = re.compile(r"^(?=.{1,64}\Z)[a-z0-9]+([._-][a-z0-9]+)*\Z")
+IMAGE_BUILD_TIMEOUT = (60, 86400, 5400)  # image_build_timeout_seconds: minimum, maximum, default
 
 # Keys a kind may set, with their checker and default. [defaults] takes the same keys.
 RUN_KEYS = {
     "adapter": None,
     "image": None,
+    "image_build": None,
+    "image_build_timeout_seconds": IMAGE_BUILD_TIMEOUT[2],
     "prepare_image": True,
     "cpu": 2,
     "memory_mib": 2048,
@@ -166,6 +172,8 @@ class Fixture:
 class KindProfile:
     """One test kind of one project, fully resolved and validated."""
 
+    image_description = None  # with image_build: the fixed folders of its image (images.Description), once resolved
+
     def __init__(self, project, kind, file, root, sources, max_snapshot_mib, limits, values):
         self.project = project
         self.kind = kind
@@ -259,6 +267,10 @@ def _check_run_values(check, data, key):
             values[name] = check.string(value, path, NAME_RE)
         elif name == "image":
             values[name] = check.string(value, path, IMAGE_RE)
+        elif name == "image_build":
+            values[name] = check.string(value, path, IMAGE_BUILD_RE)
+        elif name == "image_build_timeout_seconds":
+            values[name] = check.number(value, path, IMAGE_BUILD_TIMEOUT[0], IMAGE_BUILD_TIMEOUT[1], integer=True)
         elif name in ("prepare_image", "nuget_cache", "incremental", "broker", "netrc", "git_history", "internal_network", "port_relay", "host_gateway", "buildkit"):
             values[name] = check.boolean(value, path)
         elif name == "cpu":
@@ -368,9 +380,9 @@ def load_profile(file, kind):
         dests.add(dest)
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
         source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
-        reserved = registry.reserved(file.parent, source["repo"])
-        if reserved is not None:
-            source["reserved"] = reserved  # the registry's directory in this tree: never in a snapshot nor a diff
+        reserved = reserved_paths(file.parent, source["repo"])
+        if reserved:
+            source["reserved"] = reserved  # progon's own directories: never in a snapshot nor a diff
         sources.append(source)
 
     snapshot = check.table(data.get("snapshot", {}), "snapshot")
@@ -400,6 +412,7 @@ def load_profile(file, kind):
 
     values = {key: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v)
               for key, v in RUN_KEYS.items()}
+    _resolve_image(check, kind, defaults, own)
     values.update(defaults)
     values.setdefault("workdir_as_written", values["workdir"])
     for key, value in own.items():
@@ -410,8 +423,18 @@ def load_profile(file, kind):
     where = "kind.%s" % kind
     if not values["adapter"]:
         check.fail(where + ".adapter", "is required (here or in [defaults])")
-    if not values["image"]:
-        check.fail(where + ".image", "is required (here or in [defaults])")
+    if not values["image"] and not values["image_build"]:
+        check.fail(where + ".image", "is required, or image_build (here or in [defaults])")
+    if values["image_build"]:
+        for key, refused, reason in (
+                ("image_setup", bool(values["image_setup"]), "builds on a pulled image: with image_build, put "
+                                                             "these steps in the image's Dockerfile"),
+                ("prepare_image", values["prepare_image"] is False, "is about a pulled image: an image_build image is "
+                                                                   "always the one its stage built")):
+            if refused:
+                source = where if key in own else "defaults"
+                check.fail(source + "." + key, "%s (image_build of %s)" % (
+                    reason, where if "image_build" in own else "[defaults]"))
     if values["test_timeout_seconds"] >= values["timeout_seconds"]:
         check.fail(where + ".test_timeout_seconds", "must be lower than timeout_seconds")
     if (values["broker_cpu"] or values["broker_memory_mib"]) and not (values["broker"] or values["fixture"]):
@@ -469,6 +492,25 @@ def load_profile(file, kind):
         check.fail(where + ".options.wrapper", "is supervised by the end-of-run fence of the request's Docker broker: "
                                                "set broker = true (or declare a fixture)")
     return profile
+
+
+def _resolve_image(check, kind, defaults, own):
+    """In place on the two tables: a kind's `image_build` replaces an inherited `image` and the reverse; both in
+    one table conflict; `image_build_timeout_seconds` goes with the `image_build` it is inherited with, and dropped
+    when the kind's `image` replaces that one; one with no `image_build` to apply to is refused."""
+    for table, values in (("defaults", defaults), ("kind." + kind, own)):
+        if "image" in values and "image_build" in values:
+            check.fail(table + ".image_build", "and image are both set here: a kind runs in one of them")
+    if "image_build" in own:
+        defaults.pop("image", None)
+    elif "image" in own:
+        defaults.pop("image_build", None)
+        defaults.pop("image_build_timeout_seconds", None)
+    if "image_build" in own or "image_build" in defaults:
+        return
+    for table, values in (("kind." + kind, own), ("defaults", defaults)):
+        if "image_build_timeout_seconds" in values:
+            check.fail(table + ".image_build_timeout_seconds", "is the time limit of image_build: set image_build")
 
 
 def _check_within_limits(check, where, values, limits):

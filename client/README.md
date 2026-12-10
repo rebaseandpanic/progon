@@ -18,9 +18,10 @@ progon <project> mutation --full [--baseline]       # everything; --baseline reu
 progon <project> mutation --split 4 <targets...>    # the targets in 4 runs, each its own request, as one group
 progon <project> mutation --split auto              # the diff, in as many runs as the time limit needs
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
-                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
+                   --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>] | --build-log] [--json]
+                   [-- <value>]   # --build-log is text only, not with --json
 progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] |
-                     --timeouts [<file>] | --errors [<file>] | --infra] [--json] [-- <value>]   # a value that starts with -
+                     --timeouts [<file>] | --errors [<file>] | --infra | --build-log] [--json] [-- <value>]   # a value that starts with -
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions
@@ -36,7 +37,8 @@ progon <command> --help | -h, progon help <command>               # one command'
 
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
 the git working trees, generates the runner script, acquires a grant on the VM
-with the most room, uploads the sources, starts the runner, follows live
+with the most room, for a kind with `image_build` builds its image there from `.progon/images/<name>/` (or takes
+the one the VM has), uploads the sources, starts the runner, follows live
 progress, downloads the results, parses the reports into one normalized model,
 and always releases the grant. The core is project-agnostic: a project describes itself in a
 declarative profile, and each test stack or mutation tool is an adapter:
@@ -144,6 +146,11 @@ A run command also says on stderr, once per command, each agent session variable
    directory itself; kept by a green run too), and one line each for files that did
    not arrive whole, patterns that matched nothing, or a server that takes no declared exports
    ([docs/profiles.md](docs/profiles.md), "Project files").
+   A kind with `image_build` has a line per folder of its image: `image <folder>: built <key12> in <N>s`,
+   `present <key12>` (the VM had it) or `waited <key12> <N>s` (another run on the VM built it), with
+   `, registry not checked` when the VM could not ask a base's registry; a failed build names the folder, the step
+   and at most 20 lines of its output, and a timeout whether the build or the wait for another run's build ran out
+   ([docs/profiles.md](docs/profiles.md), "Building the runner image").
 3. **Details on request**: `progon show <run> <test>` prints the assertion
    lines, the stack of the test's own goroutine or thread for a panic or a
    timeout, and the last output lines. `--failed` shows every failure that way.
@@ -207,13 +214,18 @@ A run command also says on stderr, once per command, each agent session variable
    as a note, its patterns that matched nothing), a server that does not take declared
    exports, and records the adapter could not read; then the broker's refused requests and the last
    recorded state of the grant's containers; a group's, part by part. `--json` gives any view as JSON.
+   `--build-log` (text only) prints the build log of each folder of a kind with `image_build`, as the run kept it
+   in `image/<folder>.log`, or why there is none: nothing built (the VM had the image, or another run built it),
+   a build that had not started its steps, a log that did not arrive; a group's, part by part.
 
 **While a run is going** (for an agent that started it with `--background` and
 went on with its work): `progon status <run>` prints one line, e.g.
 `as of 13:24:54 UTC: stage test; tests: 120 done, 2 failed, 5 skipped` or
 `...: stage fixture; fixture pg: waiting for ready, 25/60 s, last: ...` or
 `...; mutants: 6746/12240, 680 survived, ~2m left`, with `; broker refused N
-request(s) so far: ...` once the broker has refused a request. A run that has made no progress for 5 minutes or
+request(s) so far: ...` once the broker has refused a request. During the image stage of a kind with `image_build`
+it says `building image <folder> (step <i>/<n>, <elapsed>)`, `waiting for image <folder>: built by another run on
+this VM (<elapsed>)`, `freeing disk for image <folder> (<elapsed>)` or `image <folder>: present`. A run that has made no progress for 5 minutes or
 more (nothing it writes live changed: stage, phase, activity line or the size of its log, counters) says so after
 its stage, `...: stage test; no progress for 49m; test: Running clean tests`, as do its heartbeat lines
 (`running: test, 14404s, no progress for 49m; ...`) and a `TIMEOUT` reason; `stall_timeout_seconds` in the profile
