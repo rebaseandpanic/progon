@@ -177,16 +177,16 @@ Every key and option: [client/docs/profiles.md](client/docs/profiles.md).
 
 | Stack | Tests | Mutation |
 |---|---|---|
-| Go | ✅ `go test -json` | ✅ gomutants (diff, incremental) |
-| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ Stryker.NET (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
-| JS/TS | ✅ Vitest, Jest, Node test runner, Playwright Test · 🗓 Mocha, Deno, Bun | ✅ StrykerJS (diff, incremental) |
-| Python | ✅ unittest, pytest, Robot Framework | ✅ mutmut (diff by changed functions), Cosmic Ray (diff, incremental) |
+| Go | ✅ `go test -json` | ✅ [gomutants](https://github.com/gomutants/gomutants) (diff, incremental) |
+| .NET | ✅ `dotnet test` on VSTest or Microsoft.Testing.Platform (also MTP applications on the .NET 8/9 SDK): xUnit v2/v3, NUnit, MSTest, TUnit (tree-node filter), Expecto, Reqnroll | ✅ [Stryker.NET](https://github.com/stryker-mutator/stryker-net) (diff, incremental) on VSTest or its MTP runner (`--test-runner mtp`, e.g. TUnit) |
+| JS/TS | ✅ Vitest, Jest, Node test runner, Playwright Test · 🗓 Mocha, Deno, Bun | ✅ [StrykerJS](https://github.com/stryker-mutator/stryker-js) (diff, incremental) |
+| Python | ✅ unittest, pytest, Robot Framework | ✅ [mutmut](https://github.com/boxed/mutmut) (diff by changed functions), [Cosmic Ray](https://github.com/sixty-north/cosmic-ray) (diff, incremental) |
 | Anything else | ✅ shell adapter: exit code, TAP or JUnit XML (the reports of Gradle, Maven Surefire, cargo-nextest, PHPUnit, CTest and the Node test runner are read with their retries, todo and disabled tests) | — |
-| JVM (Java, Kotlin, Groovy) | ✅ Gradle, Maven Surefire and Failsafe (JUnit 5/6, Kotest, Spock 2) | 🗓 PIT |
-| Rust | ✅ cargo-nextest (with `cargo test --doc` for doctests), `cargo test` | 🗓 cargo-mutants (diff) |
-| PHP | ✅ PHPUnit, Pest | 🗓 Infection (diff) |
+| JVM (Java, Kotlin, Groovy) | ✅ Gradle, Maven Surefire and Failsafe (JUnit 5/6, Kotest, Spock 2) | 🗓 [PIT](https://github.com/hcoles/pitest) |
+| Rust | ✅ cargo-nextest (with `cargo test --doc` for doctests), `cargo test` | 🗓 [cargo-mutants](https://github.com/sourcefrog/cargo-mutants) (diff) |
+| PHP | ✅ PHPUnit, Pest | 🗓 [Infection](https://github.com/infection/infection) (diff) |
 | Ruby | 🗓 RSpec, Minitest | |
-| Scala | 🗓 sbt, Mill | 🗓 Stryker4s |
+| Scala | 🗓 sbt, Mill | 🗓 [Stryker4s](https://github.com/stryker-mutator/stryker4s) |
 | Dart / Flutter | 🗓 `dart test`, `flutter test` | |
 | C / C++ | 🗓 CTest, GoogleTest, Catch2 | |
 | Elixir / Erlang | 🗓 ExUnit, Common Test | |
