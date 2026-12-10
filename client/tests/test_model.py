@@ -170,11 +170,12 @@ class ImageBuildMetaTest(unittest.TestCase):
         self.assertEqual(meta["log_incomplete"], ["ci"])
 
     def test_a_failure_keeps_its_code_place_and_bounded_tail(self):
+        # the message is a field of meta.image_build.error (model.md): the summary tells a cancel by it
         stage = {"state": "failed", "error": {"code": "image_build_timeout", "message": "m", "details": {
             "folder": "base", "step": 2, "mode": "build", "tail": ["y" * 500] * 30}}}
         error = model.new_image_build("ci", stage, [])["error"]
-        self.assertEqual((error["code"], error["folder"], error["step"], error["mode"]),
-                         ("image_build_timeout", "base", 2, "build"))
+        self.assertEqual((error["code"], error["message"], error["folder"], error["step"], error["mode"]),
+                         ("image_build_timeout", "m", "base", 2, "build"))
         self.assertEqual(len(error["tail"]), 20)
         self.assertEqual(max(len(line) for line in error["tail"]), 200)
 
