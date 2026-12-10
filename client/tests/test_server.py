@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -555,6 +556,32 @@ class ImageBuildChoiceTest(unittest.TestCase):
         self.assertEqual(refusal["vm_reasons"]["vm2"]["hint"], self.HINT)  # what to set up, from the server
         self.assertEqual(refusal["never_fits"], False)
 
+    def test_each_vm_s_line_names_it_its_reason_and_the_server_s_hint_or_the_advice_in_its_place(self):
+        transport = self.mixed_pool()
+        transport.replies.update({
+            ("h3", "status"): [status(14, 60000, image_build=builder("unknown", "builder_failed",
+                                                                     "restart the builder"))],
+            ("h4", "status"): [status(4, 8192, image_build=builder("unknown", "check_unavailable"))],
+            ("h5", "status"): [status(14, 60000, image_build=builder("unavailable", "runner_is_root"))],
+            ("h6", "status"): [status(14, 60000, image_build=builder("unknown"))]})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 6), self.BUILDING, quota_wait_seconds=0)
+        parts = re.split(r"; (?=vm\d: )", caught.exception.capacity_line)
+        lines = {part.split(": ", 1)[0]: part for part in parts}
+        self.assertEqual(sorted(lines), ["vm1", "vm2", "vm3", "vm4", "vm5", "vm6"])  # each line names its VM
+        self.assertIn("update it", lines["vm1"])  # an old server
+        self.assertIn("(buildkit_image_missing)", lines["vm2"])
+        self.assertTrue(lines["vm2"].endswith("; " + self.HINT), lines["vm2"])  # the server's hint
+        self.assertIn("(builder_failed)", lines["vm3"])
+        self.assertTrue(lines["vm3"].endswith("; restart the builder"), lines["vm3"])
+        # without a hint: what to set up for a builder not set up, a retry for a passing reason
+        self.assertIn("(runner_is_root)", lines["vm5"])
+        self.assertTrue(lines["vm5"].endswith("; set it up as progon-server install.md says"), lines["vm5"])
+        self.assertIn("(check_unavailable)", lines["vm4"])
+        self.assertTrue(lines["vm4"].endswith("; retry later"), lines["vm4"])
+        # without a reason: none named
+        self.assertEqual(lines["vm6"], "vm6: cannot build project images now, a passing reason; retry later")
+
     def test_a_pool_that_cannot_build_for_good_ends_a_quota_wait_at_once(self):
         transport = FakeTransport({
             ("h1", "status"): status(14, 60000),
@@ -586,6 +613,37 @@ class ImageBuildChoiceTest(unittest.TestCase):
         chosen, _ = acquire(servers(transport), self.BUILDING)
         self.assertEqual(chosen.label, "vm2")
         self.assertEqual([host for host, _ in self.acquires(transport)], ["h1", "h2"])
+
+    def test_the_server_s_refusal_of_the_build_names_its_reason_and_hint(self):
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384, image_build=builder("ready")),
+            ("h1", "acquire"): fail("image_builder_unavailable", 10,
+                                    {"reason": "image_store_not_containerd", "hint": "use containerd"})})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), self.BUILDING, quota_wait_seconds=0)
+        refusal = caught.exception.refusal
+        self.assertEqual(refusal["code"], "image_builder_unavailable")
+        vm1 = refusal["vm_reasons"]["vm1"]
+        self.assertEqual((vm1["builder_reason"], vm1["hint"]), ("image_store_not_containerd", "use containerd"))
+        line = caught.exception.capacity_line
+        self.assertTrue(line.startswith("vm1: "), line)
+        self.assertIn("(image_store_not_containerd)", line)
+        self.assertTrue(line.endswith("; use containerd"), line)
+
+    def test_a_silent_vm_that_refuses_the_build_on_its_replay_is_forgotten(self):
+        # vm1's acquire got no reply twice; asked again with its key in the next round, it refuses: it holds no
+        # grant of the key, so nothing of it is left to reclaim when vm2 grants
+        transport = FakeTransport({
+            ("h1", "status"): status(14, 60000, image_build=builder("ready")),
+            ("h2", "status"): [status(0, 0, image_build=builder("ready")),
+                               status(8, 16384, image_build=builder("ready"))],
+            ("h1", "acquire"): [RESET, RESET, fail("image_builder_unavailable", 10, {"reason": "builder_failed"})],
+            ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        choice = server.Choice()
+        chosen, _ = acquire(servers(transport), self.BUILDING, quota_wait_seconds=600, clock=Clock(), choice=choice)
+        self.assertEqual(chosen.label, "vm2")
+        self.assertEqual([host for host, _ in self.acquires(transport)], ["h1", "h1", "h1", "h2"])
+        self.assertEqual(choice.silent, {})
 
 
 class DrainTest(unittest.TestCase):
@@ -629,6 +687,15 @@ class DrainTest(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn("vm1: draining (docker upgrade)", lines[0])
         self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")])
+
+    def test_a_wait_that_ends_with_every_vm_drained_is_an_expired_wait(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(8, 16384, draining=drained())})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=25, clock=clock)
+        refusal = caught.exception.refusal
+        self.assertEqual((refusal["code"], refusal["quota_wait_expired"]), ("draining", True))
+        self.assertGreaterEqual(clock.now - 1000.0, 25)
 
     def test_a_drain_keeps_the_wait_going_beside_a_vm_that_can_never_fit(self):
         clock = Clock()
