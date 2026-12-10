@@ -497,6 +497,11 @@ class ImageToolsTest(ScriptCase):
         self.assertEqual(self.missing(), [("baseline", ("git", "patch"))])
         self.assertIn("git or patch for the baseline", script.missing_tools_reason(self.missing()))
 
+    def test_several_lacks_are_named_in_one_list(self):
+        self.assertEqual(script.missing_tools_reason([("runner", ("mkdir",)), ("since", ("git",))]),
+                         "%s: the image lacks mkdir, git for --since; %s"
+                         % (errors.IMAGE_TOOLS_MISSING, errors.IMAGE_TOOLS_HINT))
+
     def test_a_baseline_with_patch_and_without_git_passes_the_check(self):
         result = self.run_with(self.bin_with(list(RUNNER_UTILITIES) + ["patch"]),
                                baseline_patch=str(self.root / "base.patch"))
