@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.23.1 - 2026-12-10
 
 - Fixed: a gomutants run whose baseline (its second run of the tests, after the coverage run) fails is `FAILED`, a failed test `baseline test run` of the initial run, with `mutation: not run`, and names the tests that failed: gomutants discards that run's output, so the runner runs the same go test again into `results/gomutants/baseline-rerun.log` (skipped, with the reason, under `--integration`, `--config` or a `.gomutants.yml` that sets tags, test flags or `integration`); it was an infrastructure failure with only `baseline test failed: exit status 1` (progon-247)
 - Fixed: gomutants stopped by an error of its own before its first mutant gives the same verdict whatever its version, an infrastructure failure with the tail of its console; with a version whose cache progon does not read it was `NOT GREEN (no mutant measured)`, which named the cache and not the error (progon-247)
