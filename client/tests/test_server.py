@@ -630,6 +630,25 @@ class ImageBuildChoiceTest(unittest.TestCase):
         self.assertIn("(image_store_not_containerd)", line)
         self.assertTrue(line.endswith("; use containerd"), line)
 
+    def test_the_server_s_refusal_of_the_build_passes_or_lasts_by_its_reason(self):
+        # protocol §status image_build: builder_failed and check_unavailable pass (`unknown`), the others last
+        # (`unavailable`); a refusal that names no reason is taken as one that may pass
+        for details, state, builder_reason in (
+                ({"reason": "image_store_not_containerd"}, "unavailable", "image_store_not_containerd"),
+                ({"reason": "builder_failed"}, "unknown", "builder_failed"),
+                ({"reason": "check_unavailable"}, "unknown", "check_unavailable"),
+                ({}, "unknown", None)):
+            with self.subTest(details=details):
+                transport = FakeTransport({
+                    ("h1", "status"): status(8, 16384, image_build=builder("ready")),
+                    ("h1", "acquire"): fail("image_builder_unavailable", 10, details)})
+                with self.assertRaises(Refused) as caught:
+                    acquire(servers(transport, 1), self.BUILDING, quota_wait_seconds=0)
+                refusal = caught.exception.refusal
+                self.assertEqual(refusal["code"], "image_builder_unavailable")
+                vm1 = refusal["vm_reasons"]["vm1"]
+                self.assertEqual((vm1["state"], vm1["builder_reason"]), (state, builder_reason))
+
     def test_a_silent_vm_that_refuses_the_build_on_its_replay_is_forgotten(self):
         # vm1's acquire got no reply twice; asked again with its key in the next round, it refuses: it holds no
         # grant of the key, so nothing of it is left to reclaim when vm2 grants
