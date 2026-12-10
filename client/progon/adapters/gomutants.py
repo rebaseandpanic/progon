@@ -331,7 +331,10 @@ class GomutantsAdapter(MutationAdapter):
             except (OSError, ValueError) as exc:
                 problems.append("its own report cannot be read: %s" % exc)
         baseline = bool((selection or {}).get("baseline"))
-        if result is None and baseline and decision == ENABLED:
+        # a cache is this run's results only when gomutants got to its mutants: before them the kept cache is the
+        # one the run was given, and a fatal error is the tool's failure, whatever its version and the run's state
+        reached = reached_mutants(stream, report_dir.parent / MUTANTS_FILE)
+        if result is None and baseline and decision == ENABLED and reached:
             # the kept cache this run updated, against the one it was given (sent with the snapshot): read_cache
             restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
             try:
@@ -341,7 +344,7 @@ class GomutantsAdapter(MutationAdapter):
                 used.append("../" + STATE_RESULTS + "/" + CACHE)
             except (OSError, ValueError) as exc:
                 problems.append("the kept cache cannot be read: %s" % exc)
-        elif result is None:
+        elif result is None and reached:
             try:
                 result = read_cache(report_dir / RUN_CACHE, stream)
                 used.append(RUN_CACHE)
@@ -361,7 +364,7 @@ class GomutantsAdapter(MutationAdapter):
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
         if result is None:
-            if decision == DISABLED and reached_mutants(stream, report_dir.parent / MUTANTS_FILE):
+            if decision == DISABLED and reached:
                 # nothing was kept on the way: the line that says why stays with whatever is left (a fatal error
                 # before the first mutant loses nothing to it, and is the tool's failure, as with any version)
                 problems.append("the run ended before gomutants' reports and its results were not kept on the way "
@@ -431,10 +434,10 @@ def plan_size(stream):
 
 
 def reached_mutants(stream, counter):
-    """Whether gomutants got to its mutants: it found them (`N found`), tested one (a `[N/M]` line) or the live
-    counter (`counter`, a file) has counted them."""
-    return (bool(FOUND_RE.search(stream)) or any(map(PROGRESS_RE.match, stream.splitlines()))
-            or Path(counter).is_file())
+    """Whether gomutants got to its mutants: it found them (`N found`), reused results of them from its cache, tested
+    one (a `[N/M]` line) or the live counter (`counter`, a file) has counted them."""
+    return (bool(FOUND_RE.search(stream)) or bool(REUSED_RE.search(stream))
+            or any(map(PROGRESS_RE.match, stream.splitlines())) or Path(counter).is_file())
 
 
 def read_own_report(path):

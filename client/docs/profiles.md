@@ -1209,7 +1209,8 @@ Notes per tool:
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
-  infrastructure failure with the tail of its console, whatever its version.
+  infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was
+  given is the earlier run's then, not read as this run's).
 - gomutants, a failed baseline: before any mutant gomutants runs the tests twice, for coverage and then for its
   baseline (`go test -count=1 [-tags=T] <targets> <test flags>`), whose output it discards: the console has only
   `gomutants: baseline test failed: <error>`. progon makes it a failed test of the initial run, `gomutants` `baseline

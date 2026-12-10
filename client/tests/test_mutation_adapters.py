@@ -255,6 +255,21 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertIsNone(collected[0][2])
         self.assertEqual(collected[1], collected[0])
 
+    def test_a_kept_cache_is_no_result_of_a_run_that_stopped_before_its_mutants(self):
+        # a --baseline run is given the kept cache before gomutants starts: when gomutants stops before its first
+        # mutant, that cache holds the earlier run's results, not this run's, whatever the version
+        cache = (GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text()
+        collected = []
+        for channel in ("enabled", "disabled: gomutants v0.8.0 is not a version whose cache progon reads (v0.7.5)"):
+            report = self.copy(GOMUTANTS_BASELINE)
+            (report / "progon-channel.txt").write_text(channel + "\n")
+            for directory in (report.parent / "progon" / "state", report.parent.parent / "src" / ".progon-run" / "state"):
+                directory.mkdir(parents=True)
+                (directory / "gomutants-cache.json").write_text(cache)
+            collected.append(GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True}))
+        self.assertIsNone(collected[0][2])
+        self.assertEqual(collected[1], collected[0])
+
     def test_a_cache_that_changed_while_read_is_partial_with_the_reason(self):
         from progon.adapters.base import Export
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
