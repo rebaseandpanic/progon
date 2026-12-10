@@ -369,6 +369,9 @@ class ImageBuildTest(unittest.TestCase):
         reason = self.refused(self.write(defaults='image = "golang:1.27"', unit="image_build_timeout_seconds = 600"))
         self.assertIn("kind.unit.image_build_timeout_seconds", reason)
         self.assertIn("set image_build", reason)
+        # one in [defaults] with no image_build to go with is named by its own table
+        reason = self.refused(self.write(defaults='image = "golang:1.27"\nimage_build_timeout_seconds = 600'))
+        self.assertIn("defaults.image_build_timeout_seconds", reason)
 
     def test_neither_image_nor_image_build_is_refused(self):
         self.assertIn("kind.unit.image", self.refused(self.write()))
