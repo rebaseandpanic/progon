@@ -3616,7 +3616,65 @@ class ShowBuildLogTest(unittest.TestCase):
         self.assertIn("did not arrive", out)
 
     def test_a_run_without_the_stage_says_so(self):
-        self.assertIn("no image stage", self.run_with(None))
+        out = self.run_with(None)
+        self.assertIn("no image stage", out)
+        self.assertTrue(out.startswith("run demo-unit-1 has no image stage"), out)
+
+    def fresh(self):
+        shutil.rmtree(self.config.runs_dir / "demo-unit-1", ignore_errors=True)
+
+    def test_an_empty_log_is_said_empty_unless_the_failed_build_had_not_started_its_steps(self):
+        empty = [{"folder": "ci", "size": 0, "kept": 0, "complete": True}]
+        for name, stage, after in (
+                ("built", {"state": "succeeded", "images": [self.image("built")]}, "(the log is empty)"),
+                ("failed at a step", {"state": "failed", "error": {"code": "image_build_failed", "details": {
+                    "folder": "ci", "step": 2, "mode": "build"}}}, "(the log is empty)"),
+                ("refused before its steps", {"state": "failed", "error": {"code": "image_base_not_found",
+                                                                           "details": {"folder": "ci"}}},
+                 "(the build had not started its steps)")):
+            with self.subTest(name):
+                self.fresh()
+                lines = self.run_with(stage, empty, {"ci": b""}).splitlines()
+                heading = next(i for i, line in enumerate(lines) if line.startswith("== image ci: "))
+                self.assertEqual(lines[heading + 1:], [after])
+
+    def test_the_folder_a_failure_names_or_else_the_final_one_is_not_built(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {"folder": "base"}}}
+        out = self.run_with(stage, [{"folder": "base", "size": 4, "kept": 4, "complete": True}], {"base": b"#1 x"})
+        self.assertIn("== image base: not built (image_build_failed) ==", out.splitlines())
+        self.fresh()
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 4, "kept": 4, "complete": True}], {"ci": b"#1 x"})
+        self.assertIn("== image ci: not built (image_build_failed) ==", out.splitlines())
+        self.assertNotIn("result not reported", out)
+
+    def test_every_folder_of_a_failed_stage_is_listed_also_without_its_log(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {
+            "folder": "ci", "step": 4, "tail": ["make: Error 2"]}}}
+        out = self.run_with(stage, [{"folder": "base", "size": 50, "kept": 0, "complete": True, "error": "lost"}])
+        self.assertEqual(out.splitlines(),
+                         ["image base: result not reported (the stage failed); the full build log did not arrive",
+                          "image ci: not built (image_build_failed); the full build log did not arrive",
+                          "  | make: Error 2"])
+
+    def test_present_and_waited_each_say_which_and_every_folder_follows(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("present", "base"), self.image("waited")]})
+        self.assertEqual(out.splitlines(),
+                         ["image base: no build in this run (the VM had the image), key " + "k" * 64,
+                          "image ci: no build in this run (another run on the VM built it), key " + "k" * 64])
+
+    def test_a_log_that_is_not_utf_8_is_shown(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                            [{"folder": "ci", "size": 12, "kept": 12, "complete": True}], {"ci": b"#1 RUN x\n\xff\xfe\n"})
+        self.assertIn("#1 RUN x", out.splitlines())
+        self.assertIn("�", out)
+
+    def test_a_log_kept_in_part_says_so_in_its_heading(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {"folder": "ci", "step": 2}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 64, "kept": 14, "complete": True}],
+                            {"ci": b"#2 RUN make\nx\n"})
+        self.assertIn("== image ci: not built (image_build_failed), log incomplete (14 of 64 bytes) ==",
+                      out.splitlines())
 
     def test_the_build_log_is_text_only_and_json_is_refused(self):
         self.run_with({"state": "succeeded", "images": [self.image("built")]},
