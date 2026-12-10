@@ -1,6 +1,7 @@
 """The completion summary and the `progon show` views."""
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -320,7 +321,7 @@ def summary_lines(report):
         kind = _failure_kind(stage)
         text = "%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown"))
         if stage.get("log"):
-            text += " log=%s" % stage["log"]
+            text += " log=%s" % on_disk(stage["log"])  # a summary built again later: the raw results may be gone
         lines.append(text)
         lines += ["  | " + line for line in stage_tail(stage, SUMMARY_TAIL_LINES)]
     if failed_stages:
@@ -375,7 +376,7 @@ def infra_lines(report):
         lines.append("%s: stage=%s reason=%s" % (kind, stage["name"], stage.get("reason", "unknown")))
         if stage.get("log"):
             tail = stage.get("tail") or []
-            lines.append("log %s, its last %d line(s):" % (stage["log"], len(tail)))
+            lines.append("log %s, its last %d line(s):" % (on_disk(stage["log"]), len(tail)))
             lines += ["  " + line for line in stage_tail(stage, SHOW_TAIL_LINES, drop_reason=False)]
     lines += data_lines(report)
     broker = meta.get("broker")
@@ -654,6 +655,12 @@ def find_tests(report, ref):
     return [t for t in tests if ref in "%s %s" % (model.suite_key(t), t["name"])]
 
 
+def on_disk(path):
+    """A path `show` names, with ` (not on disk)` when nothing is there: a run's raw results can be removed after it
+    ended (orchestrate._cleanup)."""
+    return str(path) if os.path.lexists(path) else "%s (not on disk)" % path
+
+
 def test_detail_lines(test, results=None):
     """The lines `progon show` prints for a test. `results`: the run's local results directory, under which the
     test's attachments (`extra.attachments`: traces, screenshots) are named."""
@@ -676,7 +683,7 @@ def test_detail_lines(test, results=None):
     attachments = (test.get("extra") or {}).get("attachments") or []
     if attachments:
         lines.append("attachments:")
-        lines += ["  " + (str(Path(results) / a) if results else a) for a in attachments]
+        lines += ["  " + (on_disk(Path(results) / a) if results else a) for a in attachments]
     return lines
 
 

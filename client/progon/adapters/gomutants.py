@@ -63,7 +63,7 @@ RUN_CACHE = "gomutants-run-cache.json"  # the cache of a run without --baseline:
 OWN_REPORT = "gomutants.json"
 STATE_RESULTS = "progon/state"  # the state directory under the results (progon.state.RESULTS_DIR)
 SNAPSHOT_STATE = ".progon-run/state"  # the state the run was given, in the local snapshot
-SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4")  # versions whose cache progon reads (gomutants --version)
+SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4", "v0.7.5")  # versions whose cache progon reads (gomutants --version)
 VERSION_FILE = "gomutants-version.txt"  # the first line of `gomutants --version`, written by the runner before the run
 CACHE_MARK = "--cache=@PROGON_GM_CACHE@"
 

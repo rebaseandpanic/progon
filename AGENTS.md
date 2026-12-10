@@ -21,13 +21,17 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   generated runner script), `server` (protocol client: transport, VM choice,
   grant calls), `orchestrate` (the run flow), `live`, `model` (normalized
   results), `summary`, `store` (run directories), `baseline`, `since`,
+  `retention` (the run cache: what of old runs is removed, `progon clean`, the free-space check),
   `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
   `diagnostics`, `errors`, `help`, `images` (the folders of `.progon/images/`: selection, `tree`, archive, the chain),
   `dockerfile` (the client's copy of the server's Dockerfile parser, held to it by one corpus in both `tests/fixtures/dockerfile/`), `stats` (`progon stats`: the poll of the VMs,
   the pool, its output), `install` (how progon runs: pyz, package,
-  checkout, and how each updates).
+  checkout, and how each updates), `pyzimage` (a pyz runs from the image of its
+  archive read at its start, so replacing the file cannot break it; standard
+  library only, executed before the package exists; `client/scripts/pyz-main.py`
+  is the pyz's `__main__.py` that installs it).
 - `client/progon/adapters/` — one module per test stack or mutation tool,
   registered in `client/progon/adapters/__init__.py`, with its `*.awk` progress
   scripts. The core never parses a tool's report. `place.py` is the adapters'

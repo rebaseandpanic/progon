@@ -26,6 +26,28 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - A profile with `image_build` needs this client (an older one refuses the unknown key) and VMs whose progon-server builds project images (`image_build` in `status`); kinds without it run on every VM as before (progon-164)
 
+### 0.22.3 - 2026-12-10
+
+- Fixed: a gomutants v0.7.5 run (its latest release, which progon installs by default) again keeps its results on the way in a cache progon reads, so a run that dies keeps the mutants measured so far; it ran with `--cache=off` and a run that ended before gomutants' reports kept none (progon-247)
+
+### 0.22.2 - 2026-12-09
+
+- Fixed: the client's test suite no longer fails when a run's lines cross a second between the two runs a test compares (the outcome delivery tests compared wall-clock times). The client itself is the same as 0.22.1, which was tagged but not released because its CI failed on this (progon-136)
+
+### 0.22.1 - 2026-12-09
+
+- Fixed: a progon running from a pyz (`progon wait`, a background run's supervisor, any long command) no longer fails with `ZipImportError`, a zlib error or `SyntaxError`, or loads code of another build, when `progon update` or another command's auto-update replaces progon.pyz while it runs: a pyz now reads its archive once at its start and runs its modules and files from that copy, and a background run gets the copy of the command that started it; a process started from an older pyz is still exposed until it ends (progon-170)
+
+### 0.22.0 - 2026-12-08
+
+- Fixed: the client's run cache (`~/.cache/progon/runs`, `groups`) no longer grows without limit and fills the disk: the raw results of a run (`results/`, `server/`, `run.json`, a source snapshot left behind) are removed once it ended more than `run.keep_results_days` ago (`PROGON_KEEP_RESULTS_DAYS`, default 2), and a whole run, or a split run's group with its parts, once it ended more than `run.keep_days` ago (`PROGON_KEEP_DAYS`, default 14), keeping the 5 newest of each project and kind and never touching a run still going; what the history marks of accepted mutants (`killed <run>`, `history unverifiable`) read of a run or group is kept in `<home>/evidence/<project>/<kind>.json` before it is removed whole, so a mark stays when its run goes; a run makes that pass before it starts, at most once an hour, within about 10 s, and says on stderr what it removed; the new command `progon clean [--dry-run] [--days N]` makes it at once; a run whose disk has less free space than its snapshots and 1 GiB is refused with exit 2 (stage `snapshot`) after a pass, before a grant is requested, instead of failing with ENOSPC while it prepares (progon-151)
+- Fixed: `progon show` marks a stage's log or a test's attachment that is no longer in the run directory with `(not on disk)` (`--failed`, `--infra`, `<test>`, the same of a group, and the `log=` of a summary built again for `show`, `status` and `wait`), instead of naming it as if it could be opened: a green run without `--keep` drops its raw results (progon-151)
+- Changed: `clean` is now a command: a profile named `clean.toml` cannot be run (`progon check clean <kind>` says to rename it) and `progon clean <kind>` is the command's usage error with that reminder; rename such a profile before updating (progon-151)
+
+#### Upgrade notes
+
+- `clean` is now a command: rename a profile named `.progon/clean.toml` before updating the client (progon-151)
+
 ### 0.21.0 - 2026-12-08
 
 - Added: `progon stats [--full] [--json] [--since P]` asks every VM at once (each within 15 s, with this machine's base) what the pool did in a window (`<N>h`, `<N>d`, `<N>w` or `YYYY-MM-DD`, default `7d`): at most 6 lines of runs and each VM's share, waits, verdict shares and yours, with the marks of VMs that gave no answer; `--full` and `--json` add the aggregates by project, kind and base and the grants; exit 0 with any VM's answer, 2 with none, 64 for a wrong argument (progon-136)
@@ -329,6 +351,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - A root of an older server on the same Docker daemon publishes no disk reserve in the image store, so the image steps of the newer roots leave no room for that root's grants (server/docs/protocol.md §4 "Disk reserves") (progon-164)
 - Project images need a VM set up for them: `buildkit_image`, a non-root runner with subordinate ids, unprivileged user namespaces and Docker's containerd image store; `progon-server status` names what is missing in `image_build` (server/docs/install.md §1) (progon-164)
 - A rollback to an older server leaves the key images `progon-image:<key>` and the image store on the VM: server/docs/install.md "Rollback" says how to remove them or what keeping them means (progon-164)
+
+### 0.12.1 - 2026-12-08
+
+- Fixed: the server's test suite runs again with `python3 -m unittest discover -s tests -t .` from `server/`, as CI runs it: the stats tests imported their helpers by a path only progon's own runner resolved. The server itself is the same as 0.12.0, which was tagged but not released because its CI failed on this (progon-136)
 
 ### 0.12.0 - 2026-12-08
 

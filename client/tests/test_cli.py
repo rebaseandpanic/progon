@@ -25,7 +25,7 @@ from unittest import mock
 
 from progon import model, store
 from progon.cli import _parse_run_args, _show_skipped, cmd_list, cmd_show, cmd_wait, main
-from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, UsageError
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError, UsageError
 from tests.prepared_runner import HANG_GUARD_SECONDS, OBSERVE_STEP, runner_in, seen_in_prepare
 from tests.test_auto_update import assert_warned, assert_warned_once
 
@@ -92,6 +92,7 @@ class ShowSkippedTest(unittest.TestCase):
 
 class Config:
     def __init__(self, root):
+        self.home = root  # the run cache's kept evidence (acceptance.history)
         self.runs_dir = root / "runs"
         self.groups_dir = root / "groups"
         self.runs_dir.mkdir()
@@ -135,6 +136,21 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
                                  "demo-integ-2  integ  exit=1 FAILED  11s  vm2"])
 
+    def test_list_leaves_out_a_run_the_run_cache_cleanup_removed_meanwhile(self):
+        from progon import cli
+        real = cli._run_line
+
+        def removed(run_dir):
+            if run_dir.name == "demo-integ-2":
+                shutil.rmtree(run_dir)
+            return real(run_dir)
+
+        with mock.patch.object(cli, "_run_line", side_effect=removed):
+            code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
+                                 "demo-unit-1  unit  exit=0 GREEN  10s  vm1"])
+
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
         self.assertEqual(code, 1)
@@ -144,6 +160,143 @@ class ListAndWaitTest(unittest.TestCase):
 
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
+    def test_wait_for_several_says_which_the_run_cache_cleanup_removed_meanwhile(self):
+        from progon import cli
+        real = cli._resolve_ref
+
+        def resolved_then_removed(config, ref):
+            found = real(config, ref)
+            if ref == "demo-integ-2":
+                shutil.rmtree(found[1])
+            return found
+
+        with mock.patch.object(cli, "_resolve_ref", side_effect=resolved_then_removed), \
+                mock.patch("time.sleep", side_effect=AssertionError("waited for a run that is gone")):
+            code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("run demo-integ-2 is no longer in the run cache", lines)
+        self.assertEqual(lines[-1], "1 ended: demo-unit-1 exit=0; no longer in the run cache: demo-integ-2")
+
+    def test_wait_for_several_does_not_take_a_run_removed_while_it_was_read_for_ended(self):
+        from progon import cli
+        real = cli._ended
+
+        def read_then_removed(config, kind, path):
+            code = real(config, kind, path)
+            if path.name == "demo-integ-2":
+                shutil.rmtree(path)
+            return code
+
+        with mock.patch.object(cli, "_ended", side_effect=read_then_removed):
+            code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("run demo-integ-2 is no longer in the run cache", lines)
+        self.assertNotIn("progon demo integ: summary of demo-integ-2", lines)
+
+    def test_wait_for_a_group_removed_while_its_parts_are_read_gives_no_verdict(self):
+        from progon import cli, group
+        group_dir = self.config.groups_dir / "demo-g"
+        group_dir.mkdir()
+        (group_dir / group.GROUP_FILE).write_text("{}")
+
+        def read_then_removed(config, info):
+            shutil.rmtree(group_dir)
+            return []
+
+        with mock.patch.object(group, "load", return_value={"group_id": "demo-g", "parts": []}), \
+                mock.patch.object(group, "parts_of", side_effect=read_then_removed):
+            with self.assertRaisesRegex(ProgonError, "group demo-g is no longer in the run cache"):
+                cli._wait_group(self.config, group_dir)
+
+    def removed_while_parts_are_read(self):
+        from progon import group
+        group_dir = self.config.groups_dir / "demo-g"
+        group_dir.mkdir()
+        (group_dir / group.GROUP_FILE).write_text("{}")
+
+        def read_then_removed(config, info):
+            shutil.rmtree(group_dir)
+            return []
+
+        return group_dir, mock.patch.object(group, "load", return_value={"group_id": "demo-g", "parts": []}), \
+            mock.patch.object(group, "parts_of", side_effect=read_then_removed)
+
+    def test_status_and_show_of_a_group_removed_while_its_parts_are_read_give_no_verdict(self):
+        from progon import cli
+        for command in (cli._group_status, lambda config, path, as_json: cli._show_group(
+                config, path, cli._Selector.parse([]), as_json)):
+            group_dir, load, parts = self.removed_while_parts_are_read()
+            with load, parts, self.assertRaisesRegex(ProgonError, "group demo-g is no longer in the run cache"):
+                command(self.config, group_dir, False)
+
+    def test_list_leaves_out_a_group_removed_while_its_parts_are_read(self):
+        _, load, parts = self.removed_while_parts_are_read()
+        with load, parts:
+            code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        self.assertFalse([line for line in lines if line.startswith("demo-g")])
+
+    def test_the_state_of_a_run_removed_meanwhile_is_none(self):
+        self.assertEqual(store.read_state(self.config.runs_dir / "gone"), {})
+
+    def test_last_is_the_newest_run_whatever_else_is_in_the_runs_directory(self):
+        (self.config.runs_dir / "not-a-run").mkdir()
+        (self.config.runs_dir / "stray.txt").write_text("")
+        self.assertEqual(store.resolve_run(self.config.runs_dir, "last").name, "demo-unit-3")
+
+    def test_a_summary_written_at_the_end_marks_a_log_the_raw_cleanup_removed(self):
+        from progon import cli
+        run_dir = self.config.runs_dir / "demo-integ-2"
+        log = run_dir / "results" / "fixture.log"
+        report = model.read_report(run_dir / "report.json")
+        report["stages"].append(model.new_stage("fixture", "fail", "exit 1", str(log)))
+        model.write_report(run_dir / "report.json", report)
+        (run_dir / "summary.txt").write_text("infrastructure failure: stage=fixture reason=exit 1 log=%s\n" % log)
+        self.assertEqual(cli._run_summary_text(self.config, run_dir),
+                         "infrastructure failure: stage=fixture reason=exit 1 log=%s (not on disk)" % log)
+        log.parent.mkdir()
+        log.write_text("pg\n")
+        self.assertEqual(cli._run_summary_text(self.config, run_dir),
+                         "infrastructure failure: stage=fixture reason=exit 1 log=%s" % log)
+
+    def test_wait_for_a_run_the_run_cache_cleanup_removed_meanwhile_ends(self):
+        from progon import cli
+        from progon.errors import ProgonError
+        run_dir = self.config.runs_dir / "demo-unit-1"
+        shutil.rmtree(run_dir)
+        with mock.patch("time.sleep", side_effect=AssertionError("waited for a run that is gone")):
+            with self.assertRaises(ProgonError) as caught:
+                cli._wait_run(self.config, run_dir)
+        self.assertEqual(caught.exception.reason, "run demo-unit-1 is no longer in the run cache")
+
+
+class ShowPathsNotOnDiskTest(unittest.TestCase):
+    """`show` names where a stage's log and a test's attachments are; one the run directory no longer holds (removed
+    with the raw results) is marked so, not given as if it could be opened."""
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        self.config = Config(root)
+        test = model.new_test("TestA", model.FAILED, ["p"])
+        test["extra"] = {"attachments": ["go/trace.zip", "go/shot.png"]}
+        self.run_dir = finished_run(self.config, "demo-unit-1", "unit", 1, [test], 10, "vm1")
+        self.results = self.run_dir / "results"
+        (self.results / "go").mkdir(parents=True)
+        (self.results / "go" / "trace.zip").write_text("zip")
+        report = model.read_report(self.run_dir / "report.json")
+        report["stages"] = [model.new_stage("test", "fail", "exit 1", self.results / "go" / "stream.log")]
+        model.write_report(self.run_dir / "report.json", report)
+
+    def test_failed_marks_what_is_not_on_disk_and_only_that(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cmd_show(self.config, ["demo-unit-1", "--failed"]), 0)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines[0], "stage test failed: exit 1 (log %s (not on disk))" % (self.results / "go" / "stream.log"))
+        self.assertIn("  %s" % (self.results / "go" / "trace.zip"), lines)
+        self.assertIn("  %s (not on disk)" % (self.results / "go" / "shot.png"), lines)
 
 
 class LastOfASplitRunTest(unittest.TestCase):
@@ -263,6 +416,7 @@ class StopOfASplitRunTest(unittest.TestCase):
         with mock.patch.object(cli, "_resolve", return_value=(profile, adapter, {"targets": []}, None)), \
                 mock.patch.object(cli, "_plan", return_value=plan), \
                 mock.patch.object(cli, "auto_update"), \
+                mock.patch.object(cli, "_clean_cache"), \
                 mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
                 mock.patch("progon.orchestrate.start_background", side_effect=start_background), \

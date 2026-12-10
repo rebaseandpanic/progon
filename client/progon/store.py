@@ -14,6 +14,8 @@ Each run lives in `<home>/runs/<run-id>/`:
 
 A split run (progon.group) is a group in `<home>/groups/<group-id>/group.json`
 whose parts are runs named `<group-id>-p<n>`.
+
+progon.retention removes the raw files of old runs, and old runs and groups whole.
 """
 
 import contextlib
@@ -157,8 +159,11 @@ def advance_state(run_dir, status, **fields):
 
 
 def read_state(run_dir):
-    path = Path(run_dir) / "state.json"
-    return read_json(path) if path.is_file() else {}
+    """The run's state, {} when it has none (yet, or no longer: the run cache's cleanup may remove the run meanwhile)."""
+    try:
+        return read_json(Path(run_dir) / "state.json")
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
 
 
 def resolve_run(runs_dir, ref):
@@ -166,8 +171,13 @@ def resolve_run(runs_dir, ref):
     runs_dir = Path(runs_dir)
     if not runs_dir.is_dir():
         raise UsageError("no runs yet in %s" % runs_dir)
-    runs = sorted((p for p in runs_dir.iterdir() if (p / "plan.json").is_file()),
-                  key=lambda p: (p / "plan.json").stat().st_mtime)
+    dated = []
+    for path in runs_dir.iterdir():
+        try:
+            dated.append(((path / "plan.json").stat().st_mtime, path))
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # not a run, or one the run cache's cleanup removed meanwhile
+    runs = [path for _, path in sorted(dated)]
     if ref == "last":
         if not runs:
             raise UsageError("no runs yet in %s" % runs_dir)

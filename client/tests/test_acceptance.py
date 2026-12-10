@@ -67,7 +67,7 @@ class Runs:
         self.root = Path(tempfile.mkdtemp()).resolve()
         test.addCleanup(shutil.rmtree, self.root)
         self.home = self.root / "home"
-        self.config = SimpleNamespace(runs_dir=self.home / "runs", groups_dir=self.home / "groups")
+        self.config = SimpleNamespace(runs_dir=self.home / "runs", groups_dir=self.home / "groups", home=self.home)
         self.config.runs_dir.mkdir(parents=True)
         self.config.groups_dir.mkdir(parents=True)
 
@@ -1039,6 +1039,158 @@ class RunHistoryTest(HistoryCase):
         self.assertEqual(self.marks(undated), {})
         self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
         self.assertEqual(self.marks(undated), {undated["id"]: ("killed", "demo-k")})
+
+
+class KeptEvidenceTest(HistoryCase):
+    """What the run cache's cleanup keeps of a run or group it removes whole (acceptance.keep_evidence): the history
+    marks of accepted mutants read it as they read the run itself."""
+
+    def keep(self, unit_kind, path):
+        return acceptance.keep_evidence(self.runs.config, unit_kind, path)
+
+    def evidence_file(self):
+        return acceptance.evidence_path(self.runs.home, "demo", "mutation")
+
+    def test_a_kill_and_an_unverifiable_run_tell_the_same_once_their_runs_are_gone(self):
+        killed, unsure = dated(1, T0), dated(2, T0)
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(7, "Killed"), fingerprint=None)])
+        before = self.marks(killed, unsure)
+        self.assertEqual(before, {killed["id"]: ("killed", "demo-k"), unsure["id"]: "history unverifiable"})
+        for run_dir in (kill, bare):
+            self.assertTrue(self.keep("run", run_dir))
+            shutil.rmtree(run_dir)
+        self.assertEqual(self.marks(killed, unsure), before)
+        self.assertEqual(self.marks(dated(1, T0 + 30)), {})  # a kept run is later than an entry by its time too
+
+    def test_a_group_tells_the_same_once_it_is_gone(self):
+        accepted = dated(1, T0)
+        directory = self.runs.group("demo-g", [("finished", [numbered(1, "Timeout")], "full"),
+                                               ("finished", [numbered(2, "Survived")], "full")])
+        for number in (1, 2):
+            self.finished(self.runs.config.runs_dir / ("demo-g-p%d" % number), T0 + 10 * number)
+        self.assertTrue(self.keep("group", directory))
+        shutil.rmtree(directory)
+        for number in (1, 2):
+            shutil.rmtree(self.runs.config.runs_dir / ("demo-g-p%d" % number))
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("timeout", "demo-g")})
+
+    def test_a_run_that_measured_nothing_a_mark_is_made_of_keeps_nothing(self):
+        survived = self.finished_run("demo-s", T0 + 10, [numbered(1, "Survived")])
+        running = self.runs.run("demo-r", "running")
+        self.assertTrue(self.keep("run", survived))
+        self.assertTrue(self.keep("run", running))
+        self.assertFalse(self.evidence_file().exists())
+
+    def test_a_fingerprint_measured_again_keeps_only_its_latest_run(self):
+        accepted = dated(1, T0)
+        first = self.finished_run("demo-a", T0 + 10, [numbered(1, "Killed")])
+        second = self.finished_run("demo-b", T0 + 20, [numbered(1, "Timeout")])
+        for run_dir in (second, first, first):  # in any order, and the same run twice
+            self.assertTrue(self.keep("run", run_dir))
+            shutil.rmtree(run_dir, ignore_errors=True)
+        kept = store.read_json(self.evidence_file())
+        self.assertEqual([kill[1:3] for kill in kept["kills"]], [["Timeout", "demo-b"]])
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("timeout", "demo-b")})
+
+    def test_projects_and_kinds_whose_names_join_alike_keep_apart(self):
+        self.assertNotEqual(acceptance.evidence_path(self.runs.home, "web-api", "mutation"),
+                            acceptance.evidence_path(self.runs.home, "web", "api-mutation"))
+        accepted = dated(2, T0)
+        bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(7, "Killed"), fingerprint=None)])
+        self.assertTrue(self.keep("run", bare))
+        shutil.rmtree(bare)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+        self.assertEqual(acceptance.history(self.runs.config, "demo", "unit", [accepted]), {})
+        # a file that names another project or kind than its place is no evidence store
+        kept = store.read_json(self.evidence_file())
+        store.write_json(self.evidence_file(), dict(kept, project="other"))
+        self.assertFalse(self.keep("run", self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])))
+
+    def test_a_fingerprint_both_killed_and_timed_out_in_one_run_keeps_its_mark_when_the_run_goes(self):
+        accepted = dated(1, T0)
+        twice = self.finished_run("demo-k", T0 + 10, [numbered(1, "Timeout"),
+                                                      dict(numbered(1, "Killed"), id="99")])
+        before = self.marks(accepted)
+        self.assertEqual(before, {accepted["id"]: ("killed", "demo-k")})
+        self.assertTrue(self.keep("run", twice))
+        shutil.rmtree(twice)
+        self.assertEqual(self.marks(accepted), before)
+
+    def test_a_report_field_of_another_type_neither_stops_the_cleanup_nor_spoils_the_kept_evidence(self):
+        accepted = dated(1, T0)
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertTrue(self.keep("run", kill))
+        shutil.rmtree(kill)
+        kept = self.evidence_file().read_text()
+        for n, file in enumerate((["calc", "core.py"], 7)):
+            odd = self.finished_run("demo-x%d" % n, T0 + 20, [dict(numbered(2, "Survived"), file=file,
+                                                                    fingerprint=None)])
+            with self.assertRaises(ValueError):
+                self.keep("run", odd)
+            shutil.rmtree(odd)
+        self.assertEqual(self.evidence_file().read_text(), kept)
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
+
+    def test_a_dry_run_answers_as_the_keeping_would_and_writes_nothing(self):
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertTrue(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))
+        self.assertFalse(self.evidence_file().exists())
+        self.evidence_file().parent.mkdir(parents=True)
+        self.evidence_file().write_text("not json")
+        self.assertFalse(acceptance.keep_evidence(self.runs.config, "run", kill, dry_run=True))
+        self.assertEqual(self.evidence_file().read_text(), "not json")
+
+    def test_a_report_whose_mutants_are_not_of_their_form_is_an_error_of_the_read(self):
+        broken = self.finished_run("demo-x", T0 + 10, [numbered(1, "Killed")])
+        report = model.read_report(broken / "report.json")
+        del report["mutation"]["mutants"][0]["id"]
+        model.write_report(broken / "report.json", report)
+        with self.assertRaises(ValueError):
+            self.keep("run", broken)
+
+    def test_a_run_the_cleanup_removes_while_it_is_read_is_left_to_what_was_kept(self):
+        accepted = dated(1, T0)
+        bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
+        real = acceptance._part_evidence
+
+        def read_then_removed(run_dir, status):
+            real(run_dir, status)
+            shutil.rmtree(run_dir)
+            return [], set(), True  # what a read that lost the files meanwhile sees
+
+        with mock.patch.object(acceptance, "_part_evidence", side_effect=read_then_removed):
+            self.assertEqual(self.marks(accepted), {})
+        self.assertFalse(bare.exists())
+
+    def test_the_run_asked_about_is_not_read_from_what_was_kept_of_it(self):
+        accepted = dated(1, T0)
+        now = self.finished_run("demo-s", T0 + 30, [numbered(1, "Killed")])
+        self.assertTrue(self.keep("run", now))
+        self.assertEqual(self.marks(accepted, skip=[now]), {})
+
+    def test_an_evidence_file_that_cannot_be_read_makes_the_history_unverifiable_and_is_not_written_over(self):
+        accepted = dated(1, T0)
+        self.evidence_file().parent.mkdir(parents=True)
+        for text in ("{not json", '{"format": 2, "evidence": []}', '{"format": 1, "evidence": [{"id": "x"}]}'):
+            with self.subTest(text=text):
+                self.evidence_file().write_text(text)
+                self.assertEqual(self.marks(accepted), {accepted["id"]: "history unverifiable"})
+        self.evidence_file().write_text("{not json")
+        kill = self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        self.assertFalse(self.keep("run", kill))
+        self.assertEqual(self.evidence_file().read_text(), "{not json")
+
+    def test_the_cleanup_removes_the_run_that_disproved_an_entry_and_the_mark_stays(self):
+        from progon import retention
+        accepted = dated(1, T0)
+        self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed")])
+        for number in range(5):  # the five newest of the project and kind stay whatever their age
+            self.finished_run("demo-n%d" % number, T0 + 100 + number, [numbered(9, "Survived")])
+        removed = retention.run(self.runs.config, now=T0 + 30 * 86400, keep_days=14, keep_results_days=2)
+        self.assertEqual(removed.runs, 1)
+        self.assertFalse((self.runs.config.runs_dir / "demo-k").exists())
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})
 
 
 class GroupHistoryTest(HistoryCase):

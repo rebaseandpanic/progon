@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build dist/progon.pyz: the progon package as one zipapp (python3 -m zipapp), entry progon.cli:main.
+# Build dist/progon.pyz: the progon package as one zipapp (python3 -m zipapp), entry scripts/pyz-main.py (it installs
+# the archive's image, then exits with progon.cli.main's status).
 # Usage: scripts/build-pyz.sh [OUTPUT]   (from anywhere; default <checkout>/dist/progon.pyz)
 set -eu
 
@@ -32,8 +33,9 @@ mkdir "$stage/progon/docs"
 for doc in agent-runbook.md project-setup.md profiles.md configuration.md adapters.md; do
     cp "$checkout/docs/$doc" "$stage/progon/docs/$doc"
 done
-# zipapp's own -m entry drops the return value of main(); this one keeps it as the exit code.
-printf '%s\n' 'import sys' '' 'from progon.cli import main' '' 'sys.exit(main())' > "$stage/__main__.py"
+# The entry: progon runs from an image of the archive read at its start (progon/pyzimage.py), and main()'s return
+# value is the exit code (zipapp's own -m entry drops it).
+cp "$checkout/scripts/pyz-main.py" "$stage/__main__.py"
 
 # A file of this build's own next to the output: a rename publishes it whole, after it ran.
 mkdir -p "$(dirname -- "$output")"

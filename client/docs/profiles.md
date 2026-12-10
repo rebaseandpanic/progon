@@ -524,7 +524,8 @@ docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mo
 ```
 
 `/work/results` comes back to `<home>/runs/<run>/results/`; a green run removes it unless it ran with `--keep`
-(`progon <project> image --keep`).
+(`progon <project> image --keep`), and the run cache removes it 2 days after the run by default (`run.keep_results_days`,
+[configuration.md](configuration.md#run-cache)): copy the image out before.
 
 - Works: exporters that write a file (`--output type=oci|docker|tar|local,dest=...`), `--provenance`,
   `--attest type=sbom` (the OCI archive holds a real image index with the attestation manifests), multi-stage
@@ -621,7 +622,8 @@ written and the profile's default filter does not appear; a shell glob is not ex
 them (an argument it refuses ends the run before it starts), and a narrowing argument with a line break, or
 not valid UTF-8, is refused (exit 64) by `progon` and `progon check`. The file is `progon/narrowing.txt` of the run's
 results: it comes back with them and stays in `<home>/runs/<run>/results/` of a run that is not green or ran with
-`--keep`, as does `progon/preparation.log` when a step prints it. Never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
+`--keep` until the run cache removes them (`run.keep_results_days`, [configuration.md](configuration.md#run-cache)),
+as does `progon/preparation.log` when a step prints it. Never pass a secret as narrowing. Mutation kinds have the same file (see "Mutation
 adapters").
 
 ```sh
@@ -1325,14 +1327,14 @@ Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
   path from the mutant id. A `--full --baseline` run keeps its incremental cache (below); every other run writes
   a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, when `gomutants --version` is
-  one whose cache progon reads (v0.7.3, v0.7.4), else `--cache=off` with one line in the summary; a `--cache` in
+  one whose cache progon reads (v0.7.3, v0.7.4, v0.7.5), else `--cache=off` with one line in the summary; a `--cache` in
   `args` is the project's, and progon adds none (one line too). Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
   written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
   cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
   only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why; progon
-  reads either only from a version it knows, v0.7.3 or v0.7.4) (after a SIGKILL: gomutants writes it
+  reads either only from a version it knows, v0.7.3, v0.7.4 or v0.7.5) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant).

@@ -1,6 +1,9 @@
 """Verdict, exit codes and the summary contract."""
 
+import os
 import re
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -759,7 +762,17 @@ class SummaryTest(unittest.TestCase):
         stages = [model.new_stage("fixture", "fail", "exit 1: pg not ready", "/runs/x/fixture.log")]
         lines, code = summary_lines(report(stages=stages))
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=/runs/x/fixture.log", lines)
+        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=/runs/x/fixture.log "
+                      "(not on disk)", lines)
+
+    def test_infrastructure_line_names_a_log_that_is_there_as_it_is(self):
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        log = root / "fixture.log"
+        log.write_text("pg\n")
+        stages = [model.new_stage("fixture", "fail", "exit 1: pg not ready", str(log))]
+        lines, _ = summary_lines(report(stages=stages))
+        self.assertIn("infrastructure failure: stage=fixture reason=exit 1: pg not ready log=%s" % log, lines)
 
     def test_infrastructure_failure_is_self_contained(self):
         stage = model.new_stage("fixture", "fail", "exit 1: fixture pg is not running: exited, exit code 3",
@@ -772,7 +785,7 @@ class SummaryTest(unittest.TestCase):
                                   "dropped": False, "containers": []}
         lines, _ = summary_lines(data)
         start = lines.index("infrastructure failure: stage=fixture reason=exit 1: fixture pg is not running: exited, "
-                            "exit code 3 log=/runs/x/fixture.log")
+                            "exit code 3 log=/runs/x/fixture.log (not on disk)")
         self.assertEqual(lines[start + 1:], [
             "  | last lines of the pg log:", "  | FATAL: simulated startup failure", "  | a", "  | b", "  | c",
             "broker refused 3 request(s): docker_api_error 409 \u00d72, broker_error 503 \u00d71",
@@ -855,7 +868,12 @@ class SummaryTest(unittest.TestCase):
         self.assertFalse([l for l in lines if l.startswith("mutation: score")])
 
     def test_infra_view(self):
-        stage = model.new_stage("fixture", "fail", "exit 1: not ready", "/runs/x/fixture.log")
+        directory = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, directory)
+        log = os.path.join(directory, "fixture.log")  # the run's log, still on disk
+        with open(log, "w") as handle:
+            handle.write("l59\n")
+        stage = model.new_stage("fixture", "fail", "exit 1: not ready", log)
         stage["tail"] = ["l%d" % n for n in range(60)]
         data = report(stages=[stage])
         data["meta"].update(grant_id="g-1", cleanup="released",
@@ -865,13 +883,15 @@ class SummaryTest(unittest.TestCase):
         lines = infra_lines(data)
         self.assertEqual(lines[:3], ["run demo-unit-1: vm1, grant g-1, cleanup released",
                                      "infrastructure failure: stage=fixture reason=exit 1: not ready",
-                                     "log /runs/x/fixture.log, its last 60 line(s):"])
+                                     "log %s, its last 60 line(s):" % log])
         self.assertEqual(lines[3], "  l10")
         self.assertEqual(lines[-3:], ["broker refused no request", "containers of the grant, last recorded state: 1",
                                       "  run (golang:1): exited 3, removed"])
         self.assertEqual(infra_lines(report(passing(1)))[1:],
                          ["no failed stage", "no grant diagnostics (the server keeps them only for a run that got a "
                                              "grant)"])
+        os.remove(log)  # the raw results removed: the tail kept in the report is still shown, the path marked
+        self.assertEqual(infra_lines(data)[2:4], ["log %s (not on disk), its last 60 line(s):" % log, "  l10"])
 
     def test_infra_view_names_the_latest_refusal_of_each_code(self):
         data = report(passing(1))

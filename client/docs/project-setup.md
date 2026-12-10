@@ -320,7 +320,7 @@ A mutation kind takes `[[kind.mutation.fixture]]`, `prepare` and `env` like `int
 from each other), so DB-backed tests run under the tool too; with one shared database set `options.workers = 1`
 (Go: `GOFLAGS = "-p=1"` too). Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
-used. gomutants v0.7.3 or v0.7.4 keeps each
+used. gomutants v0.7.3, v0.7.4 or v0.7.5 keeps each
 run's results in a cache progon reads when the run dies (`results/gomutants/gomutants-run-cache.json`, never reused);
 another version, or a `--cache` of your own in `args`, runs without it, with one line. A StrykerJS run that dies keeps the mutants tested so far when its
 config is JSON (or there is none), the command is the default one and @stryker-mutator/core is 10.1.1 (progon reads
@@ -450,7 +450,7 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
     gives none), or its plan, state or report cannot be read, so whether one killed it is not known. Review it once
     more; if the reason still holds, `--drop` the entry and `accept` it again: runs before the new date no longer
     count. When the mark comes from a broken run in the local history, repairing that run or removing its directory
-    also takes the mark away.
+    also takes the mark away; a run the run cache removed keeps its mark (`<home>/evidence/`).
 - The command is refused as a whole, nothing written, each refused argument named with its code
   (client/docs/model.md, "Accepting survivors"): an unknown or repeated handle; a mutant that is not `Survived`
   (`NoCoverage` included), has no full fingerprint, or shares it with another mutant of the run; no reason; a run
@@ -516,6 +516,10 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   `git apply -R`, or `patch -R -p1` without git in the image), to show a test was red before a fix; not with
   `--split`; it holds when tests that pass with the patch fail without it (a failed subtest stands for its test),
   never on failures no test of the main run answers for;
+- keeps the run cache small by itself: a run's raw results go 2 days after it ended (`run.keep_results_days`), the
+  run 14 days after (`run.keep_days`), never one still going nor the 5 newest of a project and kind; `progon clean
+  [--dry-run] [--days N]` does it now (`clean` is a command, so a profile cannot be named `clean.toml`); a disk too
+  full for the run refuses it before a grant is requested (`progon help configuration`, "Run cache");
 - `progon stats [--full] [--json] [--since P]`: what the pool of VMs did in a window (`<N>h`, `<N>d`, `<N>w` or
   `YYYY-MM-DD`, default `7d`), at most 6 lines; `stats` is a command, so a profile cannot be named
   `stats.toml` (rename it);

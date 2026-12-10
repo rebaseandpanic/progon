@@ -279,15 +279,6 @@ def _same(exported, snapshot, path):
         return False
 
 
-def keep(results, adapter_name, meta):
-    """results/<adapter>/files when the declared files were placed there (meta.files of the report), and it is a
-    directory, else None: what a green run's cleanup keeps. A directory the run wrote there itself is not kept."""
-    target = Path(results) / adapter_name / DIR
-    if not meta or not meta.get("total") or meta.get("dir") != str(target):
-        return None
-    return target if _real_directory(target) else None
-
-
 def shown(text):
     """A name the run chose, for a line of the summary: a character that is not printable (a newline, an escape that
     would drive the terminal, a byte that was not UTF-8) is written as its escape, and so is a backslash, so the line

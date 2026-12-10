@@ -23,6 +23,7 @@ import calendar
 import hashlib
 import json
 import math
+import os
 import time
 from collections import Counter, namedtuple
 from pathlib import Path
@@ -519,102 +520,292 @@ def _parts_of_groups(groups_dir):
     return found
 
 
+def _run_evidence(run_dir, parts_of_groups, want=None, since=None):
+    """(project, kind, Evidence) of a run that is no part of a group, or None when it is not one of the history: not
+    of `want` (project, kind) when given, not finished in a second after `since` when given, or not counted at all.
+
+    A part of a group is never one on its own. A run whose plan cannot be read counts when its report's meta names
+    the project and kind (its mutants' files only), unless a group.json names it as a part (`parts_of_groups`): then
+    it is that group's part, read only with it. A run whose state is broken counts by the mtime of its state.json
+    (unknown without it) with its report's files only; one that never wrote a report measured nothing to read."""
+    plan = _json_object(run_dir / "plan.json")
+    if plan is not None:
+        if plan.get("group"):
+            return None
+        project, kind = plan.get("project"), plan.get("kind")
+    else:
+        if run_dir.name in parts_of_groups:
+            return None
+        report_state, report = _report_state(run_dir)
+        meta = (report or {}).get("meta")
+        if report_state != "ok" or not isinstance(meta, dict):
+            return None
+        project, kind = meta.get("project"), meta.get("kind")
+    if not isinstance(project, str) or not isinstance(kind, str) or (want is not None and (project, kind) != want):
+        return None
+    status, finished = _history_status(run_dir)
+    if status not in ("finished", BROKEN) or (since is not None and _finished_second(finished) <= since):
+        return None
+    if status == BROKEN and _report_state(run_dir)[0] == "missing":
+        return None
+    measured, files, unreadable = _part_evidence(run_dir, status)
+    return project, kind, Evidence(run_dir.name, finished, measured, files, unreadable)
+
+
+def _group_evidence(directory, runs_dir, want=None, since=None):
+    """(project, kind, Evidence) of a group whose parts are all finished (when its last part finished), or None: not
+    of `want`, not finished after `since` (each when given), a group.json that cannot be read (not known to be of
+    any project and kind), or a part not finished. A part without a readable report leaves the rest read."""
+    if not (directory / group_module.GROUP_FILE).is_file():
+        return None
+    info = _json_object(directory / group_module.GROUP_FILE)
+    if info is None:
+        return None
+    project, kind = info.get("project"), info.get("kind")
+    if not isinstance(project, str) or not isinstance(kind, str) or (want is not None and (project, kind) != want):
+        return None
+    parts = info.get("parts")
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, dict) and isinstance(p.get("run_id"), str)
+                                                            for p in parts):
+        return None
+    statuses = [(runs_dir / part["run_id"],) + _history_status(runs_dir / part["run_id"]) for part in parts]
+    if any(status not in ("finished", BROKEN) for _, status, _ in statuses):
+        return None
+    times = [finished for _, _, finished in statuses]
+    finished = None if None in times else max(times)
+    if since is not None and _finished_second(finished) <= since:
+        return None
+    measured, files, unreadable = [], set(), False
+    for run_dir, status, _ in statuses:
+        found, its_files, its_unreadable = _part_evidence(run_dir, status)
+        measured += found
+        files |= its_files
+        unreadable = unreadable or its_unreadable
+    return project, kind, Evidence(info.get("group_id", directory.name), finished, measured, files, unreadable)
+
+
 def _evidence(config, project, kind, since, skip):
-    """The Evidence of every run of `project` and `kind` that is no part of a group, and of every group of them whose
-    parts are all finished (when its last part finished), that finished in a second after `since`; not those whose
-    directory is in `skip`. A part of a group is never one on its own. Read errors are each candidate's own: a run
-    whose plan cannot be read counts when its report's meta names the project and kind (its mutants' files only); a
-    group whose group.json cannot be read is not known to be of them and is passed over; a run whose state is broken
-    counts by the mtime of its state.json (unknown without it) with its report's files only; a part without a readable
-    report leaves the rest of its group read. A run whose plan cannot be read and that a group.json names as a part
-    (its report's meta does not say so) is that group's part, read only with it."""
+    """The Evidence of every run of `project` and `kind` in the cache that is no part of a group, and of every group of
+    them whose parts are all finished, that finished in a second after `since`; not those whose directory is in
+    `skip` (_run_evidence, _group_evidence: read errors are each candidate's own). One the run cache's cleanup removed
+    while it was read is left out: the cleanup kept its evidence before (kept_evidence, read after this)."""
     runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
     parts_of_groups = _parts_of_groups(groups_dir)
     for run_dir in sorted(runs_dir.iterdir()) if runs_dir.is_dir() else ():
         if run_dir in skip or not run_dir.is_dir():
             continue
-        plan = _json_object(run_dir / "plan.json")
-        if plan is not None:
-            if plan.get("group") or plan.get("project") != project or plan.get("kind") != kind:
-                continue
-        else:
-            if run_dir.name in parts_of_groups:
-                continue  # a part whose plan cannot be read counts with its group only, never on its own
-            report_state, report = _report_state(run_dir)
-            meta = (report or {}).get("meta")
-            if report_state != "ok" or not isinstance(meta, dict) or meta.get("project") != project \
-                    or meta.get("kind") != kind:
-                continue
-        status, finished = _history_status(run_dir)
-        if status not in ("finished", BROKEN) or _finished_second(finished) <= since:
-            continue
-        if status == BROKEN and _report_state(run_dir)[0] == "missing":
-            continue  # a run that never wrote a report measured nothing to read
-        measured, files, unreadable = _part_evidence(run_dir, status)
-        yield Evidence(run_dir.name, finished, measured, files, unreadable)
+        found = _run_evidence(run_dir, parts_of_groups, (project, kind), since)
+        if found is not None and run_dir.is_dir():
+            yield found[2]
     for directory in sorted(groups_dir.iterdir()) if groups_dir.is_dir() else ():
-        if directory in skip or not (directory / group_module.GROUP_FILE).is_file():
+        if directory in skip:
             continue
-        info = _json_object(directory / group_module.GROUP_FILE)
-        if info is None or info.get("project") != project or info.get("kind") != kind:
-            continue
-        parts = info.get("parts")
-        if not isinstance(parts, list) or not parts or not all(isinstance(p, dict) and isinstance(p.get("run_id"), str)
-                                                                for p in parts):
-            continue
-        statuses = [(runs_dir / part["run_id"],) + _history_status(runs_dir / part["run_id"]) for part in parts]
-        if any(status not in ("finished", BROKEN) for _, status, _ in statuses):
-            continue
-        times = [finished for _, _, finished in statuses]
-        finished = None if None in times else max(times)
-        if _finished_second(finished) <= since:
-            continue
-        measured, files, unreadable = [], set(), False
-        for run_dir, status, _ in statuses:
-            found, its_files, its_unreadable = _part_evidence(run_dir, status)
-            measured += found
-            files |= its_files
-            unreadable = unreadable or its_unreadable
-        yield Evidence(info.get("group_id", directory.name), finished, measured, files, unreadable)
+        found = _group_evidence(directory, runs_dir, (project, kind), since)
+        if found is not None and (directory / group_module.GROUP_FILE).is_file():
+            yield found[2]
+
+
+# The evidence of runs and groups the run cache's cleanup removed (progon.retention): what `history` would have read
+# in them, kept per project and kind in <home>/evidence/<project>/<kind>.json (out of <home>/state/, whose directories
+# are projects' own), format 1: {"format": 1, "project", "kind", "kills": [[digest, "Killed" or "Timeout", run id,
+# finished]...], "unknown": [[file, run id, finished]...], "unreadable": [run id, finished] or null}. Each fingerprint,
+# each file and the unreadable mark keep only their latest run (finished null: a time not known, later than every
+# other): `history` reads no more of them, so the file does not grow with runs that measured the same again. Only the
+# cleanup writes it, under its lock; a file that cannot be read is never written over.
+EVIDENCE_DIR = "evidence"
+EVIDENCE_FORMAT = 1
+MEASURED_KILLS = ("Killed", "Timeout")
+
+
+def evidence_path(home, project, kind):
+    return Path(home) / EVIDENCE_DIR / project / ("%s.json" % kind)
+
+
+def _compact(evidence):
+    """The record of one Evidence: what `history` reads of it."""
+    statuses = {}  # one per fingerprint, as `history` reads a run: Killed before Timeout
+    for mutant, found in evidence.measured:
+        if found is not None and mutant.get("status") in MEASURED_KILLS:
+            statuses[found] = min(statuses.get(found, mutant["status"]), mutant["status"])
+    kills = sorted(statuses.items())
+    unknown = {mutant.get("file") for mutant, found in evidence.measured if found is None} | set(evidence.files)
+    return {"id": evidence.id, "finished": evidence.finished, "kills": [list(kill) for kill in kills],
+            "unknown": sorted(unknown, key=lambda file: (file is None, str(file))),
+            "unreadable": bool(evidence.unreadable)}
+
+
+def _later(finished, than):
+    """Whether a run that finished at `finished` is later than one at `than` (None: a time not known, the latest)."""
+    return than is not None and (finished is None or finished > than)
+
+
+def _empty_store(project, kind):
+    return {"format": EVIDENCE_FORMAT, "project": project, "kind": kind, "kills": [], "unknown": [],
+            "unreadable": None}
+
+
+def _a_finished(value):
+    """(of its form, the time): a stored `finished`, a finite number or null."""
+    if value is None:
+        return True, None
+    found = _a_time(value)
+    return found is not None, found
+
+
+def _store_of(found, project, kind):
+    """The evidence store `found` as it is, or None when it is not of its form (or of another project or kind)."""
+    if not isinstance(found, dict) or found.get("format") != EVIDENCE_FORMAT or found.get("project") != project \
+            or found.get("kind") != kind:
+        return None
+    kills, unknown, unreadable = found.get("kills"), found.get("unknown"), found.get("unreadable")
+    if not isinstance(kills, list) or not isinstance(unknown, list):
+        return None
+    for kill in kills:
+        if not (isinstance(kill, list) and len(kill) == 4 and isinstance(kill[0], str) and kill[1] in MEASURED_KILLS
+                and isinstance(kill[2], str) and _a_finished(kill[3])[0]):
+            return None
+    for item in unknown:
+        if not (isinstance(item, list) and len(item) == 3 and (item[0] is None or isinstance(item[0], str))
+                and isinstance(item[1], str) and _a_finished(item[2])[0]):
+            return None
+    if unreadable is not None and not (isinstance(unreadable, list) and len(unreadable) == 2
+                                       and isinstance(unreadable[0], str) and _a_finished(unreadable[1])[0]):
+        return None
+    return found
+
+
+def _load_store(path, project, kind):
+    """(store, readable): the evidence store at `path`; an empty one when nothing is there; (None, False) when what
+    is there cannot be read or is not of its form."""
+    if not os.path.lexists(path):
+        return _empty_store(project, kind), True
+    store_found = _store_of(_json_object(path), project, kind) if path.is_file() else None
+    return (store_found, True) if store_found is not None else (None, False)
+
+
+def _add(evidence_store, record):
+    """Put `record` (_compact) into the store: each fingerprint, file and the unreadable mark keep their latest run."""
+    finished, run_id = record["finished"], record["id"]
+    kills = {kill[0]: kill for kill in evidence_store["kills"]}
+    for digest, status in record["kills"]:
+        held = kills.get(digest)
+        if held is None or _later(finished, held[3]) or held[2] == run_id:
+            kills[digest] = [digest, status, run_id, finished]
+    unknown = {(item[0],): item for item in evidence_store["unknown"]}
+    for file in record["unknown"]:
+        held = unknown.get((file,))
+        if held is None or _later(finished, held[2]) or held[1] == run_id:
+            unknown[(file,)] = [file, run_id, finished]
+    unreadable = evidence_store["unreadable"]
+    if record["unreadable"] and (unreadable is None or _later(finished, unreadable[1]) or unreadable[0] == run_id):
+        unreadable = [run_id, finished]
+    return dict(evidence_store, kills=sorted(kills.values()),
+                unknown=sorted(unknown.values(), key=lambda item: (item[0] is None, str(item[0]))),
+                unreadable=unreadable)
+
+
+UNREADABLE_RECORD = {"id": None, "finished": None, "kills": [], "unknown": [], "unreadable": True}
+
+
+def kept_evidence(config, project, kind):
+    """The records the cleanup kept of `project` and `kind`, one per kept kill, file and unreadable mark; one
+    unreadable record of no known time (later than every entry) when the file cannot be read."""
+    evidence_store, readable = _load_store(evidence_path(config.home, project, kind), project, kind)
+    if not readable:
+        return [UNREADABLE_RECORD]
+    records = [{"id": run_id, "finished": finished, "kills": [[digest, status]], "unknown": [], "unreadable": False}
+               for digest, status, run_id, finished in evidence_store["kills"]]
+    records += [{"id": run_id, "finished": finished, "kills": [], "unknown": [file], "unreadable": False}
+                for file, run_id, finished in evidence_store["unknown"]]
+    if evidence_store["unreadable"] is not None:
+        run_id, finished = evidence_store["unreadable"]
+        records.append(dict(UNREADABLE_RECORD, id=run_id, finished=finished))
+    return records
+
+
+def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
+    """Before the cleanup removes a run or a group (`unit_kind` "run" or "group") whole: add what `history` would read
+    of it to the evidence file of its project and kind. True when it is kept or there is nothing to keep (not a run
+    or group of the history, a project or kind no profile can have, or nothing a mark is made of); False when the file
+    cannot be read (it is not written over, and the run or group is not removed whole). A report whose mutants are
+    not of their form is an error of the read (ValueError), not a crash of the cleanup. `dry_run`: the same answer,
+    nothing written. `groups`: a dict a pass keeps between calls, which then reads the groups' parts once."""
+    from .profile import NAME_RE  # not at the top: profile reaches the command line, which imports this module
+    path = Path(path)
+    try:
+        if unit_kind == "group":
+            found = _group_evidence(path, Path(config.runs_dir))
+        else:
+            groups = {} if groups is None else groups
+            if "parts" not in groups:
+                groups["parts"] = _parts_of_groups(Path(config.groups_dir))
+            found = _run_evidence(path, groups["parts"])
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
+    if found is None:
+        return True
+    project, kind, evidence = found
+    if not NAME_RE.match(project) or not NAME_RE.match(kind):
+        return True
+    try:
+        record = _compact(evidence)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
+    if not (record["kills"] or record["unknown"] or record["unreadable"]):
+        return True
+    target = evidence_path(config.home, project, kind)
+    evidence_store, readable = _load_store(target, project, kind)
+    if not readable:
+        return False
+    merged = _add(evidence_store, record)
+    if _store_of(merged, project, kind) is None:
+        # what it would write is not of the store's form (a report's field of another type): the store stays readable
+        raise ValueError("%s: a report not of its form: its evidence is not of the evidence file's" % path)
+    if not dry_run:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        store.write_json(target, merged)
+    return True
 
 
 def history(config, project, kind, entries, skip=()):
     """{entry id: mark} of what later runs measured of each of `entries` (those that would hide a mutant): runs and
     whole groups of the same `project` and `kind` in the local history that finished in a second after the entry's
-    own date (_evidence). (KILLED or TIMEOUT, the id of the last such run that measured the entry's fingerprint so)
-    when one did, whatever else; else UNVERIFIABLE when one has a mutant of the entry's file without a full
-    fingerprint (an earlier version of an adapter, a tool that gives none, a run whose plan or state cannot be read),
-    or when what one measured cannot be read at all (a report broken or gone: every entry before it); else nothing for
-    it. A time not known counts as later than every entry. An entry whose date is not of its form counts every run.
-    Runs in `skip` (the run asked about) are not read; with no entries, nothing is. Each run is read once, and each
-    entry compared once with the latest second of such unknown evidence of its file."""
+    own date (_evidence), and those the run cache's cleanup removed (kept_evidence). (KILLED or TIMEOUT, the id of the
+    last such run that measured the entry's fingerprint so) when one did, whatever else; else UNVERIFIABLE when one
+    has a mutant of the entry's file without a full fingerprint (an earlier version of an adapter, a tool that gives
+    none, a run whose plan or state cannot be read), or when what one measured cannot be read at all (a report broken
+    or gone, an evidence file that cannot be read: every entry before it); else nothing for it. A time not known
+    counts as later than every entry. An entry whose date is not of its form counts every run. Runs in `skip` (the
+    run asked about) are not read; with no entries, nothing is. Each run is read once, and each entry compared once
+    with the latest second of such unknown evidence of its file."""
     if not entries:
         return {}
     times = {entry["id"]: entry_time(entry) or 0 for entry in entries}
     by_digest = {entry["digest"]: entry for entry in entries}
     files = {entry["id"]: (entry.get("fingerprint") or {}).get("file") or (entry.get("readable") or {}).get("file")
              for entry in entries}
+    since = min(times.values())
+    records = [_compact(evidence) for evidence in _evidence(config, project, kind, since, set(skip))]
+    asked = {Path(path).name for path in skip}  # a run or group still here is read from its directory, or not at all
+    records += [r for r in kept_evidence(config, project, kind)
+                if _finished_second(r["finished"]) > since and r["id"] not in asked]
     kills = {}
     unknown = {}  # {file: the latest second a run measured a mutant of it that cannot be told}
     unreadable = -1  # the latest second of a run whose measurements cannot be read
-    for evidence in _evidence(config, project, kind, min(times.values()), set(skip)):
-        second = _finished_second(evidence.finished)
-        if evidence.unreadable:
+    for record in records:
+        second = _finished_second(record["finished"])
+        if record["unreadable"]:
             unreadable = max(unreadable, second)
-        for file in evidence.files:
+        for file in record["unknown"]:
             unknown[file] = max(unknown.get(file, -1), second)
-        for mutant, found in evidence.measured:
-            if found is None:
-                file = mutant.get("file")
-                unknown[file] = max(unknown.get(file, -1), second)
-                continue
+        for found, status in record["kills"]:
             entry = by_digest.get(found)
-            if entry is None or mutant.get("status") not in ("Killed", "Timeout") or second <= times[entry["id"]]:
+            if entry is None or second <= times[entry["id"]]:
                 continue
-            when = math.inf if evidence.finished is None else evidence.finished
+            when = math.inf if record["finished"] is None else record["finished"]
             held = kills.get(entry["id"])
             if held is None or when > held[0]:
-                kills[entry["id"]] = (when, (KILLED if mutant["status"] == "Killed" else TIMEOUT, evidence.id))
+                kills[entry["id"]] = (when, (KILLED if status == "Killed" else TIMEOUT, record["id"]))
     marks = {entry_id: UNVERIFIABLE for entry_id, file in files.items()
              if max(unknown.get(file, -1), unreadable) > times[entry_id]}
     marks.update({entry_id: mark for entry_id, (_, mark) in kills.items()})

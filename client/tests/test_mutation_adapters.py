@@ -849,7 +849,7 @@ class GomutantsChannelTest(unittest.TestCase):
         return [a for a in argv if a.startswith("--cache")], (report / "progon-channel.txt").read_text().strip(), report
 
     def test_a_known_version_writes_the_run_s_cache_into_the_results(self):
-        for version in ("gomutants v0.7.3 (commit: none, built: unknown)", "gomutants v0.7.4"):
+        for version in ("gomutants v0.7.3 (commit: none, built: unknown)", "gomutants v0.7.4", "gomutants v0.7.5"):
             with self.subTest(version=version):
                 cache, channel, report = self.run_fragment(version)
                 self.assertEqual((cache, channel), (["--cache=%s/gomutants-run-cache.json" % report], "enabled"))

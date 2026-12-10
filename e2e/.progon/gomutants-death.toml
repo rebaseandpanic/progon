@@ -1,4 +1,4 @@
-# e2e: gomutants v0.7.4 (a version whose cache progon reads), client/tests/samples/go-mutation-death: go-mutation
+# e2e: gomutants v0.7.5 (a version whose cache progon reads), client/tests/samples/go-mutation-death: go-mutation
 # with the faults of runs that die (e2e/README.md): Probe's mutants kill their go test process with SIGKILL; under `mutationslow` (E2E_SLOW_AFTER) every
 # go test process after the first six sleeps past gomutants' deadline, so `--timeout` ends the run on the way.
 schema = 1
@@ -18,7 +18,7 @@ prepare = [
 ]
 
 [kind.mutation.options]
-version = "v0.7.4"
+version = "v0.7.5"
 
 # the coverage and baseline runs and a few mutants run, then each go test process sleeps past gomutants' deadline
 [kind.mutationslow]
@@ -26,4 +26,4 @@ env = { E2E_SLOW_AFTER = "6" }
 # below the row's --timeout, which it must be under; no mutation tool's adapter uses it
 test_timeout_seconds = 60
 [kind.mutationslow.options]
-version = "v0.7.4"
+version = "v0.7.5"

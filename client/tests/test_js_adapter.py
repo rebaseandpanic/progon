@@ -453,11 +453,14 @@ class PlaywrightTest(unittest.TestCase):
         (run_dir / "plan.json").write_text("{}")
         data = report(tests)
         (run_dir / "report.json").write_text(json.dumps(data))
+        title = next(t for t in tests if t["suite"] == [CH] and t["name"] == "has another title")
+        for attachment in title["extra"]["attachments"]:  # the run's results, as downloaded
+            (run_dir / "results" / attachment).parent.mkdir(parents=True, exist_ok=True)
+            (run_dir / "results" / attachment).write_bytes(b"")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             cli.cmd_show(types.SimpleNamespace(runs_dir=runs, groups_dir=runs / "groups"), ["p-e2e-1", "--failed"])
         text = out.getvalue()
-        title = next(t for t in tests if t["suite"] == [CH] and t["name"] == "has another title")
         for attachment in title["extra"]["attachments"]:
             self.assertIn("  %s/results/%s" % (run_dir, attachment), text.splitlines())
         self.assertNotIn("attachments", repr(summary_lines(data)))
