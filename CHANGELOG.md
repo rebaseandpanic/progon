@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: gomutants stopped by an error of its own before its first mutant gives the same verdict whatever its version, an infrastructure failure with the tail of its console; with a version whose cache progon does not read it was `NOT GREEN (no mutant measured)`, which named the cache and not the error (progon-247)
+
 ### 0.22.3 - 2026-12-10
 
 - Fixed: a gomutants v0.7.5 run (its latest release, which progon installs by default) again keeps its results on the way in a cache progon reads, so a run that dies keeps the mutants measured so far; it ran with `--cache=off` and a run that ended before gomutants' reports kept none (progon-247)

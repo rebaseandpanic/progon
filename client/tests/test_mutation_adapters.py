@@ -63,6 +63,8 @@ class GomutantsTest(unittest.TestCase):
 
 GOMUTANTS_SIGTERM = FIXTURES / "gomutants-sigterm"  # gomutants v0.7.4, SIGTERM after 18 of 41 mutants were tested
 GOMUTANTS_ACTS = FIXTURES / "gomutants-acts"  # gomutants v0.7.4: 7 go test processes killed by SIGKILL (INFRA ERROR)
+# gomutants v0.7.5 over client/tests/samples/go-mutation-baseline: its baseline (the second run of the tests) failed
+GOMUTANTS_BASELINE = FIXTURES / "gomutants-baseline"
 
 
 class GomutantsPartialCase(unittest.TestCase):
@@ -241,6 +243,17 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
         self.assertIn("v0.8.0", mutation["incomplete_reason"])
         self.assertFalse(mutation.get("notes"))  # one line
+
+    def test_a_fatal_error_before_any_mutant_reads_alike_whatever_the_version(self):
+        # gomutants stopped before its mutants (its baseline failed): nothing could have been kept on the way, so a
+        # version whose cache progon does not read leaves no mutation result either, and the run is the tool's failure
+        collected = []
+        for channel in ("enabled", "disabled: gomutants v0.8.0 is not a version whose cache progon reads (v0.7.5)"):
+            report = self.copy(GOMUTANTS_BASELINE)
+            (report / "progon-channel.txt").write_text(channel + "\n")
+            collected.append(GomutantsAdapter().collect(report, {}, {"targets": []}))
+        self.assertIsNone(collected[0][2])
+        self.assertEqual(collected[1], collected[0])
 
     def test_a_cache_that_changed_while_read_is_partial_with_the_reason(self):
         from progon.adapters.base import Export

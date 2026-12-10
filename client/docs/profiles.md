@@ -1207,7 +1207,9 @@ Notes per tool:
   reads either only from a version it knows, v0.7.3, v0.7.4 or v0.7.5) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
-  `N found` of the console), else the live counter (K of M, no mutant).
+  `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own
+  before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
+  infrastructure failure with the tail of its console, whatever its version.
 - gomutants, a test process killed: gomutants reports `INFRA ERROR` (a RuntimeError without a reason) for a mutant
   whose `go test` died of a SIGKILL it did not send; with that console line at the mutant's place progon makes it
   `Pending`, `signal`, and the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no mutant is

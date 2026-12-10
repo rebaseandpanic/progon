@@ -1,0 +1,10 @@
+gomutants v0.7.5
+
+Target: [./...]
+Workers: 2 | Mutations: 28 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...ok  	example.com/mgo/calc	0.002s	coverage: 84.6% of statements
+ done (1.4s)
+Measuring baseline...gomutants: baseline test failed: exit status 1
+

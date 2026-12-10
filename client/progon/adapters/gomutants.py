@@ -355,8 +355,9 @@ class GomutantsAdapter(MutationAdapter):
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
         if result is None:
-            if decision == DISABLED:
-                # nothing was kept on the way: the line that says why stays with whatever is left
+            if decision == DISABLED and reached_mutants(stream, report_dir.parent / MUTANTS_FILE):
+                # nothing was kept on the way: the line that says why stays with whatever is left (a fatal error
+                # before the first mutant loses nothing to it, and is the tool's failure, as with any version)
                 problems.append("the run ended before gomutants' reports and its results were not kept on the way "
                                 "(%s)" % reason)
                 notes = [n for n in notes if not n.startswith("gomutants: no result of a mutant is kept")]
@@ -421,6 +422,13 @@ def plan_size(stream):
         return int(found.group(1))
     totals = [int(m.group(2)) for m in map(PROGRESS_RE.match, stream.splitlines()) if m]
     return totals[-1] if totals else None
+
+
+def reached_mutants(stream, counter):
+    """Whether gomutants got to its mutants: it found them (`N found`), tested one (a `[N/M]` line) or the live
+    counter (`counter`, a file) has counted them."""
+    return (bool(FOUND_RE.search(stream)) or any(map(PROGRESS_RE.match, stream.splitlines()))
+            or Path(counter).is_file())
 
 
 def read_own_report(path):
