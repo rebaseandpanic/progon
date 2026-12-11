@@ -45,6 +45,7 @@ import json
 import os
 import posixpath
 import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .. import model
@@ -176,6 +177,7 @@ def option_values(args, names):
 CONFIG_OPTION = ("--config-file", "-f")
 TEST_PROJECT_OPTION = ("--test-project", "-tp")
 SOLUTION_OPTION = ("--solution", "-s")
+SOURCE_PROJECT_OPTION = ("--project", "-p")
 MUTATE_OPTION = ("--mutate", "-m")
 # Stryker.NET's choice of test runner (vstest, mtp); 4.12.0 named it --testrunner, 4.13.0 and later --test-runner
 TEST_RUNNER_OPTION = ("--test-runner", "--testrunner", "-t")
@@ -618,8 +620,10 @@ class StrykerNetAdapter(MutationAdapter):
                 result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant", incomplete_reason=broken or (
                     "the run ended before Stryker.NET's report and its results were not kept on the way (%s)"
                     % reason))
-            if result is None and coverage_note([], logs + [Path(report_dir) / STREAM]):
-                # no data, but why the run went slow: the coverage line comes before Stryker.NET's first report
+            if result is None and (coverage_note([], logs + [Path(report_dir) / STREAM])
+                                   or _read_record(Path(report_dir) / RUNNER_RECORD) == "mtp"):
+                # no data, but what the run was: the test runner progon chose, why it went slow (the coverage line
+                # comes before Stryker.NET's first report)
                 result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant",
                                             incomplete_reason="the run ended before Stryker.NET's report")
             if result is None:
@@ -731,7 +735,9 @@ RUNNER_NOTE = ("stryker-net: test runner mtp (an xUnit v3 test project; progon c
 # Stryker.NET's line when no test of the coverage run covered any mutant (CoverageAnalyser); and its log's line for each
 # project it mutates (the coverage line does not name the project)
 COVERAGE_FAILED = "It looks like the test coverage capture failed"
-MUTATED_PROJECT_RE = re.compile(r'\[INF\] Found project "([^"]+)" to mutate\.')
+# the log file quotes the path (`[INF] Found project "/p/A.csproj" to mutate.`), the console does not
+# (`[21:22:53 INF] Found project /p/A.csproj to mutate.`)
+MUTATED_PROJECT_RE = re.compile(r'\bINF\] Found project "?(.+?)"? to mutate\.')
 COVERAGE_NOTE = ("stryker-net: Stryker.NET's test coverage capture failed (its log): it tests every mutant against all "
                  "the tests, many times slower than a run with coverage")
 NO_KILL_NOTE = ("; and no mutant was killed: the tests may not run the mutated code at all (an xUnit v3 test project "
@@ -1194,6 +1200,10 @@ def read_live(report_dir, export):
              and not changed and not unreadable and events_read)
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
+    elif stop:
+        # the stop's TERM reaches curl and Stryker.NET together: an event sent in that moment may not be read
+        problems.append("the run was stopped: a mutant whose result was on its way at the stop may be among those not "
+                        "reached")
     for mutant in mutants:
         if mutant["status"] != "Pending" or mutant["id"] in lost:
             continue
@@ -1497,63 +1507,110 @@ def test_project_dirs(profile, files):
 
 def run_test_projects(profile, files, src):
     """The test project files Stryker.NET 5.2.0 takes for the run (local paths), as far as progon can tell; empty when
-    it cannot. The args' `--test-project`/`-tp` (which replace the config's `test-projects`), else the config's: each a
-    project file, or a directory with one `.csproj`/`.fsproj` in it. Else the project file in `workdir` when it holds
-    one (Stryker.NET's target-project mode); else the solution of the args' `--solution`/`-s`, the config's `solution`,
-    or the one `.sln`/`.slnx` of a `workdir` without project files: every project of it (`run_test_frameworks` keeps
-    the test projects). Paths are relative to `workdir`, as Stryker.NET reads them. `files`: the snapshot's files;
-    `src`: its directory."""
-    from .dotnet import solution_projects
-    args = profile.options.get("args") or []
+    it cannot. Its solution is the one of `--solution`/`-s` (args or command), else the config's `solution`, else the
+    one `.sln`/`.slnx` in `workdir`; the run is in solution mode when that solution lies in `workdir` itself
+    (Stryker.NET's IsSolutionContext; it then refuses `--test-project`). In solution mode: the test projects of the
+    solution that reference (ProjectReference) one of its other projects the `--project`/`-p` filter (args or command,
+    else the config's `project`: a part of the project file's path, any case) keeps; one that references none of them
+    is not known to be tested (Stryker.NET may match it by an assembly reference) and is left out. Else the args'
+    `--test-project`/`-tp`, else the config's `test-projects` (a project file, or a directory with one
+    `.csproj`/`.fsproj` in it), else the one project file in `workdir`. Paths are relative to `workdir`, as
+    Stryker.NET reads them. `files`: the snapshot's files; `src`: its directory."""
+    from .dotnet import project_runner, solution_projects
+    given_options = list(profile.options.get("command") or []) + list(profile.options.get("args") or [])
     name, path = project_config(profile, files)
     section = read_project_config(name, path) if name is not None else {}
 
     def local(given):
-        clean = _workdir_name(profile, given)
+        clean = _workdir_name(profile, given.replace("\\", "/"))
         return None if clean is None else (src / clean if clean not in ("", ".") else src)
 
-    def own_projects(directory):
-        return sorted(p for p in directory.iterdir() if p.is_file() and p.name.endswith((".csproj", ".fsproj"))) \
-            if directory.is_dir() else []
+    def own(directory, suffixes):
+        return sorted(p for p in directory.iterdir() if p.is_file() and p.name.endswith(suffixes)) \
+            if directory is not None and directory.is_dir() else []
 
-    declared, _ = option_values(args, TEST_PROJECT_OPTION)
+    workdir = local(".") or src
+    named = option_values(given_options, SOLUTION_OPTION)[0] or (
+        [section["solution"]] if isinstance(section.get("solution"), str) else [])
+    if named:
+        solution = local(named[-1])
+    else:
+        solutions = own(workdir, (".sln", ".slnx"))
+        solution = solutions[0] if len(solutions) == 1 else None
+    if solution is not None and solution.is_file() and solution.parent.resolve() == workdir.resolve():
+        members = solution_projects(solution, src)
+        tests, products = [], []
+        for member in members:
+            try:
+                (tests if project_runner(member, src) is not None else products).append(member)
+            except (UsageError, SyntaxError, OSError):  # SyntaxError: ElementTree's ParseError
+                continue
+        wanted = option_values(given_options, SOURCE_PROJECT_OPTION)[0] or (
+            [section["project"]] if isinstance(section.get("project"), str) else [])
+        if wanted:
+            fragment = wanted[-1].replace("\\", "/").lower()
+            products = [p for p in products if fragment in p.as_posix().lower()]
+        selected = {p.resolve() for p in products}
+        return [t for t in tests if selected & set(_project_references(t))]
+    declared, _ = option_values(profile.options.get("args") or [], TEST_PROJECT_OPTION)
     if not declared:
         declared = [p for p in section.get("test-projects") or [] if isinstance(p, str)]
     if declared:
         found = []
         for target in filter(None, map(local, declared)):
-            projects = [target] if target.is_file() else own_projects(target)
+            projects = [target] if target.is_file() else own(target, (".csproj", ".fsproj"))
             found += projects if len(projects) == 1 else []
         return found
-    workdir = local(".") or src
-    projects = own_projects(workdir)
-    if len(projects) == 1:
-        return projects
-    given = option_values(args, SOLUTION_OPTION)[0] or (
-        [section["solution"]] if isinstance(section.get("solution"), str) else [])
-    if given:
-        solution = local(given[-1])
-    else:
-        solutions = sorted(p for p in workdir.iterdir() if p.is_file() and p.name.endswith((".sln", ".slnx"))) \
-            if workdir.is_dir() and not projects else []
-        solution = solutions[0] if len(solutions) == 1 else None
-    return solution_projects(solution, src) if solution is not None and solution.is_file() else []
+    projects = own(workdir, (".csproj", ".fsproj"))
+    return projects if len(projects) == 1 else []
+
+
+def _project_references(project):
+    """The resolved paths of the projects `project` (a project file) references by ProjectReference."""
+    try:
+        root = ET.parse(project).getroot()
+    except (SyntaxError, OSError):
+        return []
+    return [(project.parent / element.get("Include").replace("\\", "/")).resolve() for element in root.iter()
+            if element.tag.rsplit("}", 1)[-1] == "ProjectReference" and element.get("Include")]
+
+
+def unconditional_packages(files):
+    """Lower-case names of the packages the MSBuild `files` reference (PackageReference Include) with no Condition on
+    the reference or any element around it: what every build of the project references (a conditional one may be off
+    in the build Stryker.NET runs, and progon does not evaluate conditions)."""
+    names = set()
+
+    def walk(element, conditional):
+        conditional = conditional or element.get("Condition") is not None
+        if element.tag.rsplit("}", 1)[-1] == "PackageReference" and element.get("Include") and not conditional:
+            names.update(n.strip().lower() for n in element.get("Include").split(";") if n.strip())
+        for child in element:
+            walk(child, conditional)
+
+    for path in files:
+        try:
+            walk(ET.parse(path).getroot(), False)
+        except (SyntaxError, OSError):
+            continue
+    return names
 
 
 def run_test_frameworks(profile, files, src):
     """(the run's test projects on xUnit v3, its other test projects), snapshot-relative names. A test project is one
-    `dotnet test` would run (dotnet's `project_runner`); on xUnit v3 when it references `xunit.v3`, `xunit.v3.core`
-    or `xunit.v3.mtp-vN` (in the project or the Directory.Build files and imports MSBuild reads with it). A project
-    progon cannot read is left out: Stryker.NET's build says why."""
-    from .dotnet import XUNIT_V3_PACKAGE_RE, project_files, project_runner, referenced_packages
+    `dotnet test` would run (dotnet's `project_runner`); on xUnit v3 when every build of it references `xunit.v3`,
+    `xunit.v3.core` or `xunit.v3.mtp-vN` (a PackageReference without a Condition, in the project or the
+    Directory.Build files and imports MSBuild reads with it: `unconditional_packages`). A project progon cannot read
+    is left out: Stryker.NET's build says why."""
+    from .dotnet import XUNIT_V3_PACKAGE_RE, project_files, project_runner
     xunit3, others = [], []
     for path in run_test_projects(profile, files, src):
         try:
             if project_runner(path, src) is None:
                 continue
-            packages = referenced_packages([f for _, f in project_files(path, src)])
         except (UsageError, SyntaxError, OSError):  # SyntaxError: ElementTree's ParseError
             continue
+        packages = unconditional_packages([f for _, f in project_files(path, src)])
         name = path.relative_to(src).as_posix()
         (xunit3 if any(XUNIT_V3_PACKAGE_RE.match(p) for p in packages) else others).append(name)
     return xunit3, others
@@ -1571,24 +1628,27 @@ def test_runner_choice(profile, files, src):
         raise UsageError(
             "stryker-net: the run's test projects mix xUnit v3 (%s) with others (%s): Stryker.NET tests all of them on "
             "one test runner, and neither fits both (its default VSTest runner reaches no test of an xUnit v3 project, "
-            "its MTP runner cannot run the others). Test them in separate kinds or profiles (--test-project in "
-            "options.args): the xUnit v3 ones get --test-runner mtp from progon; or set a test runner in options.args "
-            "or the config yourself" % (", ".join(xunit3), ", ".join(others)))
+            "its MTP runner cannot run the others). Test them in separate kinds or profiles: workdir the test "
+            "project, or --test-project in options.args from a workdir without the solution (Stryker.NET refuses "
+            "--test-project when the solution is in workdir); the xUnit v3 ones get --test-runner mtp from progon. "
+            "Or set a test runner in options.args or the config yourself" % (", ".join(xunit3), ", ".join(others)))
     return "mtp" if xunit3 else None
 
 
 def runner_lines(profile, ctx):
     """Shell lines before Stryker.NET of a run that gives it the MTP test runner: `$progon_snet_runner` is
     `--test-runner mtp`, empty when the config as `prepare` left it sets `test-runner` to a string (its choice stays;
-    null chooses none, as Stryker.NET reads it; a line comment does not count, a block comment does); a dotnet-stryker older than 4.13.0 (`dotnet tool list --local`, with the
+    null chooses none, as Stryker.NET reads it; nor does one in a comment: `stryker_net_jsonc.awk`); a dotnet-stryker older than 4.13.0 (`dotnet tool list --local`, with the
     command `dotnet stryker`) stops the run before it starts, naming the version to install. RUNNER_RECORD says which."""
     record = quote([ctx.report_dir + "/" + RUNNER_RECORD])
     stream = quote([ctx.report_dir + "/" + STREAM])
     lines = [
         'progon_snet_runner="--test-runner mtp"',
-        # a string value, as Stryker.NET reads one (null chooses none), out of `//` comment lines (a JSON string cannot
-        # span lines); a block comment still counts
-        'if [ -n "$progon_snet_cfg" ] && sed \'s:^[[:space:]]*//.*$::\' "$progon_snet_cfg" 2>/dev/null | tr -d \'\\r\\n\' |'
+        # a string value, as Stryker.NET reads one (null chooses none), out of the config's comments
+        "cat > \"$W/stryker-net-jsonc.awk\" <<'PROGON_AWK_EOF'",
+        resource_text("stryker_net_jsonc.awk").rstrip("\n"),
+        "PROGON_AWK_EOF",
+        'if [ -n "$progon_snet_cfg" ] && awk -f "$W/stryker-net-jsonc.awk" "$progon_snet_cfg" 2>/dev/null |'
         ' grep -q \'"test-runner"[[:space:]]*:[[:space:]]*"\'; then progon_snet_runner=; fi',
         'if [ -n "$progon_snet_runner" ]; then printf \'mtp\\n\' > %s; else printf \'config\\n\' > %s; fi'
         % (record, record),

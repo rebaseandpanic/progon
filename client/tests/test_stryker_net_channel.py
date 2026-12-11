@@ -280,6 +280,15 @@ class TestRunnerTest(unittest.TestCase):
                 self.assertEqual(len(notes), 1)
                 self.assertIn("xUnit v3", notes[0])
 
+    def test_a_run_stopped_before_any_report_still_names_the_runner(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        report = base / "stryker-net"
+        report.mkdir()
+        (report / stryker_net.RUNNER_RECORD).write_text("mtp\n")
+        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertEqual(len([n for n in mutation["notes"] if "test runner mtp" in n]), 1)
+
     def test_without_the_choice_the_command_line_has_no_runner(self):
         directory, report = self.run_fragment()
         self.assertNotIn("--test-runner", self.argv(directory))
@@ -295,12 +304,22 @@ class TestRunnerTest(unittest.TestCase):
 
     def test_a_null_or_commented_test_runner_of_the_config_chooses_none(self):
         for config in ('{"stryker-config": {"test-runner": null}}',
-                       '{"stryker-config": {\n  // "test-runner": "vstest",\n  "thresholds": {"break": 0}}}'):
+                       '{"stryker-config": {\n  // "test-runner": "vstest",\n  "thresholds": {"break": 0}}}',
+                       '{"stryker-config": {\n  "thresholds": {"break": 0} // "test-runner": "vstest"\n}}',
+                       '{"stryker-config": {\n  /* "test-runner":\n "vstest", */ "thresholds": {"break": 0}}}',
+                       # `//` and `/*` within a string are no comment
+                       '{"stryker-config": {"project": "a//b/*c", "thresholds": {"break": 0}}}'):
             with self.subTest(config=config):
                 directory, report = self.run_fragment(config=config, selection=self.MTP)
                 argv = self.argv(directory)
                 self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
+
+    def test_a_test_runner_after_a_string_with_comment_marks_stays_its_own(self):
+        directory, report = self.run_fragment(
+            config='{"stryker-config": {"project": "http://x/*y", "test-runner": "vstest"}}', selection=self.MTP)
+        self.assertNotIn("--test-runner", self.argv(directory))
+        self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "config")
 
     def test_a_version_without_the_option_does_not_start_and_says_what_to_install(self):
         for version in ("4.12.0", "4.9.2", "3.13.1"):

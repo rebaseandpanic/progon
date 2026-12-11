@@ -332,8 +332,8 @@ its event-recorder's events); otherwise one line says why not. StrykerJS with Vi
 unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
 TUnit, which has no VSTest adapter). A run whose test projects are all on xUnit v3 gets `--test-runner mtp` from progon,
 with one summary line (on VSTest no test reaches a mutant: no coverage, every mutant survives); one that mixes xUnit v3
-test projects with others is refused (one runner cannot run both): test them in separate kinds or profiles
-(`--test-project` in `args`). A `--test-runner` in `args` or a `test-runner` in the config keeps its own choice, and a
+test projects with others is refused (one runner cannot run both): test them in separate kinds or profiles (`workdir`
+the test project; Stryker.NET refuses `--test-project` when the solution is in `workdir`). A `--test-runner` in `args` or a `test-runner` in the config keeps its own choice, and a
 dotnet-stryker older than 4.13.0 stops the run naming the version to install. A run where Stryker.NET's coverage
 capture failed says so: it tests those mutants against all the tests, and with none killed its survivors may be false. On MTP, after one test times out during per-test coverage capture or starts
 a child process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as

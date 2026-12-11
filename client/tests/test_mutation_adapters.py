@@ -1466,14 +1466,15 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         self.assertIsNone(self.choose(self.XUNIT2, workdir=".", args=["-tp", "Calc.Tests/Calc.Tests.csproj"],
                                       files={"Other/Other.csproj": (self.XUNIT3 / "Calc.Tests" /
                                                                     "Calc.Tests.csproj").read_text()}))
+        parts = self.MIX["All.sln"].split("Project(")
         legacy = {"Legacy.Tests/Legacy.Tests.csproj": self.MIX["Legacy.Tests/Legacy.Tests.csproj"],
-                  "Legacy.sln": self.MIX["All.sln"].split("Project(")[0] + "Project(" +
-                  self.MIX["All.sln"].split("Project(")[3], "All.sln": self.MIX["All.sln"]}
+                  "Legacy.sln": "Project(".join([parts[0], parts[1], parts[3]]), "All.sln": self.MIX["All.sln"]}
         self.assertIsNone(self.choose(workdir=".", files=legacy, args=["--solution", "Legacy.sln"]))
 
     def test_test_projects_that_mix_xunit_v3_with_others_are_refused(self):
         cases = {"a solution": dict(workdir=".", files=self.MIX),
-                 "test projects named": dict(workdir=".", files=self.MIX, args=[
+                 "test projects named": dict(workdir=".", files={
+                     k: v for k, v in self.MIX.items() if not k.endswith(".sln")}, args=[
                      "-tp", "Calc.Tests/Calc.Tests.csproj", "-tp", "Legacy.Tests/Legacy.Tests.csproj"])}
         for name, case in cases.items():
             with self.subTest(case=name):
@@ -1498,6 +1499,49 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         for name, case in cases.items():
             with self.subTest(case=name):
                 self.assertIsNone(self.choose(**case))
+
+    def test_a_solution_in_workdir_is_stryker_net_s_solution_mode(self):
+        # a product project next to the solution: Stryker.NET still runs the solution (it lies in workdir), whose test
+        # project is on xUnit v3
+        product = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>' \
+                  '</PropertyGroup></Project>'
+        sln = self.MIX["All.sln"].rsplit("Project(", 1)[0] + \
+            'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Product", "Product.csproj", "{4}"\nEndProject'
+        self.assertEqual(self.choose(workdir=".", files={"Product.csproj": product, "V3.sln": sln}), "mtp")
+        # a solution elsewhere (--solution): the run is the project of workdir, Stryker.NET's target-project mode
+        self.assertIsNone(self.choose(workdir="Calc", files={"V3.sln": sln}, args=["--solution", "../V3.sln"]))
+
+    def test_the_project_filter_keeps_the_test_projects_of_the_products_it_selects(self):
+        # Legacy.Tests on xUnit v2 tests Legacy, Calc.Tests on xUnit v3 tests Calc: --project Calc leaves only the
+        # latter in the run, as Stryker.NET matches test projects to the products it mutates
+        product = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>' \
+                  '</PropertyGroup></Project>'
+        legacy_tests = self.MIX["Legacy.Tests/Legacy.Tests.csproj"].replace("../Calc/Calc.csproj",
+                                                                            "../Legacy/Legacy.csproj")
+        sln = self.MIX["All.sln"] + \
+            '\nProject("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Legacy", "Legacy\\Legacy.csproj", "{5}"\nEndProject'
+        files = dict(self.MIX, **{"All.sln": sln, "Legacy/Legacy.csproj": product,
+                                  "Legacy.Tests/Legacy.Tests.csproj": legacy_tests})
+        self.assertEqual(self.choose(workdir=".", files=files, args=["--project", "calc.csproj"]), "mtp")
+        self.assertEqual(self.choose(workdir=".", files=dict(files, **{
+            "stryker-config.json": '{"stryker-config": {"project": "Calc.csproj"}}'})), "mtp")
+        self.assertIsNone(self.choose(workdir=".", files=files, args=["-p", "Legacy.csproj"]))
+        with self.assertRaises(UsageError):
+            self.choose(workdir=".", files=files)
+        # a test project that references no product of the solution is not known to be in the run
+        self.assertEqual(self.choose(workdir=".", files=dict(files, **{
+            "Legacy.Tests/Legacy.Tests.csproj": legacy_tests.replace("../Legacy/Legacy.csproj", "../Gone/Gone.csproj")
+        })), "mtp")
+
+    def test_an_xunit_v3_reference_under_a_condition_is_not_counted(self):
+        # an xUnit v2 project with xUnit v3 only for an opt-in build: progon evaluates no condition
+        project = (SAMPLES / "dotnet-mutation" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            "</Project>", '  <ItemGroup Condition="\'$(V3)\' == \'true\'">\n'
+                          '    <PackageReference Include="xunit.v3" Version="4.0.1" />\n  </ItemGroup>\n</Project>')
+        self.assertIsNone(self.choose(self.XUNIT2, files={"Calc.Tests/Calc.Tests.csproj": project}))
+        self.assertIsNone(self.choose(self.XUNIT2, files={"Calc.Tests/Calc.Tests.csproj": project.replace(
+            '<ItemGroup Condition="\'$(V3)\' == \'true\'">\n    <PackageReference Include="xunit.v3"',
+            '<ItemGroup>\n    <PackageReference Condition="\'$(V3)\' == \'true\'" Include="xunit.v3"')}))
 
     def test_a_null_or_commented_test_runner_of_the_config_chooses_none(self):
         for text in ('{"stryker-config": {"test-runner": null}}',
@@ -1570,6 +1614,22 @@ class SnetCoverageTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)
         self.assertIn("at least one of the run's 2 mutated projects", notes[0])
         self.assertIn("its survivors are false", notes[0])
+
+    def test_the_console_names_the_mutated_projects_too(self):
+        fixture = FIXTURES / "stryker-net-xunit3" / "vstest"
+        lines = (fixture / "stream.log").read_text().splitlines(keepends=True)
+        found = next(i for i, line in enumerate(lines) if "to mutate." in line)
+        lines.insert(found + 1, lines[found].replace("/work/repo/Calc/Calc.csproj", "/work/repo/Words/Words.csproj"))
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "stream.log").write_text("".join(lines))
+        shutil.copyfile(fixture / "mutation-report.json", directory / "mutation-report.json")
+        notes = self.coverage_notes(self.collect(directory, logs=("stream.log",)))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("at least one of the run's 2 mutated projects", notes[0])
+        # the log and the console name the same project once
+        notes = self.coverage_notes(self.collect(fixture))
+        self.assertNotIn("mutated projects", notes[0])
 
     def test_a_failed_capture_is_said_when_the_run_ended_before_any_report(self):
         from progon.adapters import stryker_net
