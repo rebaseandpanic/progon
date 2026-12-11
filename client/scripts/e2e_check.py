@@ -2668,17 +2668,19 @@ def room_for_pair(statuses, request, build=False):
     return max(fits)[3] if fits else None
 
 
-def pair_room(config, clock=time.monotonic):
+def pair_room(config, nonces, clock=time.monotonic):
     """room(prepared, hosts, left) for run_set: the VM among `hosts` whose progon-server's `status` shows room for both
     runs of the prepared pair row, each the grant it asks for: its profile's budget with the row's `--cpu` and
     `--memory-mib`, as `progon` computes it. The VMs are asked in turn within `left` seconds (each call's timeout at
-    most what is left; none once nothing is); the VM chosen is asked once more when its reply is older than
-    ROOM_POLL_SECONDS by then (a later VM was slow), and has room only if that reply still shows it. A VM whose call
+    most what is left; none once nothing is); a VM chosen whose reply is older than ROOM_POLL_SECONDS by then (a later
+    VM was slow) is asked once more and kept only if that reply still shows room, else the next VM with room is
+    taken the same way. `nonces`: {project: its workspace.nonce}. A VM whose call
     fails for now (no reply, a retryable refusal) has no room now; one whose ssh fails in a way that lasts (the key,
     the host key, server._lasting) or whose reply names no room that can be read is not asked again, as acquire
     does. SetError when the configuration, the profile, the row's arguments or the local ssh cannot be used, the
-    row's kind builds no image or its image does not reach the folder of the project's nonce (NONCE_FILE: the pair
-    runs on that key, and again on a new one), a VM refuses the call for good (e.g. client_outdated), or every VM
+    row's kind builds no image or its image does not send the project's nonce file (NONCE_FILE in the folder
+    `nonce`, a folder of the image's chain, and a file git collects: the pair runs on that key, and again on a new
+    one), a VM refuses the call for good (e.g. client_outdated), or every VM
     has failed in a way that lasts."""
     from progon import cli, images, orchestrate, profile, server
     from progon.errors import ProgonError, UsageError
@@ -2703,16 +2705,18 @@ def pair_room(config, clock=time.monotonic):
             return None
         return reply
 
-    def request(where, target, row):
+    def request(where, project, target, row):
         options, _ = cli._parse_run_args(list(row.get("args", [])))
         loaded = profile.load_profile(target, row["kind"])
         profile.apply_overrides(loaded, cpu=options.get("cpu"), memory_mib=options.get("memory_mib"))
         if not loaded.image_build:
             raise SetError("%s: a pair runs on a key of an image, and its kind builds none (no image_build)" % where)
         reached = images.describe(target, loaded.image_build, loaded.image_build_timeout_seconds).folders
-        if not any((images.directory_of(target) / name / NONCE_FILE).is_file() for name in reached):
-            raise SetError("%s: a pair runs on a new key of its image, and the image of %s (folders %s) does not reach "
-                           "the folder of the project's nonce" % (where, loaded.image_build, ", ".join(reached)))
+        nonce = nonces.get(project)
+        if nonce not in reached or NONCE_FILE not in reached[nonce].files:
+            raise SetError("%s: a pair runs on a new key of its image, and the image of %s (folders %s) does not send "
+                           "%s of the project's nonce folder %s" % (where, loaded.image_build, ", ".join(reached),
+                                                                   NONCE_FILE, nonce))
         return orchestrate.build_spec(config, loaded, "e2e")["budget"]
 
     def room(prepared, hosts, left):
@@ -2723,16 +2727,21 @@ def pair_room(config, clock=time.monotonic):
             if not config.root:
                 raise SetError("%s: the room for its pair cannot be asked: no vm.root configured" % where)
             if key not in requests:
-                requests[key] = request(where, target, row)
+                requests[key] = request(where, project, target, row)
             if not transport:
                 transport.append(server.local_transport(config))
             statuses, asked = [], {}
             for host in hosts:
                 statuses.append((host, status(where, host, end)))
                 asked[host] = clock()
-            chosen = room_for_pair(statuses, requests[key], build=True)
-            if chosen is not None and clock() - asked[chosen] > ROOM_POLL_SECONDS:
-                chosen = room_for_pair([(chosen, status(where, chosen, end))], requests[key], build=True)
+            while True:
+                chosen = room_for_pair(statuses, requests[key], build=True)
+                if chosen is None or clock() - asked[chosen] <= ROOM_POLL_SECONDS:
+                    break
+                fresh = status(where, chosen, end)
+                if room_for_pair([(chosen, fresh)], requests[key], build=True) == chosen:
+                    break
+                statuses = [(host, reply) for host, reply in statuses if host != chosen]
         except (ProgonError, UsageError) as exc:
             raise SetError("%s: the room for its pair cannot be asked: %s" % (where, exc)) from None
         if hosts and all(host in lasting for host in hosts):
@@ -3116,9 +3125,11 @@ def main(argv=None, run=subprocess.run, out=say):
             if posixpath.normpath(root2) == posixpath.normpath(config.root):
                 raise SetError("--also-root %s is the configured root itself: the second root is another one" % root2)
             return run_two_roots(entry, root2, config, env, run, out)
+        room = pair_room(config, {project: workspace["nonce"] for project, _, _, workspace, _ in rows
+                                  if workspace is not None and "nonce" in workspace})
         if every:
-            return each_vm(rows, config, env, run, out, parallel=parallel, room=pair_room(config))
-        return run_set(rows, config, env, run, out, whole=not names, parallel=parallel, room=pair_room(config))
+            return each_vm(rows, config, env, run, out, parallel=parallel, room=room)
+        return run_set(rows, config, env, run, out, whole=not names, parallel=parallel, room=room)
     except (SetError, subprocess.CalledProcessError) as exc:
         sys.stderr.write("e2e: %s\n" % exc)
         return 2

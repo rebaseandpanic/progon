@@ -52,7 +52,8 @@ a VM no row ran on, and the count, in rows, with the VMs no row ran on: a pair's
 roots are one row, which matches when both do. Every line is written at once, so a pipe or a file gets the progress while
 the set goes. The rest goes to `e2e/.work/`, in UTF-8; a file that cannot be written (a full disk), `wait.log`
 included, stops nothing (`progon wait` still waits; its summaries are kept until it returns), a line before the
-count says so, and the table names every run:
+count says so, and the table names every run its verdicts come from (a pair that ran again: the runs of its first try
+are in `runs.txt` and in the line that says it runs again):
 
 | File | What |
 |---|---|

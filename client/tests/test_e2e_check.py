@@ -2106,14 +2106,15 @@ class StepsTest(unittest.TestCase):
             return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
         return run
 
-    def run_set(self, expectations, run, workspace=None, **kwargs):
+    def run_set(self, expectations, run, workspace=None, scenario=None, **kwargs):
         """run_set over rows of demo; with `workspace` the rows' project has it, its tree made beforehand (the
-        test's, prepare_workspace not called)."""
+        test's, prepare_workspace not called: it gives `scenario`, the profile file of that tree the rows then run
+        with, or None)."""
         self.project("demo")
         rows = [("demo", e, None, workspace, self.profiles / "demo.toml") for e in expectations]
         lines = []
         self.clocked(kwargs)
-        with mock.patch.object(check, "prepare_workspace", lambda project, workspace, profile: None):
+        with mock.patch.object(check, "prepare_workspace", lambda project, workspace, profile: scenario):
             code = check.run_set(rows, self.config, {}, run, lines.append, False, self.root / "work",
                                  resolve=lambda reference: "sha256:" + "0" * 64, **kwargs)
         return code, lines
@@ -2677,10 +2678,10 @@ class StepsTest(unittest.TestCase):
     def test_the_room_for_a_pair_is_asked_with_the_grant_its_row_asks_for_and_what_cannot_be_asked_stops_the_set(self):
         prepared = ("demo", row(pair=True, args=["--cpu", "3", "--memory-mib=1024"]), "go", None,
                     (self.root / "demo.toml", []))
-        (self.root / "images" / "base").mkdir(parents=True)
-        (self.root / "images" / "base" / check.NONCE_FILE).write_text("n\n")
         loaded = types.SimpleNamespace(cpu=1, memory_mib=512, image_build="final", image_build_timeout_seconds=600)
-        reached = {"final": None, "base": None}  # the folders the chain of `final` reaches
+        # the folders the chain of `final` reaches, each with the files git collects of it; `base` is the nonce's
+        reached = {"final": types.SimpleNamespace(files={"Dockerfile": 0o644}),
+                   "base": types.SimpleNamespace(files={"Dockerfile": 0o644, check.NONCE_FILE: 0o644})}
         overrides, asked, described = [], [], []
         now, slow = [0.0], {}
 
@@ -2717,7 +2718,7 @@ class StepsTest(unittest.TestCase):
                     mock.patch.object(check_images, "describe", describe), \
                     mock.patch.object(server, "local_transport", lambda config: "ssh"), \
                     mock.patch.object(server, "Server", Server):
-                return check.pair_room(config, clock=lambda: now[0])(prepared, hosts, left)
+                return check.pair_room(config, {"demo": "base"}, clock=lambda: now[0])(prepared, hosts, left)
         config = types.SimpleNamespace(root="/srv", owner="me")
 
         def failure(code, message, cls=server.ServerError):
@@ -2753,7 +2754,16 @@ class StepsTest(unittest.TestCase):
             self.assertEqual([host for host, _, _ in asked], ["a", "b", "a"])
             answers.update(a=[ready, ready])
             self.assertEqual(room(config, ["a", "b"], left=200), "a")
+        with self.subTest("a choice that filled while a later VM was slow gives way to that VM"):
+            roomy = dict(ready, room={"cpu": 6, "memory_mib": 4096, "disk_mib": 200})  # chosen first: more memory
+            answers.clear()
+            answers.update(a=[roomy, one_only], b=ready)
             slow.clear()
+            slow.update(b=20)
+            asked.clear()
+            self.assertEqual(room(config, ["a", "b"], left=200), "b")  # b's reply is fresh
+            self.assertEqual([host for host, _, _ in asked], ["a", "b", "a"])
+        slow.clear()
         stops = {
             "no vm.root": (types.SimpleNamespace(root=None, owner="me"), {"a": ready}, "no vm.root configured"),
             "a client the VM no longer speaks with": (
@@ -2777,13 +2787,20 @@ class StepsTest(unittest.TestCase):
             with self.assertRaises(check.SetError) as raised:
                 room(config, ["a"], profile=types.SimpleNamespace(cpu=1, memory_mib=512, image_build=None))
             self.assertIn("its kind builds none", str(raised.exception))
+        with self.subTest("a nonce file git does not collect (ignored)"):
+            reached["base"] = types.SimpleNamespace(files={"Dockerfile": 0o644})
+            with self.assertRaises(check.SetError) as raised:
+                room(config, ["a"], profile=types.SimpleNamespace(cpu=1, memory_mib=512, image_build="final",
+                                                                   image_build_timeout_seconds=600))
+            self.assertIn("the image of final (folders final, base) does not send e2e-nonce.txt of the project's "
+                          "nonce folder base", str(raised.exception))
         with self.subTest("an image that does not reach the nonce folder"):
             reached.pop("base")
             with self.assertRaises(check.SetError) as raised:
                 room(config, ["a"], profile=types.SimpleNamespace(cpu=1, memory_mib=512, image_build="final",
                                                                    image_build_timeout_seconds=600))
-            self.assertIn("the image of final (folders final) does not reach the folder of the project's nonce",
-                          str(raised.exception))
+            self.assertIn("the image of final (folders final) does not send e2e-nonce.txt of the project's nonce "
+                          "folder base", str(raised.exception))
 
     # -- a pair whose waiter did not wait -----------------------------------------------------------------------------
 
@@ -2829,8 +2846,13 @@ class StepsTest(unittest.TestCase):
         with mock.patch.object(check, "E2E", self.root / "e2e"):
             code, lines = self.run_set([self.FAILED_PAIR],
                                        self.fake(self.started("r1", "r2", "r3", "r4"), logs, at_start),
-                                       workspace={"copy": "proj", "nonce": "base"})
+                                       workspace={"copy": "proj", "nonce": "base"},
+                                       scenario=tree / ".progon" / "demo.toml")
         self.assertEqual(code, 0, lines)
+        # every run starts with the profile of the scenario tree, whose image folders are beside it: the second
+        # pair's runs send the nonce committed before they start (`seen`), the first pair's the one before
+        self.assertEqual([argv[argv.index("--profile") + 1] for argv, _ in self.calls if "--profile" in argv],
+                         [str(tree / ".progon" / "demo.toml")] * 4)
         self.assertIn("e2e: demo · unit rearranged: pair not arranged (runs r1, r2), runs again on a new key", lines)
         self.assertEqual([step for step in self.steps() if step[0] in ("start", "wait")],
                          [("start", None), ("start", "u@h2"), ("wait", None), ("start", None), ("start", "u@h2"),
