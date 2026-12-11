@@ -46,6 +46,7 @@ from pathlib import Path
 
 from .. import model
 from .. import targets as targets_module
+from ..death import read_stop
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote,
@@ -898,19 +899,38 @@ def _start_report(path):
     return document
 
 
-def channel_whole(path, headers):
+def channel_whole(path, headers, stopped_at=None):
     """Whether the reader of the events held one connection from its start to the end of the run: exactly one
     `connect` and no `exit` (curl ended while Stryker.NET still sent; a reconnection may miss the event that was on
     its way), and the server answered it (`headers`: a 2xx status line; `connect` is written before curl starts).
     Stryker.NET keeps the events until a reader connects, so a late connection loses none. No log: the reader never
-    connected."""
+    connected.
+
+    A run stopped (its timeout, a cancel: `stopped_at`, the epoch of the runner's stop file) signals curl together with
+    Stryker.NET, and the reader may still write that curl ended: an `exit` with a signal's status (above 128: curl's own
+    codes are below) at or after the stop is the stop's, not a break, and what the log has after it comes after the stop
+    too. Before it, the one `connect`."""
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").split()
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
         status = Path(headers).read_text(encoding="utf-8", errors="replace").split(None, 2)
     except OSError:
         return False
     answered = len(status) >= 2 and status[0].startswith("HTTP/") and status[1].startswith("2")
-    return answered and lines.count("connect") == 1 and "exit" not in lines
+    entries = [line.split() for line in text.splitlines() if line.strip()]
+    if stopped_at is not None:
+        for index, entry in enumerate(entries):
+            if entry[0] == "exit" and _stop_exit(entry, stopped_at):
+                entries = entries[:index]  # the reader up to the stop
+                break
+    return answered and [entry[0] for entry in entries] == ["connect"]
+
+
+def _stop_exit(entry, stopped_at):
+    """Whether `exit <status> <epoch>` of the reader's log is curl killed by the run's stop at `stopped_at`."""
+    try:
+        return len(entry) == 3 and int(entry[1]) > 128 and int(entry[2]) >= int(stopped_at)
+    except ValueError:
+        return False
 
 
 def report_name_of_run(report_dir):
@@ -1077,8 +1097,9 @@ def read_live(report_dir, export):
     # an event that could not be read, its mutant not known, may be any mutant's: no gap can be ruled out then
     # ... and the events must be there to be read: an answer with no readable file of them shows no gap ruled out
     events_read = (report_dir / EVENTS).is_file() and os.access(report_dir / EVENTS, os.R_OK)
-    whole = (channel_whole(report_dir / CHANNEL_LOG, report_dir / CHANNEL_HEADERS) and not changed and not unreadable
-             and events_read)
+    stop = read_stop(report_dir.parent / "progon")
+    whole = (channel_whole(report_dir / CHANNEL_LOG, report_dir / CHANNEL_HEADERS, stop[0] if stop else None)
+             and not changed and not unreadable and events_read)
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
     for mutant in mutants:

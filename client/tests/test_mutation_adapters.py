@@ -1194,6 +1194,31 @@ class SnetChannelStateTest(SnetCase):
                 self.assertEqual(mutation["completeness"], "partial")
                 self.assertIn("late or broken", mutation["incomplete_reason"])
 
+    def stopped(self, log, stop):
+        """The channel-drop run (its first 5 events) with the reader's log `log`, stopped at `stop` (stop.txt) or not."""
+        report = self.report(SNET / "channel-drop", log=log)
+        if stop is not None:
+            (report.parent / "progon").mkdir()
+            (report.parent / "progon" / "stop.txt").write_text("%d\trunning\n" % stop)
+        return {v for v in self.statuses(self.collect(report)).values() if v[0] == "Pending"}
+
+    def test_curl_killed_by_the_run_s_stop_is_no_break(self):
+        # a run stopped at its timeout: the stop signals curl with Stryker.NET, and the reader writes that curl ended,
+        # maybe connecting once more before the stop's KILL
+        for log in ("connect 1\nexit 143 20\n", "connect 1\nexit 143 20\nconnect 21\nexit 7 21\n",
+                    "connect 1\nexit 137 23\n"):
+            with self.subTest(log=log):
+                self.assertEqual(self.stopped(log, 20), {("Pending", "not reached")})
+
+    def test_an_exit_that_is_not_the_stop_s_is_a_break(self):
+        cases = {"before the stop": ("connect 1\nexit 143 19\n", 20),
+                 "curl's own end at the stop": ("connect 1\nexit 0 20\n", 20),
+                 "no stop": ("connect 1\nexit 143 20\n", None),
+                 "a reconnection before the stop": ("connect 1\nexit 18 9\nconnect 10\nexit 143 20\n", 20)}
+        for name, (log, stop) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(self.stopped(log, stop), {("Pending", "result lost")})
+
     def test_a_connection_never_answered_proves_no_channel(self):
         # `connect` is written before curl starts: a run killed then leaves it with nothing answered
         mutation = self.collect(self.report(SNET / "channel-drop", headers=None))
