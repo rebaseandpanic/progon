@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### 0.23.2 - 2026-12-11
+
+- Fixed: a Python unittest run (`unittest-discover` and the other unittest modes) whose tests start a multiprocessing child with the `spawn` or `forkserver` start method runs that child's target: progon's unittest runner ran the tests when it was imported, and such a child imports the main module again, so each child ran the selected tests again, its target never ran and the report merged the output into one test with an unsure status (progon-263)
+
 ### 0.23.1 - 2026-12-10
 
 - Fixed: a gomutants run whose baseline (its second run of the tests, after the coverage run) fails is `FAILED`, a failed test `baseline test run` of the initial run, with `mutation: not run`, and names the tests that failed: gomutants discards that run's output, so the runner runs the same go test again into `results/gomutants/baseline-rerun.log` (skipped, with the reason, under `--integration`, `--config` or a `.gomutants.yml` that sets tags, test flags or `integration`); it was an infrastructure failure with only `baseline test failed: exit status 1` (progon-247)
