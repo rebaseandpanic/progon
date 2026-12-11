@@ -1935,6 +1935,16 @@ def table(results):
     return [line for r in results for line in row_lines(r)]
 
 
+XML_UNFIT_RE = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def xml_text(text):
+    """`text` with each character XML 1.0 cannot hold (a terminal's escape in a tool's output) shown as `\\xNN`
+    (`\\uNNNN`), so the JUnit XML stays well-formed."""
+    return XML_UNFIT_RE.sub(lambda m: "\\x%02x" % ord(m.group()) if ord(m.group()) < 0x100
+                            else "\\u%04x" % ord(m.group()), text)
+
+
 def junit(results, set_problems):
     """The results as JUnit XML: one testcase per result, a failure with its mismatches; the known mismatches of a
     row that matches otherwise in its system-out; the set's own problems (a VM no row ran on) one testcase more."""
@@ -1942,19 +1952,18 @@ def junit(results, set_problems):
                                 failures=str(sum(1 for r in results if r["problems"]) + (1 if set_problems else 0)),
                                 errors="0", skipped="0")
     for r in results:
-        case = ElementTree.SubElement(suite, "testcase", classname=r["project"],
-                                      name=result_name(r).split(" · ", 1)[1] + (" " + r["label"] if r.get("label")
-                                                                                 else ""))
-        lines = row_lines(r)
+        case = ElementTree.SubElement(suite, "testcase", classname=xml_text(r["project"]),
+                                      name=xml_text(result_name(r).split(" · ", 1)[1]
+                                                    + (" " + r["label"] if r.get("label") else "")))
+        lines = xml_text("\n".join(row_lines(r)))
         if r["problems"]:
-            failure = ElementTree.SubElement(case, "failure", message=r["problems"][0])
-            failure.text = "\n".join(lines)
+            ElementTree.SubElement(case, "failure", message=xml_text(r["problems"][0])).text = lines
         else:
-            ElementTree.SubElement(case, "system-out").text = "\n".join(lines)
+            ElementTree.SubElement(case, "system-out").text = lines
     if set_problems:
         case = ElementTree.SubElement(suite, "testcase", classname="e2e", name="vm coverage")
-        failure = ElementTree.SubElement(case, "failure", message=set_problems[0])
-        failure.text = "\n".join(set_problems)
+        failure = ElementTree.SubElement(case, "failure", message=xml_text(set_problems[0]))
+        failure.text = xml_text("\n".join(set_problems))
     return ElementTree.tostring(suite, encoding="unicode", xml_declaration=True) + "\n"
 
 
@@ -1978,12 +1987,18 @@ class _Files:
                                                        (("wait", "log"), ("table", "txt"), ("runs", "txt"),
                                                         ("junit", "xml")))
         self.work.mkdir(parents=True, exist_ok=True)
+        self.unwritten = None  # why runs.txt could not be written, once it could not
         self.runs.write_text("")
 
     def started(self, run_id, project, row, label=""):
-        """A run started: `<run id> <project kind args>[ <label>]` on its own line of runs.txt, as it starts."""
-        with self.runs.open("a") as handle:
-            handle.write("%s %s%s\n" % (run_id, row_key(project, row), " " + label if label else ""))
+        """A run started: `<run id> <project kind args>[ <label>]` on its own line of runs.txt, as it starts. A write
+        that fails (a full disk) does not stop the set, whose runs are going and are cancelled or awaited as ever:
+        the reason is kept for the final line, and the table names every run."""
+        try:
+            with self.runs.open("a") as handle:
+                handle.write("%s %s%s\n" % (run_id, row_key(project, row), " " + label if label else ""))
+        except OSError as error:
+            self.unwritten = self.unwritten or str(error)
 
 
 # -- running --------------------------------------------------------------------------------------------------------
@@ -2205,7 +2220,9 @@ class _Progress:
         self.mismatched += 1 if any(r["problems"] for r in results) else 0
 
     def take(self, run_id):
-        """The result of a run compared on the way, or None."""
+        """The result of a run compared on the way, or None; either way the run is no longer watched: the step that
+        collects it now owns it, and a later poll must not compare or count it again."""
+        self.pending.pop(run_id, None)
         return self.cache.pop(run_id, None)
 
     def poll(self):
@@ -2222,7 +2239,12 @@ class _Progress:
                      % (self.done, self.total, self.mismatched, (now - self.begun) // 60))
 
 
-def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, tag="",
+def say(line):
+    """One line to stdout at once: a progress line must reach a pipe or a file while the set runs, not at its end."""
+    print(line, flush=True)
+
+
+def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=None, tag="",
             resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended, clock=time.monotonic):
     """Start every row, at most `parallel` going at once, one `progon wait` for all, compare; the exit code of the
     set. The whole set must also have run on every configured VM; a selection need not. What it prints: a line as
@@ -2329,7 +2351,7 @@ def _pair_result(builder, outcome, adapter, source, config, show, followed):
     if mine is not None and theirs is not None and mine != theirs:
         waiter["problems"].append("pair: the waiter's build attempt %s is not the builder's %s: it did not join the "
                                   "builder's build" % (mine, theirs))
-    waiter.update(row=row, images=builder["images"], waiter=True, label="(waiter)")
+    waiter.update(row=row, images=builder["images"], waiter=True, same_row=True, label="(waiter)")
     return [waiter]
 
 
@@ -2397,12 +2419,21 @@ def _report_set(results, config, out, whole, files):
                 out(line)
     for line in set_lines:
         out(line)
-    bad = sum(1 for r in results if r["problems"])
-    known = sum(1 for r in results if not r["problems"] and r.get("known"))
-    out("e2e: %d of %d row(s) match%s%s; table in %s, JUnit XML in %s, summaries in %s" % (
-        len(results) - bad - known, len(results), ", %d known" % known if known else "",
-        ", %d mismatch" % bad if bad else "", shown_path(files.table), shown_path(files.junit),
-        shown_path(files.log)))
+    rows = []  # each row's results: a result `same_row` (a pair's waiter, --also-root's second root) is the row's
+    for r in results:  # before it
+        if r.get("same_row") and rows:
+            rows[-1].append(r)
+        else:
+            rows.append([r])
+    bad = sum(1 for mine in rows if any(r["problems"] for r in mine))
+    known = sum(1 for mine in rows if not any(r["problems"] for r in mine) and any(r.get("known") for r in mine))
+    if files.unwritten:
+        out("e2e: %s could not be written (%s); the run ids are in the table" % (shown_path(files.runs),
+                                                                                files.unwritten))
+    out("e2e: %d of %d row(s) match%s%s; table in %s, runs in %s, JUnit XML in %s, summaries in %s" % (
+        len(rows) - bad - known, len(rows), ", %d known" % known if known else "",
+        ", %d mismatch" % bad if bad else "", shown_path(files.table), shown_path(files.runs),
+        shown_path(files.junit), shown_path(files.log)))
     return 1 if bad or set_problems else 0
 
 
@@ -2617,7 +2648,7 @@ def compare_two_roots(folder, first, second, mode="also-root"):
     return problems
 
 
-def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work=None, resolve=resolve_digest,
+def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=None, resolve=resolve_digest,
                   sleep=time.sleep, clock=time.monotonic, ended=_ended, deadline=BUILDING_DEADLINE_SECONDS):
     """One row from two roots of one VM: the row from the configured root, and once its live state shows it building
     a folder of its image, the row again from `root2` on that VM alone; the exit code. The first is compared with
@@ -2629,9 +2660,14 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
     files = _Files(work, "-also-root")
     first_id = start(project, row, target, dict(env, PROGON_VM_ROOT=config.root), run)
     files.started(first_id, project, row)
-    out("e2e: %s started, VM root %s, VMs %s; root %s starts once it builds its image"
-        % (first_id, config.root, " ".join(config.hosts), root2))
-    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, sleep, clock, deadline)
+    out("e2e: %s started, VM root %s, VMs %s; root %s starts once it builds its image; runs in %s"
+        % (first_id, config.root, " ".join(config.hosts), root2, shown_path(files.runs)))
+    progress = _Progress(1, out, config.runs_dir, clock)  # the row is compared once both runs have ended
+
+    def waiting(seconds):
+        progress.poll()
+        sleep(seconds)
+    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, waiting, clock, deadline)
     second_id = None
     if folder is not None:
         try:
@@ -2643,9 +2679,11 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
         files.started(second_id, project, row, "(root %s)" % root2)
         out("e2e: %s builds image %s on %s; %s started from root %s there" % (first_id, folder, where, second_id,
                                                                             root2))
+    ids = [first_id, *([second_id] if second_id else [])]
+    _await_ended(ids, config, ended, sleep, progress)
     with files.log.open("w") as handle:
-        run([sys.executable, str(PROGON), "wait", first_id, *([second_id] if second_id else [])], env=env,
-            cwd=str(REPO), stdout=handle, stderr=subprocess.STDOUT)
+        run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
+            stderr=subprocess.STDOUT)
     first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts,
                     _build_log_shower(run, env))
     first["images"] = images
@@ -2664,7 +2702,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
         problems += compare_two_roots(folder, first["report"], report)
         results.append({"project": project, "row": row, "run_id": second_id, "report": report, "summary": summary,
                         "versions": found, "problems": problems, "known": [], "images": images,
-                        "label": "(root %s)" % root2})
+                        "same_row": True, "label": "(root %s)" % root2})
     return _report_set(results, config, out, False, files)
 
 
@@ -2689,7 +2727,7 @@ def _also_root_entry(key, load_rows=None):
     return entry
 
 
-def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve=resolve_digest, parallel=PARALLEL):
+def each_vm(rows, config, env, run=subprocess.run, out=say, work=None, resolve=resolve_digest, parallel=PARALLEL):
     """The whole set on every configured VM in turn, each run alone in `PROGON_VM_HOSTS`; the worst exit."""
     import types
     if not config.hosts:
@@ -2703,7 +2741,7 @@ def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve
     return code
 
 
-def main(argv=None, run=subprocess.run, out=print):
+def main(argv=None, run=subprocess.run, out=say):
     names = list(sys.argv[1:] if argv is None else argv)
     every = "--each-vm" in names
     names = [n for n in names if n != "--each-vm"]

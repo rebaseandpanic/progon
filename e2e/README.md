@@ -4,7 +4,7 @@ Real projects for every adapter and mutation tool, run through progon on the VMs
 with what their tests are designed to give. Fixtures in `client/tests/fixtures/` prove that an adapter reads a
 recorded report; this set proves that it still works with the tools as they are today: it uses the **latest**
 versions of the test libraries and mutation tools, never pinned ones (an external project pinned by commit keeps the versions its sources
-resolve, checked exactly), and every run prints the versions it used.
+resolve, checked exactly), and the table records the versions each run used.
 A break on a new version is a finding: the adapter is fixed, not the version pinned. One exception: the Stryker.NET
 rows on the .NET 8 and 9 SDKs (`stryker-net` `mutation8`, `mutation9`) install dotnet-stryker 4.16.0, the newest
 release whose tool runs on net8.0 (5.x ships for net10.0 only).
@@ -36,18 +36,21 @@ e2e: 64 of 213 row(s) done, 0 mismatch so far (10 min)
 FAIL go · unit · expected FAILED, failed 1 · got FAILED, passed 3, failed 2, skipped 0 · versions go 1.27.4
        failed: expected 1, got 2
        run go-unit-20261211-120000-1234 on vm2
-e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
+e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, runs in e2e/.work/runs.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
 ```
 
 a line as it starts; every 10 minutes the rows done of the set and the mismatches among them; then only the rows that
 do not match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, VM
-and the images it ran), a VM no row ran on, and the count. The rest goes to `e2e/.work/`:
+and the images it ran), a VM no row ran on, and the count, in rows: a pair's two runs and `--also-root`'s two roots
+are one row, which matches when both do. Every line is written at once, so a pipe or a file gets the progress while
+the set goes. The rest goes to `e2e/.work/`; a `runs.txt` that cannot be written (a full disk) stops nothing, a line
+before the count says so, and the table names every run:
 
 | File | What |
 |---|---|
 | `table.txt` | the whole table: every row as above, `ok`, `KNOWN` (with its known mismatches) or `FAIL` |
 | `runs.txt` | each run as it starts, `<run id> <project kind args>` (`(waiter)`, `(root ROOT2)` after a pair's or a second root's), for `progon status <run>` while the set goes |
-| `junit.xml` | the results as JUnit XML: a testcase per row (class the project, name `kind args`), a failure with its mismatches; a VM no row ran on is one failed testcase more |
+| `junit.xml` | the results as JUnit XML: a testcase per run (class the project, name `kind args` and the run's label), a failure with its mismatches; a VM no row ran on is one failed testcase more; a character XML cannot hold (a terminal's escape in a tool's output) is written as `\xNN` |
 | `wait.log` | the summaries of all runs, as `progon wait` prints them |
 
 With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt`, `wait-vm1.log`); with
@@ -79,7 +82,8 @@ one, with progon-server installed on the VM by its release process (`RELEASING.m
 2. Its live state (`live-state.json` of the run directory) is read every second until it shows the image stage
    building a folder (`building image <folder> (...)`, what `progon status` shows). Then the same row starts again
    from ROOT2 (`PROGON_VM_ROOT=ROOT2`) alone on the VM the first run's state names (`PROGON_VM_HOSTS`).
-3. Both are waited for (`e2e/.work/wait-also-root.log`). The first is compared with its row as in the set. The
+3. Both are waited for, with the set's progress line every 10 minutes meanwhile; their summaries go to
+   `e2e/.work/wait-also-root.log`. The first is compared with its row as in the set. The
    second is compared by its identity, the row's verdict and exit, and with the first: in `meta.image_build.images`
    of the two `report.json`, the folder seen building is `built` in the first and `waited` in the second, and every
    folder of the chain has an image id, the same in both. A second run that built the folder itself, found it
