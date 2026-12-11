@@ -129,12 +129,15 @@ and nor does any step after it.
   that order, each with an image id, the same as there.
 
 `pair = true` runs the row twice at once from the configured root, for one key on one VM, in a project whose
-`[workspace]` has a `nonce` that the image of the row's kind reaches (its `image_build` or a folder of its chain)
-and whose other rows all follow the pair: the row (the builder) starts once a VM's `status` shows room for both
-runs' grants (the grant the row asks for, its profile's with the row's `--cpu` and `--memory-mib`, twice) and says
-it can build images now (as acquire asks; a VM whose reply came more than 15 s before the round ended is asked
-again); asked every 15 s until the 3600 s quota wait has passed (a round of `status` calls within what is left of
-it), then it starts as any other row, alone on that VM. A VM whose ssh fails in a way that lasts (the key, the host
+`[workspace]` has a `nonce` the image of the row's kind sends (the folder is its `image_build` or a folder of its
+chain, and `e2e-nonce.txt` is a file git collects there: tracked, or untracked and not ignored; else the set stops,
+exit 2) and whose other rows all follow the pair. The row (the builder) waits for a VM whose `status` shows room for
+both runs' grants (the grant the row asks for, its profile's with the row's `--cpu` and `--memory-mib`, twice) and
+says it can build images now (as acquire asks), a round of `status` calls every 15 s within what is left of the
+3600 s quota wait. A VM with room is taken at once and the builder starts alone on it; one whose reply came more
+than 15 s before the round ended is asked again and taken only if it still has room, else the next VM with room is
+taken the same way. When no VM had room before the quota wait passed, the builder starts as any other row, on the
+pool it was given. A VM whose ssh fails in a way that lasts (the key, the host
 key), or whose reply names no room that can be read, is not asked again, and when every VM has, or one refuses
 `status` for good (e.g. `client_outdated`), the set stops (exit 2). Once its live state shows it building a folder
 (as `--also-root` reads it), the same row starts alone on its VM (the waiter, `(waiter)` in the table), so it waits
