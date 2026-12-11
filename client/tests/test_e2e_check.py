@@ -1508,6 +1508,7 @@ class SetTest(unittest.TestCase):
         code, lines = self.run_set([row(failed=1)], self.started("r1"))
         self.assertEqual(code, 1)
         self.assertEqual(lines[-2], "FAIL vm2 (u@h2): no row of the set ran on it")
+        self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match, 1 VM(s) no row ran on; "), lines)
         self.assertEqual(self.table()[-1], "FAIL vm2 (u@h2): no row of the set ran on it")
         suite = ElementTree.fromstring((self.root / "work" / "junit.xml").read_text())
         self.assertEqual((suite.get("tests"), suite.get("failures")), ("2", "1"))
@@ -1521,13 +1522,13 @@ class SetTest(unittest.TestCase):
         real = check.collect
 
         def collect(runs_dir, project, row, run_id, *args):
-            order.append(("compare", run_id))
+            order.append(("compare", run_id, any("wait" in argv for argv, _ in self.calls)))
             return real(runs_dir, project, row, run_id, *args)
         with mock.patch.object(check, "collect", collect):
             code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
         self.assertEqual(code, 0, lines)
         # compared while the set waits for its runs to end, before `progon wait` writes their summaries; not again
-        self.assertEqual(order, [("compare", "r1"), ("compare", "r2")])
+        self.assertEqual(order, [("compare", "r1", False), ("compare", "r2", False)])
 
     def waiting_until(self, done, outputs):
         """progon whose `wait` returns once `done` is set, as the real one returns once its runs have ended."""

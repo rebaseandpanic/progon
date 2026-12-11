@@ -12,8 +12,9 @@ The set is the rows `e2e/matrix.toml` lists (`project kind [args]`); each projec
 its rows and what its tests are designed to give, and `e2e/.progon/<name>.toml`. Before anything runs, the set
 must be whole: every listed row has its expectation and no expectation is unlisted, every adapter of progon runs in
 at least one row, and every image with a tag is resolved to the digest the registry serves now (profiles with the
-digest go to e2e/.work/profiles/). Every row is started with `--profile <that file> --background --keep`, all are
-waited for with one `progon wait`, and each run is compared with its row: its identity (run id, project, kind,
+digest go to e2e/.work/profiles/). Every row is started with `--profile <that file> --background --keep`, the runs
+of each step (the rows that follow another, `same_vm_as`, are later steps) are waited for with one `progon wait`,
+and each run is compared with its row: its identity (run id, project, kind,
 adapter, selection, pinned commit), that its runner started, the verdict and counters of its summary and progon's
 exit, the counted tests, failures and skips of report.json, its failed stages, the versions its preparation
 printed, and for a mutation run every mutant against the tool's own report of the same run. A mismatch a row's
@@ -44,8 +45,9 @@ a pair (the waiter joined the builder's attempt), and, with `new_attempt`, anoth
 key was built again).
 
 What it prints is short: a line as the set starts, every PROGRESS_SECONDS the rows done and the mismatches so far (a
-row is compared as soon as its run has finished), then only the rows that do not match (expected and got, each
-mismatch, the run id and VM) and the count `N of M row(s) match`. The whole table, each run started with its row, the
+row is compared as soon as its run has finished; a pair row once its step has ended, and --also-root's row once both
+its runs have), then only the rows that do not match (expected and got, each mismatch, the run id and VM) and the
+count `N of M row(s) match`, with the VMs no row ran on. The whole table, each run started with its row, the
 results as JUnit XML and the summaries of `progon wait` go to e2e/.work/ (table.txt, runs.txt, junit.xml, wait.log;
 `-vm<N>` in each name with --each-vm, `-also-root` with --also-root).
 
@@ -2460,10 +2462,10 @@ def _report_set(results, config, out, whole, files):
     for path, why in files.unwritten.items():
         out("e2e: %s could not be written (%s)%s" % (shown_path(path), why, "; the run ids are in the table"
                                                      if path == files.runs else ""))
-    out("e2e: %d of %d row(s) match%s%s; table in %s, runs in %s, JUnit XML in %s, summaries in %s" % (
+    out("e2e: %d of %d row(s) match%s%s%s; table in %s, runs in %s, JUnit XML in %s, summaries in %s" % (
         len(rows) - bad - known, len(rows), ", %d known" % known if known else "",
-        ", %d mismatch" % bad if bad else "", shown_path(files.table), shown_path(files.runs),
-        shown_path(files.junit), shown_path(files.log)))
+        ", %d mismatch" % bad if bad else "", ", %d VM(s) no row ran on" % len(set_problems) if set_problems else "",
+        shown_path(files.table), shown_path(files.runs), shown_path(files.junit), shown_path(files.log)))
     return 1 if bad or set_problems else 0
 
 

@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Changed: `e2e/run.sh` prints a line as it starts, a progress line every 10 minutes (rows done, mismatches so far; a row is compared as soon as its run has finished), then only the rows that do not match and `N of M row(s) match`; the whole table, each run with its row and the results as JUnit XML go to `e2e/.work/` (`table.txt`, `runs.txt`, `junit.xml` beside `wait.log`), where it used to print a line for every row and every run id (e2e/README.md) (progon-265)
+- Changed: `e2e/run.sh` prints a line as it starts, a progress line every 10 minutes (rows done, mismatches so far; a row is compared as soon as its run has finished, a pair row once its step has ended), then only the rows that do not match and `N of M row(s) match` (a pair's two runs and `--also-root`'s two roots are one row); the whole table, each run with its row and the results as JUnit XML go to `e2e/.work/` (`table.txt`, `runs.txt`, `junit.xml` beside `wait.log`), where it used to print a line for every row and every run id (e2e/README.md) (progon-265)
 
 ### 0.23.2 - 2026-12-11
 
