@@ -330,11 +330,12 @@ config is JSON (or there is none), the command is the default one and @stryker-m
 its event-recorder's events); otherwise one line says why not. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
 unless the profile passes `--test-runner mtp` or its `stryker-config.json` sets `"test-runner": "mtp"` (needed for
-TUnit, which has no VSTest adapter). A test project on xUnit v3 gets `--test-runner mtp` from progon, with one summary
-line (on VSTest no test reaches a mutant: no coverage, every mutant survives); a `--test-runner` in `args` or a
-`test-runner` in the config keeps its own choice, and a dotnet-stryker older than 4.13.0 stops the run naming the version
-to install. A run where Stryker.NET's coverage capture failed says so: it tested every mutant against all the tests, and
-with none killed its survivors may be false. On MTP, after one test times out during per-test coverage capture or starts
+TUnit, which has no VSTest adapter). A run whose test projects are all on xUnit v3 gets `--test-runner mtp` from progon,
+with one summary line (on VSTest no test reaches a mutant: no coverage, every mutant survives); one that mixes xUnit v3
+test projects with others is refused (one runner cannot run both): test them in separate kinds or profiles
+(`--test-project` in `args`). A `--test-runner` in `args` or a `test-runner` in the config keeps its own choice, and a
+dotnet-stryker older than 4.13.0 stops the run naming the version to install. A run where Stryker.NET's coverage
+capture failed says so: it tests those mutants against all the tests, and with none killed its survivors may be false. On MTP, after one test times out during per-test coverage capture or starts
 a child process that loads the mutated assembly, Stryker.NET marks the later tests Dubious and their mutants end as
 Timeout ([stryker-net issue 3871](https://github.com/stryker-mutator/stryker-net/issues/3871)). A Stryker.NET run that dies keeps
 the mutants tested so far when the image has `curl`, the tool is dotnet-stryker 4.16.0 or 5.2.0 and the project sets

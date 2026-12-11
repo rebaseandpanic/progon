@@ -1205,14 +1205,15 @@ class SnetChannelStateTest(SnetCase):
     def test_curl_killed_by_the_run_s_stop_is_no_break(self):
         # a run stopped at its timeout: the stop signals curl with Stryker.NET, and the reader writes that curl ended,
         # maybe connecting once more before the stop's KILL
-        for log in ("connect 1\nexit 143 20\n", "connect 1\nexit 143 20\nconnect 21\nexit 7 21\n",
-                    "connect 1\nexit 137 23\n"):
+        for log in ("connect 1\nexit 143 20\n", "connect 1\nexit 143 20\nconnect 21\nexit 7 21\n"):
             with self.subTest(log=log):
                 self.assertEqual(self.stopped(log, 20), {("Pending", "not reached")})
 
     def test_an_exit_that_is_not_the_stop_s_is_a_break(self):
         cases = {"before the stop": ("connect 1\nexit 143 19\n", 20),
                  "curl's own end at the stop": ("connect 1\nexit 0 20\n", 20),
+                 # a KILL (for memory) in the second of the stop: the stop sends TERM, nothing shows it was the stop's
+                 "another signal at the stop": ("connect 1\nexit 137 20\n", 20),
                  "no stop": ("connect 1\nexit 143 20\n", None),
                  "a reconnection before the stop": ("connect 1\nexit 18 9\nconnect 10\nexit 143 20\n", 20)}
         for name, (log, stop) in cases.items():
@@ -1414,10 +1415,18 @@ class SnetTesthostTest(SnetCase):
 
 
 class SnetTestRunnerChoiceTest(unittest.TestCase):
-    """An xUnit v3 test project gets Stryker.NET's MTP test runner, unless the profile or the config chooses one."""
+    """A run whose test projects are all on xUnit v3 gets Stryker.NET's MTP test runner, one without any as before; a
+    mix is refused before the run; a test runner the profile or the config chooses overrides all of it."""
 
     XUNIT3 = SAMPLES / "dotnet-mutation-xunit3"  # xunit.v3 4.0.1, xunit.runner.visualstudio 4.0.0
     XUNIT2 = SAMPLES / "dotnet-mutation"  # xunit 2.9.2
+    # the xUnit v2 sample's test project next to the xUnit v3 one, and a solution of all three projects
+    MIX = {"Legacy.Tests/Legacy.Tests.csproj": (SAMPLES / "dotnet-mutation" / "Calc.Tests" /
+                                                "Calc.Tests.csproj").read_text(),
+           "All.sln": "\n".join('Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "%s", "%s", "{%s}"\nEndProject'
+                                % (name, path, guid) for name, path, guid in (
+                                    ("Calc", "Calc\\Calc.csproj", "1"), ("Calc.Tests", "Calc.Tests\\Calc.Tests.csproj", "2"),
+                                    ("Legacy.Tests", "Legacy.Tests\\Legacy.Tests.csproj", "3")))}
 
     def choose(self, sample=XUNIT3, workdir="Calc.Tests", files=None, **options):
         directory = Path(tempfile.mkdtemp())
@@ -1433,32 +1442,68 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         adapter.snapshot_extras(profile, selection, directory)
         return selection.get("test_runner")
 
-    def test_an_xunit_v3_test_project_gets_the_mtp_runner(self):
+    def test_test_projects_all_on_xunit_v3_get_the_mtp_runner(self):
         self.assertEqual(self.choose(), "mtp")
-        # named by --test-project from a workdir above it, and with the package in Directory.Build.props
+        # named by --test-project from a workdir above it (its directory or its file), and with the package in
+        # Directory.Build.props
         self.assertEqual(self.choose(workdir=".", args=["--test-project", "Calc.Tests/Calc.Tests.csproj"]), "mtp")
+        self.assertEqual(self.choose(workdir=".", args=["-tp", "Calc.Tests"]), "mtp")
         props = ('<Project><ItemGroup><PackageReference Include="xunit.v3.core" Version="4.0.1" /></ItemGroup>'
                  '</Project>')
         self.assertEqual(self.choose(self.XUNIT2, files={"Directory.Build.props": props}), "mtp")
+        # the solution of the args, the config's, or the one of a workdir without project files: its test projects
+        sln = {"V3.sln": self.MIX["All.sln"].rsplit("Project(", 1)[0]}
+        self.assertEqual(self.choose(workdir=".", files=sln), "mtp")
+        self.assertEqual(self.choose(workdir=".", files=dict(sln, **{"Other.sln": "", "Calc.Tests/x.txt": ""}),
+                                     args=["--solution", "V3.sln"]), "mtp")
+        self.assertEqual(self.choose(workdir=".", files=dict(sln, **{
+            "Other.sln": "", "stryker-config.json": '{"stryker-config": {"solution": "V3.sln"}}'})), "mtp")
 
-    def test_another_framework_keeps_stryker_net_s_default(self):
+    def test_test_projects_without_xunit_v3_keep_stryker_net_s_default(self):
         self.assertIsNone(self.choose(self.XUNIT2))
-        # the product's project is no test project: --test-project names the one Stryker.NET tests
+        # the run's test project is the one --test-project names: another project on xUnit v3 is not the run's, nor
+        # one of a solution the run does not take
         self.assertIsNone(self.choose(self.XUNIT2, workdir=".", args=["-tp", "Calc.Tests/Calc.Tests.csproj"],
                                       files={"Other/Other.csproj": (self.XUNIT3 / "Calc.Tests" /
                                                                     "Calc.Tests.csproj").read_text()}))
+        legacy = {"Legacy.Tests/Legacy.Tests.csproj": self.MIX["Legacy.Tests/Legacy.Tests.csproj"],
+                  "Legacy.sln": self.MIX["All.sln"].split("Project(")[0] + "Project(" +
+                  self.MIX["All.sln"].split("Project(")[3], "All.sln": self.MIX["All.sln"]}
+        self.assertIsNone(self.choose(workdir=".", files=legacy, args=["--solution", "Legacy.sln"]))
 
-    def test_a_runner_the_profile_or_the_config_chooses_stays(self):
+    def test_test_projects_that_mix_xunit_v3_with_others_are_refused(self):
+        cases = {"a solution": dict(workdir=".", files=self.MIX),
+                 "test projects named": dict(workdir=".", files=self.MIX, args=[
+                     "-tp", "Calc.Tests/Calc.Tests.csproj", "-tp", "Legacy.Tests/Legacy.Tests.csproj"])}
+        for name, case in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(UsageError) as caught:
+                    self.choose(**case)
+                message = str(caught.exception)
+                self.assertIn("xUnit v3 (Calc.Tests/Calc.Tests.csproj)", message)
+                self.assertIn("others (Legacy.Tests/Legacy.Tests.csproj)", message)
+                self.assertIn("separate kinds or profiles", message)
+
+    def test_a_runner_the_profile_or_the_config_chooses_overrides_the_choice_and_the_refusal(self):
+        config = {"Calc.Tests/stryker-config.json": '{"stryker-config": {"test-runner": "vstest"}}'}
         cases = {"--test-runner": dict(args=["--test-runner", "vstest"]),
                  "-t": dict(args=["-t", "vstest"]),
                  "--test-runner:value": dict(args=["--test-runner:vstest"]),
                  "4.12.0's --testrunner": dict(args=["--testrunner", "mtp"]),
                  "in the command": dict(command=["dotnet", "stryker", "--test-runner", "vstest"]),
-                 "the config": dict(files={"Calc.Tests/stryker-config.json":
-                                           '{"stryker-config": {"test-runner": "vstest"}}'})}
+                 "the config": dict(files=config),
+                 "a mix, with the args' runner": dict(workdir=".", files=self.MIX, args=["-t", "mtp"]),
+                 "a mix, with the config's runner": dict(workdir=".", files=dict(self.MIX, **{
+                     "stryker-config.json": '{"stryker-config": {"test-runner": "vstest"}}'}))}
         for name, case in cases.items():
             with self.subTest(case=name):
                 self.assertIsNone(self.choose(**case))
+
+    def test_a_null_or_commented_test_runner_of_the_config_chooses_none(self):
+        for text in ('{"stryker-config": {"test-runner": null}}',
+                     '{"stryker-config": {\n  // "test-runner": "vstest",\n  "thresholds": {"break": 0}}}'):
+            with self.subTest(config=text):
+                self.assertEqual(self.choose(files={"Calc.Tests/stryker-config.json": text}), "mtp")
 
 
 class SnetCoverageTest(unittest.TestCase):
@@ -1485,25 +1530,60 @@ class SnetCoverageTest(unittest.TestCase):
 
     @staticmethod
     def coverage_notes(mutation):
-        from progon.adapters import stryker_net
-        return [n for n in mutation.get("notes") or [] if n.startswith(stryker_net.COVERAGE_NOTE)]
+        return [n for n in mutation.get("notes") or [] if "coverage capture failed" in n]
 
     def test_a_failed_capture_without_a_kill_says_the_survivors_may_be_false(self):
-        from progon.adapters import stryker_net
         for logs in (("stream.log",), ("log-20261211.txt",)):  # the console or the log, each says it
             with self.subTest(logs=logs):
                 mutation = self.collect(FIXTURES / "stryker-net-xunit3" / "vstest", logs=logs)
                 self.assertEqual({m["status"] for m in mutation["mutants"]} - {"Ignored"}, {"Survived"})
-                self.assertEqual(self.coverage_notes(mutation),
-                                 [stryker_net.COVERAGE_NOTE + stryker_net.NO_KILL_NOTE])
+                notes = self.coverage_notes(mutation)
+                self.assertEqual(len(notes), 1)
+                self.assertIn("against all the tests", notes[0])
+                self.assertIn("the survivors may be false", notes[0])
 
     def test_a_failed_capture_with_a_kill_says_only_that_it_was_slow(self):
-        from progon.adapters import stryker_net
         fixture = FIXTURES / "stryker-net-xunit3" / "vstest"
         document = json.loads((fixture / "mutation-report.json").read_text())
         record = next(m for f in document["files"].values() for m in f["mutants"] if m["status"] == "Survived")
         record["status"] = "Killed"
-        self.assertEqual(self.coverage_notes(self.collect(fixture, document=document)), [stryker_net.COVERAGE_NOTE])
+        notes = self.coverage_notes(self.collect(fixture, document=document))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("against all the tests", notes[0])
+        self.assertNotIn("false", notes[0])
+
+    def test_a_failed_capture_in_a_run_of_several_projects_is_said_of_one_of_them(self):
+        # Stryker.NET captures each mutated project's coverage apart, its line names none: a kill in another
+        # project does not clear the doubt about the survivors of the one it failed for
+        fixture = FIXTURES / "stryker-net-xunit3" / "vstest"
+        lines = (fixture / "log-20261211.txt").read_text().splitlines(keepends=True)
+        found = next(i for i, line in enumerate(lines) if "to mutate." in line)
+        lines.insert(found + 1, lines[found].replace("/work/repo/Calc/Calc.csproj", "/work/repo/Words/Words.csproj"))
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "log-20261211.txt").write_text("".join(lines))
+        shutil.copyfile(fixture / "mutation-report.json", directory / "mutation-report.json")
+        document = json.loads((fixture / "mutation-report.json").read_text())
+        next(m for f in document["files"].values() for m in f["mutants"] if m["status"] == "Survived")["status"] = \
+            "Killed"
+        notes = self.coverage_notes(self.collect(directory, logs=("log-20261211.txt",), document=document))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("at least one of the run's 2 mutated projects", notes[0])
+        self.assertIn("its survivors are false", notes[0])
+
+    def test_a_failed_capture_is_said_when_the_run_ended_before_any_report(self):
+        from progon.adapters import stryker_net
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        directory = base / "stryker-net"  # the run's results: no live counter next to it
+        directory.mkdir()
+        shutil.copyfile(FIXTURES / "stryker-net-xunit3" / "vstest" / "stream.log", directory / stryker_net.STREAM)
+        mutation = StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+        self.assertEqual(mutation["completeness"], model.NONE)
+        self.assertEqual(len(self.coverage_notes(mutation)), 1)
+        # nothing said, no result made up
+        (directory / stryker_net.STREAM).write_text("Stryker.NET started\n")
+        self.assertIsNone(StrykerNetAdapter().collect(directory, {}, {"targets": []})[2])
 
     def test_a_captured_coverage_says_nothing(self):
         mutation = self.collect(FIXTURES / "stryker-net-xunit3" / "mtp")

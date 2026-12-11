@@ -50,9 +50,11 @@ CURL = textwrap.dedent("""\
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
 class ChannelRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None, selection=None):
+    def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None, selection=None,
+                     curl_text=CURL):
         """`outside`: (how, text) of a config that is a file outside the snapshot, under its name in it as a symbolic
-        link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it."""
+        link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it. `curl_text`: the
+        stand-in curl."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin", "seen"):
@@ -67,7 +69,7 @@ class ChannelRunnerTest(unittest.TestCase):
                 (directory / "repo" / "stryker-config.json").symlink_to(directory / "outside.json")
             else:
                 os.link(directory / "outside.json", directory / "repo" / "stryker-config.json")
-        for name, text in (("dotnet", DOTNET), ("curl", CURL)) if curl else (("dotnet", DOTNET),):
+        for name, text in (("dotnet", DOTNET), ("curl", curl_text)) if curl else (("dotnet", DOTNET),):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
         # the image's programs the runner uses, each by itself: a `curl` next to them would be found too
@@ -225,6 +227,28 @@ class ChannelRunnerTest(unittest.TestCase):
         self.assertTrue((report / "progon-channel.txt").read_text().startswith("disabled: dotnet-stryker 5.3.0 "))
         self.assertFalse((report / stryker_net.START_HTML).exists())
 
+    def test_only_the_first_connection_writes_the_headers(self):
+        # curl empties its -D file as a transfer starts: a reconnection would erase what the first one was answered
+        curl = textwrap.dedent("""\
+            #!/bin/sh
+            prev=
+            for a in "$@"; do
+              if [ "$prev" = -D ]; then
+                printf '%s\\n' "$a" >> "$STUB_SEEN/headers-args"
+                : > "$a"
+                if [ ! -f "$STUB_SEEN/answered" ]; then printf 'HTTP/1.1 200 OK\\r\\n' > "$a"; : > "$STUB_SEEN/answered"; fi
+              fi
+              prev=$a
+            done
+            exit 7
+            """)
+        directory, report = self.run_fragment(curl_text=curl)
+        seen = (directory / "seen" / "headers-args").read_text().splitlines()
+        self.assertGreaterEqual(len(seen), 2)  # it connected again
+        self.assertEqual(seen[0], str(report / stryker_net.CHANNEL_HEADERS))
+        self.assertEqual(set(seen[1:]), {"/dev/null"})
+        self.assertTrue((report / stryker_net.CHANNEL_HEADERS).read_text().startswith("HTTP/1.1 200"))
+
     def test_without_curl_the_run_is_as_before_and_says_so(self):
         directory, report = self.run_fragment(curl=False)
         argv = (directory / "seen" / "argv").read_text().splitlines()
@@ -251,8 +275,10 @@ class TestRunnerTest(unittest.TestCase):
                 argv = self.argv(directory)
                 self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
-                self.assertEqual(StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["notes"].count(
-                    stryker_net.RUNNER_NOTE), 1)
+                notes = [n for n in StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["notes"]
+                         if "test runner mtp" in n]
+                self.assertEqual(len(notes), 1)
+                self.assertIn("xUnit v3", notes[0])
 
     def test_without_the_choice_the_command_line_has_no_runner(self):
         directory, report = self.run_fragment()
@@ -267,6 +293,15 @@ class TestRunnerTest(unittest.TestCase):
         mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
         self.assertNotIn(stryker_net.RUNNER_NOTE, mutation.get("notes") or [])
 
+    def test_a_null_or_commented_test_runner_of_the_config_chooses_none(self):
+        for config in ('{"stryker-config": {"test-runner": null}}',
+                       '{"stryker-config": {\n  // "test-runner": "vstest",\n  "thresholds": {"break": 0}}}'):
+            with self.subTest(config=config):
+                directory, report = self.run_fragment(config=config, selection=self.MTP)
+                argv = self.argv(directory)
+                self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
+                self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
+
     def test_a_version_without_the_option_does_not_start_and_says_what_to_install(self):
         for version in ("4.12.0", "4.9.2", "3.13.1"):
             with self.subTest(version=version):
@@ -274,8 +309,8 @@ class TestRunnerTest(unittest.TestCase):
                 self.assertIsNone(self.argv(directory))  # Stryker.NET never ran
                 self.assertEqual((directory / "results" / "progon" / "test-exit").read_text().strip(), "1")
                 line = (report / stryker_net.STREAM).read_text()
-                self.assertIn("dotnet-stryker %s" % version, line)
-                self.assertIn("4.13.0 or later", line)
+                self.assertIn("dotnet-stryker %s has no --test-runner" % version, line)
+                self.assertIn("install dotnet-stryker 4.13.0 or later", line)
 
 
 if __name__ == "__main__":
