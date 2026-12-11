@@ -10,7 +10,9 @@
 #   `progon show <run> --build-log` of each prints the folder's whole log: every line the step prints, each a line of
 #   it, in the step's order (the 30 numbered lines and the last; the attempt token, whose value differs on each
 #   attempt, is checked by `attempt_token`). Both show one attempt token, the same: the waiter joined the builder's
-#   attempt and did not build the key itself to the same failure.
+#   attempt and did not build the key itself to the same failure. The pair starts on a VM with room for both runs; a
+#   waiter whose grant still came after the long step ended did not wait, and the pair runs once more on a new key
+#   (e2e/README.md, "Steps on one VM and pairs").
 # again: the next run of the same key on the same VM, once the pair is released: the failure is not remembered, the
 #   key is built again and fails the same way, with its own build log and another attempt token than the pair's.
 project = "image-build-fail"

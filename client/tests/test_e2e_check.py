@@ -26,6 +26,8 @@ sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
 from progon import model, orchestrate, server  # noqa: E402
+from progon import profile as check_profile  # noqa: E402
+from progon import images as check_images  # noqa: E402
 from progon.summary import image_failure_lines, mutation_line, partial_line  # noqa: E402
 
 SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
@@ -2034,6 +2036,13 @@ def attempt_log(token):
             "#5 attempt-token %s\n#5 ERROR: exit code: 3\n" % token)
 
 
+def waiting(log):
+    """`log` (a `progon show <run> --build-log`) of a run that waited for another run's build of the key: the line
+    the image stage writes then follows the folder's heading."""
+    heading, _, rest = log.partition("\n")
+    return heading + "\nwaiting for the build of this image by another run\n" + rest
+
+
 class StepsTest(unittest.TestCase):
     """Sequences of rows on one VM, pairs of one key from one root, modes and edits of the scenario tree, folder
     results, image ids of the run followed and build logs (e2e/README.md, "Steps on one VM and pairs",
@@ -2097,13 +2106,16 @@ class StepsTest(unittest.TestCase):
             return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
         return run
 
-    def run_set(self, expectations, run, **kwargs):
+    def run_set(self, expectations, run, workspace=None, **kwargs):
+        """run_set over rows of demo; with `workspace` the rows' project has it, its tree made beforehand (the
+        test's, prepare_workspace not called)."""
         self.project("demo")
-        rows = [("demo", e, None, None, self.profiles / "demo.toml") for e in expectations]
+        rows = [("demo", e, None, workspace, self.profiles / "demo.toml") for e in expectations]
         lines = []
         self.clocked(kwargs)
-        code = check.run_set(rows, self.config, {}, run, lines.append, False, self.root / "work",
-                             resolve=lambda reference: "sha256:" + "0" * 64, **kwargs)
+        with mock.patch.object(check, "prepare_workspace", lambda project, workspace, profile: None):
+            code = check.run_set(rows, self.config, {}, run, lines.append, False, self.root / "work",
+                                 resolve=lambda reference: "sha256:" + "0" * 64, **kwargs)
         return code, lines
 
     def steps(self):
@@ -2171,6 +2183,7 @@ class StepsTest(unittest.TestCase):
             "a folder result not known": ("", '[row.images]\nbase = "rebuilt"\n', "`images`"),
             "image ids of no run followed": ("", "same_image_ids = true\n", "same_vm_as"),
             "a pair that is not true": ("", "pair = 1\n", "`pair`"),
+            "a pair without a nonce": ("", "pair = true\n", "[workspace] with `nonce`"),
             "a build log that is not texts": ("", 'build_log = "image base"\n', "`build_log`"),
             "build log lines that are not texts": ("", 'build_log_lines = ["== image base ==", ""]\n',
                                                    "`build_log_lines`"),
@@ -2398,17 +2411,19 @@ class StepsTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("ok   demo · unit (waiter)") for line in self.table()), lines)
         self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match; "), lines)  # its two runs are one row
 
-    def test_a_pair_s_waiter_that_built_the_key_itself_fails_the_row(self):
+    def test_a_pair_s_waiter_that_waited_and_built_the_key_itself_fails_the_row(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
         self.finished("r2", self.image_report("r2", "vm1", ("base", "built", "sha256:" + "d" * 64),
                                               ("app", "built", APP)), 1)
         self.live("r1", "building image base (9s)")
-        code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1", "r2")))
+        log = waiting("== image base: built, key k ==\nthe run that built this image left: this run builds it\n")
+        code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1", "r2"), {"r2": (0, log)}))
         self.assertEqual(code, 1)
         self.assertIn("       pair: image base of the second run: expected waited, got built", lines)
         self.assertTrue(lines[-1].startswith("e2e: 0 of 1 row(s) match, 1 mismatch; "), lines)
         # the waiter ran on the builder's VM alone: its label is vm1 there, the host says which VM that is
         self.assertTrue(any(line.startswith("       run r2 on vm1 (u@h2)") for line in lines), lines)
+        self.assertNotIn("       " + check.NOT_ARRANGED, lines)
 
     def test_a_pair_of_a_failed_build_compares_both_runs_and_their_build_logs_with_the_row(self):
         self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)
@@ -2419,11 +2434,11 @@ class StepsTest(unittest.TestCase):
                      build_log=["== image base: not built (image_build_failed) ==", "step 2: exit 1"])
         log = "== image base: not built (image_build_failed) ==\n#5 step 2: exit 1\n"
         cases = {
-            "both logs as the row wants them": ({"r1": (0, log), "r2": (0, log)}, 0, []),
+            "both logs as the row wants them": ({"r1": (0, log), "r2": (0, waiting(log))}, 0, []),
             "the waiter's log without the step": (
-                {"r1": (0, log), "r2": (0, "== image base: not built (image_build_failed) ==\n")}, 1,
+                {"r1": (0, log), "r2": (0, waiting("== image base: not built (image_build_failed) ==\n"))}, 1,
                 ["       build_log: no line says 'step 2: exit 1'"]),
-            "a show that fails": ({"r1": (2, "progon: no such run r1\n"), "r2": (0, log)}, 1,
+            "a show that fails": ({"r1": (2, "progon: no such run r1\n"), "r2": (0, waiting(log))}, 1,
                                   ["       build_log: `progon show --build-log` exited 2: progon: no such run r1"]),
         }
         for case, (logs, wanted_code, problems) in cases.items():
@@ -2501,7 +2516,7 @@ class StepsTest(unittest.TestCase):
         no_token = "== image base: not built (image_build_failed) ==\n#5 ERROR: exit code: 3\n"
         cases = {
             "the waiter joined the builder's attempt": (attempt_summary(ATTEMPT), one, 0, []),
-            "the waiter built the key on its own": (
+            "the waiter waited, then built the key on its own": (
                 attempt_summary(OTHER_ATTEMPT), other, 1,
                 ["       pair: the waiter's build attempt %s is not the builder's %s: it did not join the builder's "
                  "build" % (OTHER_ATTEMPT, ATTEMPT)]),
@@ -2526,7 +2541,7 @@ class StepsTest(unittest.TestCase):
                 self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
                 self.finished("r2", image_failed("r2", "vm1"), 2, summary=summary)
                 self.live("r1", "building image base (step 2/2, 40s)")
-                logs = {"r1": (0, one), "r2": (0, log)}
+                logs = {"r1": (0, one), "r2": (0, waiting(log))}
                 code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs))
                 self.assertEqual(code, wanted_code, lines)
                 self.assertEqual([line for line in lines if line.startswith("       ")
@@ -2577,6 +2592,386 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(self.steps(), [("start", None), ("wait", None)])
         self.assertIn("       pair: the run never was seen building its image: %s; its waiter was not started"
                       % check.NOT_BUILDING_ENDED, lines)
+
+    def test_a_pair_s_builder_starts_on_the_vm_with_room_for_both_its_runs(self):
+        self.finished("r1", image_failed("r1", "vm1"), 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        asked = []
+
+        def room(prepared, hosts, left):
+            asked.append((prepared[1]["kind"], list(hosts)))
+            return "u@h2"
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, waiting(attempt_log(ATTEMPT)))}
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs), room=room)
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(asked, [("unit", ["u@h1", "u@h2"])])
+        self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", "u@h2"), ("start", "u@h2")])
+        self.assertTrue(any(line.startswith("ok   demo · unit ·") for line in self.table()), self.table())
+        self.assertFalse(any(check.REARRANGED in line for line in lines + self.table()), lines)
+
+    def test_a_pair_waits_for_room_for_both_its_runs_up_to_the_quota_wait_then_starts_as_any_row(self):
+        now, slept, answers = [0.0], [], iter([None, None, "u@h1"])
+
+        def sleep(seconds):
+            slept.append(seconds)
+            now[0] += seconds
+        polled = []
+        waiters = types.SimpleNamespace(poll=lambda: polled.append(now[0]))
+        self.assertEqual(check.await_room(lambda prepared, hosts, left: next(answers), None, ["u@h1"], waiters, sleep,
+                                          lambda: now[0]), "u@h1")
+        self.assertEqual((slept, polled), ([check.ROOM_POLL_SECONDS] * 2, [0.0, check.ROOM_POLL_SECONDS]))
+        now[0], slept[:] = 0.0, []
+        asked = []
+        self.assertIsNone(check.await_room(lambda prepared, hosts, left: asked.append((now[0], left)), None, ["u@h1"],
+                                           None, sleep, lambda: now[0], wait=40))
+        self.assertEqual(slept, [15, 15, 10])  # over at 40 s, the wait
+        self.assertEqual(asked, [(0, 40), (15, 25), (30, 10)])  # no round at the end of the wait, each within it
+
+        def late(prepared, hosts, left):  # a round of status calls that answers after the wait has ended
+            now[0] += 50
+            return "u@h1"
+        now[0] = 0.0
+        self.assertIsNone(check.await_room(late, None, ["u@h1"], None, sleep, lambda: now[0], wait=40))
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, waiting(attempt_log(ATTEMPT)))}
+        clock = iter(range(0, 10 ** 6, check.QUOTA_WAIT))  # every look at the clock is a quota wait later
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs),
+                                   room=lambda prepared, hosts, left: None, clock=lambda: next(clock))
+        self.assertEqual(code, 0, lines)
+        self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
+
+    def test_the_vm_for_a_pair_has_room_for_two_grants_of_its_row_the_most_free_memory_first(self):
+        request = {"cpu": 2, "memory_mib": 2048, "disk_mib": 4096}
+
+        def status(cpu, memory, disk=10240, draining=None):
+            return {"room": {"cpu": cpu, "memory_mib": memory, "disk_mib": disk}, "draining": draining}
+        cases = {
+            "room for both on one": ([("a", status(3, 8192)), ("b", status(4, 4096))], "b"),
+            "the most free memory": ([("a", status(4, 6144)), ("b", status(4, 8192))], "b"),
+            "room for one only": ([("a", status(3.9, 8192)), ("b", status(8, 4095))], None),
+            "disk for one only": ([("a", status(8, 8192, disk=8191))], None),
+            "a drained VM": ([("a", status(8, 8192, draining={"reason": "update", "since": "t"}))], None),
+            "a VM that gave no status": ([("a", None), ("b", {"room": {"cpu": 8}})], None),
+        }
+        for case, (statuses, host) in cases.items():
+            with self.subTest(case):
+                self.assertEqual(check.room_for_pair(statuses, request), host)
+
+        def builder(state, **kwargs):
+            return dict(status(8, 8192 if state == "ready" else 16384, **kwargs), image_build={"state": state})
+        outdated = status(8, 16384)  # a server without status.image_build
+        building = {
+            "the most free memory on a VM that cannot build": ([("a", builder("unavailable")), ("b", builder("ready"))],
+                                                               "b"),
+            "a server that does not say": ([("a", outdated), ("b", builder("ready"))], "b"),
+            "no VM that can build": ([("a", builder("unknown")), ("b", outdated)], None),
+        }
+        for case, (statuses, host) in building.items():
+            with self.subTest(case):
+                self.assertEqual(check.room_for_pair(statuses, request, build=True), host)
+        self.assertEqual(check.room_for_pair([("a", outdated)], request), "a")  # a row that builds no image
+
+    def test_the_room_for_a_pair_is_asked_with_the_grant_its_row_asks_for_and_what_cannot_be_asked_stops_the_set(self):
+        prepared = ("demo", row(pair=True, args=["--cpu", "3", "--memory-mib=1024"]), "go", None,
+                    (self.root / "demo.toml", []))
+        (self.root / "images" / "base").mkdir(parents=True)
+        (self.root / "images" / "base" / check.NONCE_FILE).write_text("n\n")
+        loaded = types.SimpleNamespace(cpu=1, memory_mib=512, image_build="final", image_build_timeout_seconds=600)
+        reached = {"final": None, "base": None}  # the folders the chain of `final` reaches
+        overrides, asked, described = [], [], []
+        now, slow = [0.0], {}
+
+        def apply_overrides(profile, cpu=None, memory_mib=None):
+            overrides.append((cpu, memory_mib))
+            profile.cpu, profile.memory_mib = cpu, memory_mib
+
+        def spec(config, profile, run_id):
+            return {"budget": {"cpu": profile.cpu, "memory_mib": profile.memory_mib, "disk_mib": 100}}
+
+        def describe(profile_file, final, timeout_seconds):
+            described.append((profile_file, final, timeout_seconds))
+            return types.SimpleNamespace(folders=dict(reached))
+        ready = {"room": {"cpu": 6, "memory_mib": 2048, "disk_mib": 200}, "image_build": {"state": "ready"}}
+        answers = {}
+
+        class Server:
+            def __init__(self, transport, label, root, host):
+                self.host = host
+
+            def status(self, owner, timeout=None):
+                asked.append((self.host, owner, timeout))
+                now[0] += slow.get(self.host, 0)
+                answer = answers[self.host]
+                answer = answer.pop(0) if isinstance(answer, list) else answer
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+        def room(config, hosts, left=100, profile=loaded):
+            with mock.patch.object(check_profile, "load_profile", lambda target, kind: profile), \
+                    mock.patch.object(check_profile, "apply_overrides", apply_overrides), \
+                    mock.patch.object(orchestrate, "build_spec", spec), \
+                    mock.patch.object(check_images, "describe", describe), \
+                    mock.patch.object(server, "local_transport", lambda config: "ssh"), \
+                    mock.patch.object(server, "Server", Server):
+                return check.pair_room(config, clock=lambda: now[0])(prepared, hosts, left)
+        config = types.SimpleNamespace(root="/srv", owner="me")
+
+        def failure(code, message, cls=server.ServerError):
+            return cls("vm", "status", code, message)
+        one_only = dict(ready, room={"cpu": 5, "memory_mib": 2048, "disk_mib": 200})
+        cases = {
+            "room for twice the row's grant": ({"a": ready}, "a"),
+            "room for one only": ({"a": one_only}, None),
+            "a VM that cannot build": ({"a": dict(ready, image_build={"state": "unavailable"})}, None),
+            "no reply now": ({"a": failure(server.CALL_TIMEOUT, "timed out"), "b": ready}, "b"),
+            "ssh that fails for good on one": ({"a": failure(server.SSH_FAILED, "Permission denied (publickey)"),
+                                                "b": ready}, "b"),
+            "a reply with no room that can be read on one": ({"a": {"room": {"cpu": 6}}, "b": ready}, "b"),
+        }
+        for case, (statuses, host) in cases.items():
+            with self.subTest(case):
+                answers.clear()
+                answers.update(statuses)
+                self.assertEqual(room(config, sorted(statuses)), host)
+        self.assertEqual(overrides[0], (3.0, 1024))
+        self.assertEqual(described[0], (self.root / "demo.toml", "final", 600))
+        self.assertEqual(asked[0], ("a", "me", 60))
+        asked.clear()
+        answers.update(a=ready)
+        room(config, ["a"], left=7)
+        self.assertEqual(asked, [("a", "me", 7)])
+        with self.subTest("a choice whose reply aged while a later VM was slow is asked again"):
+            answers.clear()
+            answers.update(a=[ready, one_only], b=failure(server.CALL_TIMEOUT, "timed out"))
+            slow.update(b=60)
+            asked.clear()
+            self.assertIsNone(room(config, ["a", "b"], left=200))
+            self.assertEqual([host for host, _, _ in asked], ["a", "b", "a"])
+            answers.update(a=[ready, ready])
+            self.assertEqual(room(config, ["a", "b"], left=200), "a")
+            slow.clear()
+        stops = {
+            "no vm.root": (types.SimpleNamespace(root=None, owner="me"), {"a": ready}, "no vm.root configured"),
+            "a client the VM no longer speaks with": (
+                config, {"a": failure("client_outdated", "protocol 2", server.ClientOutdated)}, "a pair cannot"),
+            "ssh that fails for good on every VM": (
+                config, {"a": failure(server.SSH_FAILED, "Host key verification failed.")}, "ssh_failed"),
+            "no room that can be read on every VM": (config, {"a": {"ok": True}}, "bad_reply"),
+        }
+        for case, (where, statuses, text) in stops.items():
+            with self.subTest(case):
+                answers.clear()
+                answers.update(statuses)
+                with self.assertRaises(check.SetError) as raised:
+                    room(where, ["a"])
+                self.assertIn("demo unit --cpu 3 --memory-mib=1024: the room for its pair cannot be asked",
+                              str(raised.exception))
+                if text != "a pair cannot":
+                    self.assertIn(text, str(raised.exception))
+        answers.update(a=ready)
+        with self.subTest("a kind that builds no image"):
+            with self.assertRaises(check.SetError) as raised:
+                room(config, ["a"], profile=types.SimpleNamespace(cpu=1, memory_mib=512, image_build=None))
+            self.assertIn("its kind builds none", str(raised.exception))
+        with self.subTest("an image that does not reach the nonce folder"):
+            reached.pop("base")
+            with self.assertRaises(check.SetError) as raised:
+                room(config, ["a"], profile=types.SimpleNamespace(cpu=1, memory_mib=512, image_build="final",
+                                                                   image_build_timeout_seconds=600))
+            self.assertIn("the image of final (folders final) does not reach the folder of the project's nonce",
+                          str(raised.exception))
+
+    # -- a pair whose waiter did not wait -----------------------------------------------------------------------------
+
+    FAILED_PAIR = row(verdict="INFRASTRUCTURE FAILURE", exit=2, failed_stages=["image"], versions=[], pair=True,
+                      attempt_token="attempt-token")
+
+    def nonce_tree(self):
+        """The scenario tree of demo with the nonce file of its folder base, committed: what prepare_workspace makes
+        of a project with a `nonce`."""
+        tree = self.tree()
+        nonce = tree / ".progon" / "images" / "base" / "e2e-nonce.txt"
+        nonce.write_text("0" * 32 + "\n")
+        for argv in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m",
+                                     "nonce"]):
+            check.subprocess.run(["git", "-C", str(tree), *argv], check=True, capture_output=True)
+        return tree, nonce
+
+    def first_pair_not_arranged(self):
+        """r1 the builder of attempt ATTEMPT; r2 its waiter, admitted after that build ended: its build log has no
+        line of a wait, it built the key itself (OTHER_ATTEMPT)."""
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        self.live("r3", "building image base (step 2/2, 40s)")
+        return {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(OTHER_ATTEMPT))}
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_pair_whose_waiter_did_not_wait_runs_again_on_a_new_key_and_says_so(self):
+        tree, nonce = self.nonce_tree()
+        logs = self.first_pair_not_arranged()
+        seen = []
+        self.finished("r3", image_failed("r3", "vm2"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.finished("r4", image_failed("r4", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        logs.update({"r3": (0, attempt_log(OTHER_ATTEMPT)), "r4": (0, waiting(attempt_log(OTHER_ATTEMPT)))})
+
+        (tree / "other.txt").write_text("not the pair's\n")  # a change of the tree the new key does not commit
+
+        def at_start():  # the committed nonce, the subject of the tree's last commit, what is left uncommitted
+            seen.append(tuple(check.subprocess.run(["git", "-C", str(tree), *argv], check=True, capture_output=True,
+                                                   text=True).stdout for argv in (
+                ["show", "HEAD:.progon/images/base/e2e-nonce.txt"], ["log", "-1", "--format=%s"],
+                ["status", "--porcelain"])))
+        with mock.patch.object(check, "E2E", self.root / "e2e"):
+            code, lines = self.run_set([self.FAILED_PAIR],
+                                       self.fake(self.started("r1", "r2", "r3", "r4"), logs, at_start),
+                                       workspace={"copy": "proj", "nonce": "base"})
+        self.assertEqual(code, 0, lines)
+        self.assertIn("e2e: demo · unit rearranged: pair not arranged (runs r1, r2), runs again on a new key", lines)
+        self.assertEqual([step for step in self.steps() if step[0] in ("start", "wait")],
+                         [("start", None), ("start", "u@h2"), ("wait", None), ("start", None), ("start", "u@h2"),
+                          ("wait", None)])
+        self.assertEqual(seen[:2], [("0" * 32 + "\n", "nonce\n", "?? other.txt\n")] * 2)
+        self.assertNotEqual(seen[2][0], seen[0][0])
+        self.assertEqual(seen[2][0], nonce.read_text())
+        self.assertEqual(seen[2:], [(seen[2][0], "pair: demo unit arranged again\n", "?? other.txt\n")] * 2)
+        rows = [line for line in self.table() if line.startswith(("ok", "FAIL"))]
+        self.assertEqual([line.split(" · ")[1] for line in rows], ["unit rearranged", "unit (waiter) rearranged"])
+        self.assertEqual([line.split()[1] for line in self.table() if line.startswith("       run ")], ["r3", "r4"])
+        self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match; "), lines)  # one row, counted once
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_pair_whose_waiter_did_not_wait_twice_is_not_arranged_and_not_a_build_it_did_not_join(self):
+        self.nonce_tree()
+        logs = self.first_pair_not_arranged()
+        self.finished("r3", image_failed("r3", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r4", image_failed("r4", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        logs.update({"r3": (0, attempt_log(ATTEMPT)), "r4": (0, attempt_log(OTHER_ATTEMPT))})
+        with mock.patch.object(check, "E2E", self.root / "e2e"):
+            code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2", "r3", "r4"), logs),
+                                       workspace={"copy": "proj", "nonce": "base"})
+        self.assertEqual(code, 1)
+        self.assertTrue(any(line.startswith("ok   demo · unit rearranged ·") for line in self.table()), lines)
+        self.assertTrue(any(line.startswith("FAIL demo · unit (waiter) rearranged ·") for line in lines), lines)
+        self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
+                         ["       " + check.NOT_ARRANGED + ", and again on a new key"])
+        self.assertTrue(check.NOT_ARRANGED.startswith("pair not arranged: "))
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_pair_that_runs_again_waits_for_room_again_and_the_row_after_it_follows_the_second_builder(self):
+        self.nonce_tree()
+        # r1 builds attempt ATTEMPT pinned to h1 (vm1 of its one VM), r2 did not wait; r3 builds OTHER_ATTEMPT
+        # pinned to h2, r4 joins it; r5 builds the key again on h2: a new attempt only against r3's
+        self.finished("r1", image_failed("r1", "vm1"), 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.finished("r3", image_failed("r3", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.finished("r4", image_failed("r4", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.finished("r5", image_failed("r5", "vm1", kind="again"), 2, summary=attempt_summary(ATTEMPT))
+        for run_id in ("r1", "r3"):
+            self.live(run_id, "building image base (step 2/2, 40s)")
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(OTHER_ATTEMPT)),
+                "r3": (0, attempt_log(OTHER_ATTEMPT)), "r4": (0, waiting(attempt_log(OTHER_ATTEMPT))),
+                "r5": (0, attempt_log(ATTEMPT))}
+        hosts = iter(["u@h1", "u@h2"])
+        asked = []
+
+        def room(prepared, hosts_asked, left):
+            asked.append(list(hosts_asked))
+            return next(hosts)
+        again = dict(self.FAILED_PAIR, kind="again", same_vm_as="demo unit", new_attempt=True)
+        del again["pair"]
+        with mock.patch.object(check, "E2E", self.root / "e2e"):
+            code, lines = self.run_set([self.FAILED_PAIR, again],
+                                       self.fake(self.started("r1", "r2", "r3", "r4", "r5"), logs), room=room,
+                                       workspace={"copy": "proj", "nonce": "base"})
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(asked, [["u@h1", "u@h2"]] * 2)
+        self.assertEqual([step for step in self.steps() if step[0] == "start"],
+                         [("start", "u@h1"), ("start", "u@h1"), ("start", "u@h2"), ("start", "u@h2"),
+                          ("start", "u@h2")])
+        self.assertTrue(any(line.startswith("ok   demo · again ·") for line in self.table()), self.table())
+        self.assertTrue(lines[-1].startswith("e2e: 2 of 2 row(s) match; "), lines)
+
+    def test_a_pair_with_a_mismatch_of_its_own_does_not_run_again_and_keeps_it(self):
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)  # no attempt token
+        self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(OTHER_ATTEMPT))}
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs))
+        self.assertEqual(code, 1)
+        self.assertFalse(any("runs again" in line or check.REARRANGED in line for line in lines), lines)
+        self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
+                         ["       attempt_token: no line of the summary says 'attempt-token' with a token after it",
+                          "       " + check.NOT_ARRANGED])
+        self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
+
+    def test_a_waiter_whose_report_and_build_log_cannot_tell_whether_it_waited_fails_the_row(self):
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+        cut = image_failed("r2", "vm1")
+        cut["meta"]["image_build"]["log_incomplete"] = ["base"]
+        self.finished("r2", cut, 2, summary=attempt_summary(ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(ATTEMPT))}
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs))
+        self.assertEqual(code, 1)
+        self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
+                         ["       " + check.UNTOLD])
+        self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
+
+    def test_a_project_with_a_pair_has_only_the_pair_and_the_rows_that_follow_it(self):
+        step = '[[row]]\nkind = "%s"\nverdict = "GREEN"\nexit = 0\nversions = ["go"]\n%s'
+        self.project("a", rows='[workspace]\ncopy = "p"\nnonce = "base"\n' + self.ROWS + "pair = true\n"
+                     + step % ("child", 'same_vm_as = "a unit"\n') + step % ("parent", 'same_vm_as = "a child"\n')
+                     + step % ("broken", ""))
+        self.project("b", adapter="shell")
+        self.listed("a unit", "a child", "a parent", "a broken", "b unit")
+        with self.assertRaises(check.SetError) as raised:
+            self.load()
+        self.assertIn("a broken: runs on the scenario tree of the project, which pair a unit gives a new key",
+                      str(raised.exception))
+        self.assertNotIn("a child: runs", str(raised.exception))
+        self.assertNotIn("a parent: runs", str(raised.exception))
+
+    def test_a_waiter_waited_when_a_folder_was_waited_for_or_its_build_log_says_so(self):
+        waited_for = self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "built", APP))
+        built = self.image_report("r2", "vm1", ("base", "built", BASE))
+        log = attempt_log(ATTEMPT)
+        quoted = IMAGE_FAILED_SUMMARY + "  | waiting for the build of this image by another run\n"
+        cut = image_failed("r2", "vm1")
+        cut["meta"]["image_build"]["log_incomplete"] = ["base"]
+        cases = {
+            "a folder waited for": (waited_for, None, True),
+            "the line in the build log": (built, (0, waiting(log)), True),
+            "the line among a failure's last lines": (image_failed("r2", "vm1"), (0, quoted), True),
+            "no folder waited for and no such line": (built, (0, log), False),
+            "the line only a part of another": (built, (0, log + "#5 echo waiting for the build of this image by "
+                                                         "another run\n"), False),
+            "no build log": (built, None, None),
+            "a show that fails": (built, (2, "progon: no such run r2\n"), None),
+            "no image stage": (report(MIXED, run_id="r2"), (0, "run r2 has no image stage\n"), None),
+            "a log that did not arrive whole": (cut, (0, log), None),
+            "a log that did not arrive": (image_failed("r2", "vm1"), (0, "image base: not built (image_build_failed); "
+                                                                         "the full build log did not arrive\n"), None),
+        }
+        for case, (data, shown, wanted) in cases.items():
+            with self.subTest(case):
+                self.assertIs(check.waited(data, lambda: shown), wanted)
+        kept = image_failed("r2", "vm1")
+        kept["meta"]["image_build"]["logs"] = [{"folder": "base", "size": len(log), "kept": len(log), "complete": True}]
+        run_dir = self.runs / "r2"
+        files = {"the whole file": log, "a file shorter than its record": log[:10], "no file": None}
+        for case, text in files.items():
+            with self.subTest(case):
+                shutil.rmtree(run_dir, ignore_errors=True)
+                if text is not None:
+                    (run_dir / "image").mkdir(parents=True)
+                    (run_dir / "image" / "base.log").write_text(text)
+                wanted = False if case == "the whole file" else None
+                self.assertIs(check.waited(kept, lambda: (0, log), run_dir), wanted)
 
     def test_a_pair_is_not_a_row_of_the_two_roots_mode(self):
         self.project("pair", rows='[workspace]\ncopy = "proj"\nnonce = "base"\n' + self.ROWS + "pair = true\n")

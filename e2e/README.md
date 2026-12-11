@@ -29,7 +29,7 @@ an earlier one has ended. A row is compared with its expectation as soon as its 
 on after that); a pair row (below) once its step has ended, and the row of `--also-root` once both its runs have, so its progress line says `0 of 1`
 until then. One `progon wait` for a step's runs (the rows that follow another are later steps) starts once they have
 started, as for any run (it also releases a grant a run left unreleased,
-which another run's quota wait may need), and writes their summaries.
+which another run's quota wait may need), and writes their summaries; a pair that runs again has one more.
 
 What it prints is short, so an agent reads the outcome and not the set:
 
@@ -43,7 +43,9 @@ FAIL go · unit · expected FAILED, failed 1 · got FAILED, passed 3, failed 2, 
 e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, runs in e2e/.work/runs.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
 ```
 
-a line as it starts; every 10 minutes the rows done of the set and the mismatches among them (as above); then only the rows that do not
+a line as it starts; every 10 minutes the rows done of the set and the mismatches among them (as above); a line for a
+pair that runs again (`e2e: demo · unit rearranged: pair not arranged (runs ...), runs again on a new key`); then
+only the rows that do not
 match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, its VM as
 its report or state labels it with the host that label names among those it was started on, and the images it ran),
 a VM no row ran on, and the count, in rows, with the VMs no row ran on: a pair's two runs and `--also-root`'s two
@@ -66,8 +68,10 @@ With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt
 `--also-root`, `-also-root` (`table-also-root.txt`).
 
 Exit 0: every row matches (known mismatches aside, below) and, for the whole set, the runner of at least one row
-started on every configured VM; 1: any other mismatch; 2: the set cannot run: not whole, an expectation not
-understood, an image whose current digest the registry does not tell, a row progon refused to start, no VM.
+whose VM the pool chose started on every configured VM (a row started alone on a VM does not count: a linked row, a
+waiter, a builder started on the VM that had room for its pair); 1: any other mismatch; 2: the set cannot run: not
+whole, an expectation not understood, an image whose current digest the registry does not tell, a row progon refused
+to start, no VM.
 
 ## When it runs
 
@@ -123,16 +127,33 @@ and nor does any step after it.
 - `same_image_ids = true` (a row with `same_vm_as`): the run's image stage has the folders of the run it follows, in
   that order, each with an image id, the same as there.
 
-`pair = true` runs the row twice at once from the configured root, for one key on one VM: the row starts as any
-other (the builder); once its live state shows it building a folder (as `--also-root` reads it), the same row starts
-alone on its VM (the waiter, `(waiter)` in the table), so it waits for that build. Both are compared with the row;
-`images` and `same_image_ids` are the builder's. Unless the row expects the image stage to fail (`failed_stages`
-names `image`), the pair is also compared as two roots are: the folder seen building is `built` by the builder and
-`waited` by the waiter, and every folder of the chain has one image id in both; a failed build gives neither a result
-nor an id, and each run is compared with the row alone. As with `--also-root`, the build must last long enough for
-the waiter to arrive (a long step in a Dockerfile of the chain, before a failing one); a builder never seen building
-within 1800 s, or that ends first, is a mismatch and its waiter does not start. A row that follows a pair follows its
-builder. A pair's waiter covers no VM.
+`pair = true` runs the row twice at once from the configured root, for one key on one VM, in a project whose
+`[workspace]` has a `nonce` that the image of the row's kind reaches (its `image_build` or a folder of its chain)
+and whose other rows all follow the pair: the row (the builder) starts once a VM's `status` shows room for both
+runs' grants (the grant the row asks for, its profile's with the row's `--cpu` and `--memory-mib`, twice) and says
+it can build images now (as acquire asks; a VM whose reply came more than 15 s before the round ended is asked
+again); asked every 15 s until the 3600 s quota wait has passed (a round of `status` calls within what is left of
+it), then it starts as any other row, alone on that VM. A VM whose ssh fails in a way that lasts (the key, the host
+key), or whose reply names no room that can be read, is not asked again, and when every VM has, or one refuses
+`status` for good (e.g. `client_outdated`), the set stops (exit 2). Once its live state shows it building a folder
+(as `--also-root` reads it), the same row starts alone on its VM (the waiter, `(waiter)` in the table), so it waits
+for that build. The waiter can still reach the image only after the build ended (its grant came late, the VM filled
+meanwhile, or its stage began late): it waited when its report has a folder `waited` or its build log the line
+`waiting for the build of this image by another run`. A pair whose waiter did not wait (its build log all there,
+without the line) and that otherwise matches its row runs once more on a new key (the nonce file gets a new value,
+that file alone committed), waiting for room again, and its two rows say `rearranged` in the table; a waiter that
+again did not wait, or one whose pair also has a mismatch of its own (kept, with its runs), is the mismatch `pair
+not arranged: ...`, and nothing else is compared between the two runs. A waiter whose report has no image stage, or
+whose build log cannot be read or did not arrive whole (a file of the run shorter than its record), is the mismatch
+`pair: whether the waiter waited ... cannot be told`. Both are compared with the row; `images` and `same_image_ids`
+are the builder's. Unless the row expects the image stage to fail (`failed_stages` names `image`), the pair is also
+compared as two roots are: the folder seen building is `built` by the builder and `waited` by the waiter, and every
+folder of the chain has one image id in both; a failed build gives neither a result nor an id, and each run is
+compared with the row alone. As with `--also-root`, the build must last long enough for the waiter to arrive (a long
+step in a Dockerfile of the chain, before a failing one); a builder never seen building within 1800 s, or that ends
+first, is a mismatch and its waiter does not start. A row that follows a pair follows its builder (the one that ran
+again, when the pair did). A waiter, and a builder started on the VM that had room for its pair, do not cover that
+VM; a builder started on the whole pool after the wait does.
 
 `build_log` (texts): `progon show <run> --build-log` of each run of the row (both runs of a pair) must succeed and
 hold each text as a part of one of its lines. `build_log_lines` (texts) wants each text as a whole line of it, so
@@ -271,7 +292,7 @@ Written from the tests' design, before the project's first run, never copied fro
 | `image_reference`, `no_image_build` | the image the run used, `reference` of `meta.image` in `report.json` (the profile's as written, e.g. `debian:bookworm-slim`), exactly; `true`: the report has no `meta.image_build`, the run built no image (a kind without `image_build`; a key that expects an image stage on the same row is refused, and so are `stages.image` other than `"absent"` and `failed_stages` naming `image`) |
 | `images`, `same_image_ids` | each image folder's result (`built`, `present`, `waited`, `absent`); the image ids of the run the row follows ("Steps on one VM and pairs") |
 | `[[row.edit]]` | `file`, `text`: a file of the project's tree written whole and committed before the row's step starts ("Steps on one VM and pairs") |
-| `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build ("Steps on one VM and pairs") |
+| `pair` | `true`: the row runs twice at once from one root, the builder and the waiter of one build, on a VM with room for both, once more on a new key when the waiter did not wait ("Steps on one VM and pairs") |
 | `build_log` | texts each a part of a line of `progon show <run> --build-log` of every run of the row |
 | `build_log_lines` | texts each a whole line of that build log, compared without the whitespace around it and also without its step number `#<n> ` ("Steps on one VM and pairs") |
 | `build_log_sequence` | texts each a whole line of that build log, compared as `build_log_lines`, in the order given, with any other lines between them: every line of a step's known output, so none of its middle is lost ("Steps on one VM and pairs") |
