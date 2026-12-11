@@ -7,7 +7,8 @@
 # second root ROOT2 of the same VM once the first run is building its image: one build, one wait, one image id)
 # The VMs and their root come from progon's configuration as for any run; PROGON_VM_ROOT=<root> points the set at
 # another root (a staging one). It prints progress now and then, the rows that do not match and the count; the whole
-# table, the runs and the summaries are in e2e/.work/. Exit 0 all rows match, 1 a mismatch, 2 the set cannot run.
+# table, the runs, a JUnit XML and the summaries are in e2e/.work/. Exit 0 all rows match, 1 a mismatch, 2 the set
+# cannot run.
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 exec python3 -I "$here/../client/scripts/e2e_check.py" "$@"

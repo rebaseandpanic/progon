@@ -1946,15 +1946,18 @@ def xml_text(text):
 
 
 def junit(results, set_problems):
-    """The results as JUnit XML: one testcase per result, a failure with its mismatches; the known mismatches of a
-    row that matches otherwise in its system-out; the set's own problems (a VM no row ran on) one testcase more."""
+    """The results as JUnit XML: one testcase per result (named by its run id too when another is named alike), a
+    failure with its mismatches; the known mismatches of a row that matches otherwise in its system-out; the set's
+    own problems (a VM no row ran on) one testcase more."""
     suite = ElementTree.Element("testsuite", name="e2e", tests=str(len(results) + (1 if set_problems else 0)),
                                 failures=str(sum(1 for r in results if r["problems"]) + (1 if set_problems else 0)),
                                 errors="0", skipped="0")
-    for r in results:
-        case = ElementTree.SubElement(suite, "testcase", classname=xml_text(r["project"]),
-                                      name=xml_text(result_name(r).split(" · ", 1)[1]
-                                                    + (" " + r["label"] if r.get("label") else "")))
+    names = [(r["project"], result_name(r).split(" · ", 1)[1] + (" " + r["label"] if r.get("label") else ""))
+             for r in results]
+    for r, (project, name) in zip(results, names):
+        if names.count((project, name)) > 1 and r["run_id"]:  # two rows alike (a selection may hold them): the run
+            name += " [%s]" % r["run_id"]                     # tells them apart
+        case = ElementTree.SubElement(suite, "testcase", classname=xml_text(project), name=xml_text(name))
         lines = xml_text("\n".join(row_lines(r)))
         if r["problems"]:
             ElementTree.SubElement(case, "failure", message=xml_text(r["problems"][0])).text = lines

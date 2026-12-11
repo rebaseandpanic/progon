@@ -50,7 +50,7 @@ before the count says so, and the table names every run:
 |---|---|
 | `table.txt` | the whole table: every row as above, `ok`, `KNOWN` (with its known mismatches) or `FAIL` |
 | `runs.txt` | each run as it starts, `<run id> <project kind args>` (`(waiter)`, `(root ROOT2)` after a pair's or a second root's), for `progon status <run>` while the set goes |
-| `junit.xml` | the results as JUnit XML: a testcase per run (class the project, name `kind args` and the run's label), a failure with its mismatches; a VM no row ran on is one failed testcase more; a character XML cannot hold (a terminal's escape in a tool's output) is written as `\xNN` |
+| `junit.xml` | the results as JUnit XML: a testcase per run (class the project, name `kind args` and the run's label, and `[<run id>]` when two are named alike), a failure with its mismatches; a VM no row ran on is one failed testcase more; a character XML cannot hold (a terminal's escape in a tool's output) is written as `\xNN` |
 | `wait.log` | the summaries of all runs, as `progon wait` prints them |
 
 With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt`, `wait-vm1.log`); with

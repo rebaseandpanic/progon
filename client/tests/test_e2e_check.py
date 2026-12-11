@@ -1498,7 +1498,7 @@ class SetTest(unittest.TestCase):
         suite = ElementTree.fromstring((work / "junit.xml").read_text())
         self.assertEqual((suite.get("tests"), suite.get("failures")), ("2", "1"))
         cases = suite.findall("testcase")
-        self.assertEqual([(c.get("classname"), c.get("name")) for c in cases], [("demo", "unit"), ("demo", "unit")])
+        self.assertEqual([(c.get("classname"), c.get("name")) for c in cases], [("demo", "unit [r1]"), ("demo", "unit [r2]")])
         self.assertIsNone(cases[0].find("failure"))
         self.assertEqual(cases[1].find("failure").get("message"), "failed: expected 2, got 1")
 
