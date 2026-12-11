@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Changed: `e2e/run.sh` prints a line as it starts, a progress line every 10 minutes (rows done, mismatches so far; a row is compared as soon as its run has finished), then only the rows that do not match and `N of M row(s) match`; the whole table, each run with its row and the results as JUnit XML go to `e2e/.work/` (`table.txt`, `runs.txt`, `junit.xml` beside `wait.log`), where it used to print a line for every row and every run id (e2e/README.md) (progon-265)
+
 ### 0.23.2 - 2026-12-11
 
 - Fixed: a Python unittest run (`unittest-discover` and the other unittest modes) whose tests start a multiprocessing child with the `spawn` or `forkserver` start method runs that child's target: progon's unittest runner ran the tests when it was imported, and such a child imports the main module again, so each child ran the selected tests again, its target never ran and the report merged the output into one test with an unsure status (progon-263)

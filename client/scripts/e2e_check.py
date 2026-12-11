@@ -43,6 +43,12 @@ hint are checked apart from the prose between them.
 a pair (the waiter joined the builder's attempt), and, with `new_attempt`, another than the run the row follows (the
 key was built again).
 
+What it prints is short: a line as the set starts, every PROGRESS_SECONDS the rows done and the mismatches so far (a
+row is compared as soon as its run has finished), then only the rows that do not match (expected and got, each
+mismatch, the run id and VM) and the count `N of M row(s) match`. The whole table, each run started with its row, the
+results as JUnit XML and the summaries of `progon wait` go to e2e/.work/ (table.txt, runs.txt, junit.xml, wait.log;
+`-vm<N>` in each name with --each-vm, `-also-root` with --also-root).
+
 Exit 0: every row matches, known mismatches aside; 1: a mismatch; 2: the set cannot run (not whole, not understood,
 an image not resolved, a row progon refused to start, no VM configured).
 """
@@ -63,6 +69,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
 CLIENT = Path(__file__).resolve().parent.parent
 REPO = CLIENT.parent
@@ -81,6 +88,8 @@ QUOTA_WAIT = 3600
 PARALLEL = 12
 START_GAP_SECONDS = 1
 ENDED_POLL_SECONDS = 5
+# How often the set prints its progress while it goes (rows done, mismatches so far): a few lines over a whole set.
+PROGRESS_SECONDS = 600
 # --also-root: how long the first run may take to show its image being built (a grant awaited, its folders sent,
 # its stage begun), and how often its live state is read meanwhile (a local file). The line is the status of the
 # image stage, `building image <folder> (step <i>/<n>, <elapsed>)` while the run itself builds that folder (the line
@@ -1895,26 +1904,86 @@ def got_text(report, label):
     return text
 
 
-def table(results):
-    """`project · kind · expected · got · versions`, then each row's mismatches and its run."""
-    lines = []
-    for r in results:
-        row = r["row"]
-        meta = (r["report"] or {}).get("meta") or {}
-        known = r.get("known") or []
-        lines.append("%s %s · %s%s%s · expected %s · got %s · versions %s" % (
-            "FAIL" if r["problems"] else "KNOWN" if known else "ok  ", r["project"], row["kind"],
-            (" " + " ".join(row.get("args", []))) if row.get("args") else "",
-            " " + r["label"] if r.get("label") else "", expected_text(row),
-            got_text(r["report"], summary_label(r["summary"])), "; ".join(r["versions"]) or "none"))
-        lines += ["       %s" % p for p in r["problems"]]
-        if known:
-            lines.append("       known (%s):" % row["known"]["reason"])
-            lines += ["         %s" % p for p in known]
-        lines.append("       run %s%s%s" % (r["run_id"], " on %s" % meta["vm"] if meta.get("vm") else "",
-                                           "; images " + ", ".join("%s@%s" % i for i in r.get("images", []))
-                                           if r.get("images") else ""))
+def row_lines(r):
+    """One row of the table: `project · kind · expected · got · versions`, its mismatches, its known ones, its run
+    (id, VM, images)."""
+    row = r["row"]
+    meta = (r["report"] or {}).get("meta") or {}
+    known = r.get("known") or []
+    lines = ["%s %s%s · expected %s · got %s · versions %s" % (
+        "FAIL" if r["problems"] else "KNOWN" if known else "ok  ", result_name(r),
+        " " + r["label"] if r.get("label") else "", expected_text(row),
+        got_text(r["report"], summary_label(r["summary"])), "; ".join(r["versions"]) or "none")]
+    lines += ["       %s" % p for p in r["problems"]]
+    if known:
+        lines.append("       known (%s):" % row["known"]["reason"])
+        lines += ["         %s" % p for p in known]
+    lines.append("       run %s%s%s" % (r["run_id"], " on %s" % meta["vm"] if meta.get("vm") else "",
+                                       "; images " + ", ".join("%s@%s" % i for i in r.get("images", []))
+                                       if r.get("images") else ""))
     return lines
+
+
+def result_name(r):
+    """`project · kind args`: the row a result is of, as the table names it."""
+    row = r["row"]
+    return "%s · %s%s" % (r["project"], row["kind"], (" " + " ".join(row["args"])) if row.get("args") else "")
+
+
+def table(results):
+    """Every row of the table (row_lines)."""
+    return [line for r in results for line in row_lines(r)]
+
+
+def junit(results, set_problems):
+    """The results as JUnit XML: one testcase per result, a failure with its mismatches; the known mismatches of a
+    row that matches otherwise in its system-out; the set's own problems (a VM no row ran on) one testcase more."""
+    suite = ElementTree.Element("testsuite", name="e2e", tests=str(len(results) + (1 if set_problems else 0)),
+                                failures=str(sum(1 for r in results if r["problems"]) + (1 if set_problems else 0)),
+                                errors="0", skipped="0")
+    for r in results:
+        case = ElementTree.SubElement(suite, "testcase", classname=r["project"],
+                                      name=result_name(r).split(" · ", 1)[1] + (" " + r["label"] if r.get("label")
+                                                                                 else ""))
+        lines = row_lines(r)
+        if r["problems"]:
+            failure = ElementTree.SubElement(case, "failure", message=r["problems"][0])
+            failure.text = "\n".join(lines)
+        else:
+            ElementTree.SubElement(case, "system-out").text = "\n".join(lines)
+    if set_problems:
+        case = ElementTree.SubElement(suite, "testcase", classname="e2e", name="vm coverage")
+        failure = ElementTree.SubElement(case, "failure", message=set_problems[0])
+        failure.text = "\n".join(set_problems)
+    return ElementTree.tostring(suite, encoding="unicode", xml_declaration=True) + "\n"
+
+
+def shown_path(path):
+    """`path` from the current directory when it is under it (`e2e/.work/table.txt` from the repository root), else
+    whole."""
+    try:
+        return str(Path(path).resolve().relative_to(Path.cwd().resolve()))
+    except ValueError:
+        return str(path)
+
+
+class _Files:
+    """The files of one set in e2e/.work/ (`tag`: `-vm<N>` with --each-vm, `-also-root`): the summaries of `progon
+    wait` (wait.log), the whole table (table.txt), each run started with its row (runs.txt), the results as JUnit XML
+    (junit.xml)."""
+
+    def __init__(self, work, tag=""):
+        self.work = Path(work)
+        self.log, self.table, self.runs, self.junit = (self.work / ("%s%s.%s" % (name, tag, ext)) for name, ext in
+                                                       (("wait", "log"), ("table", "txt"), ("runs", "txt"),
+                                                        ("junit", "xml")))
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.runs.write_text("")
+
+    def started(self, run_id, project, row, label=""):
+        """A run started: `<run id> <project kind args>[ <label>]` on its own line of runs.txt, as it starts."""
+        with self.runs.open("a") as handle:
+            handle.write("%s %s%s\n" % (run_id, row_key(project, row), " " + label if label else ""))
 
 
 # -- running --------------------------------------------------------------------------------------------------------
@@ -2103,30 +2172,107 @@ def _ended(runs_dir, run_id):
     return state.get("status") == "finished" or not store.run_alive(state)
 
 
-def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, log_name="wait.log",
+def _finished(runs_dir, run_id):
+    """Whether the run has finished (its state says so): its files are final, so its row can be compared now."""
+    try:
+        state = store.settled_state(Path(runs_dir) / run_id)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return isinstance(state, dict) and state.get("status") == "finished"
+
+
+class _Progress:
+    """What the set prints while it goes: every PROGRESS_SECONDS one line, the rows done of the set's and the
+    mismatches among them. A row is compared once its run has finished (`watch`, read every ENDED_POLL_SECONDS at
+    most), and that result is the one the table takes (`take`); a pair row, a row whose run ended without finishing
+    and a linked row that did not start are counted as their step is collected (`count`)."""
+
+    def __init__(self, total, out, runs_dir, clock=time.monotonic, finished=_finished, every=PROGRESS_SECONDS):
+        self.total, self.out, self.runs_dir, self.clock, self.finished, self.every = (total, out, runs_dir, clock,
+                                                                                      finished, every)
+        self.begun = self.printed = clock()
+        self.polled = None
+        self.pending, self.cache = {}, {}
+        self.done = self.mismatched = 0
+
+    def watch(self, run_id, compare_row):
+        """A started row whose run is compared by `compare_row()` once it has finished."""
+        self.pending[run_id] = compare_row
+
+    def count(self, results):
+        """One row done, of these results (a pair's builder and waiter are one row)."""
+        self.done += 1
+        self.mismatched += 1 if any(r["problems"] for r in results) else 0
+
+    def take(self, run_id):
+        """The result of a run compared on the way, or None."""
+        return self.cache.pop(run_id, None)
+
+    def poll(self):
+        now = self.clock()
+        if self.polled is None or now - self.polled >= ENDED_POLL_SECONDS:
+            self.polled = now
+            for run_id in [r for r in self.pending if self.finished(self.runs_dir, r)]:
+                result = self.pending.pop(run_id)()
+                self.cache[run_id] = result
+                self.count([result])
+        if now - self.printed >= self.every:
+            self.printed = now
+            self.out("e2e: %d of %d row(s) done, %d mismatch so far (%d min)"
+                     % (self.done, self.total, self.mismatched, (now - self.begun) // 60))
+
+
+def run_set(rows, config, env, run=subprocess.run, out=print, whole=True, work=None, tag="",
             resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended, clock=time.monotonic):
     """Start every row, at most `parallel` going at once, one `progon wait` for all, compare; the exit code of the
-    set. The whole set must also have run on every configured VM; a selection need not."""
+    set. The whole set must also have run on every configured VM; a selection need not. What it prints: a line as
+    it starts, a progress line now and then (_Progress), the rows that do not match and the count; the whole table,
+    the runs and the summaries go to the files of e2e/.work/ (_Files, `tag` in their names)."""
     work = Path(work or E2E / ".work")
     prepared = _prepare(rows, work, resolve)
     first = [p for p in prepared if "same_vm_as" not in p[1]]
     linked = [p for p in prepared if "same_vm_as" in p[1]]
-    log = work / log_name
-    log.parent.mkdir(parents=True, exist_ok=True)
+    files = _Files(work, tag)
+    out("e2e: %d row(s), VM root %s, VMs %s, at most %d going at once; runs in %s"
+        % (len(prepared), config.root, " ".join(config.hosts), parallel, shown_path(files.runs)))
     show = _build_log_shower(run, env)
+    progress = _Progress(len(prepared), out, config.runs_dir, clock)
+    by_key = {}
     entries = [(p, env, config.hosts) for p in first]
-    waiters = _Waiters(config.runs_dir, run, ended, clock)
-    started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters)
+    waiters = _Waiters(config.runs_dir, run, ended, clock, files=files)
+    started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters, files, progress,
+                               lambda started, hosts: _collect_row(started, hosts, config, show, by_key))
     ids = [r[2] for r in started_rows] + waiters.ids()
-    out("e2e: %d run(s) started, VM root %s, VMs %s: %s" % (len(ids), config.root, " ".join(config.hosts),
-                                                            " ".join(ids)))
-    with log.open("w") as handle:  # every summary, for the record; the table below is what counts
+    _await_ended(ids, config, ended, sleep, progress)
+    with files.log.open("w") as handle:  # every summary, for the record; the table is what counts
         run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
             stderr=subprocess.STDOUT)
-    results = _collect_started(started_rows, entries, waiters, config, show, {})
+    results = _collect_started(started_rows, entries, waiters, config, show, by_key, progress=progress)
     if linked:
-        results += _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended, clock, show)
-    return _report_set(results, config, out, whole, log)
+        results += _run_linked(linked, results, config, env, run, out, files, parallel, sleep, ended, clock, show,
+                               progress)
+    return _report_set(results, config, out, whole, files)
+
+
+def _await_ended(ids, config, ended, sleep, progress):
+    """Until every run of `ids` has ended (`ended`), the progress read every ENDED_POLL_SECONDS: `progon wait` then
+    only writes their summaries."""
+    while True:
+        progress.poll()
+        if all(ended(config.runs_dir, run_id) for run_id in ids):
+            return
+        sleep(ENDED_POLL_SECONDS)
+
+
+def _collect_row(started, hosts, config, show, by_key):
+    """The result of one started row (`collect`), with the images it ran; `by_key` the results of the earlier steps,
+    by row, of which the row's `same_vm_as` is the run it follows."""
+    project, row, run_id, adapter, source, images = started
+    followed = by_key.get(row.get("same_vm_as")) or {}
+    result = collect(config.runs_dir, project, row, run_id, adapter, source, hosts, show, followed.get("report"),
+                     followed.get("attempt_token"))
+    result["images"] = images
+    return result
 
 
 def _build_log_shower(run, env):
@@ -2138,21 +2284,27 @@ def _build_log_shower(run, env):
     return show
 
 
-def _collect_started(started_rows, entries, waiters, config, show, by_key, alone=False):
+def _collect_started(started_rows, entries, waiters, config, show, by_key, alone=False, progress=None):
     """The results of the started rows of one step (each with the VMs it was started on), a pair's waiter after its
     builder; `by_key` the results of the earlier steps, by row, of which each row's `same_vm_as` is the run it
-    follows. `alone`: each row was started alone on its one VM, which its result keeps (`host`)."""
+    follows. `alone`: each row was started alone on its one VM, which its result keeps (`host`). A row `progress`
+    compared on the way is not compared again; the others are counted there now."""
     results = []
-    for (project, row, run_id, adapter, source, images), (_, _, hosts) in zip(started_rows, entries):
-        followed = by_key.get(row.get("same_vm_as")) or {}
-        result = collect(config.runs_dir, project, row, run_id, adapter, source, hosts, show, followed.get("report"),
-                         followed.get("attempt_token"))
-        result["images"] = images
+    for started, (_, _, hosts) in zip(started_rows, entries):
+        project, row, run_id, adapter, source, images = started
+        result = progress.take(run_id) if progress else None
+        on_the_way = result is not None
+        if result is None:
+            result = _collect_row(started, hosts, config, show, by_key)
         if alone:  # started alone on a VM: a run that follows it goes there
             result["host"] = hosts[0]
-        results.append(result)
+        mine = [result]
         if row.get("pair"):
-            results += _pair_result(result, waiters.outcome[run_id], adapter, source, config, show, followed)
+            followed = by_key.get(row.get("same_vm_as")) or {}
+            mine += _pair_result(result, waiters.outcome[run_id], adapter, source, config, show, followed)
+        if progress and not on_the_way:
+            progress.count(mine)
+        results += mine
     return results
 
 
@@ -2187,8 +2339,9 @@ class _Waiters:
     (folder, host, waiter's run id), or (None, why, None) when it was never seen building (the run ended first,
     BUILDING_DEADLINE_SECONDS passed, or its VM is not one it was started on)."""
 
-    def __init__(self, runs_dir, run, ended, clock, deadline=BUILDING_DEADLINE_SECONDS):
+    def __init__(self, runs_dir, run, ended, clock, deadline=BUILDING_DEADLINE_SECONDS, files=None):
         self.runs_dir, self.run, self.ended, self.clock, self.deadline = runs_dir, run, ended, clock, deadline
+        self.files = files
         self.pending, self.outcome = {}, {}
 
     def add(self, builder_id, prepared, env, hosts):
@@ -2218,27 +2371,38 @@ class _Waiters:
             if folder is not None:
                 project, row, _, _, (target, _) = prepared
                 waiter = start(project, row, target, dict(env, PROGON_VM_HOSTS=where), self.run)
+                if self.files:
+                    self.files.started(waiter, project, row, "(waiter)")
             self.outcome[builder_id] = (folder, where, waiter)
 
-    def finish(self, sleep):
+    def finish(self, sleep, progress=None):
         while self.pending:
             self.poll()
+            if progress:
+                progress.poll()
             if self.pending:
                 sleep(BUILDING_POLL_SECONDS)
 
 
-def _report_set(results, config, out, whole, log):
-    """The table of the results, the VMs no row ran on when the whole set ran, the count; the exit code."""
-    for line in table(results):
-        out(line)
+def _report_set(results, config, out, whole, files):
+    """The rows that do not match, the VMs no row ran on when the whole set ran, the count and where the rest is;
+    the whole table and the JUnit XML to their files. The exit code."""
     set_problems = vm_coverage(results, config.hosts) if whole else []
-    for problem in set_problems:
-        out("FAIL " + problem)
+    set_lines = ["FAIL " + problem for problem in set_problems]
+    files.table.write_text("".join(line + "\n" for line in table(results) + set_lines))
+    files.junit.write_text(junit(results, set_problems))
+    for r in results:
+        if r["problems"]:
+            for line in row_lines(r):
+                out(line)
+    for line in set_lines:
+        out(line)
     bad = sum(1 for r in results if r["problems"])
     known = sum(1 for r in results if not r["problems"] and r.get("known"))
-    out("e2e: %d of %d row(s) match%s%s; summaries in %s" % (
+    out("e2e: %d of %d row(s) match%s%s; table in %s, JUnit XML in %s, summaries in %s" % (
         len(results) - bad - known, len(results), ", %d known" % known if known else "",
-        ", %d mismatch" % bad if bad else "", log))
+        ", %d mismatch" % bad if bad else "", shown_path(files.table), shown_path(files.junit),
+        shown_path(files.log)))
     return 1 if bad or set_problems else 0
 
 
@@ -2264,11 +2428,12 @@ def _prepare(rows, work, resolve):
     return prepared
 
 
-def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None):
+def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, files=None, progress=None, compare=None):
     """Start each (prepared row, environment, the VMs it may run on), at most `parallel` going at once; the started
     rows. A pair row's waiter starts once its builder is seen building (`waiters`, read between starts and after
-    them). On a SetError the runs already started are cancelled (they would hold their grants until their
-    timeouts)."""
+    them). Each run started goes to runs.txt (`files`), and but for a pair row to `progress`, which compares it by
+    `compare(started row, its VMs)` once it has finished and is read while rows wait for a place. On a SetError the
+    runs already started are cancelled (they would hold their grants until their timeouts)."""
     started_rows = []
     try:
         for index, ((project, row, adapter, source, (target, images)), env, hosts) in enumerate(entries):
@@ -2276,6 +2441,8 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None):
                     waiters.going() if waiters else 0) >= parallel:
                 if waiters:
                     waiters.poll()
+                if progress:
+                    progress.poll()
                 sleep(ENDED_POLL_SECONDS)
             if index:
                 if waiters:
@@ -2283,10 +2450,14 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None):
                 sleep(START_GAP_SECONDS)
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images))
+            if files:
+                files.started(run_id, project, row)
+            if progress and not row.get("pair"):  # a pair's waiter is compared with it, at the end of its step
+                progress.watch(run_id, lambda started=started_rows[-1], hosts=hosts: compare(started, hosts))
             if row.get("pair"):
                 waiters.add(run_id, entries[index][0], env, hosts)
         if waiters:
-            waiters.finish(sleep)
+            waiters.finish(sleep, progress)
         ids = [r[2] for r in started_rows] + (waiters.ids() if waiters else [])
         if len(set(ids)) != len(ids):
             raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
@@ -2308,11 +2479,13 @@ def _host_of(result, hosts):
     return hosts[number - 1] if 1 <= number <= len(hosts) else None
 
 
-def _run_linked(linked, results, config, env, run, out, log, parallel, sleep, ended, clock=time.monotonic, show=None):
+def _run_linked(linked, results, config, env, run, out, files, parallel, sleep, ended, clock=time.monotonic, show=None,
+                progress=None):
     """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
     it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
     (an image, a cache) is what it finds; a row's `edit` is committed in its project's tree before its step starts. A
     row whose first did not reach a VM is a mismatch, not run, and so is every row after it."""
+    progress = progress or _Progress(len(linked), out, config.runs_dir, clock)
     by_key = {row_key(r["project"], r["row"]): r for r in results if not r.get("waiter")}
     keys = {row_key(p[0], p[1]): p[1] for p in linked}
     keys.update((k, r["row"]) for k, r in by_key.items())
@@ -2338,16 +2511,22 @@ def _run_linked(linked, results, config, env, run, out, log, parallel, sleep, en
             for (project, row, *_), _, _ in entries:
                 if "edit" in row:
                     apply_edits(project, row)
-            waiters = _Waiters(config.runs_dir, run, ended, clock)
-            started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters)
+            waiters = _Waiters(config.runs_dir, run, ended, clock, files=files)
+            step_key = dict(by_key)  # the runs this step follows
+            started_rows = _start_rows(
+                entries, config, run, parallel, sleep, ended, waiters, files, progress,
+                lambda started, hosts, step_key=step_key: _collect_row(started, hosts, config, show, step_key))
             ids = [r[2] for r in started_rows] + waiters.ids()
-            out("e2e: %d linked run(s) started: %s" % (len(ids), " ".join(ids)))
-            with log.open("a") as handle:
+            _await_ended(ids, config, ended, sleep, progress)
+            with files.log.open("a") as handle:
                 run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
                     stderr=subprocess.STDOUT)
-            step_found = _collect_started(started_rows, entries, waiters, config, show, by_key, alone=True)
+            step_found = _collect_started(started_rows, entries, waiters, config, show, step_key, alone=True,
+                                          progress=progress)
             for result in step_found:
                 result["linked"] = True
+        for result in missed:
+            progress.count([result])
         found += step_found + missed
         by_key.update((row_key(r["project"], r["row"]), r) for r in step_found + missed if not r.get("waiter"))
     return found
@@ -2447,9 +2626,9 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
     with the reason, and the second root does not start. Nothing removes an image."""
     work = Path(work or E2E / ".work")
     (project, row, adapter, source, (target, images)), = _prepare([entry], work, resolve)
-    log = work / "wait-also-root.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
+    files = _Files(work, "-also-root")
     first_id = start(project, row, target, dict(env, PROGON_VM_ROOT=config.root), run)
+    files.started(first_id, project, row)
     out("e2e: %s started, VM root %s, VMs %s; root %s starts once it builds its image"
         % (first_id, config.root, " ".join(config.hosts), root2))
     folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, sleep, clock, deadline)
@@ -2461,9 +2640,10 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
             run([sys.executable, str(PROGON), "cancel", first_id], env=env, cwd=str(REPO), capture_output=True,
                 text=True)
             raise
+        files.started(second_id, project, row, "(root %s)" % root2)
         out("e2e: %s builds image %s on %s; %s started from root %s there" % (first_id, folder, where, second_id,
                                                                             root2))
-    with log.open("w") as handle:
+    with files.log.open("w") as handle:
         run([sys.executable, str(PROGON), "wait", first_id, *([second_id] if second_id else [])], env=env,
             cwd=str(REPO), stdout=handle, stderr=subprocess.STDOUT)
     first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts,
@@ -2485,7 +2665,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=print, work
         results.append({"project": project, "row": row, "run_id": second_id, "report": report, "summary": summary,
                         "versions": found, "problems": problems, "known": [], "images": images,
                         "label": "(root %s)" % root2})
-    return _report_set(results, config, out, False, log)
+    return _report_set(results, config, out, False, files)
 
 
 def _also_root_entry(key, load_rows=None):
@@ -2519,7 +2699,7 @@ def each_vm(rows, config, env, run=subprocess.run, out=print, work=None, resolve
         out("e2e: VM %d of %d, %s" % (number, len(config.hosts), host))
         one = types.SimpleNamespace(root=config.root, runs_dir=config.runs_dir, hosts=[host])
         code = max(code, run_set(rows, one, dict(env, PROGON_VM_HOSTS=host), run, out, True, work,
-                                 "wait-vm%d.log" % number, resolve, parallel))
+                                 "-vm%d" % number, resolve, parallel))
     return code
 
 

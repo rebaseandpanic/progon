@@ -17,6 +17,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHECKOUT / "scripts"))
@@ -1377,6 +1378,10 @@ class SetTest(unittest.TestCase):
                              resolve=resolve, **kwargs)
         return code, lines
 
+    def table(self, name="table.txt"):
+        """The lines of the whole table the set wrote to its work directory."""
+        return (self.root / "work" / name).read_text().splitlines()
+
     def test_at_most_parallel_rows_go_at_once_and_starts_are_spaced(self):
         for n in (1, 2, 3):
             self.finished("r%d" % n, report(MIXED, vm="vm%d" % (1 + n % 2), run_id="r%d" % n), 1)
@@ -1459,7 +1464,86 @@ class SetTest(unittest.TestCase):
         code, lines = self.run_set([row(failure=[{"name": "TestBad", "line": 99}], known=known), row()],
                                    self.started("r1", "r2"))
         self.assertEqual(code, 0, lines)
-        self.assertTrue(lines[1].startswith("KNOWN demo"), lines)
+        self.assertTrue(self.table()[0].startswith("KNOWN demo"), self.table())
+
+    def test_it_prints_only_the_rows_that_do_not_match_and_the_count_the_whole_table_goes_to_its_files(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
+        code, lines = self.run_set([row(failed=1), row(failed=2)], self.started("r1", "r2"), whole=False)
+        self.assertEqual(code, 1)
+        work = self.root / "work"
+        self.assertEqual(lines[0], "e2e: 2 row(s), VM root /srv/staging, VMs u@h1 u@h2, at most 12 going at once; "
+                                   "runs in %s" % (work / "runs.txt"))
+        self.assertEqual(lines[1:-1], [
+            "FAIL demo · unit · expected FAILED, failed 2 · got FAILED, passed 1, failed 1, skipped 1 · versions go 1.27.4",
+            "       failed: expected 2, got 1",
+            "       run r2 on vm2"])
+        self.assertEqual(lines[-1], "e2e: 1 of 2 row(s) match, 1 mismatch; table in %s, JUnit XML in %s, summaries "
+                                    "in %s" % (work / "table.txt", work / "junit.xml", work / "wait.log"))
+        self.assertEqual([line[:4] for line in self.table() if not line.startswith(" ")], ["ok  ", "FAIL"])
+        self.assertIn("       run r1 on vm1", self.table())
+        self.assertEqual((work / "runs.txt").read_text(), "r1 demo unit\nr2 demo unit\n")
+        suite = ElementTree.fromstring((work / "junit.xml").read_text())
+        self.assertEqual((suite.get("tests"), suite.get("failures")), ("2", "1"))
+        cases = suite.findall("testcase")
+        self.assertEqual([(c.get("classname"), c.get("name")) for c in cases], [("demo", "unit"), ("demo", "unit")])
+        self.assertIsNone(cases[0].find("failure"))
+        self.assertEqual(cases[1].find("failure").get("message"), "failed: expected 2, got 1")
+
+    def test_a_vm_no_row_ran_on_is_printed_and_is_a_failed_case_of_the_junit_xml(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        code, lines = self.run_set([row(failed=1)], self.started("r1"))
+        self.assertEqual(code, 1)
+        self.assertEqual(lines[-2], "FAIL vm2 (u@h2): no row of the set ran on it")
+        self.assertEqual(self.table()[-1], "FAIL vm2 (u@h2): no row of the set ran on it")
+        suite = ElementTree.fromstring((self.root / "work" / "junit.xml").read_text())
+        self.assertEqual((suite.get("tests"), suite.get("failures")), ("2", "1"))
+        self.assertEqual(suite.findall("testcase")[-1].find("failure").get("message"),
+                         "vm2 (u@h2): no row of the set ran on it")
+
+    def test_each_run_is_compared_once_as_soon_as_it_has_finished(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
+        order = []
+        real = check.collect
+
+        def collect(runs_dir, project, row, run_id, *args):
+            order.append(("compare", run_id))
+            return real(runs_dir, project, row, run_id, *args)
+        with mock.patch.object(check, "collect", collect):
+            code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
+        self.assertEqual(code, 0, lines)
+        # compared while the set waits for its runs to end, before `progon wait` writes their summaries; not again
+        self.assertEqual(order, [("compare", "r1"), ("compare", "r2")])
+
+    def test_the_progress_is_a_line_now_and_then_with_the_rows_done_and_the_mismatches_so_far(self):
+        now, lines, finished, compared = [0], [], set(), []
+
+        def compare_as(run_id, problems):
+            def compare():
+                compared.append(run_id)
+                return {"run_id": run_id, "problems": problems}
+            return compare
+        progress = check._Progress(4, lines.append, self.runs, clock=lambda: now[0],
+                                   finished=lambda runs_dir, run_id: run_id in finished, every=600)
+        progress.watch("r1", compare_as("r1", []))
+        progress.watch("r2", compare_as("r2", ["exit: expected 1, got 0"]))
+        progress.watch("r3", compare_as("r3", []))
+        steps = [(10, {"r1"}), (300, {"r1", "r2"}), (600, {"r1", "r2"}), (900, {"r1", "r2"}),
+                 (1260, {"r1", "r2", "r3"})]
+        for at, ended in steps:
+            now[0] = at
+            finished.update(ended)
+            progress.poll()
+        self.assertEqual(lines, ["e2e: 2 of 4 row(s) done, 1 mismatch so far (10 min)",
+                                 "e2e: 3 of 4 row(s) done, 1 mismatch so far (21 min)"])
+        self.assertEqual(compared, ["r1", "r2", "r3"])  # each once, as it finished
+        self.assertEqual(progress.take("r2"), {"run_id": "r2", "problems": ["exit: expected 1, got 0"]})
+        self.assertIsNone(progress.take("r2"))  # the table takes it once
+        progress.count([{"problems": []}, {"problems": ["pair: ..."]}])  # a pair's two runs: one row
+        now[0] = 1900
+        progress.poll()
+        self.assertEqual(lines[-1], "e2e: 4 of 4 row(s) done, 2 mismatch so far (31 min)")
 
     def test_the_whole_set_must_have_run_on_every_vm(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
@@ -1483,7 +1567,7 @@ class SetTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         steps = [("start" if "--profile" in argv else argv[2], env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
         self.assertEqual(steps, [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None)])
-        self.assertTrue(any(line.startswith("ok   demo · again") for line in lines), lines)
+        self.assertTrue(any(line.startswith("ok   demo · again") for line in self.table()), lines)
 
     def test_a_linked_row_whose_first_reached_no_vm_is_a_mismatch_and_does_not_start(self):
         self.finished("r1", report(MIXED, vm="vm2", run_id="r1", stages=[{"name": "quota", "status": "fail"}]), 2)
@@ -1500,7 +1584,7 @@ class SetTest(unittest.TestCase):
         code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
         self.assertEqual(code, 1)
         self.assertTrue(any("report.json cannot be read" in line for line in lines), lines)
-        self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)  # the other row is in the table
+        self.assertTrue(any(line.startswith("ok   demo") for line in self.table()), lines)  # the other row is in the table
 
     def test_run_files_of_another_shape_are_their_rows_mismatch(self):
         def broken(change):
@@ -1529,7 +1613,7 @@ class SetTest(unittest.TestCase):
                 code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
                 self.assertEqual(code, 1)
                 self.assertTrue(any("%s cannot be read" % name in line for line in lines), lines)
-                self.assertTrue(any(line.startswith("ok   demo") for line in lines), lines)
+                self.assertTrue(any(line.startswith("ok   demo") for line in self.table()), lines)
 
     def test_one_run_id_for_two_rows_or_a_row_not_started_stops_the_set(self):
         with self.assertRaises(check.SetError):
@@ -1563,6 +1647,10 @@ class SetTest(unittest.TestCase):
                              resolve=lambda reference: "sha256:" + "1" * 64)
         hosts = [env.get("PROGON_VM_HOSTS") for argv, env in self.calls if "wait" not in argv]
         self.assertEqual((code, hosts), (0, ["u@h1", "u@h2"]))
+        # each VM's set its own files
+        self.assertEqual([(self.root / "w" / ("runs-vm%d.txt" % n)).read_text() for n in (1, 2)],
+                         ["r1 demo unit\n", "r2 demo unit\n"])
+        self.assertTrue((self.root / "w" / "table-vm2.txt").read_text().startswith("ok   demo · unit"))
         with self.assertRaises(check.SetError):
             check.each_vm(rows, types.SimpleNamespace(root="/r", runs_dir=self.runs, hosts=[]), {})
 
@@ -1590,7 +1678,7 @@ class TwoRootsTest(unittest.TestCase):
     ROOT2 = "/srv/second"
     ROWS = SetTest.ROWS
     setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
-    finished, fake, started = SetTest.finished, SetTest.fake, SetTest.started
+    finished, fake, started, table = SetTest.finished, SetTest.fake, SetTest.started, SetTest.table
 
     def live(self, run_id, activity, phase="image"):
         (self.runs / run_id).mkdir(parents=True, exist_ok=True)
@@ -1684,7 +1772,8 @@ class TwoRootsTest(unittest.TestCase):
         self.assertEqual(steps, [("start", "/srv/staging", None), ("start", self.ROOT2, "u@h2"),
                                  ("wait", None, None)])
         self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
-        self.assertTrue(any(line.startswith("ok   demo · unit (root /srv/second)") for line in lines), lines)
+        self.assertTrue(any(line.startswith("ok   demo · unit (root /srv/second)")
+                            for line in self.table("table-also-root.txt")), lines)
 
     def test_a_second_run_that_built_its_own_image_fails_the_row(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
@@ -1766,7 +1855,7 @@ class StepsTest(unittest.TestCase):
 
     ROWS = SetTest.ROWS
     setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
-    finished, started = SetTest.finished, SetTest.started
+    finished, started, table = SetTest.finished, SetTest.started, SetTest.table
     live, image_report = TwoRootsTest.live, TwoRootsTest.image_report
 
     def fake(self, outputs, logs=None, at_start=None):
@@ -2082,7 +2171,7 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertEqual(self.steps(), [("start", None), ("start", "u@h2"), ("wait", None)])
         self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
-        self.assertTrue(any(line.startswith("ok   demo · unit (waiter)") for line in lines), lines)
+        self.assertTrue(any(line.startswith("ok   demo · unit (waiter)") for line in self.table()), lines)
 
     def test_a_pair_s_waiter_that_built_the_key_itself_fails_the_row(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)

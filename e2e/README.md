@@ -24,13 +24,38 @@ as the runs read it, and handed to every progon of the set as absolute settings.
 with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
 apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
 rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
-an earlier one has ended. All rows are waited for with one `progon wait`, and the set prints a table
-`project · kind · expected · got · versions`, each row's mismatches, its run id, VM and the images it ran.
+an earlier one has ended. A row is compared with its expectation as soon as its run has finished; once all have
+ended, one `progon wait` writes their summaries.
+
+What it prints is short, so an agent reads the outcome and not the set:
+
+```
+e2e: 213 row(s), VM root /srv/progon, VMs u@vm1 u@vm2, at most 12 going at once; runs in e2e/.work/runs.txt
+e2e: 64 of 213 row(s) done, 0 mismatch so far (10 min)
+...
+FAIL go · unit · expected FAILED, failed 1 · got FAILED, passed 3, failed 2, skipped 0 · versions go 1.27.4
+       failed: expected 1, got 2
+       run go-unit-20261211-120000-1234 on vm2
+e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
+```
+
+a line as it starts; every 10 minutes the rows done of the set and the mismatches among them; then only the rows that
+do not match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, VM
+and the images it ran), a VM no row ran on, and the count. The rest goes to `e2e/.work/`:
+
+| File | What |
+|---|---|
+| `table.txt` | the whole table: every row as above, `ok`, `KNOWN` (with its known mismatches) or `FAIL` |
+| `runs.txt` | each run as it starts, `<run id> <project kind args>` (`(waiter)`, `(root ROOT2)` after a pair's or a second root's), for `progon status <run>` while the set goes |
+| `junit.xml` | the results as JUnit XML: a testcase per row (class the project, name `kind args`), a failure with its mismatches; a VM no row ran on is one failed testcase more |
+| `wait.log` | the summaries of all runs, as `progon wait` prints them |
+
+With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt`, `wait-vm1.log`); with
+`--also-root`, `-also-root` (`table-also-root.txt`).
 
 Exit 0: every row matches (known mismatches aside, below) and, for the whole set, the runner of at least one row
 started on every configured VM; 1: any other mismatch; 2: the set cannot run: not whole, an expectation not
-understood, an image whose current digest the registry does not tell, a row progon refused to start, no VM. The
-summaries of all runs are in `e2e/.work/wait.log` (`wait-vm<N>.log` with `--each-vm`).
+understood, an image whose current digest the registry does not tell, a row progon refused to start, no VM.
 
 ## When it runs
 
@@ -128,7 +153,7 @@ run left was not replayed.
 | `e2e/expect/<name>.toml` | its expectations, one `[[row]]` per kind and arguments |
 | `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`), `image-build` (the tests of the kinds with `image_build`, their images built from the folders of `e2e/.progon/images/`, shared by the projects `image-build`, `image-build-run`, `image-build-mode`, `image-build-chain`, `image-build-fail`, `image-build-roots` and `image-build-tools`: each its own profile, its own scenario tree and its own `nonce` folder. `image-build`: the chain `base` -> `app`, whose Dockerfiles use an ARG in an external reference, a cache mount, heredocs, `COPY --chmod`, `COPY --from` by index, by a stage named like an external image and by external image, a mount of an external image and an ONBUILD trigger, the same key again on its VM, and a kind in the `image` of `[defaults]`; `-roots`: one folder with a long step, for `--also-root`; `-run`: an image's ENTRYPOINT, HEALTHCHECK and VOLUMEs, PATH with the broker, the broker in glibc and musl images, BuildKit, a fixture, `network = "none"`; `-mode`: a file of mode 0600; `-chain`: edits of a child and a parent folder and a broken parent; `-fail`: a failed build seen by its builder and its waiter, then built again; `-tools`: a minimal image and images without sh, a runner utility, git (`--since`), git and patch (a baseline)) |
 | `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a workspace of two crates that do not compile; PHP: `php-phpunit`, `php-pest`, `php-broken`, a test file that does not parse, `php-fatal`, a test that stops PHP; Go: `go-mutation-baseline`, a test that fails when run again, so gomutants' baseline fails) |
-| `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the logs |
+| `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the table, the runs, the JUnit XML and the summaries of the last set |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker, the two-roots mode included (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
 
 Before anything runs, the set must be whole: the matrix and the expectations agree, every adapter of progon
