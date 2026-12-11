@@ -2722,6 +2722,34 @@ class QuietRunTest(RunFlowCase):
         self.assertRegex(stage["reason"], r"^run exceeded timeout_seconds=1800; no progress for (29|30)m before it; "
                                           r"last activity: test: Running clean tests")
 
+    def quiet_phase(self, activity):
+        # an adapter that names a phase it logs nothing in: `capturing` in the activity line
+        return "the tool's capture of 9 tests" if "capturing" in (activity or "") else None
+
+    def test_a_phase_the_tool_logs_nothing_in_is_named_and_is_no_stall(self):
+        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity: self.quiet_phase(activity)):
+            code, report, _, states = self.run_quiet([live_reply("test: capturing")], stall=600, timeout=1800)
+        stage = self.failed(report)
+        # the stall timeout does not stop it: its timeout does, and says in what and what to change
+        self.assertNotIn("stalled", stage)
+        self.assertRegex(stage["reason"], r"^run exceeded timeout_seconds=1800; stopped during the tool's capture of 9 "
+                                          r"tests; give the run a larger --timeout or narrow it; last activity: "
+                                          r"test: capturing")
+        self.assertEqual(states[-1]["quiet_phase"], "the tool's capture of 9 tests")
+        self.assertRegex(live.status_text(states[-1]),
+                         r"in the tool's capture of 9 tests for (2[0-9]|30)m, which logs no progress")
+        self.assertNotIn("no progress for", live.status_text(states[-1]))
+        self.assertFalse(any("no progress for" in line for line in self.lines))
+
+    def test_a_phase_the_run_left_is_no_longer_named(self):
+        lives = [live_reply("test: capturing")] * 5 + [live_reply("test: Running clean tests")]
+        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity: self.quiet_phase(activity)):
+            code, report, _, states = self.run_quiet(lives, timeout=1800)
+        stage = self.failed(report)
+        self.assertIn("no progress for", stage["reason"])
+        self.assertNotIn("stopped during", stage["reason"])
+        self.assertNotIn("quiet_phase", states[-1])
+
     def test_a_live_read_that_fails_is_no_progress_and_does_not_stop_the_run(self):
         # reads that fail tell nothing: the quiet time counts only between reads that came
         lives = [live_reply("test: a")] + [fail("internal_error", 1)] * 100 + [live_reply("test: b")]

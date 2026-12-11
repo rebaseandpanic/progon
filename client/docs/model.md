@@ -483,7 +483,10 @@ its `tail` (the last 50 non-empty lines). `timeout: true` marks a whole-run
 timeout: its reason names `timeout_seconds` and the stage's last activity line
 (see below), and the elapsed time is `meta.seconds`, also in the summary's first
 line; when the run had made no progress for 5 minutes or more by then, the reason says so (`run exceeded
-timeout_seconds=14400; no progress for 49m before it; last activity: ...`). A run stopped by
+timeout_seconds=14400; no progress for 49m before it; last activity: ...`); stopped in a phase its adapter knows
+the tool logs nothing in (the adapter's `quiet_phase`), the reason names it instead (`run exceeded timeout_seconds=7200;
+stopped during Stryker.NET's per-test coverage capture of 4736 tests; give the run a larger --timeout or narrow it;
+last activity: ...`), and `stall_timeout_seconds` does not stop a run in it. A run stopped by
 `stall_timeout_seconds` has `timeout: true` and `stalled: true`, the verdict `TIMEOUT` (exit 3), and the reason
 `stopped: no progress for 30m in stage test (stall_timeout_seconds=1800); last activity: ...`; a mutation run's
 `meta.death.cause` follows the stop's and the tool's evidence as for any stop (`timeout` when the stop came first,

@@ -222,6 +222,14 @@ class QuietTest(unittest.TestCase):
         printer.quiet = 2943
         printer.heartbeat(14404, now=200)
         self.assertEqual(lines[-1], "running: test, 14404s, no progress for 49m")
+        # in a phase the tool logs nothing in (the adapter's quiet_phase): the phase, where no progress would be
+        self.assertEqual(quiet_text(3900, "X's capture"), "in X's capture for 1h 05m, which logs no progress")
+        self.assertEqual(status_text(dict(state, idle_seconds=2943, quiet_phase="X's capture")),
+                         "as of 12:00:00 UTC: stage test; in X's capture for 49m, which logs no progress; "
+                         "test: Running clean tests")
+        printer.quiet_phase = "X's capture"
+        printer.heartbeat(14420, now=300)
+        self.assertEqual(lines[-1], "running: test, 14420s, in X's capture for 49m, which logs no progress")
 
 
 class FakeGrant:

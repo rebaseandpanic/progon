@@ -240,6 +240,10 @@ def read_project_config(name, path, text=False):
     return (section, content) if text else section
 
 
+# Stryker.NET's MTP runner then runs each test alone to record what it covers, and logs nothing per test below debug
+COVERAGE_CAPTURE_RE = re.compile(r"Capturing per-test coverage for (\d+) tests")
+
+
 class StrykerNetAdapter(MutationAdapter):
     name = "stryker-net"
     default_install = "dotnet tool restore"
@@ -581,6 +585,11 @@ class StrykerNetAdapter(MutationAdapter):
             'if [ -f "$W/progon-curl.pid" ]; then kill "$(cat "$W/progon-curl.pid")" 2>/dev/null; fi; fi',
         ] + saved
         return "\n".join(lines)
+
+    def quiet_phase(self, activity):
+        """Stryker.NET's per-test coverage capture: one test run per test, none of them logged at its log level."""
+        found = COVERAGE_CAPTURE_RE.search(activity or "")
+        return "Stryker.NET's per-test coverage capture of %s tests" % found.group(1) if found else None
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports, the area the whole file. Stryker.NET keys a file by

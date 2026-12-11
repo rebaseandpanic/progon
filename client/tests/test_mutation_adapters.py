@@ -1218,6 +1218,14 @@ class SnetChannelStateTest(SnetCase):
         self.assertEqual(model.completeness(mutation), "complete")
         self.assertNotIn("stopped", mutation.get("incomplete_reason") or "")
 
+    def test_the_per_test_coverage_capture_is_a_phase_that_logs_nothing(self):
+        adapter = StrykerNetAdapter()
+        self.assertEqual(adapter.quiet_phase(
+            "test: [21:42:01 INF] Capturing per-test coverage for 4736 tests across 1 assemblies"),
+            "Stryker.NET's per-test coverage capture of 4736 tests")
+        self.assertIsNone(adapter.quiet_phase("test: [21:42:01 INF] Starting MTP initial test run"))
+        self.assertIsNone(adapter.quiet_phase(None))
+
     def test_a_stopped_run_says_some_not_reached_may_have_been_under_test(self):
         # Stryker.NET says when a mutant's test run ends, never when one starts, and may test several in one session:
         # no number is known

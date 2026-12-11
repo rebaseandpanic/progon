@@ -1506,6 +1506,13 @@ Notes per tool:
   dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet tool list --local`, with the command `dotnet stryker`
   only) stops the run before Stryker.NET starts, naming the version to install: the summary's failure line says so
   (`results/stryker-net/stryker-net-runner.txt`, `mtp` or `config`, is written only when Stryker.NET starts).
+- Stryker.NET, per-test coverage capture: with the MTP runner, Stryker.NET runs each test alone once to record
+  what it covers (spread over its concurrency), and logs nothing per test at its log level: from its line
+  `Capturing per-test coverage for N tests`, `progon status` and the heartbeat say `in Stryker.NET's per-test coverage
+  capture of N tests for 49m, which logs no progress` instead of `no progress`, `stall_timeout_seconds` does not stop
+  the run, and a run its timeout stops there says `stopped during Stryker.NET's per-test coverage capture of N tests;
+  give the run a larger --timeout or narrow it`. A large suite needs a timeout that covers this capture once, then the
+  mutants.
 - Stryker.NET, coverage capture failed: when no test of a mutated project's coverage run covers any mutant,
   Stryker.NET logs `It looks like the test coverage capture failed` and tests that project's mutants against all its
   tests, many times slower. The summary then has one line saying so, also when the run was stopped (its timeout)

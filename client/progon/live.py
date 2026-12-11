@@ -206,10 +206,17 @@ class Quiet:
         return self.seconds
 
 
-def quiet_text(seconds):
-    """`no progress for 12m` (`1h 05m`), the minutes rounded down."""
+def _minutes_text(seconds):
     minutes = int(seconds // 60)
-    return "no progress for %s" % ("%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes)
+    return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
+
+
+def quiet_text(seconds, phase=None):
+    """`no progress for 12m` (`1h 05m`), the minutes rounded down; in a phase the tool logs nothing in (the adapter's
+    `quiet_phase`), `in <phase> for 12m, which logs no progress`."""
+    if phase:
+        return "in %s for %s, which logs no progress" % (phase, _minutes_text(seconds))
+    return "no progress for %s" % _minutes_text(seconds)
 
 
 def status_text(state):
@@ -218,7 +225,7 @@ def status_text(state):
         return ""
     parts = ["stage %s" % (state.get("phase") or "starting")]
     if (state.get("idle_seconds") or 0) >= QUIET_SHOWN_SECONDS:
-        parts.append(quiet_text(state["idle_seconds"]))
+        parts.append(quiet_text(state["idle_seconds"], state.get("quiet_phase")))
     if state.get("activity"):
         parts.append(state["activity"])
     if state.get("tests"):
@@ -278,6 +285,7 @@ class ProgressPrinter:
         self.heartbeat_at = time.monotonic()
         self.activity = None
         self.quiet = 0  # seconds without progress (Quiet), shown in the heartbeat from QUIET_SHOWN_SECONDS
+        self.quiet_phase = None  # the adapter's quiet_phase of the last live read: named in place of no progress
         self.broker = None
         self.stage_rows = 0
         self.stage_started = {}
@@ -382,5 +390,5 @@ class ProgressPrinter:
             self.heartbeat_at = now
             text = "running: %s, %ds" % (self.phase or "starting", elapsed)
             if self.quiet >= QUIET_SHOWN_SECONDS:
-                text += ", " + quiet_text(self.quiet)
+                text += ", " + quiet_text(self.quiet, self.quiet_phase)
             self.emit(text + ("; " + self.activity if self.activity else ""))

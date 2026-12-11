@@ -229,7 +229,10 @@ this VM (<elapsed>)`, `freeing disk for image <folder> (<elapsed>)` or `image <f
 more (nothing it writes live changed: stage, phase, activity line or the size of its log, counters) says so after
 its stage, `...: stage test; no progress for 49m; test: Running clean tests`, as do its heartbeat lines
 (`running: test, 14404s, no progress for 49m; ...`) and a `TIMEOUT` reason; `stall_timeout_seconds` in the profile
-stops such a run as a `TIMEOUT` ([docs/profiles.md](docs/profiles.md)). `progon show <run> --infra --json` of a
+stops such a run as a `TIMEOUT` ([docs/profiles.md](docs/profiles.md)). In a phase its adapter knows the tool logs
+nothing in (Stryker.NET's per-test coverage capture), the phase is said instead (`in Stryker.NET's per-test coverage
+capture of 4736 tests for 49m, which logs no progress`), the stall timeout does not stop the run, and a run its
+timeout stops there says `stopped during <the phase>; give the run a larger --timeout or narrow it`. `progon show <run> --infra --json` of a
 run still going has the seconds as `live.idle_seconds`. The estimate is the average
 rate since the counter first moved; tools test mutants at an uneven pace, and
 there is no counter (and no estimate) during a tool's initial test run. `progon show <run> --failed` lists the

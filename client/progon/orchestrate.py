@@ -1116,6 +1116,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
     interval = plan["interval"]
     stop_on_refusal = plan.get("broker_refusal") == "fail"
     stall_limit = plan.get("stall_timeout_seconds") or 0
+    adapter = get_adapter(plan["adapter"])
     deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
     quiet = Quiet(clock.monotonic())
     next_diagnostics = clock.monotonic()
@@ -1165,13 +1166,19 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             printer.quiet = outcome["quiet_seconds"] = int(quiet.see(files, clock.monotonic()))
             live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
             live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"], "idle_seconds": printer.quiet})
+            # a phase the tool logs nothing in: named where `no progress` would be, and no stall
+            printer.quiet_phase = adapter.quiet_phase(live["activity"])
+            if printer.quiet_phase:
+                live["quiet_phase"] = outcome["quiet_phase"] = printer.quiet_phase
+            else:
+                outcome.pop("quiet_phase", None)
             if printer.remaining and "mutants" in live:
                 live["mutants"]["remaining"] = printer.remaining
         else:
             problems.append(problem)
         # the live read that qualifies a stall stops the run before anything else is asked: a diagnostics call may take
         # a minute, in which the runner may move on
-        stalled_now = files is not None and stall_limit and quiet.seconds >= stall_limit
+        stalled_now = files is not None and stall_limit and quiet.seconds >= stall_limit and not printer.quiet_phase
         if ask_diagnostics and not stalled_now and clock.monotonic() >= next_diagnostics:
             info, problem, ask_diagnostics = broker_snapshot(grant)
             if info is not None:
@@ -1536,6 +1543,9 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if run_state == "timeout":
         # how long the run had made no progress when it was stopped: a run still going, or one stuck
         still = "; %s before it" % quiet_text(quiet) if quiet >= QUIET_SHOWN_SECONDS else ""
+        if outcome.get("quiet_phase"):
+            # stopped in a phase the tool logs nothing in: what it was doing, and what to change
+            still = "; stopped during %s; give the run a larger --timeout or narrow it" % outcome["quiet_phase"]
         stage = model.new_stage(phase or "test", "fail",
                                 ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + still + last)[:REASON_MAX],
                                 _stage_log(results, phase or "test", adapter))
