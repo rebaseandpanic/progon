@@ -1538,7 +1538,11 @@ def run_test_projects(profile, files, src):
         solutions = own(workdir, (".sln", ".slnx"))
         solution = solutions[0] if len(solutions) == 1 else None
     if solution is not None and solution.is_file() and solution.parent.resolve() == workdir.resolve():
-        members = solution_projects(solution, src)
+        try:
+            members = solution_projects(solution, src)
+        except (UsageError, SyntaxError, OSError):
+            # a solution progon cannot read (its error names the dotnet adapter's options): Stryker.NET's build says why
+            return []
         tests, products = [], []
         for member in members:
             try:

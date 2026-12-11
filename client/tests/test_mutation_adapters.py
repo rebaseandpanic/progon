@@ -1511,6 +1511,10 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         # a solution elsewhere (--solution): the run is the project of workdir, Stryker.NET's target-project mode
         self.assertIsNone(self.choose(workdir="Calc", files={"V3.sln": sln}, args=["--solution", "../V3.sln"]))
 
+    def test_a_solution_progon_cannot_read_decides_nothing(self):
+        # not the dotnet adapter's refusal (it names options.runner): Stryker.NET's build says what is wrong
+        self.assertIsNone(self.choose(workdir=".", files={"Bad.slnx": "<Solution><Project Path="}))
+
     def test_the_project_filter_keeps_the_test_projects_of_the_products_it_selects(self):
         # Legacy.Tests on xUnit v2 tests Legacy, Calc.Tests on xUnit v3 tests Calc: --project Calc leaves only the
         # latter in the run, as Stryker.NET matches test projects to the products it mutates
