@@ -1921,7 +1921,8 @@ def row_lines(r):
     if known:
         lines.append("       known (%s):" % row["known"]["reason"])
         lines += ["         %s" % p for p in known]
-    lines.append("       run %s%s%s" % (r["run_id"], " on %s" % meta["vm"] if meta.get("vm") else "",
+    vm = r.get("vm") or meta.get("vm")
+    lines.append("       run %s%s%s" % (r["run_id"], " on %s" % vm if vm else "",
                                        "; images " + ", ".join("%s@%s" % i for i in r.get("images", []))
                                        if r.get("images") else ""))
     return lines
@@ -1999,10 +2000,12 @@ class _Files:
         except OSError as error:
             self.unwritten[self.runs] = str(error)
 
-    def write(self, path, text):
-        """`path` written whole; one that cannot be (a full disk) is kept with the reason for the final lines."""
+    def write(self, path, text, append=False):
+        """`path` written whole (`append`: after what it holds); one that cannot be (a full disk) is kept with the
+        reason for the final lines."""
         try:
-            path.write_text(text, encoding="utf-8")
+            with path.open("a" if append else "w", encoding="utf-8") as handle:
+                handle.write(text)
         except OSError as error:
             self.unwritten[path] = str(error)
 
@@ -2190,7 +2193,19 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, sh
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
-            "versions": found, "problems": problems, "known": known, "attempt_token": token}
+            "versions": found, "problems": problems, "known": known, "attempt_token": token,
+            "vm": vm_shown(report, state, hosts)}
+
+
+def vm_shown(report, state, hosts):
+    """The VM a run ran on as a line shows it: its label (`vm2`, of its report, else of its state) and the host the
+    label names among those the run was started with (`vm1 (u@h2)` for a run started on one VM alone); None when
+    neither says."""
+    label = ((report or {}).get("meta") or {}).get("vm") or (state.get("vm") if isinstance(state, dict) else None)
+    if not isinstance(label, str) or not label:
+        return None
+    number = int(label[2:]) if re.fullmatch(r"vm\d+", label) else 0
+    return "%s (%s)" % (label, hosts[number - 1]) if hosts and 1 <= number <= len(hosts) else label
 
 
 def _ended(runs_dir, run_id):
@@ -2285,7 +2300,7 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters, files, progress,
                                lambda started, hosts: _collect_row(started, hosts, config, show, by_key))
     ids = [r[2] for r in started_rows] + waiters.ids()
-    _progon_wait(ids, env, run, files.log, "w", sleep, progress, config.runs_dir, ended)
+    _progon_wait(ids, env, run, files, False, sleep, progress, config.runs_dir, ended)
     results = _collect_started(started_rows, entries, waiters, config, show, by_key, progress=progress)
     if linked:
         results += _run_linked(linked, results, config, env, run, out, files, parallel, sleep, ended, clock, show,
@@ -2293,29 +2308,32 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     return _report_set(results, config, out, whole, files)
 
 
-def _progon_wait(ids, env, run, log, mode, sleep, progress, runs_dir, ended):
-    """`progon wait` for the runs of `ids`, their summaries to `log` (opened with `mode`), as soon as they have
-    started: besides waiting, it releases a grant a run left unreleased, which another run's quota wait may need.
-    It runs in a thread while this one reads the progress every ENDED_POLL_SECONDS, until the runs have ended
-    (`ended`) or the wait has returned; what it raised is raised here."""
-    failed = []
+def _progon_wait(ids, env, run, files, append, sleep, progress, runs_dir, ended):
+    """`progon wait` for the runs of `ids` as soon as they have started: besides waiting, it releases a grant a run
+    left unreleased, which another run's quota wait may need. It runs in a thread, started before anything else,
+    while this one reads the progress every ENDED_POLL_SECONDS until the runs have ended (`ended`) or the wait has
+    returned. Its summaries are kept and then go to wait.log (`append`: after an earlier step's), which, like any
+    file of the set, may fail to be written without stopping anything; what the wait raised is raised here."""
+    outcome = []
 
     def wait():
         try:
-            with open(log, mode, encoding="utf-8") as handle:  # every summary, for the record; the table counts
-                run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
-                    stderr=subprocess.STDOUT)
+            outcome.append(run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"))
         except BaseException as error:  # noqa: B036  (handed to the thread that waits for it)
-            failed.append(error)
+            outcome.append(error)
     waiter = threading.Thread(target=wait, name="progon-wait", daemon=True)
-    progress.poll()  # the runs finished already are compared before the wait starts
     waiter.start()
-    while waiter.is_alive() and not all(ended(runs_dir, run_id) for run_id in ids):
-        sleep(ENDED_POLL_SECONDS)
+    try:
         progress.poll()
-    waiter.join()
-    if failed:
-        raise failed[0]
+        while waiter.is_alive() and not all(ended(runs_dir, run_id) for run_id in ids):
+            sleep(ENDED_POLL_SECONDS)
+            progress.poll()
+    finally:
+        waiter.join()  # a comparison that raised still lets the wait end: its runs are not left behind
+    if isinstance(outcome[0], BaseException):
+        raise outcome[0]
+    files.write(files.log, outcome[0].stdout or "", append)
 
 
 def _collect_row(started, hosts, config, show, by_key):
@@ -2510,6 +2528,8 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
             if index:
                 if waiters:
                     waiters.poll()
+                if progress:  # starts may take long: the line comes now and then here too
+                    progress.poll(compare=not (waiters and waiters.pending))
                 sleep(START_GAP_SECONDS)
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images))
@@ -2580,7 +2600,7 @@ def _run_linked(linked, results, config, env, run, out, files, parallel, sleep, 
                 entries, config, run, parallel, sleep, ended, waiters, files, progress,
                 lambda started, hosts, step_key=step_key: _collect_row(started, hosts, config, show, step_key))
             ids = [r[2] for r in started_rows] + waiters.ids()
-            _progon_wait(ids, env, run, files.log, "a", sleep, progress, config.runs_dir, ended)
+            _progon_wait(ids, env, run, files, True, sleep, progress, config.runs_dir, ended)
             step_found = _collect_started(started_rows, entries, waiters, config, show, step_key, alone=True,
                                           progress=progress)
             for result in step_found:
@@ -2708,7 +2728,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
         files.started(second_id, project, row, "(root %s)" % root2)
         out("e2e: %s builds image %s on %s; %s started from root %s there" % (first_id, folder, where, second_id,
                                                                             root2))
-    _progon_wait([first_id, *([second_id] if second_id else [])], env, run, files.log, "w", sleep, progress,
+    _progon_wait([first_id, *([second_id] if second_id else [])], env, run, files, False, sleep, progress,
                  config.runs_dir, ended)
     first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts,
                     _build_log_shower(run, env))
@@ -2728,7 +2748,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
         problems += compare_two_roots(folder, first["report"], report)
         results.append({"project": project, "row": row, "run_id": second_id, "report": report, "summary": summary,
                         "versions": found, "problems": problems, "known": [], "images": images,
-                        "same_row": True, "label": "(root %s)" % root2})
+                        "vm": vm_shown(report, state, [where]), "same_row": True, "label": "(root %s)" % root2})
     return _report_set(results, config, out, False, files)
 
 

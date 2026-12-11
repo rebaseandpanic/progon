@@ -10,9 +10,10 @@ import email.message
 import io
 import json
 import shutil
-import threading
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 import urllib.error
@@ -1489,12 +1490,12 @@ class SetTest(unittest.TestCase):
         self.assertEqual(lines[1:-1], [
             "FAIL demo · unit · expected FAILED, failed 2 · got FAILED, passed 1, failed 1, skipped 1 · versions go 1.27.4",
             "       failed: expected 2, got 1",
-            "       run r2 on vm2; images golang:latest@sha256:" + "0" * 64])
+            "       run r2 on vm2 (u@h2); images golang:latest@sha256:" + "0" * 64])
         self.assertEqual(lines[-1], "e2e: 1 of 2 row(s) match, 1 mismatch; table in %s, runs in %s, JUnit XML in %s, "
                                     "summaries in %s" % (work / "table.txt", work / "runs.txt", work / "junit.xml",
                                                          work / "wait.log"))
         self.assertEqual([line[:4] for line in self.table() if not line.startswith(" ")], ["ok  ", "FAIL"])
-        self.assertIn("       run r1 on vm1; images golang:latest@sha256:" + "0" * 64, self.table())
+        self.assertIn("       run r1 on vm1 (u@h1); images golang:latest@sha256:" + "0" * 64, self.table())
         self.assertEqual((work / "runs.txt").read_text(), "r1 demo unit\nr2 demo unit\n")
         suite = ElementTree.fromstring((work / "junit.xml").read_text())
         self.assertEqual((suite.get("tests"), suite.get("failures")), ("2", "1"))
@@ -1522,13 +1523,13 @@ class SetTest(unittest.TestCase):
         real = check.collect
 
         def collect(runs_dir, project, row, run_id, *args):
-            order.append(("compare", run_id, any("wait" in argv for argv, _ in self.calls)))
+            order.append(("compare", run_id))
             return real(runs_dir, project, row, run_id, *args)
         with mock.patch.object(check, "collect", collect):
             code, lines = self.run_set([row(failed=1), row(failed=1)], self.started("r1", "r2"))
         self.assertEqual(code, 0, lines)
         # compared while the set waits for its runs to end, before `progon wait` writes their summaries; not again
-        self.assertEqual(order, [("compare", "r1", False), ("compare", "r2", False)])
+        self.assertEqual(order, [("compare", "r1"), ("compare", "r2")])
 
     def waiting_until(self, done, outputs):
         """progon whose `wait` returns once `done` is set, as the real one returns once its runs have ended."""
@@ -1577,17 +1578,43 @@ class SetTest(unittest.TestCase):
             if "wait" in argv:
                 self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
             return fake(argv, **kwargs)
+        slept = []
+
+        def sleep(seconds):  # 10 ms each: the wait's thread gets its turn; 10 s in all is a failure, not a hang
+            slept.append(seconds)
+            self.assertLess(len(slept), 1000, "the set waits for a run that ends only once progon wait has started")
+            time.sleep(0.01)
         self.project("demo")
         code = check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")], self.config, {},
                              run, [].append, False, self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
-                             sleep=lambda seconds: None, ended=lambda runs_dir, run_id: False)
+                             sleep=sleep, ended=lambda runs_dir, run_id: False)
         self.assertEqual(code, 0)
         self.assertEqual(sum(1 for argv, _ in self.calls if "wait" in argv), 1)
+
+    def test_progon_wait_starts_before_a_run_that_has_finished_already_is_compared(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        waiting, real = threading.Event(), check.collect
+        fake = self.fake(self.started("r1"))
+
+        def run(argv, **kwargs):
+            if "wait" in argv:
+                waiting.set()
+            return fake(argv, **kwargs)
+
+        def collect(*args):
+            self.assertTrue(waiting.wait(30), "the comparison came first and held the wait back")
+            return real(*args)
+        self.project("demo")
+        with mock.patch.object(check, "collect", collect):
+            code = check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")], self.config,
+                                 {}, run, [].append, False, self.root / "work",
+                                 resolve=lambda reference: "sha256:" + "0" * 64, sleep=lambda seconds: None)
+        self.assertEqual(code, 0)
 
     def test_a_file_of_the_set_that_cannot_be_written_stops_neither_the_rows_nor_the_count(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
         work = self.root / "work"
-        for name in ("runs.txt", "table.txt", "junit.xml"):
+        for name in ("runs.txt", "table.txt", "junit.xml", "wait.log"):
             with self.subTest(name):
                 shutil.rmtree(work, ignore_errors=True)
                 (work / name).mkdir(parents=True)  # a write to it fails as a full disk's would
@@ -2007,7 +2034,7 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertTrue(lines[-2].startswith("e2e: %s could not be written (" % (work / "runs.txt")), lines)
         self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match; "), lines)
-        self.assertIn("       run r1 on vm1; images golang:latest@sha256:" + "0" * 64, self.table())  # its id
+        self.assertIn("       run r1 on vm1 (u@h1); images golang:latest@sha256:" + "0" * 64, self.table())  # its id
 
     ROWS = SetTest.ROWS
     setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
@@ -2339,6 +2366,8 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("       pair: image base of the second run: expected waited, got built", lines)
         self.assertTrue(lines[-1].startswith("e2e: 0 of 1 row(s) match, 1 mismatch; "), lines)
+        # the waiter ran on the builder's VM alone: its label is vm1 there, the host says which VM that is
+        self.assertTrue(any(line.startswith("       run r2 on vm1 (u@h2)") for line in lines), lines)
 
     def test_a_pair_of_a_failed_build_compares_both_runs_and_their_build_logs_with_the_row(self):
         self.finished("r1", image_failed("r1", "vm2"), 2, summary=IMAGE_FAILED_SUMMARY)
@@ -2494,9 +2523,10 @@ class StepsTest(unittest.TestCase):
                                   and not line.startswith("       run ")], problems)
                 # the first run's build log, which the second is compared with, is read before the second starts;
                 # each run's once, when it is compared (as it finishes or as its step is collected)
-                self.assertEqual(self.steps()[:4], [("start", None), ("show", None), ("wait", None),
-                                                    ("start", "u@h2")])
-                self.assertEqual(sorted(self.steps()[4:]), [("show", None), ("wait", None)])
+                steps = self.steps()
+                self.assertEqual((steps[0], steps[3]), (("start", None), ("start", "u@h2")))
+                self.assertEqual(sorted(steps[1:3]), [("show", None), ("wait", None)])
+                self.assertEqual(sorted(steps[4:]), [("show", None), ("wait", None)])
 
     def test_a_pair_s_builder_never_seen_building_fails_the_row_and_its_waiter_does_not_start(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)

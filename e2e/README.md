@@ -38,16 +38,19 @@ e2e: 64 of 213 row(s) done, 0 mismatch so far (10 min)
 ...
 FAIL go · unit · expected FAILED, failed 1 · got FAILED, passed 3, failed 2, skipped 0 · versions go 1.27.4
        failed: expected 1, got 2
-       run go-unit-20261211-120000-1234 on vm2
+       run go-unit-20261211-120000-1234 on vm2 (u@vm2)
 e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, runs in e2e/.work/runs.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
 ```
 
-a line as it starts; every 10 minutes the rows done of the set and the mismatches among them; then only the rows that
-do not match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, VM
-and the images it ran), a VM no row ran on, and the count, in rows, with the VMs no row ran on: a pair's two runs and `--also-root`'s two roots
-are one row, which matches when both do. Every line is written at once, so a pipe or a file gets the progress while
-the set goes. The rest goes to `e2e/.work/`, in UTF-8; a file that cannot be written (a full disk) stops nothing, a
-line before the count says so, and the table names every run:
+a line as it starts; every 10 minutes the rows done of the set and the mismatches among them (no row is compared while
+a pair's builder is watched for its build, which a slow comparison must not delay); then only the rows that do not
+match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, its VM as
+its report or state labels it with the host that label names among those it was started on, and the images it ran),
+a VM no row ran on, and the count, in rows, with the VMs no row ran on: a pair's two runs and `--also-root`'s two
+roots are one row, which matches when both do. Every line is written at once, so a pipe or a file gets the progress while
+the set goes. The rest goes to `e2e/.work/`, in UTF-8; a file that cannot be written (a full disk), `wait.log`
+included, stops nothing (`progon wait` still waits; its summaries are kept until it returns), a line before the
+count says so, and the table names every run:
 
 | File | What |
 |---|---|
