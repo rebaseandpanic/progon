@@ -10,6 +10,7 @@ import email.message
 import io
 import json
 import shutil
+import threading
 import sys
 import tempfile
 import types
@@ -1528,21 +1529,72 @@ class SetTest(unittest.TestCase):
         # compared while the set waits for its runs to end, before `progon wait` writes their summaries; not again
         self.assertEqual(order, [("compare", "r1"), ("compare", "r2")])
 
+    def waiting_until(self, done, outputs):
+        """progon whose `wait` returns once `done` is set, as the real one returns once its runs have ended."""
+        fake = self.fake(outputs)
+
+        def run(argv, **kwargs):
+            if "wait" in argv:
+                self.assertTrue(done.wait(60), "progon wait was never let go")
+            return fake(argv, **kwargs)
+        return run
+
     def test_the_set_prints_its_progress_while_a_run_still_goes(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
-        now = [0]
+        now, done, compared = [0], threading.Event(), []
+        real = check.collect
 
         def sleep(seconds):
             now[0] += seconds
-            if now[0] >= 700 and not (self.runs / "r2").exists():
+            if now[0] >= 700 and not done.is_set():
                 self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
-        code, lines = self.run_set([row(failed=1), row(failed=2)], self.started("r1", "r2"), whole=False,
-                                   sleep=sleep, clock=lambda: now[0],
-                                   ended=lambda runs_dir, run_id: (self.runs / run_id / "state.json").exists())
+                done.set()
+
+        def collect(runs_dir, project, row_, run_id, *args):
+            compared.append(run_id)
+            return real(runs_dir, project, row_, run_id, *args)
+        self.project("demo")
+        rows = [("demo", e, None, None, self.profiles / "demo.toml") for e in (row(failed=1), row(failed=2))]
+        lines = []
+        with mock.patch.object(check, "collect", collect):
+            code = check.run_set(rows, self.config, {}, self.waiting_until(done, self.started("r1", "r2")),
+                                 lines.append, False, self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
+                                 sleep=sleep, clock=lambda: now[0],
+                                 ended=lambda runs_dir, run_id: (self.runs / run_id / "state.json").exists())
         self.assertEqual(code, 1)
         self.assertEqual([line for line in lines if " done, " in line],
                          ["e2e: 1 of 2 row(s) done, 0 mismatch so far (10 min)"])  # r1 compared, r2 going
         self.assertTrue(lines[-1].startswith("e2e: 1 of 2 row(s) match, 1 mismatch; "), lines)
+        self.assertEqual(compared, ["r1", "r2"])  # r1 as it finished, its result the table's; r2 once
+
+    def test_progon_wait_starts_as_soon_as_the_runs_have_started_not_once_they_have_ended(self):
+        # it releases a grant a run left unreleased, which another run's quota wait may need: here the run ends
+        # only once the wait has started
+        fake = self.fake(self.started("r1"))
+
+        def run(argv, **kwargs):
+            if "wait" in argv:
+                self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+            return fake(argv, **kwargs)
+        self.project("demo")
+        code = check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")], self.config, {},
+                             run, [].append, False, self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
+                             sleep=lambda seconds: None, ended=lambda runs_dir, run_id: False)
+        self.assertEqual(code, 0)
+        self.assertEqual(sum(1 for argv, _ in self.calls if "wait" in argv), 1)
+
+    def test_a_file_of_the_set_that_cannot_be_written_stops_neither_the_rows_nor_the_count(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        work = self.root / "work"
+        for name in ("runs.txt", "table.txt", "junit.xml"):
+            with self.subTest(name):
+                shutil.rmtree(work, ignore_errors=True)
+                (work / name).mkdir(parents=True)  # a write to it fails as a full disk's would
+                self.calls.clear()
+                code, lines = self.run_set([row(failed=1)], self.started("r1"), whole=False)
+                self.assertEqual(code, 0, lines)
+                self.assertTrue(lines[-2].startswith("e2e: %s could not be written (" % (work / name)), lines)
+                self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match; "), lines)
 
     def test_the_progress_is_a_line_now_and_then_with_the_rows_done_and_the_mismatches_so_far(self):
         now, lines, finished, compared = [0], [], set(), []
@@ -1596,6 +1648,41 @@ class SetTest(unittest.TestCase):
         steps = [("start" if "--profile" in argv else argv[2], env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
         self.assertEqual(steps, [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None)])
         self.assertTrue(any(line.startswith("ok   demo · again") for line in self.table()), lines)
+
+    def test_a_run_its_step_collected_is_compared_once_though_the_next_step_reads_the_progress(self):
+        now, moving, compared, polled = [0], [False], [], threading.Event()
+        fake = self.fake(self.started("r1", "r2"))
+        real = check.collect
+
+        def run(argv, **kwargs):
+            if "wait" in argv and not (self.runs / "r1").exists():  # r1 ends while the step waits for it
+                self.finished("r1", report(MIXED, vm="vm2", run_id="r1"), 1)
+            elif "wait" in argv:  # the next step's wait lasts past a read of the progress
+                self.assertTrue(polled.wait(60))
+            if "--profile" in argv and any("--profile" in a for a, _ in self.calls):  # the next step starts:
+                moving[0] = True                                                     # the clock moves from now
+                self.finished("r2", report(MIXED, vm="vm1", run_id="r2", kind="again"), 1)
+            return fake(argv, **kwargs)
+
+        def sleep(seconds):
+            if moving[0]:
+                now[0] += seconds
+            if now[0] >= 2 * check.ENDED_POLL_SECONDS:
+                polled.set()
+
+        def collect(runs_dir, project, row_, run_id, *args):
+            compared.append(run_id)
+            return real(runs_dir, project, row_, run_id, *args)
+        self.project("demo")
+        rows = [("demo", e, None, None, self.profiles / "demo.toml")
+                for e in (row(), row(kind="again", same_vm_as="demo unit"))]
+        with mock.patch.object(check, "collect", collect):
+            code = check.run_set(rows, self.config, {}, run, [].append, False, self.root / "work",
+                                 resolve=lambda reference: "sha256:" + "0" * 64, sleep=sleep, clock=lambda: now[0],
+                                 ended=lambda runs_dir, run_id: (self.runs / run_id).exists()
+                                 and (run_id != "r2" or polled.is_set()))
+        self.assertEqual(code, 0)
+        self.assertEqual(compared, ["r1", "r2"])
 
     def test_a_linked_row_whose_first_reached_no_vm_is_a_mismatch_and_does_not_start(self):
         self.finished("r1", report(MIXED, vm="vm2", run_id="r1", stages=[{"name": "quota", "status": "fail"}]), 2)
@@ -1802,6 +1889,7 @@ class TwoRootsTest(unittest.TestCase):
         self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
         self.assertTrue(any(line.startswith("ok   demo · unit (root /srv/second)")
                             for line in self.table("table-also-root.txt")), lines)
+        self.assertTrue(lines[-1].startswith("e2e: 1 of 1 row(s) match; "), lines)  # its two runs are one row
 
     def test_a_second_run_that_built_its_own_image_fails_the_row(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
@@ -1812,6 +1900,7 @@ class TwoRootsTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(any("also-root: image base of the second run: expected waited, got built" in line
                             for line in lines), lines)
+        self.assertTrue(lines[-1].startswith("e2e: 0 of 1 row(s) match, 1 mismatch; "), lines)
 
     def test_a_first_run_never_seen_building_fails_the_row_and_the_second_root_does_not_start(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)

@@ -62,6 +62,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import uuid
@@ -1989,19 +1990,31 @@ class _Files:
         self.log, self.table, self.runs, self.junit = (self.work / ("%s%s.%s" % (name, tag, ext)) for name, ext in
                                                        (("wait", "log"), ("table", "txt"), ("runs", "txt"),
                                                         ("junit", "xml")))
-        self.work.mkdir(parents=True, exist_ok=True)
-        self.unwritten = None  # why runs.txt could not be written, once it could not
-        self.runs.write_text("")
+        self.unwritten = {}  # a file that could not be written: why
+        try:
+            self.work.mkdir(parents=True, exist_ok=True)
+            self.runs.write_text("", encoding="utf-8")
+        except OSError as error:
+            self.unwritten[self.runs] = str(error)
+
+    def write(self, path, text):
+        """`path` written whole; one that cannot be (a full disk) is kept with the reason for the final lines."""
+        try:
+            path.write_text(text, encoding="utf-8")
+        except OSError as error:
+            self.unwritten[path] = str(error)
 
     def started(self, run_id, project, row, label=""):
         """A run started: `<run id> <project kind args>[ <label>]` on its own line of runs.txt, as it starts. A write
         that fails (a full disk) does not stop the set, whose runs are going and are cancelled or awaited as ever:
         the reason is kept for the final line, and the table names every run."""
+        if self.runs in self.unwritten:
+            return
         try:
-            with self.runs.open("a") as handle:
+            with self.runs.open("a", encoding="utf-8") as handle:
                 handle.write("%s %s%s\n" % (run_id, row_key(project, row), " " + label if label else ""))
         except OSError as error:
-            self.unwritten = self.unwritten or str(error)
+            self.unwritten[self.runs] = str(error)
 
 
 # -- running --------------------------------------------------------------------------------------------------------
@@ -2228,9 +2241,11 @@ class _Progress:
         self.pending.pop(run_id, None)
         return self.cache.pop(run_id, None)
 
-    def poll(self):
+    def poll(self, compare=True):
+        """Compare the runs now finished (not with `compare` false: a pair's builder is being watched, which a slow
+        comparison must not delay) and print the line when it is time."""
         now = self.clock()
-        if self.polled is None or now - self.polled >= ENDED_POLL_SECONDS:
+        if compare and (self.polled is None or now - self.polled >= ENDED_POLL_SECONDS):
             self.polled = now
             for run_id in [r for r in self.pending if self.finished(self.runs_dir, r)]:
                 result = self.pending.pop(run_id)()
@@ -2268,10 +2283,7 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     started_rows = _start_rows(entries, config, run, parallel, sleep, ended, waiters, files, progress,
                                lambda started, hosts: _collect_row(started, hosts, config, show, by_key))
     ids = [r[2] for r in started_rows] + waiters.ids()
-    _await_ended(ids, config, ended, sleep, progress)
-    with files.log.open("w") as handle:  # every summary, for the record; the table is what counts
-        run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
-            stderr=subprocess.STDOUT)
+    _progon_wait(ids, env, run, files.log, "w", sleep, progress, config.runs_dir, ended)
     results = _collect_started(started_rows, entries, waiters, config, show, by_key, progress=progress)
     if linked:
         results += _run_linked(linked, results, config, env, run, out, files, parallel, sleep, ended, clock, show,
@@ -2279,14 +2291,29 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     return _report_set(results, config, out, whole, files)
 
 
-def _await_ended(ids, config, ended, sleep, progress):
-    """Until every run of `ids` has ended (`ended`), the progress read every ENDED_POLL_SECONDS: `progon wait` then
-    only writes their summaries."""
-    while True:
-        progress.poll()
-        if all(ended(config.runs_dir, run_id) for run_id in ids):
-            return
+def _progon_wait(ids, env, run, log, mode, sleep, progress, runs_dir, ended):
+    """`progon wait` for the runs of `ids`, their summaries to `log` (opened with `mode`), as soon as they have
+    started: besides waiting, it releases a grant a run left unreleased, which another run's quota wait may need.
+    It runs in a thread while this one reads the progress every ENDED_POLL_SECONDS, until the runs have ended
+    (`ended`) or the wait has returned; what it raised is raised here."""
+    failed = []
+
+    def wait():
+        try:
+            with open(log, mode, encoding="utf-8") as handle:  # every summary, for the record; the table counts
+                run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
+                    stderr=subprocess.STDOUT)
+        except BaseException as error:  # noqa: B036  (handed to the thread that waits for it)
+            failed.append(error)
+    waiter = threading.Thread(target=wait, name="progon-wait", daemon=True)
+    progress.poll()  # the runs finished already are compared before the wait starts
+    waiter.start()
+    while waiter.is_alive() and not all(ended(runs_dir, run_id) for run_id in ids):
         sleep(ENDED_POLL_SECONDS)
+        progress.poll()
+    waiter.join()
+    if failed:
+        raise failed[0]
 
 
 def _collect_row(started, hosts, config, show, by_key):
@@ -2404,7 +2431,7 @@ class _Waiters:
         while self.pending:
             self.poll()
             if progress:
-                progress.poll()
+                progress.poll(compare=False)
             if self.pending:
                 sleep(BUILDING_POLL_SECONDS)
 
@@ -2414,8 +2441,8 @@ def _report_set(results, config, out, whole, files):
     the whole table and the JUnit XML to their files. The exit code."""
     set_problems = vm_coverage(results, config.hosts) if whole else []
     set_lines = ["FAIL " + problem for problem in set_problems]
-    files.table.write_text("".join(line + "\n" for line in table(results) + set_lines))
-    files.junit.write_text(junit(results, set_problems))
+    files.write(files.table, "".join(line + "\n" for line in table(results) + set_lines))
+    files.write(files.junit, junit(results, set_problems))
     for r in results:
         if r["problems"]:
             for line in row_lines(r):
@@ -2430,9 +2457,9 @@ def _report_set(results, config, out, whole, files):
             rows.append([r])
     bad = sum(1 for mine in rows if any(r["problems"] for r in mine))
     known = sum(1 for mine in rows if not any(r["problems"] for r in mine) and any(r.get("known") for r in mine))
-    if files.unwritten:
-        out("e2e: %s could not be written (%s); the run ids are in the table" % (shown_path(files.runs),
-                                                                                files.unwritten))
+    for path, why in files.unwritten.items():
+        out("e2e: %s could not be written (%s)%s" % (shown_path(path), why, "; the run ids are in the table"
+                                                     if path == files.runs else ""))
     out("e2e: %d of %d row(s) match%s%s; table in %s, runs in %s, JUnit XML in %s, summaries in %s" % (
         len(rows) - bad - known, len(rows), ", %d known" % known if known else "",
         ", %d mismatch" % bad if bad else "", shown_path(files.table), shown_path(files.runs),
@@ -2476,7 +2503,7 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
                 if waiters:
                     waiters.poll()
                 if progress:
-                    progress.poll()
+                    progress.poll(compare=not (waiters and waiters.pending))
                 sleep(ENDED_POLL_SECONDS)
             if index:
                 if waiters:
@@ -2551,10 +2578,7 @@ def _run_linked(linked, results, config, env, run, out, files, parallel, sleep, 
                 entries, config, run, parallel, sleep, ended, waiters, files, progress,
                 lambda started, hosts, step_key=step_key: _collect_row(started, hosts, config, show, step_key))
             ids = [r[2] for r in started_rows] + waiters.ids()
-            _await_ended(ids, config, ended, sleep, progress)
-            with files.log.open("a") as handle:
-                run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
-                    stderr=subprocess.STDOUT)
+            _progon_wait(ids, env, run, files.log, "a", sleep, progress, config.runs_dir, ended)
             step_found = _collect_started(started_rows, entries, waiters, config, show, step_key, alone=True,
                                           progress=progress)
             for result in step_found:
@@ -2682,11 +2706,8 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
         files.started(second_id, project, row, "(root %s)" % root2)
         out("e2e: %s builds image %s on %s; %s started from root %s there" % (first_id, folder, where, second_id,
                                                                             root2))
-    ids = [first_id, *([second_id] if second_id else [])]
-    _await_ended(ids, config, ended, sleep, progress)
-    with files.log.open("w") as handle:
-        run([sys.executable, str(PROGON), "wait", *ids], env=env, cwd=str(REPO), stdout=handle,
-            stderr=subprocess.STDOUT)
+    _progon_wait([first_id, *([second_id] if second_id else [])], env, run, files.log, "w", sleep, progress,
+                 config.runs_dir, ended)
     first = collect(config.runs_dir, project, row, first_id, adapter, source, config.hosts,
                     _build_log_shower(run, env))
     first["images"] = images

@@ -24,8 +24,9 @@ as the runs read it, and handed to every progon of the set as absolute settings.
 with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
 apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
 rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
-an earlier one has ended. A row is compared with its expectation as soon as its run has finished; once all have
-ended, one `progon wait` writes their summaries.
+an earlier one has ended. A row is compared with its expectation as soon as its run has finished. One `progon wait`
+for the step's runs starts once they have started, as for any run (it also releases a grant a run left unreleased,
+which another run's quota wait may need), and writes their summaries.
 
 What it prints is short, so an agent reads the outcome and not the set:
 
@@ -43,8 +44,8 @@ a line as it starts; every 10 minutes the rows done of the set and the mismatche
 do not match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, VM
 and the images it ran), a VM no row ran on, and the count, in rows: a pair's two runs and `--also-root`'s two roots
 are one row, which matches when both do. Every line is written at once, so a pipe or a file gets the progress while
-the set goes. The rest goes to `e2e/.work/`; a `runs.txt` that cannot be written (a full disk) stops nothing, a line
-before the count says so, and the table names every run:
+the set goes. The rest goes to `e2e/.work/`, in UTF-8; a file that cannot be written (a full disk) stops nothing, a
+line before the count says so, and the table names every run:
 
 | File | What |
 |---|---|
