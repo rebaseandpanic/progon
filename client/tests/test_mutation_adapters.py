@@ -1413,6 +1413,104 @@ class SnetTesthostTest(SnetCase):
                          "failed")
 
 
+class SnetTestRunnerChoiceTest(unittest.TestCase):
+    """An xUnit v3 test project gets Stryker.NET's MTP test runner, unless the profile or the config chooses one."""
+
+    XUNIT3 = SAMPLES / "dotnet-mutation-xunit3"  # xunit.v3 4.0.1, xunit.runner.visualstudio 4.0.0
+    XUNIT2 = SAMPLES / "dotnet-mutation"  # xunit 2.9.2
+
+    def choose(self, sample=XUNIT3, workdir="Calc.Tests", files=None, **options):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(sample, directory, dirs_exist_ok=True)
+        for name, text in (files or {}).items():
+            (directory / name).parent.mkdir(parents=True, exist_ok=True)
+            (directory / name).write_text(text)
+        adapter = StrykerNetAdapter()
+        profile = type("P", (), {"options": adapter.validate_options(options, lambda key, msg: self.fail(msg)),
+                                 "workdir": workdir})()
+        selection = {"targets": [], "mode": "full"}
+        adapter.snapshot_extras(profile, selection, directory)
+        return selection.get("test_runner")
+
+    def test_an_xunit_v3_test_project_gets_the_mtp_runner(self):
+        self.assertEqual(self.choose(), "mtp")
+        # named by --test-project from a workdir above it, and with the package in Directory.Build.props
+        self.assertEqual(self.choose(workdir=".", args=["--test-project", "Calc.Tests/Calc.Tests.csproj"]), "mtp")
+        props = ('<Project><ItemGroup><PackageReference Include="xunit.v3.core" Version="4.0.1" /></ItemGroup>'
+                 '</Project>')
+        self.assertEqual(self.choose(self.XUNIT2, files={"Directory.Build.props": props}), "mtp")
+
+    def test_another_framework_keeps_stryker_net_s_default(self):
+        self.assertIsNone(self.choose(self.XUNIT2))
+        # the product's project is no test project: --test-project names the one Stryker.NET tests
+        self.assertIsNone(self.choose(self.XUNIT2, workdir=".", args=["-tp", "Calc.Tests/Calc.Tests.csproj"],
+                                      files={"Other/Other.csproj": (self.XUNIT3 / "Calc.Tests" /
+                                                                    "Calc.Tests.csproj").read_text()}))
+
+    def test_a_runner_the_profile_or_the_config_chooses_stays(self):
+        cases = {"--test-runner": dict(args=["--test-runner", "vstest"]),
+                 "-t": dict(args=["-t", "vstest"]),
+                 "--test-runner:value": dict(args=["--test-runner:vstest"]),
+                 "4.12.0's --testrunner": dict(args=["--testrunner", "mtp"]),
+                 "in the command": dict(command=["dotnet", "stryker", "--test-runner", "vstest"]),
+                 "the config": dict(files={"Calc.Tests/stryker-config.json":
+                                           '{"stryker-config": {"test-runner": "vstest"}}'})}
+        for name, case in cases.items():
+            with self.subTest(case=name):
+                self.assertIsNone(self.choose(**case))
+
+
+class SnetCoverageTest(unittest.TestCase):
+    """Stryker.NET's coverage capture failed: one line, and with no kill a warning that the survivors may be false.
+    The fixtures are runs of Stryker.NET 5.2.0 over samples/dotnet-mutation-xunit3 (--full): `vstest` on its default
+    runner (no coverage, 18 Survived), `mtp` with --test-runner mtp (13 Killed, 5 Survived)."""
+
+    def collect(self, fixture, logs=("stream.log", "log-20261211.txt"), document=None):
+        from progon.adapters import stryker_net
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "stryker" / "reports").mkdir(parents=True)
+        (directory / "stryker" / "logs").mkdir()
+        target = directory / "stryker" / "reports" / "mutation-report.json"
+        if document is None:
+            shutil.copyfile(fixture / "mutation-report.json", target)
+        else:
+            target.write_text(json.dumps(document))
+        for name in logs:
+            if (fixture / name).is_file():
+                shutil.copyfile(fixture / name, directory / (stryker_net.STREAM if name == "stream.log"
+                                                             else "stryker/logs/" + name))
+        return StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+
+    @staticmethod
+    def coverage_notes(mutation):
+        from progon.adapters import stryker_net
+        return [n for n in mutation.get("notes") or [] if n.startswith(stryker_net.COVERAGE_NOTE)]
+
+    def test_a_failed_capture_without_a_kill_says_the_survivors_may_be_false(self):
+        from progon.adapters import stryker_net
+        for logs in (("stream.log",), ("log-20261211.txt",)):  # the console or the log, each says it
+            with self.subTest(logs=logs):
+                mutation = self.collect(FIXTURES / "stryker-net-xunit3" / "vstest", logs=logs)
+                self.assertEqual({m["status"] for m in mutation["mutants"]} - {"Ignored"}, {"Survived"})
+                self.assertEqual(self.coverage_notes(mutation),
+                                 [stryker_net.COVERAGE_NOTE + stryker_net.NO_KILL_NOTE])
+
+    def test_a_failed_capture_with_a_kill_says_only_that_it_was_slow(self):
+        from progon.adapters import stryker_net
+        fixture = FIXTURES / "stryker-net-xunit3" / "vstest"
+        document = json.loads((fixture / "mutation-report.json").read_text())
+        record = next(m for f in document["files"].values() for m in f["mutants"] if m["status"] == "Survived")
+        record["status"] = "Killed"
+        self.assertEqual(self.coverage_notes(self.collect(fixture, document=document)), [stryker_net.COVERAGE_NOTE])
+
+    def test_a_captured_coverage_says_nothing(self):
+        mutation = self.collect(FIXTURES / "stryker-net-xunit3" / "mtp")
+        self.assertIn("Killed", {m["status"] for m in mutation["mutants"]})
+        self.assertEqual(self.coverage_notes(mutation), [])
+
+
 SJS = FIXTURES / "stryker-js-events"  # StrykerJS 10.1.1 (vitest runner), 27 mutants; 3 test runners die of SIGKILL
 SJS_SELECTION = {"targets": [], "events": {"refused": None, "dir": "reports/mutation/events"}, "workdir_prefix": ""}
 

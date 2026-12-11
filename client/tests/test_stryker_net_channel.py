@@ -50,9 +50,9 @@ CURL = textwrap.dedent("""\
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
 class ChannelRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None):
+    def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None, selection=None):
         """`outside`: (how, text) of a config that is a file outside the snapshot, under its name in it as a symbolic
-        link ("symlink") or a hard link ("hardlink")."""
+        link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin", "seen"):
@@ -83,7 +83,7 @@ class ChannelRunnerTest(unittest.TestCase):
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
         ctx = script.test_context(profile, "stryker-net", paths)
-        fragment = StrykerNetAdapter().test_fragment(profile, {"targets": []}, ctx)
+        fragment = StrykerNetAdapter().test_fragment(profile, dict({"targets": []}, **(selection or {})), ctx)
         text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
                          + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment,
                                                  'command -v xdg-open > "%s/xdg-open-after" || '
@@ -230,6 +230,52 @@ class ChannelRunnerTest(unittest.TestCase):
         argv = (directory / "seen" / "argv").read_text().splitlines()
         self.assertNotIn("--open-report:html", argv)
         self.assertEqual((report / "progon-channel.txt").read_text().strip(), "disabled: curl is not in the image")
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
+class TestRunnerTest(unittest.TestCase):
+    """An xUnit v3 test project's run (snapshot_extras chose `test_runner = mtp`): Stryker.NET gets --test-runner mtp
+    unless the config as `prepare` left it chooses; a dotnet-stryker without that option does not start."""
+
+    MTP = {"test_runner": "mtp"}
+    run_fragment = ChannelRunnerTest.run_fragment
+
+    def argv(self, directory):
+        path = directory / "seen" / "argv"
+        return path.read_text().splitlines() if path.is_file() else None
+
+    def test_the_run_gets_the_mtp_runner_and_says_so(self):
+        for version in ("5.2.0", "4.13.0", "4.16.0"):
+            with self.subTest(version=version):
+                directory, report = self.run_fragment(version=version, selection=self.MTP)
+                argv = self.argv(directory)
+                self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
+                self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
+                self.assertEqual(StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["notes"].count(
+                    stryker_net.RUNNER_NOTE), 1)
+
+    def test_without_the_choice_the_command_line_has_no_runner(self):
+        directory, report = self.run_fragment()
+        self.assertNotIn("--test-runner", self.argv(directory))
+        self.assertFalse((report / stryker_net.RUNNER_RECORD).exists())
+
+    def test_a_test_runner_of_the_config_prepare_wrote_stays_its_own(self):
+        directory, report = self.run_fragment(config='{"stryker-config": {"test-runner": "vstest"}}',
+                                              selection=self.MTP)
+        self.assertNotIn("--test-runner", self.argv(directory))
+        self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "config")
+        mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertNotIn(stryker_net.RUNNER_NOTE, mutation.get("notes") or [])
+
+    def test_a_version_without_the_option_does_not_start_and_says_what_to_install(self):
+        for version in ("4.12.0", "4.9.2", "3.13.1"):
+            with self.subTest(version=version):
+                directory, report = self.run_fragment(version=version, selection=self.MTP)
+                self.assertIsNone(self.argv(directory))  # Stryker.NET never ran
+                self.assertEqual((directory / "results" / "progon" / "test-exit").read_text().strip(), "1")
+                line = (report / stryker_net.STREAM).read_text()
+                self.assertIn("dotnet-stryker %s" % version, line)
+                self.assertIn("4.13.0 or later", line)
 
 
 if __name__ == "__main__":

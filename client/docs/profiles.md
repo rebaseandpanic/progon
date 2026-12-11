@@ -1447,7 +1447,8 @@ Notes per tool:
   of the first report takes its event's status; an event cut off is a result lost; M is every mutant of that report
   but the Ignored. A mutant without its event is `not reached` when the reader held one answered connection from the start, every event read,
   (Stryker.NET keeps the events until it connects), else, the connection broken or never made, `result lost`, the
-  data partial with the reason. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
+  data partial with the reason. A run stopped (its timeout, a cancel) signals the reader with Stryker.NET: its end at or
+  after the runner's stop (`results/progon/stop.txt`), by a signal, is no break. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
   does not say which results its baseline gave), and one line says so. Without the channel (no `curl`, another
   version, the project's own reporters) a run
   that dies before its report leaves the live counter, or no data. Otherwise the run is as before, with one line. The
@@ -1467,6 +1468,20 @@ Notes per tool:
   `Killed` mutant and such a test says its Killed results may come from the managed heap running out; the log does
   not say which test run it was. A mention of the type anywhere else (Stryker.NET's own log) is not one. Under
   Microsoft Testing Platform nothing shows it.
+- Stryker.NET, the test runner: Stryker.NET runs the tests on VSTest unless told `--test-runner mtp`. A test project of
+  xUnit v3 (a package `xunit.v3`, `xunit.v3.core` or `xunit.v3.mtp-v<N>` in the test projects Stryker.NET takes:
+  `--test-project` of `args`, else the config's `test-projects`, else the project or solution in `workdir`; with the
+  Directory.Build/Packages files MSBuild reads with them) is a program xunit.runner.visualstudio starts outside VSTest's
+  test host, where Stryker.NET reaches neither its coverage nor the active mutant: every mutant would survive. progon
+  then passes `--test-runner mtp`, and the summary has one line saying so. A `--test-runner`/`-t` in `args`
+  or `command`, or a `test-runner` in the config (as `prepare` left it, even in a comment), keeps its own choice; a
+  dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet tool list --local`, with the command `dotnet stryker`)
+  stops the run before Stryker.NET starts, naming the version to install
+  (`results/stryker-net/stryker-net-runner.txt`: `mtp`, or `config`).
+- Stryker.NET, coverage capture failed: when no test of its coverage run covers any mutant, Stryker.NET logs `It
+  looks like the test coverage capture failed` and tests every mutant against all the tests, many times slower. The
+  summary then has one line saying so; with no mutant killed among those measured, it adds that the survivors may be
+  false (the tests may not run the mutated code at all, as an xUnit v3 project's on VSTest does not).
 - Stryker.NET: runs in `workdir` (the test project). It prints no progress to a
   non-terminal; progon reads its `--log-to-file` log, so live progress shows done/total
   without survivors. `--mutate` patterns (targets, and with `--since` and `since_paths` the

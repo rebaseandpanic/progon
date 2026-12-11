@@ -1,0 +1,48 @@
+
+   _____ _              _               _   _ ______ _______  
+  / ____| |            | |             | \ | |  ____|__   __| 
+ | (___ | |_ _ __ _   _| | _____ _ __  |  \| | |__     | |    
+  \___ \| __| '__| | | | |/ / _ \ '__| | . ` |  __|    | |    
+  ____) | |_| |  | |_| |   <  __/ |    | |\  | |____   | |    
+ |_____/ \__|_|   \__, |_|\_\___|_| (_)|_| \_|______|  |_|    
+                   __/ |                                      
+                  |___/                                       
+
+
+Version: 5.2.0
+
+[21:22:54 WRN] Using a concurrency of 2 which is more than recommended 1 for normal system operation. This might have an impact on performance.
+[21:22:54 INF] Stryker will use a max of 2 parallel testsessions.
+[21:22:54 INF] Analysis starting.
+[21:22:54 INF] Analyzing 1 test project(s).
+[21:22:55 WRN] Project Calc.Tests.csproj simulated build failed. Trying again with a nuget restore.
+[21:22:57 WRN] Analysis of project Calc.Tests.csproj succeeded.
+[21:22:57 INF] Picking net10.0 for project /work/repo/Calc/Calc.csproj. 
+[21:22:58 INF] Found project /work/repo/Calc/Calc.csproj to mutate.
+[21:22:58 INF] Analysis complete.
+[21:22:58 INF] Building test project /work/repo/Calc.Tests/Calc.Tests.csproj (1/1)
+[21:22:58 INF] Building project Calc.Tests.csproj using dotnet build Calc.Tests.csproj -c Debug --property:Platform=AnyCPU (directory /work/repo/Calc.Tests.)
+[21:23:00 WRN] The Microsoft Test Platform testrunner is currently in preview. Results should be verified since this feature is still being tested.
+[21:23:00 INF] Number of tests found: 3 for project /work/repo/Calc/Calc.csproj. Initial test run started.
+[21:23:02 INF] 22 mutants created
+[21:23:02 INF] Capture mutant coverage using 'CoverageBasedTest' mode.
+[21:23:02 INF] Starting per-test coverage capture for MTP runner
+[21:23:02 INF] Capturing per-test coverage for 3 tests across 1 assemblies
+[21:23:02 INF] Per-test coverage capture complete: 3 tests captured
+[21:23:02 INF] 4     mutants got status Ignored.      Reason: Removed by block already covered filter
+[21:23:03 INF] 4     total mutants are skipped for the above mentioned reasons
+[21:23:03 INF] 18    total mutants will be tested
+
+Killed:   13
+Survived:  5
+Timeout:   0
+Errors:   0
+
+Your json report has been generated at:
+file:///work/results/stryker-net/stryker/reports/mutation-report.json
+
+Your html report has been generated at:
+file:///work/results/stryker-net/stryker/reports/mutation-report.html
+You can open it in your browser of choice.
+[21:23:05 INF] Time Elapsed 00:00:10.6672883
+[21:23:05 INF] The final mutation score is 72.22 %

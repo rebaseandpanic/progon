@@ -32,6 +32,9 @@ A target `file.cs:first-last` names lines instead; progon turns it into the `{a.
 `prune_baseline_report`): the run's git repository makes every file differ from the base, so every mutant gets the
 kept status of a mutant with the same source text and mutator, or is tested.
 
+A test project on xUnit v3 gets `--test-runner mtp` (`xunit_v3_tests`, `runner_lines`): on Stryker.NET's default VSTest
+runner its tests run out of the test host, and no mutant is ever covered or active.
+
 `--split` divides the `--mutate` globs the caller names, or in a diff run the
 changed source files with their spans; exclusions (`!...`) go to every part. The files Stryker.NET
 mutates by default follow from the project analysis, so a split without targets
@@ -173,6 +176,11 @@ def option_values(args, names):
 CONFIG_OPTION = ("--config-file", "-f")
 TEST_PROJECT_OPTION = ("--test-project", "-tp")
 MUTATE_OPTION = ("--mutate", "-m")
+# Stryker.NET's choice of test runner (vstest, mtp); 4.12.0 named it --testrunner, 4.13.0 and later --test-runner
+TEST_RUNNER_OPTION = ("--test-runner", "--testrunner", "-t")
+TEST_RUNNER_SINCE = (4, 13)  # the first dotnet-stryker whose command line has --test-runner
+RUNNER_RECORD = "stryker-net-runner.txt"  # the test runner progon gave Stryker.NET: `mtp`, or `config` (the config's)
+RUNNER_ARGS_MARK = "@PROGON_SNET_RUNNER@"
 # Stryker.NET's own diff and baseline modes: progon chooses them (`--since REF` with named targets, `--baseline`).
 OWN_MODE_OPTIONS = ("--since", "--with-baseline")
 
@@ -276,12 +284,20 @@ class StrykerNetAdapter(MutationAdapter):
 
         The spans were counted on the files as they were when the run was planned (`span_sums`, POSIX cksum): the
         snapshot must hold those very files, and the test fragment checks again after `prepare`.
+
+        An xUnit v3 test project (`xunit_v3_tests`) gets Stryker.NET's MTP test runner (`selection["test_runner"]`)
+        unless the profile's command line or the config chooses one.
         """
         for path, expected in _part_sums(selection).items():
             if "%d %d" % posix_cksum((Path(src) / path).read_bytes()) != expected:
                 raise UsageError("stryker-net: %s changed while the run was prepared; start it again" % path)
         files = {name: Path(src) / name for name in _snapshot_names(src)}
         name, path = project_config(profile, files)
+        given = list(profile.options["command"]) + list(profile.options["args"])
+        if not option_values(given, TEST_RUNNER_OPTION)[0] and not (
+                name is not None and "test-runner" in read_project_config(name, path)) \
+                and xunit_v3_tests(profile, files, Path(src)):
+            selection["test_runner"] = "mtp"
         if name is None:
             return {}
         managed = selection.get("mode") in ("diff", "full")
@@ -481,10 +497,14 @@ class StrykerNetAdapter(MutationAdapter):
     def test_fragment(self, profile, selection, ctx):
         from .mutation import workers
         output = ctx.report_dir + "/stryker"
+        runner = selection.get("test_runner") == "mtp"
         argv = list(profile.options["command"]) + ["--concurrency", workers(profile), "--reporter", "json",
                                                    "--reporter", "progress", CHANNEL_ARGS_MARK, "--log-to-file",
                                                    "--output", output, "--skip-version-check"]
-        lines = ['mkdir -p "%s"' % output] + channel_lines(profile, selection, ctx, output)
+        if runner:
+            argv.append(RUNNER_ARGS_MARK)
+        lines = ['mkdir -p "%s"' % output] + channel_lines(profile, selection, ctx, output,
+                                                           runner_lines(profile, ctx) if runner else [])
         saved = []
         if ctx.state_dir:
             lines += baseline_lines(ctx.repo_dir, output, ctx.state_dir + "/" + BASELINE_STATE,
@@ -549,7 +569,8 @@ class StrykerNetAdapter(MutationAdapter):
             # the xdg-open stub of the channel on Stryker.NET's PATH only
             'progon_snet_saved_path=$PATH; PATH=$progon_snet_path; export PATH',
             tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(" " + CHANNEL_ARGS_MARK,
-                                                                              " $progon_snet_args", 1),
+                                                                              " $progon_snet_args", 1).replace(
+                " " + RUNNER_ARGS_MARK, " $progon_snet_runner", 1),
             'PATH=$progon_snet_saved_path; export PATH',
             "kill \"$progon_monitor\" 2>/dev/null",
             'if [ -n "$progon_snet_channel" ]; then kill "$progon_snet_channel" 2>/dev/null; '
@@ -637,6 +658,11 @@ class StrykerNetAdapter(MutationAdapter):
         heap = heap_note(mutants, Path(report_dir) / "stryker" / "logs")
         if heap:
             notes.append(heap)
+        if _read_record(Path(report_dir) / RUNNER_RECORD) == "mtp":
+            notes.append(RUNNER_NOTE)
+        coverage = coverage_note(mutants, logs + [Path(report_dir) / STREAM])
+        if coverage:
+            notes.append(coverage)
         note = unmatched_note(mutants, selection.get("targets") or [], selection.get("character_spans") or [])
         if note:
             notes.append(note)
@@ -691,6 +717,47 @@ def heap_note(mutants, logs):
         except OSError:
             continue
     return None
+
+
+RUNNER_NOTE = ("stryker-net: test runner mtp (an xUnit v3 test project; progon chose it, as Stryker.NET's default "
+               "VSTest runner reaches none of its tests' coverage or mutants): a test-runner in options.args or the "
+               "config chooses another")
+# Stryker.NET's line when no test of the coverage run covered any mutant (CoverageAnalyser)
+COVERAGE_FAILED = "It looks like the test coverage capture failed"
+COVERAGE_NOTE = ("stryker-net: Stryker.NET's test coverage capture failed (its log): every mutant was tested against "
+                 "all the tests, many times slower than a run with coverage")
+NO_KILL_NOTE = ("; and no mutant was killed: the tests may not run the mutated code at all (an xUnit v3 test project "
+                "on Stryker.NET's VSTest runner does not), so the survivors may be false")
+
+
+def coverage_note(mutants, logs):
+    """The run's line when Stryker.NET's console or log under `logs` (files) says its coverage capture failed, else
+    None: it then tests every mutant against every test. With no mutant Killed among those it measured (Killed,
+    Survived, Timeout), the line says the survivors may be false: no test saw a mutant either."""
+    found = False
+    for path in logs:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                found = any(COVERAGE_FAILED in line for line in handle)
+        except OSError:
+            continue
+        if found:
+            break
+    if not found:
+        return None
+    measured = [m for m in mutants if m["status"] in ("Killed", "Survived", "Timeout")]
+    if measured and not any(m["status"] == "Killed" for m in measured):
+        return COVERAGE_NOTE + NO_KILL_NOTE
+    return COVERAGE_NOTE
+
+
+def _read_record(path):
+    """The first line of a small record the runner wrote, or None."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read(64).strip()
+    except OSError:
+        return None
 
 
 def _logs_say(logs, markers):
@@ -777,12 +844,13 @@ def config_lines(profile, selection, ctx):
     ]
 
 
-def channel_lines(profile, selection, ctx, output):
+def channel_lines(profile, selection, ctx, output, after_config=()):
     """Shell lines before Stryker.NET: the channel decision into progon-channel.txt and, when enabled, the xdg-open stub
     ($progon_snet_path), the arguments of the HTML reporter ($progon_snet_args) and the background reader of the
     report's events ($progon_snet_channel). The channel needs Stryker.NET's own reporters (a --reporter of the command
     line replaces the config's), a dotnet-stryker version progon reads (`dotnet tool list --local`, from workdir) and
-    curl; anything else runs as before, with the reason."""
+    curl; anything else runs as before, with the reason. `after_config`: lines that read the config ($progon_snet_flat)
+    and may stop the run, so they come before the reader starts."""
     channel = ctx.report_dir + "/" + CHANNEL_FILE
     lines = ['progon_snet_args=', 'progon_snet_path=$PATH', 'progon_snet_channel=']
     given = list(profile.options["command"]) + list(profile.options["args"])
@@ -795,7 +863,7 @@ def channel_lines(profile, selection, ctx, output):
         refused = "the project's config sets %s" % ("reporters" if config.get("reporters") else "open-report")
     elif list(profile.options["command"]) != ["dotnet", "stryker"]:
         refused = "the command is not `dotnet stryker`, whose version progon reads"
-    lines += config_lines(profile, selection, ctx)
+    lines += config_lines(profile, selection, ctx) + list(after_config)
     if refused:
         return lines + ["printf '%%s\\n' %s > %s" % (quote(["disabled: " + refused]), quote([channel]))]
     start, events, log, headers = (ctx.report_dir + "/" + name for name in (START_HTML, EVENTS, CHANNEL_LOG,
@@ -1401,6 +1469,56 @@ def test_project_dirs(profile, files):
     if any(posixpath.dirname(name) == workdir and name.endswith(PROJECT_FILES) for name in files):
         return {workdir}
     return set()
+
+
+def xunit_v3_tests(profile, files, src):
+    """Whether a test project of the run references xUnit v3 (a package `xunit.v3`, `xunit.v3.core`,
+    `xunit.v3.mtp-vN`, in the project or the Directory.Build/Packages files and imports MSBuild reads with it). Such a
+    project is a program xunit.runner.visualstudio starts out of the test host, where Stryker.NET's VSTest runner (its
+    default) reaches neither the coverage nor the active mutant: every mutant would survive. The test projects are
+    `test_project_dirs`; none told, the projects or solution in workdir. A project MSBuild could not read is no
+    xUnit v3 one here: Stryker.NET's build says why. `files`: the snapshot's files; `src`: its directory."""
+    from .dotnet import XUNIT_V3_PACKAGE_RE, _scan_files, referenced_packages
+    directories = test_project_dirs(profile, files) or {targets_module.workdir_prefix(profile).rstrip("/")}
+    for directory in sorted(directories):
+        path = src / directory if directory else src
+        if not path.is_dir():
+            continue
+        try:
+            packages = referenced_packages(_scan_files(path, None, src))
+        except UsageError:
+            continue
+        if any(XUNIT_V3_PACKAGE_RE.match(p) for p in packages):
+            return True
+    return False
+
+
+def runner_lines(profile, ctx):
+    """Shell lines before Stryker.NET of a run that gives it the MTP test runner: `$progon_snet_runner` is
+    `--test-runner mtp`, empty when the config as `prepare` left it sets `test-runner` (its choice stays; a mention in a
+    comment counts too, as for the reporters); a dotnet-stryker older than 4.13.0 (`dotnet tool list --local`, with the
+    command `dotnet stryker`) stops the run before it starts, naming the version to install. RUNNER_RECORD says which."""
+    record = quote([ctx.report_dir + "/" + RUNNER_RECORD])
+    stream = quote([ctx.report_dir + "/" + STREAM])
+    lines = [
+        'progon_snet_runner="--test-runner mtp"',
+        'case "$progon_snet_flat" in *\'"test-runner"\'*) progon_snet_runner= ;; esac',
+        'if [ -n "$progon_snet_runner" ]; then printf \'mtp\\n\' > %s; else printf \'config\\n\' > %s; fi'
+        % (record, record),
+    ]
+    if list(profile.options["command"]) == ["dotnet", "stryker"]:
+        lines += [
+            'progon_snet_trv=$(dotnet tool list --local 2>/dev/null | awk \'$1 == "dotnet-stryker" { print $2; exit }\')',
+            'if [ -n "$progon_snet_runner" ] && [ -n "$progon_snet_trv" ] && printf \'%%s\\n\' "$progon_snet_trv" | '
+            "awk -F. '{ exit !($1 < %d || ($1 == %d && $2 < %d)) }'; then"
+            % (TEST_RUNNER_SINCE[0], TEST_RUNNER_SINCE[0], TEST_RUNNER_SINCE[1]),
+            "  printf 'progon: the test project uses xUnit v3, which Stryker.NET tests only with its MTP test runner "
+            "(--test-runner mtp), and dotnet-stryker %%s has none: install dotnet-stryker %d.%d.0 or later in the "
+            "tool manifest\\n' \"$progon_snet_trv\" >> %s; printf '1\\n' > %s; exit 0" % (
+                TEST_RUNNER_SINCE[0], TEST_RUNNER_SINCE[1], stream, quote([ctx.exit_file])),
+            'fi',
+        ]
+    return lines
 
 
 def _glob_regex(pattern):

@@ -1,0 +1,26 @@
+# e2e: Stryker.NET (latest) over e2e/projects/stryker-net-xunit3, the stryker-net project with its tests on xUnit v3
+# (a program xunit.runner.visualstudio starts out of VSTest's test host): progon gives Stryker.NET its MTP test runner.
+# Its test packages are at floating versions (`*`): restore takes the latest.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/stryker-net-xunit3"
+
+[defaults]
+adapter = "stryker-net"
+image = "mcr.microsoft.com/dotnet/sdk:10.0"
+network = "grant"
+nuget_cache = false  # floating versions resolve from the feed, not from a packages folder that satisfies them
+memory_mib = 3072
+timeout_seconds = 3600
+workdir = "Calc.Tests"
+prepare = [
+    '''v=$(dotnet --version) && echo "e2e-version: dotnet $v"''',
+    # the floating versions resolved from the feed now: not from NuGet's HTTP cache, every dependency evaluated again
+    '''dotnet restore --no-http-cache --force-evaluate >/dev/null && dotnet list package | awk '$1 == ">" {print "e2e-version: " $2 " " $NF}'''',
+    '''v=$(dotnet tool list --local | awk '$1 == "dotnet-stryker" {print $2}') && [ -n "$v" ] && echo "e2e-version: dotnet-stryker $v"''',
+]
+
+[kind.mutation.options]
+install = "dotnet new tool-manifest --force && dotnet tool install dotnet-stryker"

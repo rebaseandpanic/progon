@@ -1,0 +1,23 @@
+# Stryker.NET over e2e/projects/stryker-net-xunit3: e2e/projects/stryker-net with its tests on xUnit v3. On Stryker.NET's
+# default VSTest runner no test reaches a mutant (no coverage, every mutant Survived); progon gives it the MTP test
+# runner, and the mutants are those of the stryker-net project's --full row: the negated `v < lo` (Numbers.cs:7) and
+# the negated `< 4` (Words.cs:7) are killed, `v > 0` (Numbers.cs:20) survives.
+project = "stryker-net-xunit3"
+
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "GREEN"
+exit = 0
+versions = ["dotnet", "dotnet-stryker", "xunit.v3", "xunit.runner.visualstudio", "Microsoft.NET.Test.Sdk"]
+scope = ["Calc/Numbers.cs", "Calc/Words.cs"]
+killed_lines = ["Calc/Numbers.cs:7", "Calc/Words.cs:7"]
+survived_lines = ["Calc/Numbers.cs:20"]
+survived_allowed = ["Calc/Numbers.cs:7", "Calc/Numbers.cs:11", "Calc/Numbers.cs:20", "Calc/Numbers.cs:24", "Calc/Numbers.cs:28", "Calc/Words.cs:7"]
+summary_lines = ["stryker-net: test runner mtp (an xUnit v3 test project"]
+[row.statuses]
+Killed = { min = 1 }
+Survived = { min = 1 }
+CompileError = { max = 0 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }
