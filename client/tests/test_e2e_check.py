@@ -1592,9 +1592,11 @@ class SetTest(unittest.TestCase):
         self.assertEqual(sum(1 for argv, _ in self.calls if "wait" in argv), 1)
 
     def test_progon_wait_starts_before_a_run_that_has_finished_already_is_compared(self):
+        # r1 has finished as r2 starts: it is compared beside the wait, not between the starts before it
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        self.finished("r2", report(MIXED, vm="vm2", run_id="r2"), 1)
         waiting, real = threading.Event(), check.collect
-        fake = self.fake(self.started("r1"))
+        fake = self.fake(self.started("r1", "r2"))
 
         def run(argv, **kwargs):
             if "wait" in argv:
@@ -1606,8 +1608,8 @@ class SetTest(unittest.TestCase):
             return real(*args)
         self.project("demo")
         with mock.patch.object(check, "collect", collect):
-            code = check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")], self.config,
-                                 {}, run, [].append, False, self.root / "work",
+            code = check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")] * 2,
+                                 self.config, {}, run, [].append, False, self.root / "work",
                                  resolve=lambda reference: "sha256:" + "0" * 64, sleep=lambda seconds: None)
         self.assertEqual(code, 0)
 

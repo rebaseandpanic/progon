@@ -24,8 +24,9 @@ as the runs read it, and handed to every progon of the set as absolute settings.
 with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
 apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
 rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
-an earlier one has ended. A row is compared with its expectation as soon as its run has finished; a pair row (below)
-once its step has ended, and the row of `--also-root` once both its runs have, so its progress line says `0 of 1`
+an earlier one has ended. A row is compared with its expectation as soon as its run has finished and its step's
+`progon wait` runs (none is compared while rows start or a pair's builder is watched, so the progress count moves
+on after that); a pair row (below) once its step has ended, and the row of `--also-root` once both its runs have, so its progress line says `0 of 1`
 until then. One `progon wait` for a step's runs (the rows that follow another are later steps) starts once they have
 started, as for any run (it also releases a grant a run left unreleased,
 which another run's quota wait may need), and writes their summaries.
@@ -42,8 +43,7 @@ FAIL go · unit · expected FAILED, failed 1 · got FAILED, passed 3, failed 2, 
 e2e: 212 of 213 row(s) match, 1 mismatch; table in e2e/.work/table.txt, runs in e2e/.work/runs.txt, JUnit XML in e2e/.work/junit.xml, summaries in e2e/.work/wait.log
 ```
 
-a line as it starts; every 10 minutes the rows done of the set and the mismatches among them (no row is compared while
-a pair's builder is watched for its build, which a slow comparison must not delay); then only the rows that do not
+a line as it starts; every 10 minutes the rows done of the set and the mismatches among them (as above); then only the rows that do not
 match, each as the table has it (`project · kind · expected · got · versions`, its mismatches, its run id, its VM as
 its report or state labels it with the host that label names among those it was started on, and the images it ran),
 a VM no row ran on, and the count, in rows, with the VMs no row ran on: a pair's two runs and `--also-root`'s two

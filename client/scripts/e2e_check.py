@@ -2259,8 +2259,9 @@ class _Progress:
         return self.cache.pop(run_id, None)
 
     def poll(self, compare=True):
-        """Compare the runs now finished (not with `compare` false: a pair's builder is being watched, which a slow
-        comparison must not delay) and print the line when it is time."""
+        """Compare the runs now finished and print the line when it is time. `compare` false while rows start or a
+        pair's builder is watched: a comparison (a build log shown, a mutation report read) must delay neither the
+        step's `progon wait`, which runs beside the comparisons, nor a waiter's start."""
         now = self.clock()
         if compare and (self.polled is None or now - self.polled >= ENDED_POLL_SECONDS):
             self.polled = now
@@ -2513,7 +2514,8 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
     """Start each (prepared row, environment, the VMs it may run on), at most `parallel` going at once; the started
     rows. A pair row's waiter starts once its builder is seen building (`waiters`, read between starts and after
     them). Each run started goes to runs.txt (`files`), and but for a pair row to `progress`, which compares it by
-    `compare(started row, its VMs)` once it has finished and is read while rows wait for a place. On a SetError the
+    `compare(started row, its VMs)` once it has finished, beside the step's `progon wait`; while rows start it only
+    prints its line. On a SetError the
     runs already started are cancelled (they would hold their grants until their timeouts)."""
     started_rows = []
     try:
@@ -2523,13 +2525,13 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
                 if waiters:
                     waiters.poll()
                 if progress:
-                    progress.poll(compare=not (waiters and waiters.pending))
+                    progress.poll(compare=False)
                 sleep(ENDED_POLL_SECONDS)
             if index:
                 if waiters:
                     waiters.poll()
                 if progress:  # starts may take long: the line comes now and then here too
-                    progress.poll(compare=not (waiters and waiters.pending))
+                    progress.poll(compare=False)
                 sleep(START_GAP_SECONDS)
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images))
