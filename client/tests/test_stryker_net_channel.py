@@ -51,7 +51,7 @@ CURL = textwrap.dedent("""\
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
 class ChannelRunnerTest(unittest.TestCase):
     def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None, selection=None,
-                     curl_text=CURL):
+                     curl_text=CURL, config_name="stryker-config.json"):
         """`outside`: (how, text) of a config that is a file outside the snapshot, under its name in it as a symbolic
         link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it. `curl_text`: the
         stand-in curl."""
@@ -61,7 +61,7 @@ class ChannelRunnerTest(unittest.TestCase):
             (directory / name).mkdir(parents=True)
         if config is not None:
             # written by the profile's `prepare`, after the run was planned: the snapshot had none
-            (directory / "repo" / "stryker-config.json").write_text(config)
+            (directory / "repo" / config_name).write_text(config)
         if outside is not None:
             how, text = outside
             (directory / "outside.json").write_text(text)
@@ -286,8 +286,13 @@ class TestRunnerTest(unittest.TestCase):
         report = base / "stryker-net"
         report.mkdir()
         (report / stryker_net.RUNNER_RECORD).write_text("mtp\n")
+        (base / "progon").mkdir()
+        (base / "progon" / "stop.txt").write_text("20\trunning\n")
         mutation = StrykerNetAdapter().collect(report, {}, {"targets": []})[2]
         self.assertEqual(len([n for n in mutation["notes"] if "test runner mtp" in n]), 1)
+        # one that ended by itself has no result: the summary gives the tool's own error line
+        (base / "progon" / "stop.txt").unlink()
+        self.assertIsNone(StrykerNetAdapter().collect(report, {}, {"targets": []})[2])
 
     def test_without_the_choice_the_command_line_has_no_runner(self):
         directory, report = self.run_fragment()
@@ -308,7 +313,13 @@ class TestRunnerTest(unittest.TestCase):
                        '{"stryker-config": {\n  "thresholds": {"break": 0} // "test-runner": "vstest"\n}}',
                        '{"stryker-config": {\n  /* "test-runner":\n "vstest", */ "thresholds": {"break": 0}}}',
                        # `//` and `/*` within a string are no comment
-                       '{"stryker-config": {"project": "a//b/*c", "thresholds": {"break": 0}}}'):
+                       '{"stryker-config": {"project": "a//b/*c", "thresholds": {"break": 0}}}',
+                       # out of the stryker-config object, or of another case: Stryker.NET does not read it
+                       '{"test-runner": "vstest", "stryker-config": {}}',
+                       '{"stryker-config": {"thresholds": {"test-runner": "vstest"}}}',
+                       '{"stryker-config": {"Test-Runner": "vstest"}}',
+                       # the last of a repeated property counts
+                       '{"stryker-config": {"test-runner": "vstest", "test-runner": null}}'):
             with self.subTest(config=config):
                 directory, report = self.run_fragment(config=config, selection=self.MTP)
                 argv = self.argv(directory)
@@ -316,10 +327,25 @@ class TestRunnerTest(unittest.TestCase):
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
 
     def test_a_test_runner_after_a_string_with_comment_marks_stays_its_own(self):
-        directory, report = self.run_fragment(
-            config='{"stryker-config": {"project": "http://x/*y", "test-runner": "vstest"}}', selection=self.MTP)
-        self.assertNotIn("--test-runner", self.argv(directory))
-        self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "config")
+        for config in ('{"stryker-config": {"project": "http://x/*y", "test-runner": "vstest"}}',
+                       # a name with an escape, as Stryker.NET decodes it
+                       '{"stryker-config": {"test\\u002drunner": "vstest"}}',
+                       '{"stryker-config": {"a": "q\\"uote", "test-runner": "vstest"}}'):
+            with self.subTest(config=config):
+                directory, report = self.run_fragment(config=config, selection=self.MTP)
+                self.assertNotIn("--test-runner", self.argv(directory))
+                self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "config")
+
+    def test_a_yaml_config_prepare_wrote_keeps_its_test_runner(self):
+        # only `prepare` can write one: the snapshot's YAML config is refused
+        for text, runner in (("stryker-config:\n  test-runner: vstest\n", None),
+                             ("stryker-config:\n  test-runner: null  # none\n", "mtp"),
+                             ("stryker-config:\n  # test-runner: vstest\n  concurrency: 2\n", "mtp")):
+            with self.subTest(text=text):
+                directory, report = self.run_fragment(config=text, config_name="stryker-config.yaml",
+                                                      selection=self.MTP)
+                argv = self.argv(directory)
+                self.assertEqual(argv[argv.index("--test-runner") + 1] if "--test-runner" in argv else None, runner)
 
     def test_a_version_without_the_option_does_not_start_and_says_what_to_install(self):
         for version in ("4.12.0", "4.9.2", "3.13.1"):
@@ -330,6 +356,9 @@ class TestRunnerTest(unittest.TestCase):
                 line = (report / stryker_net.STREAM).read_text()
                 self.assertIn("dotnet-stryker %s has no --test-runner" % version, line)
                 self.assertIn("install dotnet-stryker 4.13.0 or later", line)
+                # no record of a runner Stryker.NET never had, and no result: the summary gives that line
+                self.assertFalse((report / stryker_net.RUNNER_RECORD).exists())
+                self.assertIsNone(StrykerNetAdapter().collect(report, {}, {"targets": []})[2])
 
 
 if __name__ == "__main__":

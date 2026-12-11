@@ -1209,6 +1209,29 @@ class SnetChannelStateTest(SnetCase):
             with self.subTest(log=log):
                 self.assertEqual(self.stopped(log, 20), {("Pending", "not reached")})
 
+    def test_a_stopped_run_with_every_event_is_whole(self):
+        # stopped after its last event, before the JSON report: no mutant left not reached, nothing to say
+        report = self.report(log="connect 1\nexit 143 20\n")
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "stop.txt").write_text("20\trunning\n")
+        mutation = self.collect(report)
+        self.assertEqual(model.completeness(mutation), "complete")
+        self.assertNotIn("stopped", mutation.get("incomplete_reason") or "")
+
+    def test_a_stopped_run_says_how_many_not_reached_may_have_been_under_test(self):
+        # Stryker.NET says when a mutant's test run ends, never when one starts: up to its concurrency were under test
+        report = self.report(SNET / "channel-drop", log="connect 1\nexit 143 20\n")
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "stop.txt").write_text("20\trunning\n")
+        reason = self.collect(report)["incomplete_reason"]
+        self.assertIn("up to the run's concurrency (not in its log) of the mutants not reached", reason)
+        logs = report / "stryker" / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        (logs / "log-20261211.txt").write_text("[DBG] Stryker started with options: StrykerOptions { Concurrency: 3, "
+                                               "TestRunner: Mtp }\n")
+        self.assertIn("up to 3 of the mutants not reached may have been under test", self.collect(report)[
+            "incomplete_reason"])
+
     def test_an_exit_that_is_not_the_stop_s_is_a_break(self):
         cases = {"before the stop": ("connect 1\nexit 143 19\n", 20),
                  "curl's own end at the stop": ("connect 1\nexit 0 20\n", 20),
@@ -1537,6 +1560,59 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
             "Legacy.Tests/Legacy.Tests.csproj": legacy_tests.replace("../Legacy/Legacy.csproj", "../Gone/Gone.csproj")
         })), "mtp")
 
+    def legacy_split(self):
+        """MIX with Legacy.Tests (xUnit v2) testing a product of its own, Legacy, and an All.sln over all four."""
+        product = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework>' \
+                  '</PropertyGroup></Project>'
+        legacy_tests = self.MIX["Legacy.Tests/Legacy.Tests.csproj"].replace("../Calc/Calc.csproj",
+                                                                            "../Legacy/Legacy.csproj")
+        sln = self.MIX["All.sln"] + \
+            '\nProject("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Legacy", "Legacy\\Legacy.csproj", "{5}"\nEndProject'
+        return dict(self.MIX, **{"All.sln": sln, "Legacy/Legacy.csproj": product,
+                                 "Legacy.Tests/Legacy.Tests.csproj": legacy_tests})
+
+    def test_target_project_mode_keeps_the_test_projects_of_the_product_it_mutates(self):
+        files = {k: v for k, v in self.legacy_split().items() if not k.endswith(".sln")}
+        both = ["-tp", "Calc.Tests/Calc.Tests.csproj", "-tp", "Legacy.Tests/Legacy.Tests.csproj"]
+        # --project Calc: Stryker.NET mutates Calc, with the test projects that reference it (Legacy.Tests is unused)
+        self.assertEqual(self.choose(workdir=".", files=files, args=["--project", "Calc.csproj"] + both), "mtp")
+        self.assertIsNone(self.choose(workdir=".", files=files, args=["--project", "Legacy.csproj"] + both))
+        # no filter and two products no test project shares: Stryker.NET stops, progon decides nothing
+        self.assertIsNone(self.choose(workdir=".", files=files, args=both))
+        # the project of workdir is the filter when test projects are named
+        self.assertEqual(self.choose(workdir="Calc", files=files, args=[
+            "-tp", "../Calc.Tests/Calc.Tests.csproj", "-tp", "../Legacy.Tests/Legacy.Tests.csproj"]), "mtp")
+
+    def test_the_project_filter_is_matched_against_the_container_path(self):
+        files = self.legacy_split()
+        self.assertEqual(self.choose(workdir=".", files=files, args=["--project", "/work/repo/Calc/Calc.csproj"]),
+                         "mtp")
+        self.assertEqual(self.choose(workdir=".", files=files, args=["-p", "repo/Calc"]), "mtp")
+
+    def test_a_conditional_import_or_project_reference_is_not_counted(self):
+        project = (SAMPLES / "dotnet-mutation" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            "</Project>", '  <Import Project="V3.props" Condition="\'$(UseV3)\' == \'true\'" />\n</Project>')
+        props = '<Project><ItemGroup><PackageReference Include="xunit.v3" Version="4.0.1" /></ItemGroup></Project>'
+        self.assertIsNone(self.choose(self.XUNIT2, files={"Calc.Tests/Calc.Tests.csproj": project,
+                                                          "Calc.Tests/V3.props": props}))
+        # the same import without its Condition: every build references xUnit v3
+        self.assertEqual(self.choose(self.XUNIT2, files={
+            "Calc.Tests/Calc.Tests.csproj": project.replace(' Condition="\'$(UseV3)\' == \'true\'"', ""),
+            "Calc.Tests/V3.props": props}), "mtp")
+        # Legacy.Tests references Calc only under a Condition: --project Calc does not take it
+        files = self.legacy_split()
+        files["Legacy.Tests/Legacy.Tests.csproj"] = files["Legacy.Tests/Legacy.Tests.csproj"].replace(
+            "</Project>", '  <ItemGroup Condition="\'$(Old)\' == \'true\'">\n'
+                          '    <ProjectReference Include="../Calc/Calc.csproj" />\n  </ItemGroup>\n</Project>')
+        self.assertEqual(self.choose(workdir=".", files=files, args=["--project", "Calc.csproj"]), "mtp")
+
+    def test_a_test_package_only_under_a_condition_leaves_a_product_a_product(self):
+        # a Directory.Build.props every project reads, xUnit v3 only for the test projects: Calc stays the product
+        props = ('<Project><ItemGroup Condition="\'$(IsTestProject)\' == \'true\'">'
+                 '<PackageReference Include="xunit.v3" Version="4.0.1" /></ItemGroup></Project>')
+        sln = self.MIX["All.sln"].rsplit("Project(", 1)[0].rstrip("\n")
+        self.assertEqual(self.choose(workdir=".", files={"Directory.Build.props": props, "V3.sln": sln}), "mtp")
+
     def test_an_xunit_v3_reference_under_a_condition_is_not_counted(self):
         # an xUnit v2 project with xUnit v3 only for an opt-in build: progon evaluates no condition
         project = (SAMPLES / "dotnet-mutation" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
@@ -1642,6 +1718,11 @@ class SnetCoverageTest(unittest.TestCase):
         directory = base / "stryker-net"  # the run's results: no live counter next to it
         directory.mkdir()
         shutil.copyfile(FIXTURES / "stryker-net-xunit3" / "vstest" / "stream.log", directory / stryker_net.STREAM)
+        # a run that ended by itself: no result, so the summary gives the tool's own error line
+        self.assertIsNone(StrykerNetAdapter().collect(directory, {}, {"targets": []})[2])
+        # a run stopped at its timeout: why it went slow
+        (base / "progon").mkdir()
+        (base / "progon" / "stop.txt").write_text("20\trunning\n")
         mutation = StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
         self.assertEqual(mutation["completeness"], model.NONE)
         self.assertEqual(len(self.coverage_notes(mutation)), 1)
@@ -3030,6 +3111,21 @@ class StrykerNetMutatePatternsTest(unittest.TestCase):
         since = {"ref": "main", "base": "abc", "changes": {"Calc/Numbers.cs": [[31, 38]]}}
         selection = StrykerNetAdapter().apply_since({"targets": [], "since": None}, since, profile)
         self.assertEqual(self.mutate_args(profile, selection), ["/work/repo/Calc/Numbers.cs{90..114}"])
+
+    def test_a_product_next_to_the_solution_is_a_change_of_a_solution_mode_run(self):
+        # the solution in workdir: Stryker.NET's solution mode, whose product App.csproj lies in workdir too
+        profile = self.profile(".", [], ["App.csproj", "Program.cs", "App.Tests/App.Tests.csproj", "App.Tests/Unit.cs",
+                                         "App.sln"])
+        repo = profile.sources[0]["repo"]
+        (repo / "App.sln").write_text("\n".join(
+            'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "%s", "%s", "{%d}"\nEndProject' % (name, path, i)
+            for i, (name, path) in enumerate((("App", "App.csproj"), ("App.Tests", "App.Tests\\App.Tests.csproj")))))
+        (repo / "App.Tests" / "App.Tests.csproj").write_text(
+            '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" '
+            'Version="18.0.0" /><ProjectReference Include="../App.csproj" /></ItemGroup></Project>')
+        since = {"ref": "main", "base": "abc", "changes": {"Program.cs": [[1, 1]], "App.Tests/Unit.cs": [[1, 1]]}}
+        selection = StrykerNetAdapter().apply_since({"targets": [], "since": None}, since, profile)
+        self.assertEqual(self.mutate_args(profile, selection), ["/work/repo/Program.cs{0..3}"])
 
     def test_explicit_targets_and_exclusions_become_full_paths(self):
         profile = self.profile("Calc.Tests")

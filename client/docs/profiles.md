@@ -1449,8 +1449,9 @@ Notes per tool:
   (Stryker.NET keeps the events until it connects), else, the connection broken or never made, `result lost`, the
   data partial with the reason. A run stopped (its timeout, a cancel) sends the reader TERM with Stryker.NET: its end
   by TERM at or after the runner's stop (`results/progon/stop.txt`) is no break; another signal (a KILL for memory)
-  stays one. The stop reaches curl and Stryker.NET together, so the data says a mutant whose result was on its way at
-  that moment may be among those not reached. The response headers kept are the first connection's. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
+  stays one. Stryker.NET says when a mutant's test run ends, never when one starts, and the stop reaches curl and
+  Stryker.NET together: the data of a stopped run with mutants not reached says that up to its concurrency (from
+  Stryker.NET's log) of them may have been under test, or had a result on its way, at the stop. The response headers kept are the first connection's. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
   does not say which results its baseline gave), and one line says so. Without the channel (no `curl`, another
   version, the project's own reporters) a run
   that dies before its report leaves the live counter, or no data. Otherwise the run is as before, with one line. The
@@ -1473,25 +1474,39 @@ Notes per tool:
 - Stryker.NET, the test runner: Stryker.NET runs all the test projects of a run on one test runner, VSTest unless
   told `--test-runner mtp`. The run's test projects are those Stryker.NET 5.2.0 takes. With its solution (of
   `--solution`/`-s`, else the config's `solution`, else the one `.sln`/`.slnx` in `workdir`) in `workdir` itself, the
-  run is in solution mode: the test projects of the solution that reference (ProjectReference) a project of it the
-  `--project`/`-p` filter (or the config's `project`) keeps; one that references none is left out (Stryker.NET may
-  match it by an assembly reference). Else `--test-project` of `args`, else the config's `test-projects` (a project
-  file, or a directory with one), else the project file in `workdir`. One on xUnit v3 (a PackageReference without a
-  Condition to `xunit.v3`, `xunit.v3.core` or `xunit.v3.mtp-v<N>`, in the project or the Directory.Build files MSBuild
-  reads with it; progon evaluates no condition) is a program xunit.runner.visualstudio starts outside
-  VSTest's test host, where Stryker.NET reaches neither its coverage nor the active mutant: every mutant would
+  run is in solution mode and mutates the solution's projects that are no test projects, those the `--project`/`-p`
+  filter (or the config's `project`: a part of the project file's path in the container, `/work/repo/...`, any case)
+  keeps. Else target-project mode: the test projects are `--test-project` of `args`, else the config's
+  `test-projects` (a project file, or a directory with one), else the project file in `workdir`; Stryker.NET mutates
+  one project they reference, the one the filter keeps (without one, with test projects named, the project file of
+  `workdir`), else the only one, else the one every test project references (else it stops, and progon chooses
+  nothing). Either way the run's test projects are those that reference a project it mutates; one that references none
+  is left out (Stryker.NET may match it by an assembly reference). progon evaluates no MSBuild condition: a
+  ProjectReference, a PackageReference, an `IsTestProject` or an Import with a Condition on it or around it does not
+  count, so a project is a test project only when every build of it is one, as Stryker.NET tells one:
+  `IsTestingPlatformApplication` true, else `IsTestProject` when set, else a package that makes one
+  (Microsoft.NET.Test.Sdk, MSTest.Sdk, MSTest.TestFramework, xunit, xunit.v3, NUnit, TUnit; xunit.v3.core alone is a
+  library's). A test project
+  on xUnit v3 (a PackageReference to `xunit.v3`, `xunit.v3.core` or `xunit.v3.mtp-v<N>`, in the project, the
+  Directory.Build files MSBuild reads with it, or what they import) is a program xunit.runner.visualstudio starts
+  outside VSTest's test host, where Stryker.NET reaches neither its coverage nor the active mutant: every mutant would
   survive. When all the run's test projects are on xUnit v3, progon passes `--test-runner mtp`, and the summary has one
-  line saying so; when they mix xUnit v3 with others (which the MTP runner cannot run), the run is refused before it
-  starts, naming both: test them in separate kinds or profiles (`workdir` the test project, or `--test-project` from a
-  `workdir` without the solution: Stryker.NET refuses it in solution mode). A `--test-runner`/`-t` in `args` or
-  `command`, or a `test-runner` string in the config (as `prepare` left it; not in a comment; `null` chooses none),
-  keeps its own choice, without the refusal; a dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet
-  tool list --local`, with the command `dotnet stryker` only) stops the run before Stryker.NET starts, naming the
-  version to install (`results/stryker-net/stryker-net-runner.txt`: `mtp`, or `config`).
+  line saying so; when they mix xUnit v3 with others, the run is refused before it starts, naming both: if all of them
+  run on MTP (TUnit, the MTP runners of MSTest and NUnit), set `--test-runner mtp` in `args`; else test them in separate
+  kinds or profiles (`workdir` the test project, or `--test-project` from a `workdir` without the solution:
+  Stryker.NET refuses it in solution mode). A `--test-runner`/`-t` in `args` or `command`, or a `test-runner` string
+  in the config of the sources (`null` chooses none) keeps its own choice, without the refusal; a config a `prepare`
+  step writes is read only on the VM, after the refusal, and keeps its choice there: a string `test-runner` of the
+  `stryker-config` object of a JSON config, read as Stryker.NET reads it (comments skipped, names case-sensitive and
+  with their escapes decoded, the last of a repeated one), or a `test-runner:` line of a value in a YAML one. A
+  dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet tool list --local`, with the command `dotnet stryker`
+  only) stops the run before Stryker.NET starts, naming the version to install: the summary's failure line says so
+  (`results/stryker-net/stryker-net-runner.txt`, `mtp` or `config`, is written only when Stryker.NET starts).
 - Stryker.NET, coverage capture failed: when no test of a mutated project's coverage run covers any mutant,
   Stryker.NET logs `It looks like the test coverage capture failed` and tests that project's mutants against all its
-  tests, many times slower. The summary then has one line saying so, also when the run ended before any report (so
-  does the line of the MTP runner progon chose); with
+  tests, many times slower. The summary then has one line saying so, also when the run was stopped (its timeout)
+  before any report (so does the line of the MTP runner progon chose; a run that ended by itself before its report
+  has the tool's own error line instead); with
   one mutated project and no mutant killed among those measured, it adds that the survivors may be false (the tests
   may not run the mutated code at all, as an xUnit v3 project's on VSTest does not). With several mutated projects the
   line says it failed for at least one (the log does not say which), whose survivors are then false if its tests do
@@ -1531,7 +1546,9 @@ Notes per tool:
   files too, and the summary says so in a note; a config `mutate` that matches a file only from a
   project that does not compile it may then still admit it. The test projects are
   the args' `--test-project` (which replace the config's list, as in Stryker.NET), else the
-  config's `test-projects`, else `workdir` when its project file lies directly in it. The profile's
+  config's `test-projects`, else, in solution mode (a solution in `workdir` itself: "Stryker.NET, the test runner"),
+  the solution's test projects (a project file next to the solution is a product), else `workdir` when its project
+  file lies directly in it. The profile's
   `selection.default` and the `mutate` of the project config limit the diff: only the files their
   includes take, and the spans cut to where a ranged include allows. The profile's patterns are matched
   against the repository-relative path, as progon anchors targets; the config's as Stryker.NET matches

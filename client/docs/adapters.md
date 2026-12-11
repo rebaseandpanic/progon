@@ -465,7 +465,7 @@ Every adapter handles each class of input:
 | the plan was not written | `plan_size: null`; `counter` (progon's count of done mutants) or `none` |
 | a source that cannot be read, without identities | no mutant records, `none`, with the reason |
 | an attempt was made, its result is lost | the mutant `Pending`, `result lost` |
-| no attempt was made | the mutant `Pending`, `not reached` |
+| no attempt was made (in a run stopped at its timeout, a tool that does not say when an attempt starts leaves its attempts under way at the stop not told apart: its `incomplete_reason` says how many that can be) | the mutant `Pending`, `not reached` |
 | nothing | `none` |
 
 A mutant whose identity is not known is never made up: it counts in `unlisted`. A record cut in the middle (a line of

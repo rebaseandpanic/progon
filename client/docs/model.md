@@ -305,7 +305,7 @@ Score, in percent: 100 × detected / (detected + undetected), where
 detected = Killed + Timeout and undetected = Survived + NoCoverage, as the schema
 defines it; `n/a` when the denominator is 0.
 
-A `Pending` mutant may say why in `pendingReason`: `not reached` (no attempt was made), `result lost` (an attempt was
+A `Pending` mutant may say why in `pendingReason`: `not reached` (no attempt was made; in a run stopped at its timeout, a tool that does not say when an attempt starts leaves its attempts under way at the stop not told apart, and the run says how many that can be), `result lost` (an attempt was
 made and its result is not known: an unreadable or contradictory record, a loss in the export or in the tool's
 channel), `memory` or `signal` (its tests died for memory, or of a signal the tool did not send for its own timeout,
 and the adapter has evidence bound to that attempt).
