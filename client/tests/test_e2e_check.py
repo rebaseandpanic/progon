@@ -1613,6 +1613,43 @@ class SetTest(unittest.TestCase):
                                  resolve=lambda reference: "sha256:" + "0" * 64, sleep=lambda seconds: None)
         self.assertEqual(code, 0)
 
+    def test_stopped_by_hand_the_set_stops_at_once_and_leaves_the_wait_to_its_runs(self):
+        self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
+        released, fake = threading.Event(), self.fake(self.started("r1"))
+        self.addCleanup(released.set)
+
+        def run(argv, **kwargs):
+            if "wait" in argv:
+                released.wait(60)  # a run still going: the wait has not returned
+            return fake(argv, **kwargs)
+
+        def collect(*args):
+            raise KeyboardInterrupt
+        self.project("demo")
+        with mock.patch.object(check, "collect", collect), self.assertRaises(KeyboardInterrupt):
+            check.run_set([("demo", row(failed=1), None, None, self.profiles / "demo.toml")], self.config, {}, run,
+                          [].append, False, self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
+                          sleep=lambda seconds: None)
+        self.assertFalse(released.is_set())  # it did not wait for the wait
+
+    def test_a_new_set_takes_its_files_over_and_leaves_none_of_the_set_before(self):
+        work = self.root / "work"
+        work.mkdir()
+        for name in ("runs.txt", "table.txt", "junit.xml", "wait.log"):
+            (work / name).write_text("the set before\n")
+        files = check._Files(work)
+        self.assertEqual((work / "runs.txt").read_text(), "")
+        self.assertEqual([n for n in ("table.txt", "junit.xml", "wait.log") if (work / n).exists()], [])
+        self.assertEqual(files.unwritten, {})
+
+    def test_a_run_s_vm_is_its_state_s_label_and_the_host_it_names(self):
+        hosts = ["u@h1", "u@h2"]
+        meta = {"meta": {"vm": "vm1"}}
+        self.assertEqual(check.vm_shown(meta, {"vm": "vm2"}, hosts), "vm2 (u@h2)")  # the state's, where it ran
+        self.assertEqual(check.vm_shown(meta, {}, hosts), "vm1 (u@h1)")  # the report's when the state has none
+        self.assertEqual(check.vm_shown(None, {"vm": "vm3"}, hosts), "vm3")  # not one of the hosts: the label
+        self.assertIsNone(check.vm_shown(None, {}, hosts))
+
     def test_a_file_of_the_set_that_cannot_be_written_stops_neither_the_rows_nor_the_count(self):
         self.finished("r1", report(MIXED, vm="vm1", run_id="r1"), 1)
         work = self.root / "work"
@@ -1680,13 +1717,14 @@ class SetTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("ok   demo · again") for line in self.table()), lines)
 
     def test_a_run_its_step_collected_is_compared_once_though_the_next_step_reads_the_progress(self):
-        now, moving, compared, polled = [0], [False], [], threading.Event()
+        now, moving, compared, polled, slept = [0], [False], [], threading.Event(), threading.Event()
         fake = self.fake(self.started("r1", "r2"))
         real = check.collect
 
         def run(argv, **kwargs):
-            if "wait" in argv and not (self.runs / "r1").exists():  # r1 ends while the step waits for it
-                self.finished("r1", report(MIXED, vm="vm2", run_id="r1"), 1)
+            if "wait" in argv and not (self.runs / "r1").exists():  # r1 ends while its step waits, after the
+                self.assertTrue(slept.wait(60))                     # progress has read it going: the step
+                self.finished("r1", report(MIXED, vm="vm2", run_id="r1"), 1)  # collects it, not the progress
             elif "wait" in argv:  # the next step's wait lasts past a read of the progress
                 self.assertTrue(polled.wait(60))
             if "--profile" in argv and any("--profile" in a for a, _ in self.calls):  # the next step starts:
@@ -1695,6 +1733,7 @@ class SetTest(unittest.TestCase):
             return fake(argv, **kwargs)
 
         def sleep(seconds):
+            slept.set()
             if moving[0]:
                 now[0] += seconds
             if now[0] >= 2 * check.ENDED_POLL_SECONDS:

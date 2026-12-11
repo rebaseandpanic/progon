@@ -59,6 +59,9 @@ count says so, and the table names every run:
 | `junit.xml` | the results as JUnit XML: a testcase per run (class the project, name `kind args` and the run's label, and `[<run id>]` when two are named alike), a failure with its mismatches; a VM no row ran on is one failed testcase more; a character XML cannot hold (a terminal's escape in a tool's output) is written as `\xNN` |
 | `wait.log` | the summaries of all runs, as `progon wait` prints them |
 
+A set starts by taking these files over: it empties the run list and removes the previous set's table, XML and
+summaries, so a set that stops early (exit 2) leaves none of an earlier set beside its run list.
+
 With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt`, `wait-vm1.log`); with
 `--also-root`, `-also-root` (`table-also-root.txt`).
 

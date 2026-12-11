@@ -1999,6 +1999,11 @@ class _Files:
             self.runs.write_text("", encoding="utf-8")
         except OSError as error:
             self.unwritten[self.runs] = str(error)
+        for path in (self.table, self.junit, self.log):  # an earlier set's: a set that stops early leaves none
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                self.unwritten[path] = str(error)
 
     def write(self, path, text, append=False):
         """`path` written whole (`append`: after what it holds); one that cannot be (a full disk) is kept with the
@@ -2198,10 +2203,10 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, sh
 
 
 def vm_shown(report, state, hosts):
-    """The VM a run ran on as a line shows it: its label (`vm2`, of its report, else of its state) and the host the
+    """The VM a run ran on as a line shows it: its label (`vm2`, of its state, else of its report) and the host the
     label names among those the run was started with (`vm1 (u@h2)` for a run started on one VM alone); None when
     neither says."""
-    label = ((report or {}).get("meta") or {}).get("vm") or (state.get("vm") if isinstance(state, dict) else None)
+    label = (state.get("vm") if isinstance(state, dict) else None) or ((report or {}).get("meta") or {}).get("vm")
     if not isinstance(label, str) or not label:
         return None
     number = int(label[2:]) if re.fullmatch(r"vm\d+", label) else 0
@@ -2330,8 +2335,14 @@ def _progon_wait(ids, env, run, files, append, sleep, progress, runs_dir, ended)
         while waiter.is_alive() and not all(ended(runs_dir, run_id) for run_id in ids):
             sleep(ENDED_POLL_SECONDS)
             progress.poll()
-    finally:
+    except (KeyboardInterrupt, SystemExit):
+        # stopped by hand: at once; the runs go on in the background, and so does the wait (a thread of its own
+        # with its own process), which still releases what a run leaves unreleased
+        raise
+    except BaseException:
         waiter.join()  # a comparison that raised still lets the wait end: its runs are not left behind
+        raise
+    waiter.join()
     if isinstance(outcome[0], BaseException):
         raise outcome[0]
     files.write(files.log, outcome[0].stdout or "", append)
