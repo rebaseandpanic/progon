@@ -615,12 +615,14 @@ class StrykerNetAdapter(MutationAdapter):
                                       "the run ended before Stryker.NET's report" + (
                                           " and its results were not kept on the way (%s)" % reason
                                           if decision == DISABLED else ""))
-            if result is None and (broken or decision == DISABLED):
-                # nothing left but why: the report cut off, or results not kept on the way
+            stopped = read_stop(Path(report_dir).parent / "progon") is not None
+            if result is None and (broken or (decision == DISABLED and stopped)):
+                # nothing left but why: the report cut off, or results not kept on the way of a stopped run (one that
+                # ended by itself has no result: the summary gives the tool's own error line)
                 result = model.new_mutation("stryker-net", [], model.NONE, "per-mutant", incomplete_reason=broken or (
                     "the run ended before Stryker.NET's report and its results were not kept on the way (%s)"
                     % reason))
-            if result is None and read_stop(Path(report_dir).parent / "progon") and (
+            if result is None and stopped and (
                     coverage_note([], logs + [Path(report_dir) / STREAM])
                     or _read_record(Path(report_dir) / RUNNER_RECORD) == "mtp"):
                 # a run stopped (its timeout) with no data, but what it was: the test runner progon chose, why it went
@@ -1138,18 +1140,6 @@ def read_counter(path, reason):
                               incomplete_reason=reason)
 
 
-CONCURRENCY_RE = re.compile(r"\bConcurrency: (\d+)\b")
-
-
-def concurrency(logs):
-    """The concurrency of Stryker.NET's options (its first log line, `Stryker started with options: ...`), or None."""
-    for path in logs:
-        found = CONCURRENCY_RE.search(read_stream(path))
-        if found:
-            return int(found.group(1))
-    return None
-
-
 def read_live(report_dir, export):
     """A run without Stryker.NET's JSON report: the mutants of the first HTML report (all of the plan: Pending the
     ones to test), each Pending one given the status of its event. None when there is no first report."""
@@ -1214,13 +1204,10 @@ def read_live(report_dir, export):
              and not changed and not unreadable and events_read)
     if not whole:
         problems.append("the channel of events was late or broken: a mutant without its event may have been tested")
-    caveat = None
-    if whole and stop:
-        # Stryker.NET says when a mutant's test run ends, never when one starts: the mutants under test at the stop
-        # (at most its concurrency), and a result on its way as the TERM reached curl, read as not reached
-        workers = concurrency(sorted((report_dir / "stryker" / "logs").glob("log-*.txt")))
-        caveat = ("the run was stopped: up to %s of the mutants not reached may have been under test, or had a "
-                  "result on its way, at the stop" % (workers or "the run's concurrency (not in its log)"))
+    # Stryker.NET says when a mutant's test run ends, never when one starts, may test several mutants in one test
+    # session, and sends results it queued while no reader was connected; the stop reaches curl and Stryker.NET
+    # together: some mutants without an event may have been under test, or had a result on its way, at the stop
+    caveat = whole and bool(stop)
     for mutant in mutants:
         if mutant["status"] != "Pending" or mutant["id"] in lost:
             continue
@@ -1236,7 +1223,9 @@ def read_live(report_dir, export):
             # with the channel whole from the start an untested mutant has no event; with gaps its result is not known
             mutant["pendingReason"] = "not reached" if whole else "result lost"
     if caveat and any(m.get("pendingReason") == "not reached" for m in mutants):
-        problems.append(caveat)  # said only when a mutant is left not reached
+        # said only when a mutant is left not reached; no bound: neither the concurrency nor the data gives one
+        problems.append("the run was stopped: some of the mutants not reached may have been under test, or had a "
+                        "result on its way, at the stop")
     pending = any(m["status"] == "Pending" for m in mutants)
     return model.new_mutation(
         "stryker-net", mutants, model.PARTIAL if pending or problems else model.COMPLETE, "per-mutant",
@@ -1589,7 +1578,10 @@ def run_test_projects(profile, files, src):
         roles = [(member, is_test(member)) for member in members if member.is_file()]
         tests = [m for m, test in roles if test]
         selected = {p.resolve() for p in kept([m for m, test in roles if test is False], fragment)}
-        return [t for t in tests if selected & set(_project_references(t))]
+        references = {t: set(_project_references(t, src)) for t in tests}
+        if any(None in refs for refs in references.values()):
+            return []  # a reference progon cannot resolve: it cannot tell what the run tests
+        return [t for t in tests if selected & references[t]]
     declared, _ = option_values(profile.options.get("args") or [], TEST_PROJECT_OPTION)
     if not declared:
         declared = [p for p in section.get("test-projects") or [] if isinstance(p, str)]
@@ -1604,7 +1596,9 @@ def run_test_projects(profile, files, src):
     else:
         tests = own(workdir, (".csproj", ".fsproj"))
         tests = tests if len(tests) == 1 else []
-    references = {t: set(_project_references(t)) for t in tests}
+    references = {t: set(_project_references(t, src)) for t in tests}
+    if any(None in refs for refs in references.values()):
+        return []  # a reference progon cannot resolve: it cannot tell what Stryker.NET mutates
     candidates = kept(sorted({r for refs in references.values() for r in refs
                               if src.resolve() in r.parents and r.is_file() and is_test(r) is False}), fragment)
     if len(candidates) > 1:
@@ -1651,27 +1645,15 @@ def _source_root(files):
 
 
 def _conditional(element, ancestors):
-    return element.get("Condition") is not None or ancestors
+    """Whether an MSBuild element is under a condition: a Condition on it or around it, or a branch of a Choose
+    (`When`, and `Otherwise`, which has no Condition of its own but is the case where the others are false)."""
+    return (ancestors or element.get("Condition") is not None
+            or element.tag.rsplit("}", 1)[-1] in ("When", "Otherwise"))
 
 
-def _project_references(project):
-    """The resolved paths of the projects `project` (a project file) references by a ProjectReference with no Condition
-    on it or an element around it (a conditional one may be off in the build Stryker.NET runs)."""
-    try:
-        root = ET.parse(project).getroot()
-    except (SyntaxError, OSError):
-        return []
-    found = []
-
-    def walk(element, conditional):
-        conditional = _conditional(element, conditional)
-        if element.tag.rsplit("}", 1)[-1] == "ProjectReference" and element.get("Include") and not conditional:
-            found.append((project.parent / element.get("Include").replace("\\", "/")).resolve())
-        for child in element:
-            walk(child, conditional)
-
-    walk(root, False)
-    return found
+def _project_references(project, src):
+    """The resolved paths of the projects every build of `project` references (`_unconditional`)."""
+    return _unconditional(project, src)[2]
 
 
 def unconditional_packages(project, src):
@@ -1680,14 +1662,16 @@ def unconditional_packages(project, src):
 
 
 def _unconditional(project, src):
-    """(lower-case names of the packages every build of `project` references, {property: bool} of its IsTestProject
-    and IsTestingPlatformApplication that every build sets): a PackageReference Include, or such a property, with no
-    Condition on it
-    or an element around it, in the project, its Directory.Build.props and .targets, and the files they import by a
-    plain relative path in `src` with no Condition on the Import or around it, the last value of the property winning
-    (a conditional one may be off in the build Stryker.NET runs, and progon evaluates no condition)."""
+    """(lower-case names of the packages and project SDKs every build of `project` references, {property: bool} of
+    its IsTestProject and IsTestingPlatformApplication that every build sets, the resolved paths of the projects every
+    build references, None for one progon cannot resolve): a PackageReference Include, an SDK (`<Project Sdk>`, `<Sdk Name>`, `<Import Sdk>`, without its
+    version), such a property or a ProjectReference Include (relative to the project, as MSBuild evaluates an item),
+    with no condition on it or around it (`_conditional`), in the project, its Directory.Build.props and .targets, and
+    the files they import by a plain relative path in `src` with no condition on the Import or around it, the last
+    value of a property winning (a conditional one may be off in the build Stryker.NET runs, and progon evaluates no
+    condition)."""
     from .dotnet import _directory_files, _inside
-    names, seen, properties = set(), set(), {}
+    names, seen, properties, references = set(), set(), {}, []
 
     def visit(path):
         path = Path(os.path.normpath(path))
@@ -1700,13 +1684,30 @@ def _unconditional(project, src):
             return
         walk(root, False, path)
 
+    def sdks(value):
+        names.update(n.strip().split("/", 1)[0].strip().lower() for n in (value or "").split(";") if n.strip())
+
     def walk(element, conditional, path):
         conditional = _conditional(element, conditional)
         tag = element.tag.rsplit("}", 1)[-1]
-        if not conditional and tag == "PackageReference" and element.get("Include"):
-            names.update(n.strip().lower() for n in element.get("Include").split(";") if n.strip())
-        if not conditional and tag in ("IsTestProject", "IsTestingPlatformApplication"):
-            properties[tag] = (element.text or "").strip().lower() == "true"
+        if not conditional:
+            if tag == "PackageReference" and element.get("Include"):
+                names.update(n.strip().lower() for n in element.get("Include").split(";") if n.strip())
+            elif tag == "ProjectReference" and element.get("Include"):
+                # one with a property, an item or a metadata in it is None: progon evaluates none of them
+                references.extend(None if any(m in n for m in ("$(", "@(", "%(")) else
+                                  (project.parent / n.strip().replace("\\", "/")).resolve()
+                                  for n in element.get("Include").split(";") if n.strip())
+            elif tag in ("IsTestProject", "IsTestingPlatformApplication"):
+                value = (element.text or "").strip()
+                if value:  # an empty value leaves it unset, for MSBuild and for Stryker.NET
+                    properties[tag] = value.lower() == "true"
+                else:
+                    properties.pop(tag, None)
+            elif tag == "Project":
+                sdks(element.get("Sdk"))
+            elif tag in ("Sdk", "Import") and (element.get("Name") or element.get("Sdk")):
+                sdks(element.get("Name") if tag == "Sdk" else element.get("Sdk"))
         target = element.get("Project") if tag == "Import" else None
         if not conditional and target and "$(" not in target and "*" not in target:
             imported = Path(os.path.normpath(path.parent / target.replace("\\", "/")))
@@ -1719,35 +1720,33 @@ def _unconditional(project, src):
     for path in (directory.get("Directory.Build.props"), project, directory.get("Directory.Build.targets")):
         if path is not None:
             visit(path)
-    return names, properties
+    return names, properties, references
 
 
 # the packages whose build sets IsTestProject (Microsoft.NET.Test.Sdk, MSTest.Sdk) or IsTestingPlatformApplication
-# (TUnit, xUnit v3's runner), and those Stryker.NET itself takes for a test project's (its KnownTestPackages)
-TEST_PROJECT_PACKAGES = ("microsoft.net.test.sdk", "mstest.sdk", "tunit", "tunit.engine", "xunit.v3",
-                         "mstest.testframework", "xunit", "nunit")
-TEST_PROJECT_PACKAGE_RE = re.compile(r"^xunit\.v3\.mtp-v\d+$")
+# (TUnit, xUnit v3's core, which xunit.v3 brings; a library takes xunit.v3.extensibility.core), and those Stryker.NET
+# itself takes for a test project's (its KnownTestPackages)
+TEST_PROJECT_PACKAGES = ("microsoft.net.test.sdk", "mstest.sdk", "tunit", "tunit.engine", "mstest.testframework",
+                         "xunit", "nunit")
 
 
 def is_test_project(project, src):
     """Whether every build of `project` is a test project, as Stryker.NET 5.2.0 tells one (IsTestProject of its
     analyzer results), as far as progon can tell without MSBuild: IsTestingPlatformApplication true, else
-    IsTestProject when set, else a reference to a package of TEST_PROJECT_PACKAGES, each one unconditional
-    (`_unconditional`: a test package only under a Condition leaves a product a product; xUnit v3's core alone, a
-    library's package, does not make one), and a project `dotnet test` would run (dotnet's `project_runner`). None when
-    it cannot be read."""
-    from .dotnet import project_runner
+    IsTestProject when set, else a reference to a package (or the project SDK) of TEST_PROJECT_PACKAGES or of xUnit v3
+    (XUNIT_V3_PACKAGE_RE), each one unconditional (`_unconditional`: a test package only under a Condition leaves a
+    product a product). None when the project file cannot be read."""
+    from .dotnet import XUNIT_V3_PACKAGE_RE
     try:
-        if project_runner(project, src) is None:
-            return False
-    except (UsageError, SyntaxError, OSError):  # SyntaxError: ElementTree's ParseError
+        ET.parse(project)
+    except (SyntaxError, OSError):  # SyntaxError: ElementTree's ParseError
         return None
-    packages, properties = _unconditional(project, src)
+    packages, properties, _ = _unconditional(project, src)
     if properties.get("IsTestingPlatformApplication"):
         return True
     if "IsTestProject" in properties:
         return properties["IsTestProject"]
-    return any(p in TEST_PROJECT_PACKAGES or TEST_PROJECT_PACKAGE_RE.match(p) for p in packages)
+    return any(p in TEST_PROJECT_PACKAGES or XUNIT_V3_PACKAGE_RE.match(p) for p in packages)
 
 
 def run_test_frameworks(profile, files, src):

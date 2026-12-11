@@ -55,6 +55,7 @@ function skip(    c, next_c, end) {
 }
 
 END {
+    sub(/^\357\273\277/, "", text)  # a UTF-8 byte order mark, which Stryker.NET's reader skips
     n = length(text)
     pos = 1
     depth = 0       # open objects and arrays
@@ -67,8 +68,12 @@ END {
         if (pos > n) break
         c = substr(text, pos, 1)
         if (c == "{" || c == "[") {
-            if (c == "{" && depth == 1 && kind[1] == "{" && key == "stryker-config") config = depth + 1
+            if (c == "{" && depth == 1 && kind[1] == "{" && key == "stryker-config") {
+                config = depth + 1
+                found = ""  # a repeated stryker-config replaces the one before
+            }
             if (config && depth == config && key == "test-runner") found = ""  # an object or an array sets none
+            if (c == "[" && depth == 1 && key == "stryker-config") found = ""
             depth++
             kind[depth] = c
             expect_key = (c == "{")
@@ -89,12 +94,17 @@ END {
         if (c == "\"") {
             if (!read_string()) break
             if (expect_key) { key = token; expect_key = 0; continue }
+            if (depth == 1 && key == "stryker-config") found = ""
             if (config && depth == config && key == "test-runner") found = "string"
             continue
         }
-        # a literal or a number: null and the others set no runner
+        # a literal or a number: null and the others set no runner; a repeated stryker-config that is no object
+        # replaces the one before
         if (config && depth == config && key == "test-runner") found = ""
+        if (depth == 1 && key == "stryker-config") found = ""
+        start = pos
         while (pos <= n && index(" \t\r\n,:]}/", substr(text, pos, 1)) == 0) pos++
+        if (pos == start) pos++  # a character that is no JSON (a lone `/`): Stryker.NET refuses the file itself
     }
     if (found != "") print found
 }

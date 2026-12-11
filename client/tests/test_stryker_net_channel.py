@@ -275,6 +275,9 @@ class TestRunnerTest(unittest.TestCase):
                 argv = self.argv(directory)
                 self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
+                # a run with no data says it only when it was stopped (else the tool's error line does)
+                (report.parent / "progon").mkdir(exist_ok=True)
+                (report.parent / "progon" / "stop.txt").write_text("20\trunning\n")
                 notes = [n for n in StrykerNetAdapter().collect(report, {}, {"targets": []})[2]["notes"]
                          if "test runner mtp" in n]
                 self.assertEqual(len(notes), 1)
@@ -318,8 +321,11 @@ class TestRunnerTest(unittest.TestCase):
                        '{"test-runner": "vstest", "stryker-config": {}}',
                        '{"stryker-config": {"thresholds": {"test-runner": "vstest"}}}',
                        '{"stryker-config": {"Test-Runner": "vstest"}}',
-                       # the last of a repeated property counts
-                       '{"stryker-config": {"test-runner": "vstest", "test-runner": null}}'):
+                       # the last of a repeated property counts, a repeated stryker-config too
+                       '{"stryker-config": {"test-runner": "vstest", "test-runner": null}}',
+                       '{"stryker-config": {"test-runner": "vstest"}, "stryker-config": {}}',
+                       # not JSON: Stryker.NET says so itself, the runner does not wait on it
+                       '{"stryker-config": {/}}'):
             with self.subTest(config=config):
                 directory, report = self.run_fragment(config=config, selection=self.MTP)
                 argv = self.argv(directory)
@@ -330,7 +336,9 @@ class TestRunnerTest(unittest.TestCase):
         for config in ('{"stryker-config": {"project": "http://x/*y", "test-runner": "vstest"}}',
                        # a name with an escape, as Stryker.NET decodes it
                        '{"stryker-config": {"test\\u002drunner": "vstest"}}',
-                       '{"stryker-config": {"a": "q\\"uote", "test-runner": "vstest"}}'):
+                       '{"stryker-config": {"a": "q\\"uote", "test-runner": "vstest"}}',
+                       # a byte order mark, which Stryker.NET's reader skips
+                       '\ufeff{"stryker-config": {"test-runner": "vstest"}}'):
             with self.subTest(config=config):
                 directory, report = self.run_fragment(config=config, selection=self.MTP)
                 self.assertNotIn("--test-runner", self.argv(directory))

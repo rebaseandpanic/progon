@@ -1218,19 +1218,15 @@ class SnetChannelStateTest(SnetCase):
         self.assertEqual(model.completeness(mutation), "complete")
         self.assertNotIn("stopped", mutation.get("incomplete_reason") or "")
 
-    def test_a_stopped_run_says_how_many_not_reached_may_have_been_under_test(self):
-        # Stryker.NET says when a mutant's test run ends, never when one starts: up to its concurrency were under test
+    def test_a_stopped_run_says_some_not_reached_may_have_been_under_test(self):
+        # Stryker.NET says when a mutant's test run ends, never when one starts, and may test several in one session:
+        # no number is known
         report = self.report(SNET / "channel-drop", log="connect 1\nexit 143 20\n")
         (report.parent / "progon").mkdir()
         (report.parent / "progon" / "stop.txt").write_text("20\trunning\n")
         reason = self.collect(report)["incomplete_reason"]
-        self.assertIn("up to the run's concurrency (not in its log) of the mutants not reached", reason)
-        logs = report / "stryker" / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        (logs / "log-20261211.txt").write_text("[DBG] Stryker started with options: StrykerOptions { Concurrency: 3, "
-                                               "TestRunner: Mtp }\n")
-        self.assertIn("up to 3 of the mutants not reached may have been under test", self.collect(report)[
-            "incomplete_reason"])
+        self.assertIn("the run was stopped: some of the mutants not reached may have been under test, or had a result "
+                      "on its way, at the stop", reason)
 
     def test_an_exit_that_is_not_the_stop_s_is_a_break(self):
         cases = {"before the stop": ("connect 1\nexit 143 19\n", 20),
@@ -1287,6 +1283,7 @@ class SnetChannelStateTest(SnetCase):
         self.assertIn("curl is not in the image", mutation["incomplete_reason"])
         self.assertFalse(mutation.get("notes"))  # the reason is the one line
         (report.parent / "progon" / "mutants.tsv").unlink()
+        (report.parent / "progon" / "stop.txt").write_text("20\trunning\n")  # stopped: with no data, says why
         mutation = self.collect(report)  # nothing left but why
         self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
         self.assertIn("curl is not in the image", mutation["incomplete_reason"])
@@ -1473,7 +1470,8 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         self.assertEqual(self.choose(workdir=".", args=["-tp", "Calc.Tests"]), "mtp")
         props = ('<Project><ItemGroup><PackageReference Include="xunit.v3.core" Version="4.0.1" /></ItemGroup>'
                  '</Project>')
-        self.assertEqual(self.choose(self.XUNIT2, files={"Directory.Build.props": props}), "mtp")
+        # (next to the test project: one at the root would make the product a test project too)
+        self.assertEqual(self.choose(self.XUNIT2, files={"Calc.Tests/Directory.Build.props": props}), "mtp")
         # the solution of the args, the config's, or the one of a workdir without project files: its test projects
         sln = {"V3.sln": self.MIX["All.sln"].rsplit("Project(", 1)[0]}
         self.assertEqual(self.choose(workdir=".", files=sln), "mtp")
@@ -1613,6 +1611,55 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
         sln = self.MIX["All.sln"].rsplit("Project(", 1)[0].rstrip("\n")
         self.assertEqual(self.choose(workdir=".", files={"Directory.Build.props": props, "V3.sln": sln}), "mtp")
 
+    def test_an_mstest_sdk_project_is_a_test_project_of_the_mix(self):
+        # the test SDK of the project element, no PackageReference: a VSTest test project next to the xUnit v3 one
+        files = {k: v for k, v in self.legacy_split().items() if not k.endswith(".sln")}
+        files["Legacy.Tests/Legacy.Tests.csproj"] = (
+            '<Project Sdk="MSTest.Sdk/4.0.0"><PropertyGroup><UseVSTest>true</UseVSTest></PropertyGroup>'
+            '<ItemGroup><ProjectReference Include="../Calc/Calc.csproj" /></ItemGroup></Project>')
+        with self.assertRaises(UsageError):
+            self.choose(workdir=".", files=files, args=["-p", "Calc.csproj", "-tp", "Calc.Tests/Calc.Tests.csproj",
+                                                        "-tp", "Legacy.Tests/Legacy.Tests.csproj"])
+
+    def test_a_project_reference_an_import_brings_counts(self):
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text()
+        moved = project.replace('<ProjectReference Include="../Calc/Calc.csproj" />', "").replace(
+            "</Project>", '  <Import Project="Refs.props" />\n</Project>')
+        refs = '<Project><ItemGroup><ProjectReference Include="../Calc/Calc.csproj" /></ItemGroup></Project>'
+        self.assertEqual(self.choose(files={"Calc.Tests/Calc.Tests.csproj": moved, "Calc.Tests/Refs.props": refs}),
+                         "mtp")
+
+    def test_a_project_only_on_the_xunit_package_is_a_test_project_of_the_mix(self):
+        # Stryker.NET's own test packages make a test project, with no runner package dotnet would know
+        files = {k: v for k, v in self.legacy_split().items() if not k.endswith(".sln")}
+        files["Legacy.Tests/Legacy.Tests.csproj"] = (
+            '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="xunit" Version="2.9.2" />'
+            '<ProjectReference Include="../Calc/Calc.csproj" /></ItemGroup></Project>')
+        with self.assertRaises(UsageError):
+            self.choose(workdir=".", files=files, args=["-p", "Calc.csproj", "-tp", "Calc.Tests/Calc.Tests.csproj",
+                                                        "-tp", "Legacy.Tests/Legacy.Tests.csproj"])
+
+    def test_a_project_reference_progon_cannot_resolve_decides_nothing(self):
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            '<ProjectReference Include="../Calc/Calc.csproj" />',
+            '<ProjectReference Include="../Calc/Calc.csproj" /><ProjectReference Include="$(Shared)/Lib.csproj" />')
+        self.assertIsNone(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project}))
+
+    def test_an_empty_is_test_project_is_unset(self):
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            "</Project>", "  <PropertyGroup><IsTestProject></IsTestProject></PropertyGroup>\n</Project>")
+        self.assertEqual(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project}), "mtp")
+
+    def test_a_branch_of_a_choose_is_conditional(self):
+        # xunit in the When, xunit.v3 in the Otherwise: a Debug build is on xUnit v2, a Release one on v3
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            '<PackageReference Include="xunit.v3" Version="4.0.1" />', "").replace(
+            "</Project>", '  <Choose>\n    <When Condition="\'$(Configuration)\' == \'Debug\'"><ItemGroup>'
+                          '<PackageReference Include="xunit" Version="2.9.2" /></ItemGroup></When>\n'
+                          '    <Otherwise><ItemGroup><PackageReference Include="xunit.v3" Version="4.0.1" />'
+                          '</ItemGroup></Otherwise>\n  </Choose>\n</Project>')
+        self.assertIsNone(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project}))
+
     def test_an_xunit_v3_reference_under_a_condition_is_not_counted(self):
         # an xUnit v2 project with xUnit v3 only for an opt-in build: progon evaluates no condition
         project = (SAMPLES / "dotnet-mutation" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
@@ -1729,6 +1776,23 @@ class SnetCoverageTest(unittest.TestCase):
         # nothing said, no result made up
         (directory / stryker_net.STREAM).write_text("Stryker.NET started\n")
         self.assertIsNone(StrykerNetAdapter().collect(directory, {}, {"targets": []})[2])
+
+    def test_a_run_without_the_channel_that_ended_by_itself_keeps_the_tool_s_error(self):
+        from progon.adapters import stryker_net
+        from progon.adapters.base import CHANNEL_FILE
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        directory = base / "stryker-net"
+        directory.mkdir()
+        (directory / CHANNEL_FILE).write_text("disabled: curl is not in the image\n")
+        (directory / stryker_net.STREAM).write_text("error CS1002: ; expected\n")
+        # no result: the summary gives the build's error line
+        self.assertIsNone(StrykerNetAdapter().collect(directory, {}, {"targets": []})[2])
+        (base / "progon").mkdir()
+        (base / "progon" / "stop.txt").write_text("20\trunning\n")
+        mutation = StrykerNetAdapter().collect(directory, {}, {"targets": []})[2]
+        self.assertEqual(mutation["completeness"], model.NONE)
+        self.assertIn("not kept on the way", mutation["incomplete_reason"])
 
     def test_a_captured_coverage_says_nothing(self):
         mutation = self.collect(FIXTURES / "stryker-net-xunit3" / "mtp")

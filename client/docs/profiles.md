@@ -1450,8 +1450,9 @@ Notes per tool:
   data partial with the reason. A run stopped (its timeout, a cancel) sends the reader TERM with Stryker.NET: its end
   by TERM at or after the runner's stop (`results/progon/stop.txt`) is no break; another signal (a KILL for memory)
   stays one. Stryker.NET says when a mutant's test run ends, never when one starts, and the stop reaches curl and
-  Stryker.NET together: the data of a stopped run with mutants not reached says that up to its concurrency (from
-  Stryker.NET's log) of them may have been under test, or had a result on its way, at the stop. The response headers kept are the first connection's. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
+  Stryker.NET together (and Stryker.NET may test several mutants in one test session, and sends results it queued
+  while no reader was connected): the data of a stopped run with mutants not reached says that some of them may have
+  been under test, or had a result on its way, at the stop; no number of them is known. The response headers kept are the first connection's. R, the results reused, is 0 without `--baseline`; with it R is unknown (Stryker.NET
   does not say which results its baseline gave), and one line says so. Without the channel (no `curl`, another
   version, the project's own reporters) a run
   that dies before its report leaves the live counter, or no data. Otherwise the run is as before, with one line. The
@@ -1482,11 +1483,13 @@ Notes per tool:
   `workdir`), else the only one, else the one every test project references (else it stops, and progon chooses
   nothing). Either way the run's test projects are those that reference a project it mutates; one that references none
   is left out (Stryker.NET may match it by an assembly reference). progon evaluates no MSBuild condition: a
-  ProjectReference, a PackageReference, an `IsTestProject` or an Import with a Condition on it or around it does not
-  count, so a project is a test project only when every build of it is one, as Stryker.NET tells one:
-  `IsTestingPlatformApplication` true, else `IsTestProject` when set, else a package that makes one
-  (Microsoft.NET.Test.Sdk, MSTest.Sdk, MSTest.TestFramework, xunit, xunit.v3, NUnit, TUnit; xunit.v3.core alone is a
-  library's). A test project
+  ProjectReference, a PackageReference, a project SDK, an `IsTestProject` or an Import with a Condition on it or
+  around it, or in a branch of a `Choose` (`When`, `Otherwise`), does not count (what an unconditional Import brings
+  does, a ProjectReference relative to the project; one whose path has a property in it leaves progon choosing no
+  runner), so a project is a test project only when every build of it is one, as Stryker.NET tells one:
+  `IsTestingPlatformApplication` true, else `IsTestProject` when set to a value, else a package that makes one
+  (Microsoft.NET.Test.Sdk, MSTest.Sdk, also as the project's SDK, MSTest.TestFramework, xunit, xunit.v3 or its core,
+  NUnit, TUnit; a library on xUnit v3 takes xunit.v3.extensibility.core). A test project
   on xUnit v3 (a PackageReference to `xunit.v3`, `xunit.v3.core` or `xunit.v3.mtp-v<N>`, in the project, the
   Directory.Build files MSBuild reads with it, or what they import) is a program xunit.runner.visualstudio starts
   outside VSTest's test host, where Stryker.NET reaches neither its coverage nor the active mutant: every mutant would
@@ -1497,8 +1500,9 @@ Notes per tool:
   Stryker.NET refuses it in solution mode). A `--test-runner`/`-t` in `args` or `command`, or a `test-runner` string
   in the config of the sources (`null` chooses none) keeps its own choice, without the refusal; a config a `prepare`
   step writes is read only on the VM, after the refusal, and keeps its choice there: a string `test-runner` of the
-  `stryker-config` object of a JSON config, read as Stryker.NET reads it (comments skipped, names case-sensitive and
-  with their escapes decoded, the last of a repeated one), or a `test-runner:` line of a value in a YAML one. A
+  `stryker-config` object of a JSON config, read as Stryker.NET reads it (a byte order mark and comments skipped,
+  names case-sensitive and with their escapes decoded, the last of a repeated one; text that is not JSON sets none,
+  and Stryker.NET refuses it), or a `test-runner:` line of a value in a YAML one. A
   dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet tool list --local`, with the command `dotnet stryker`
   only) stops the run before Stryker.NET starts, naming the version to install: the summary's failure line says so
   (`results/stryker-net/stryker-net-runner.txt`, `mtp` or `config`, is written only when Stryker.NET starts).
