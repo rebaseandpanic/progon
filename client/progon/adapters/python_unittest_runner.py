@@ -92,13 +92,6 @@ def _plain_id(test):
     return None
 
 
-if FACTS:
-    try:
-        _write({"kind": "start", "proc": PROC, "file": _file()})
-    except Exception:
-        FACTS = None
-
-
 class FactsResult(unittest.TextTestResult):
     _runs = 0
 
@@ -207,18 +200,31 @@ class FactsResult(unittest.TextTestResult):
                          text=self._last_text(entries, subtest))
 
 
-try:
-    unittest.TextTestRunner.resultclass = FactsResult
-except Exception:  # unittest as it is, without records
-    FACTS = None
+def main():
+    global FACTS
+    if FACTS:
+        try:
+            _write({"kind": "start", "proc": PROC, "file": _file()})
+        except Exception:
+            FACTS = None
+    try:
+        unittest.TextTestRunner.resultclass = FactsResult
+    except Exception:  # unittest as it is, without records
+        FACTS = None
+    if len(sys.argv) > 2 and sys.argv[1] == "--file":
+        path = sys.argv[2]
+        sys.argv = [path] + sys.argv[3:]
+        sys.path[0] = os.path.dirname(os.path.abspath(path))  # as `python FILE` puts it
+        # Python runs a script by its absolute path (its __file__ and its tracebacks' file name); argv[0] stays as
+        # given
+        runpy.run_path(os.path.abspath(path), run_name="__main__")
+    else:
+        sys.argv[0] = "python -m unittest"
+        sys.path[0] = ""  # as `python -m unittest` puts it: the current directory
+        unittest.main(module=None)
 
-if len(sys.argv) > 2 and sys.argv[1] == "--file":
-    path = sys.argv[2]
-    sys.argv = [path] + sys.argv[3:]
-    sys.path[0] = os.path.dirname(os.path.abspath(path))  # as `python FILE` puts it
-    # Python runs a script by its absolute path (its __file__ and its tracebacks' file name); argv[0] stays as given
-    runpy.run_path(os.path.abspath(path), run_name="__main__")
-else:
-    sys.argv[0] = "python -m unittest"
-    sys.path[0] = ""  # as `python -m unittest` puts it: the current directory
-    unittest.main(module=None)
+
+# Only when run as the program: a child that multiprocessing starts with "spawn" (or "forkserver") imports the main
+# module again by its path as __mp_main__, and must find nothing to run here, as with `python -m unittest`
+if __name__ == "__main__":
+    main()

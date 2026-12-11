@@ -482,6 +482,31 @@ class UnittestRunnerTest(unittest.TestCase):
                 self.assertTrue(any(frame[0] == str(root / "src" / "tests" / fact["id"].split(".")[0]) + ".py"
                                     for frame in fact["frames"]), fact["frames"])
 
+    def test_a_spawned_child_runs_its_target_and_not_the_tests_again(self):
+        # multiprocessing's "spawn" imports the main module again by its path: the runner must run nothing then
+        spawn = ("import multiprocessing, os, unittest\n"
+                 "def mark(path):\n"
+                 "    open(path, 'w').write('ran')\n"
+                 "class T(unittest.TestCase):\n"
+                 "    def test_child(self):\n"
+                 "        path = os.path.abspath('child.mark')\n"
+                 "        child = multiprocessing.get_context('spawn').Process(target=mark, args=(path,))\n"
+                 "        child.start()\n"
+                 "        child.join(60)\n"
+                 "        self.assertEqual(child.exitcode, 0)\n"
+                 "        self.assertEqual(open(path).read(), 'ran')\n")
+        for case, args in (("discover", ["discover", "-p", "*_test.py", "-v"]),
+                           ("names", ["sp_test.T.test_child", "-v"])):
+            with self.subTest(case):
+                root = self.project({"sp_test.py": spawn})
+                facts = root / "facts.jsonl"
+                run = self.run_runner(root, args, facts)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stderr.count("Ran 1 test"), 1, run.stderr)
+                records = [json.loads(line) for line in facts.read_text().splitlines()]
+                self.assertEqual([r["kind"] for r in records], ["start", "outcome", "done"])
+                self.assertEqual(records[1]["outcome"], "pass")
+
     def test_each_outcome_is_recorded_and_a_run_says_how_many(self):
         root = self.project({"o_test.py": (
             "import unittest\n"
