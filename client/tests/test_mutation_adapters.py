@@ -1225,6 +1225,19 @@ class SnetChannelStateTest(SnetCase):
             "Stryker.NET's per-test coverage capture of 4736 tests")
         self.assertIsNone(adapter.quiet_phase("test: [21:42:01 INF] Starting MTP initial test run"))
         self.assertIsNone(adapter.quiet_phase(None))
+        phase = "Stryker.NET's per-test coverage capture of 9 tests"
+        self.assertEqual(adapter.quiet_phase("test: [21:42:01 INF] Capturing per-test-in-isolation coverage for 9 "
+                                             "tests"), phase)
+        # a test's warning inside it keeps it, as does a read with no line
+        self.assertEqual(adapter.quiet_phase("test: [22:01:13 WRN] r1: Test run timed out while capturing per-test "
+                                             "coverage for T1; marking as Dubious", phase), phase)
+        self.assertEqual(adapter.quiet_phase(None, phase), phase)
+        # its end line, the mutants' plan or another stage ends it (the lines of the MTP sample's log)
+        log = (FIXTURES / "stryker-net-xunit3" / "mtp" / "stream.log").read_text().splitlines()
+        end = next(line for line in log if "coverage capture complete" in line)
+        self.assertIsNone(adapter.quiet_phase("test: " + end, phase))
+        self.assertIsNone(adapter.quiet_phase("test: [21:23:03 INF] 18    total mutants will be tested", phase))
+        self.assertIsNone(adapter.quiet_phase("finalize: copying the report", phase))
 
     def test_a_stopped_run_says_some_not_reached_may_have_been_under_test(self):
         # Stryker.NET says when a mutant's test run ends, never when one starts, and may test several in one session:
@@ -1652,6 +1665,22 @@ class SnetTestRunnerChoiceTest(unittest.TestCase):
             '<ProjectReference Include="../Calc/Calc.csproj" />',
             '<ProjectReference Include="../Calc/Calc.csproj" /><ProjectReference Include="$(Shared)/Lib.csproj" />')
         self.assertIsNone(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project}))
+
+    def test_a_project_reference_removed_or_excluded_decides_nothing(self):
+        # MSBuild may take away a reference a Directory.Build file adds: progon evaluates no item operation
+        props = '<Project><ItemGroup><ProjectReference Include="../Calc/Calc.csproj" /></ItemGroup></Project>'
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            '<ProjectReference Include="../Calc/Calc.csproj" />', '<ProjectReference Remove="../Calc/Calc.csproj" />'
+            '<ProjectReference Include="../Calc/Calc.csproj" />')
+        self.assertIsNone(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project,
+                                             "Calc.Tests/Directory.Build.props": props}))
+
+    def test_a_test_package_removed_or_excluded_decides_nothing(self):
+        props = '<Project><ItemGroup><PackageReference Include="xunit.v3" Version="4.0.1" /></ItemGroup></Project>'
+        project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(
+            '<PackageReference Include="xunit.v3" Version="4.0.1" />', '<PackageReference Remove="xunit.v3" />')
+        self.assertIsNone(self.choose(files={"Calc.Tests/Calc.Tests.csproj": project,
+                                             "Calc.Tests/Directory.Build.props": props}))
 
     def test_an_empty_is_test_project_is_unset(self):
         project = (SAMPLES / "dotnet-mutation-xunit3" / "Calc.Tests" / "Calc.Tests.csproj").read_text().replace(

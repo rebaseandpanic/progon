@@ -1485,8 +1485,9 @@ Notes per tool:
   is left out (Stryker.NET may match it by an assembly reference). progon evaluates no MSBuild condition: a
   ProjectReference, a PackageReference, a project SDK, an `IsTestProject` or an Import with a Condition on it or
   around it, or in a branch of a `Choose` (`When`, `Otherwise`), does not count (what an unconditional Import brings
-  does, a ProjectReference relative to the project; one whose path has a property in it leaves progon choosing no
-  runner), so a project is a test project only when every build of it is one, as Stryker.NET tells one:
+  does, a ProjectReference relative to the project; one whose path has a property in it, a ProjectReference
+  Remove or Exclude, a PackageReference Remove or Exclude of a test package, or a project file progon cannot read
+  leaves progon choosing no runner), so a project is a test project only when every build of it is one, as Stryker.NET tells one:
   `IsTestingPlatformApplication` true, else `IsTestProject` when set to a value, else a package that makes one
   (Microsoft.NET.Test.Sdk, MSTest.Sdk, also as the project's SDK, MSTest.TestFramework, xunit, xunit.v3 or its core,
   NUnit, TUnit; a library on xUnit v3 takes xunit.v3.extensibility.core). A test project
@@ -1501,14 +1502,15 @@ Notes per tool:
   in the config of the sources (`null` chooses none) keeps its own choice, without the refusal; a config a `prepare`
   step writes is read only on the VM, after the refusal, and keeps its choice there: a string `test-runner` of the
   `stryker-config` object of a JSON config, read as Stryker.NET reads it (a byte order mark and comments skipped,
-  names case-sensitive and with their escapes decoded, the last of a repeated one; text that is not JSON sets none,
-  and Stryker.NET refuses it), or a `test-runner:` line of a value in a YAML one. A
+  names case-sensitive and with their escapes decoded, the last of a repeated one; the JSON is not validated:
+  Stryker.NET refuses a file that is not JSON itself), or a `test-runner:` line of a value in a YAML one. A
   dotnet-stryker older than 4.13.0 (no `--test-runner`; `dotnet tool list --local`, with the command `dotnet stryker`
   only) stops the run before Stryker.NET starts, naming the version to install: the summary's failure line says so
   (`results/stryker-net/stryker-net-runner.txt`, `mtp` or `config`, is written only when Stryker.NET starts).
 - Stryker.NET, per-test coverage capture: with the MTP runner, Stryker.NET runs each test alone once to record
   what it covers (spread over its concurrency), and logs nothing per test at its log level: from its line
-  `Capturing per-test coverage for N tests`, `progon status` and the heartbeat say `in Stryker.NET's per-test coverage
+  `Capturing per-test coverage for N tests` (or `per-test-in-isolation`) to its line `Per-test coverage capture
+  complete` or the mutants' plan (a test's warning between them keeps it), `progon status` and the heartbeat say `in Stryker.NET's per-test coverage
   capture of N tests for 49m, which logs no progress` instead of `no progress`, `stall_timeout_seconds` does not stop
   the run, and a run its timeout stops there says `stopped during Stryker.NET's per-test coverage capture of N tests;
   give the run a larger --timeout or narrow it`. A large suite needs a timeout that covers this capture once, then the

@@ -1167,7 +1167,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
             live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"], "idle_seconds": printer.quiet})
             # a phase the tool logs nothing in: named where `no progress` would be, and no stall
-            printer.quiet_phase = adapter.quiet_phase(live["activity"])
+            printer.quiet_phase = adapter.quiet_phase(live["activity"], printer.quiet_phase)
             if printer.quiet_phase:
                 live["quiet_phase"] = outcome["quiet_phase"] = printer.quiet_phase
             else:
@@ -1537,15 +1537,17 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     error = outcome["error"]
     # The runner's own last word, exported with the results, else the last one a live read saw.
     exported = _tail(results / "progon" / "activity.txt", 1)
+    # the phase the tool logs nothing in, at the stop: from the same last activity line the reason names
+    stopped_in = adapter.quiet_phase(exported[0] if exported else activity, outcome.get("quiet_phase"))
     activity = _quiet_activity(exported[0] if exported else activity, results, adapter)
     last = "; last activity: %s" % activity if activity else ""
     quiet = outcome.get("quiet_seconds") or 0
     if run_state == "timeout":
         # how long the run had made no progress when it was stopped: a run still going, or one stuck
         still = "; %s before it" % quiet_text(quiet) if quiet >= QUIET_SHOWN_SECONDS else ""
-        if outcome.get("quiet_phase"):
+        if stopped_in:
             # stopped in a phase the tool logs nothing in: what it was doing, and what to change
-            still = "; stopped during %s; give the run a larger --timeout or narrow it" % outcome["quiet_phase"]
+            still = "; stopped during %s; give the run a larger --timeout or narrow it" % stopped_in
         stage = model.new_stage(phase or "test", "fail",
                                 ("run exceeded timeout_seconds=%d" % plan["timeout_seconds"] + still + last)[:REASON_MAX],
                                 _stage_log(results, phase or "test", adapter))

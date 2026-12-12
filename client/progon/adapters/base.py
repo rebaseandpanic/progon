@@ -240,11 +240,13 @@ class Adapter:
     # the summary, kept in the log.
     tail_noise = ()
 
-    def quiet_phase(self, activity):
-        """A phase in which the tool works and logs nothing, named from the run's activity line (`<stage>: <the last
-        line of its log>`), e.g. `Stryker.NET's per-test coverage capture of 4736 tests`; None when the line names
-        none. While a run is in one, `progon status` and the heartbeat name it where they would say `no progress`, a
-        `stall_timeout_seconds` does not stop it, and a run its timeout stops in it says so in its summary."""
+    def quiet_phase(self, activity, current=None):
+        """A phase in which the tool works and logs nothing, e.g. `Stryker.NET's per-test coverage capture of 4736
+        tests`, or None: from the run's activity line (`<stage>: <the last line of its log>`, None when there is none)
+        and `current`, the phase this returned for the read before (a line the tool writes inside the phase, such as a
+        warning, keeps it; the line of its end, or a later stage, ends it). While a run is in one, `progon status` and
+        the heartbeat name it where they would say `no progress`, a `stall_timeout_seconds` does not stop it, and a run
+        its timeout stops in it says so in its summary (asked again with the runner's last activity line)."""
         return None
 
     def environment(self, profile, ctx):

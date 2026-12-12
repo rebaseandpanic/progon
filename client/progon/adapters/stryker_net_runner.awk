@@ -2,7 +2,8 @@
 # root object has a `test-runner` property whose value is a string, nothing else. As Stryker.NET 5.2.0 reads it
 # (System.Text.Json, comments skipped): property names are case-sensitive and compared after their escapes are
 # decoded; a property out of `stryker-config` does not count; of a repeated property the last one does; `null` or
-# another value sets none. Text that is not JSON prints nothing (Stryker.NET refuses it itself).
+# another value sets none. It scans for that property and does not validate the JSON: Stryker.NET refuses a file
+# that is not JSON itself, and a character that is no JSON is passed over, so the reader always ends.
 { text = text $0 "\n" }
 
 function hexval(c) { return index("0123456789abcdef", tolower(c)) - 1 }

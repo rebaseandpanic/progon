@@ -2722,12 +2722,15 @@ class QuietRunTest(RunFlowCase):
         self.assertRegex(stage["reason"], r"^run exceeded timeout_seconds=1800; no progress for (29|30)m before it; "
                                           r"last activity: test: Running clean tests")
 
-    def quiet_phase(self, activity):
-        # an adapter that names a phase it logs nothing in: `capturing` in the activity line
-        return "the tool's capture of 9 tests" if "capturing" in (activity or "") else None
+    def quiet_phase(self, activity, current=None):
+        # an adapter that names a phase it logs nothing in: from `capturing` in the activity line, kept by a
+        # `warning`, ended by anything else
+        if "capturing" in (activity or ""):
+            return "the tool's capture of 9 tests"
+        return current if "warning" in (activity or "") else None
 
     def test_a_phase_the_tool_logs_nothing_in_is_named_and_is_no_stall(self):
-        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity: self.quiet_phase(activity)):
+        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity, current=None: self.quiet_phase(activity, current)):
             code, report, _, states = self.run_quiet([live_reply("test: capturing")], stall=600, timeout=1800)
         stage = self.failed(report)
         # the stall timeout does not stop it: its timeout does, and says in what and what to change
@@ -2741,9 +2744,41 @@ class QuietRunTest(RunFlowCase):
         self.assertNotIn("no progress for", live.status_text(states[-1]))
         self.assertFalse(any("no progress for" in line for line in self.lines))
 
+    def test_a_line_inside_the_phase_keeps_it(self):
+        lives = [live_reply("test: capturing")] * 3 + [live_reply("test: a warning")]
+        with mock.patch.object(GoAdapter, "quiet_phase",
+                               lambda adapter, activity, current=None: self.quiet_phase(activity, current)):
+            code, report, _, states = self.run_quiet(lives, stall=600, timeout=1800)
+        stage = self.failed(report)
+        self.assertNotIn("stalled", stage)
+        self.assertIn("stopped during the tool's capture of 9 tests", stage["reason"])
+        self.assertEqual(states[-1]["quiet_phase"], "the tool's capture of 9 tests")
+
+    def test_the_phase_at_the_stop_is_the_one_of_the_last_activity_the_reason_names(self):
+        # the live reads saw the phase; the runner's exported last line is after it: no phase in the reason
+        with mock.patch.object(GoAdapter, "quiet_phase",
+                               lambda adapter, activity, current=None: self.quiet_phase(activity, current)):
+            results = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
+                                  files={"progon/stop.txt": b"9\trunning\n",
+                                         "progon/activity.txt": b"test: mutants planned\n"})
+            code, report, _, _ = self.run_quiet([live_reply("test: capturing")], timeout=1800, results=results)
+        stage = self.failed(report)
+        self.assertNotIn("stopped during", stage["reason"])
+        self.assertIn("last activity: test: mutants planned", stage["reason"])
+
+    def test_a_phase_only_the_runner_s_last_line_shows_is_named_at_the_stop(self):
+        # the live reads did not see the phase, the runner's exported last line is in it
+        with mock.patch.object(GoAdapter, "quiet_phase",
+                               lambda adapter, activity, current=None: self.quiet_phase(activity, current)):
+            results = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
+                                  files={"progon/stop.txt": b"9\trunning\n",
+                                         "progon/activity.txt": b"test: capturing\n"})
+            code, report, _, _ = self.run_quiet([live_reply("test: building")], timeout=1800, results=results)
+        self.assertIn("stopped during the tool's capture of 9 tests", self.failed(report)["reason"])
+
     def test_a_phase_the_run_left_is_no_longer_named(self):
         lives = [live_reply("test: capturing")] * 5 + [live_reply("test: Running clean tests")]
-        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity: self.quiet_phase(activity)):
+        with mock.patch.object(GoAdapter, "quiet_phase", lambda adapter, activity, current=None: self.quiet_phase(activity, current)):
             code, report, _, states = self.run_quiet(lives, timeout=1800)
         stage = self.failed(report)
         self.assertIn("no progress for", stage["reason"])

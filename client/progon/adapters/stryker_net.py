@@ -240,8 +240,12 @@ def read_project_config(name, path, text=False):
     return (section, content) if text else section
 
 
-# Stryker.NET's MTP runner then runs each test alone to record what it covers, and logs nothing per test below debug
-COVERAGE_CAPTURE_RE = re.compile(r"Capturing per-test coverage for (\d+) tests")
+# Stryker.NET's MTP runner then runs each test alone (perTest, or perTestInIsolation with a new test host each) to
+# record what it covers, and logs nothing per test below debug but a warning on a test that times out or whose coverage
+# is not acknowledged; the capture ends with its own line, else the mutants' plan comes after it
+COVERAGE_CAPTURE_RE = re.compile(r"Capturing per-test(?:-in-isolation)? coverage for (\d+) tests")
+COVERAGE_CAPTURED_RE = re.compile(r"coverage capture complete|total mutants will be tested|mutants got status"
+                                  r"|Test run for \"|test coverage capture failed", re.IGNORECASE)
 
 
 class StrykerNetAdapter(MutationAdapter):
@@ -586,10 +590,20 @@ class StrykerNetAdapter(MutationAdapter):
         ] + saved
         return "\n".join(lines)
 
-    def quiet_phase(self, activity):
-        """Stryker.NET's per-test coverage capture: one test run per test, none of them logged at its log level."""
-        found = COVERAGE_CAPTURE_RE.search(activity or "")
-        return "Stryker.NET's per-test coverage capture of %s tests" % found.group(1) if found else None
+    def quiet_phase(self, activity, current=None):
+        """Stryker.NET's per-test coverage capture: one test run per test, none of them logged at its log level. It
+        starts at its line `Capturing per-test coverage for N tests` (or `per-test-in-isolation`); a line of the test
+        stage it writes while it captures (a test's warning) keeps it; its end line, the mutants' plan or a mutant's
+        test run after it, or another stage ends it."""
+        if activity is None:
+            return current
+        stage, _, line = activity.partition(": ")
+        found = COVERAGE_CAPTURE_RE.search(line)
+        if found:
+            return "Stryker.NET's per-test coverage capture of %s tests" % found.group(1)
+        if current and stage == "test" and not COVERAGE_CAPTURED_RE.search(line):
+            return current
+        return None
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports, the area the whole file. Stryker.NET keys a file by
@@ -1585,6 +1599,8 @@ def run_test_projects(profile, files, src):
             # a solution progon cannot read (its error names the dotnet adapter's options): Stryker.NET's build says why
             return []
         roles = [(member, is_test(member)) for member in members if member.is_file()]
+        if any(test is None for _, test in roles):
+            return []  # a project progon cannot read or tell test from product: it decides nothing
         tests = [m for m, test in roles if test]
         selected = {p.resolve() for p in kept([m for m, test in roles if test is False], fragment)}
         references = {t: set(_project_references(t, src)) for t in tests}
@@ -1673,14 +1689,16 @@ def unconditional_packages(project, src):
 def _unconditional(project, src):
     """(lower-case names of the packages and project SDKs every build of `project` references, {property: bool} of
     its IsTestProject and IsTestingPlatformApplication that every build sets, the resolved paths of the projects every
-    build references, None for one progon cannot resolve): a PackageReference Include, an SDK (`<Project Sdk>`, `<Sdk Name>`, `<Import Sdk>`, without its
+    build references, None for one progon cannot resolve or that a ProjectReference Remove or Exclude may take away,
+    the lower-case names a PackageReference Remove or Exclude names, under a condition or not, left out of the first): a
+    PackageReference Include, an SDK (`<Project Sdk>`, `<Sdk Name>`, `<Import Sdk>`, without its
     version), such a property or a ProjectReference Include (relative to the project, as MSBuild evaluates an item),
     with no condition on it or around it (`_conditional`), in the project, its Directory.Build.props and .targets, and
     the files they import by a plain relative path in `src` with no condition on the Import or around it, the last
     value of a property winning (a conditional one may be off in the build Stryker.NET runs, and progon evaluates no
     condition)."""
     from .dotnet import _directory_files, _inside
-    names, seen, properties, references = set(), set(), {}, []
+    names, seen, properties, references, removed = set(), set(), {}, [], set()
 
     def visit(path):
         path = Path(os.path.normpath(path))
@@ -1699,6 +1717,13 @@ def _unconditional(project, src):
     def walk(element, conditional, path):
         conditional = _conditional(element, conditional)
         tag = element.tag.rsplit("}", 1)[-1]
+        if tag == "ProjectReference" and (element.get("Remove") or element.get("Exclude")):
+            # a reference removed or excluded, under a condition or not: progon evaluates no item operation
+            references.append(None)
+        if tag == "PackageReference" and (element.get("Remove") or element.get("Exclude")):
+            # a package that may be taken away: in no build for sure
+            removed.update(n.strip().lower() for n in (element.get("Remove") or element.get("Exclude")).split(";")
+                           if n.strip())
         if not conditional:
             if tag == "PackageReference" and element.get("Include"):
                 names.update(n.strip().lower() for n in element.get("Include").split(";") if n.strip())
@@ -1729,7 +1754,7 @@ def _unconditional(project, src):
     for path in (directory.get("Directory.Build.props"), project, directory.get("Directory.Build.targets")):
         if path is not None:
             visit(path)
-    return names, properties, references
+    return names - removed, properties, references, removed
 
 
 # the packages whose build sets IsTestProject (Microsoft.NET.Test.Sdk, MSTest.Sdk) or IsTestingPlatformApplication
@@ -1744,13 +1769,16 @@ def is_test_project(project, src):
     analyzer results), as far as progon can tell without MSBuild: IsTestingPlatformApplication true, else
     IsTestProject when set, else a reference to a package (or the project SDK) of TEST_PROJECT_PACKAGES or of xUnit v3
     (XUNIT_V3_PACKAGE_RE), each one unconditional (`_unconditional`: a test package only under a Condition leaves a
-    product a product). None when the project file cannot be read."""
+    product a product). None when the project file cannot be read, or a PackageReference Remove or Exclude names a
+    test package (progon evaluates no item operation)."""
     from .dotnet import XUNIT_V3_PACKAGE_RE
     try:
         ET.parse(project)
     except (SyntaxError, OSError):  # SyntaxError: ElementTree's ParseError
         return None
-    packages, properties, _ = _unconditional(project, src)
+    packages, properties, _, removed = _unconditional(project, src)
+    if any(p in TEST_PROJECT_PACKAGES or XUNIT_V3_PACKAGE_RE.match(p) for p in removed):
+        return None  # a test package a Remove or Exclude may take away: progon evaluates no item operation
     if properties.get("IsTestingPlatformApplication"):
         return True
     if "IsTestProject" in properties:
@@ -1761,12 +1789,15 @@ def is_test_project(project, src):
 def run_test_frameworks(profile, files, src):
     """(the run's test projects on xUnit v3, its other test projects), snapshot-relative names. A test project is one
     `dotnet test` would run (`is_test_project`); on xUnit v3 when every build of it references `xunit.v3`,
-    `xunit.v3.core` or `xunit.v3.mtp-vN` (`unconditional_packages`). A project progon cannot read is left out:
-    Stryker.NET's build says why."""
+    `xunit.v3.core` or `xunit.v3.mtp-vN` (`unconditional_packages`). When progon cannot read or tell one of them
+    (`is_test_project` None), both are empty: it decides nothing, and Stryker.NET's build says what it says."""
     from .dotnet import XUNIT_V3_PACKAGE_RE
     xunit3, others = [], []
     for path in run_test_projects(profile, files, src):
-        if not is_test_project(path, src):
+        test = is_test_project(path, src)
+        if test is None:
+            return [], []  # a test project progon cannot read or tell: it decides nothing
+        if not test:
             continue
         name = path.resolve().relative_to(src.resolve()).as_posix()
         (xunit3 if any(XUNIT_V3_PACKAGE_RE.match(p) for p in unconditional_packages(path, src)) else others).append(name)
