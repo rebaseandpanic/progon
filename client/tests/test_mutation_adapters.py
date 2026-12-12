@@ -275,10 +275,19 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         (report / "stream.log").write_text((report / "stream.log").read_text() +
                                            "go: write /tmp/go-build1/b001/x: no space left on device\n")
         self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
+        # nor after it found them, before it measured one (its coverage map, built first, writes test binaries)
+        (report / "stream.log").write_text("Discovering mutants... 41 found\n" + (report / "stream.log").read_text())
+        for channel in ("enabled", "disabled: gomutants v0.7.0 is not a version whose cache progon reads (v0.7.5)"):
+            with self.subTest(channel=channel):
+                (report / "progon-channel.txt").write_text(channel + "\n")
+                self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
 
     def test_a_mutants_line_that_says_no_space_left_is_not_a_full_disk(self):
         # a mutant's change is the project's own text, which may handle ENOSPC
         self.assertIsNone(no_space_line('  [3/9] LIVED disk.go:7:9 "no space left on device" → "" (12ms)\n'))
+        # nor the source lines a multi-line change prints below its record
+        self.assertIsNone(no_space_line('  [4/9] LIVED disk.go:9:2 {\n\treturn errors.New("no space left on device")\n'
+                                        '} → {} (9ms)\n'))
         self.assertEqual(no_space_line("[3/9] KILLED a.go:1:2 x → y (1ms)\nwrite out: no space left on device\n"),
                          "write out: no space left on device")
 
@@ -5599,8 +5608,9 @@ class MutationProgressTest(unittest.TestCase):
 
     def test_a_survivor_write_that_fails_half_way_leaves_no_torn_row(self):
         # (progon-271) an append that stopped half-way on a full disk left a row without its end, and the next
-        # survivor, written once there was room again, joined it. A limit just above the rows written before lets
-        # a write start and fail in the middle of the next row.
+        # survivor, written once there was room again, joined it. A file size limit just above the rows written
+        # before lets the next row's write start and fail; a filter started on that file (no limit: space came
+        # back) writes the next survivor after the whole rows only.
         import resource
         rows = "calc.go\t5\t\t< → <=\n"
         directory = Path(tempfile.mkdtemp())
@@ -5608,17 +5618,22 @@ class MutationProgressTest(unittest.TestCase):
         (directory / "survivors.tsv").write_text(rows)
         program = directory / "progress.awk"
         program.write_text(GomutantsAdapter().progress_awk())
-        lived = "  [1/2] LIVED calc.go:9:7 > → >= (3ms)\n  [2/2] LIVED calc.go:12:3 + → - (3ms)\n"
+        limit = len(rows.encode()) + 5
 
         def limited():
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-            resource.setrlimit(resource.RLIMIT_FSIZE, (len(rows.encode()) + 5, len(rows.encode()) + 5))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
         run = ["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)]
-        subprocess.run(run, input=lived.splitlines(True)[0], capture_output=True, text=True, preexec_fn=limited,
-                       check=True)
-        self.assertEqual((directory / "survivors.tsv").read_text(), rows)
-        subprocess.run(run, input=lived.splitlines(True)[1], capture_output=True, text=True, check=True)
+        first = "  [1/3] LIVED calc.go:9:7 > → >= (3ms)\n"
+        result = subprocess.run(run, input=first, capture_output=True, text=True, preexec_fn=limited)
+        self.assertEqual((result.returncode, result.stdout), (0, first))
+        self.assertTrue((directory / "survivors.tsv").read_text().startswith(rows))
+        self.assertFalse((directory / "survivors.tsv.tmp").exists())  # the failed copy is not left on the disk
+        rest = "  [2/3] KILLED calc.go:10:1 + → - (3ms)\n  [3/3] LIVED calc.go:12:3 + → - (3ms)\n"
+        result = subprocess.run(run, input=rest, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (0, rest))
         self.assertEqual((directory / "survivors.tsv").read_text(), rows + "calc.go\t12\t\t+ → -\n")
+        self.assertEqual((directory / "mutants.tsv").read_text(), "3\t3\t1\n")
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

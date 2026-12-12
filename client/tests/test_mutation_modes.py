@@ -22,7 +22,7 @@ from unittest import mock
 from progon import cli
 from progon.cli import main
 from progon.config import load_config
-from progon.errors import EXIT_TESTS_FAILED, EXIT_USAGE
+from progon.errors import EXIT_TESTS_FAILED, EXIT_USAGE, UsageError
 from tests.prepared_runner import OBSERVE_STEP, runner_in, seen_in_prepare
 
 SAMPLES = Path(__file__).parent / "samples"
@@ -1182,22 +1182,80 @@ class StrykerNetDiffTest(ModeCase):
             "command = ", 'args = ["--config-file", "../stryker-config.json"]\ncommand = '))
         self.assertEqual(self.check()[0], 0)
 
-    def test_a_config_in_workdir_reaches_a_changing_directory_command_by_absolute_path(self):
-        # the config in workdir is the one progon reads; a command that changes into a test project with a config of
-        # its own (its baseline on) gets the workdir's by absolute path, not the other one from its own directory
+    def test_a_config_in_workdir_and_another_compete_and_the_args_choose(self):
+        # the config in workdir is the one progon reads and plans with; a command that changes into a test project
+        # with a config of its own may read that one (another unit filter, its baseline): progon does not choose
         import json
         from progon import orchestrate, script
         from progon.script import test_context
-        self.wrapped({"baseline": {"enabled": True}, "since": {"target": "main"}})
-        (self.repo / "stryker-config.json").write_text(json.dumps({"stryker-config": {"mutation-level": "Standard"}}))
+        self.wrapped({"test-case-filter": "Category=Fast"})
+        (self.repo / "stryker-config.json").write_text(json.dumps({"stryker-config": {"test-case-filter": "Category=Slow"}}))
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "root config")
+        for args in ([], ["Calc/Numbers.cs"]):
+            with self.subTest(args=args):
+                code, out, err = self.check(*args)
+                self.assertEqual(code, EXIT_USAGE, out)
+                self.assertIn("the config in workdir, stryker-config.json, competes with Calc.Tests/stryker-config.json",
+                              err)
+                self.assertIn('["--config-file", "Calc.Tests/stryker-config.json"]', err)
+        # named in the args: that file, by absolute path, its filter as it is
+        self.profile.write_text(self.profile.read_text().replace(
+            "command = ", 'args = ["--config-file", "Calc.Tests/stryker-config.json"]\ncommand = '))
         profile, adapter, selection, _ = self.resolve("Calc/Numbers.cs")
         orchestrate.prepare(load_config(), profile, adapter, selection, {})
         ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
         argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
         self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
-                         ["/work/repo/stryker-config.json"])
+                         ["/work/repo/Calc.Tests/stryker-config.json"])
+
+    def test_a_lone_config_in_workdir_reaches_a_changing_directory_command_by_absolute_path(self):
+        import json
+        from progon import orchestrate, script
+        from progon.script import test_context
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc && exec dotnet stryker \\"$@\\"", "s"]')
+        (self.repo / "Calc.Tests" / "stryker-config.json").write_text(
+            json.dumps({"stryker-config": {"mutation-level": "Standard"}}))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.feature("stryker-net")
+        profile, adapter, selection, _ = self.resolve("Calc/Numbers.cs")
+        orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+        argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
+                         ["/work/repo/Calc.Tests/stryker-config.json"])
+
+    def test_a_linked_config_the_planning_does_not_list_is_refused_on_the_snapshot(self):
+        # a symlink is no file of the planning's list (regular files only); the snapshot keeps it, and a command
+        # that changes into its directory reads the config it names
+        import json
+        from progon import orchestrate
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]')
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', ""))
+        (self.repo / "shared.json").write_text(json.dumps({"stryker-config": {"since": {"target": "main"}}}))
+        (self.repo / "Calc.Tests" / "stryker-config.json").symlink_to("../shared.json")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "linked config")
+        self.feature("stryker-net")
+        profile, adapter, selection, _ = self.resolve()
+        with self.assertRaisesRegex(UsageError, "Calc.Tests/stryker-config.json sets a since or baseline"):
+            orchestrate.prepare(load_config(), profile, adapter, selection, {})
+
+    def test_a_config_that_is_not_json_is_not_offered_as_the_args_config_file(self):
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd b && exec dotnet stryker \\"$@\\"", "s"]')
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', ""))
+        (self.repo / "a").mkdir()
+        (self.repo / "a" / "stryker-config.json").write_text("{ not json")
+        (self.repo / "b").mkdir()
+        (self.repo / "b" / "stryker-config.json").write_text('{"stryker-config": {"since": {"target": "main"}}}')
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "configs")
+        self.feature("stryker-net")
+        code, out, err = self.check()
+        self.assertEqual(code, EXIT_USAGE, out)
+        self.assertIn("a/stryker-config.json, b/stryker-config.json", err)
+        self.assertIn('["--config-file", "b/stryker-config.json"]', err)
 
     def test_a_config_progon_cannot_read_is_not_offered_as_the_args_config_file(self):
         self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]')

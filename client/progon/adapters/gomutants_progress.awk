@@ -5,6 +5,20 @@
 # where survived counts LIVED results, and appends each LIVED result to
 # P/survivors.tsv (`file<TAB>line<TAB><TAB>change`; gomutants prints the file's base name).
 
+BEGIN {
+	# the rows already there, those that end (put_survivor keeps them when it rewrites the file); a last one that
+	# does not, from a write that stopped half-way, is left out at the next survivor
+	command = "wc -l < " sh_quoted(P "/survivors.tsv") " 2>/dev/null"
+	if ((command | getline survivors_whole) <= 0)
+		survivors_whole = 0
+	close(command)
+	survivors_whole += 0
+	while ((getline row < (P "/survivors.tsv")) > 0)
+		lines++
+	close(P "/survivors.tsv")
+	survivors_torn = lines > survivors_whole
+}
+
 {
 	print
 	fflush()
@@ -36,19 +50,30 @@ function put_counter(text,    tmp) {
 	if (text == counter_written)
 		return  # unchanged: no shell started for a line that changes nothing
 	tmp = sh_quoted(P "/mutants.tsv.tmp")
+	# a copy that failed is removed: on a full disk it holds blocks the next write needs
 	if (system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
-		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv")) == 0)
+		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv") " || { rm -f " tmp "; exit 1; }") == 0)
 		counter_written = text  # a write that failed is tried again with the next line
 }
 
-# P/survivors.tsv is replaced whole too (its rows and the new one, written to a copy, then moved in): an append that
-# fails half-way on a full disk would leave a row without its end, and the next row would join it. A survivor whose
-# write fails is lost, not the rows before it.
-function put_survivor(row,    s, tmp) {
+# P/survivors.tsv gets a row appended; an append that fails may stop half-way on a full disk and leave a row without
+# its end, which the next row would join. After a failed append the file is rewritten from the rows written whole
+# before (`head`), then the new row, by a copy moved in (removed when it fails), until one such write succeeds: a
+# survivor whose write fails is lost, not the rows before it, and a reader takes only the lines that end.
+function put_survivor(row,    s, tmp, rows) {
 	s = sh_quoted(P "/survivors.tsv")
+	if (!survivors_torn && system("(printf '%s\\n' " sh_quoted(row) " >> " s ") 2>/dev/null") == 0) {
+		survivors_whole++
+		return
+	}
 	tmp = sh_quoted(P "/survivors.tsv.tmp")
-	system("(if [ -e " s " ]; then cat " s "; fi && printf '%s\\n' " sh_quoted(row) ") > " tmp " 2>/dev/null && mv -f " \
-		tmp " " s)
+	rows = survivors_whole > 0 ? "head -n " survivors_whole " " s " && " : ""
+	if (system("( (" rows "printf '%s\\n' " sh_quoted(row) ") > " tmp " && mv -f " tmp " " s ") 2>/dev/null || " \
+		"{ rm -f " tmp "; exit 1; }") == 0) {
+		survivors_whole++
+		survivors_torn = 0
+	} else
+		survivors_torn = 1
 }
 
 # `s` as one word of sh, in single quotes (a quote inside as '"'"').

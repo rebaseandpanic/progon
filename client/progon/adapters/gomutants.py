@@ -369,7 +369,12 @@ class GomutantsAdapter(MutationAdapter):
             said = "the disk under the run filled up (%s)" % full
             if result is not None and result["source"] == "final":
                 notes.append("gomutants: " + said)
-            elif result is not None or reached:
+            elif result is not None:
+                problems.append(said)
+            elif not measured_any(stream, report_dir.parent / MUTANTS_FILE):
+                # found its mutants (or not even that) and measured none: no result lost, the tool's failure
+                return tests, [], None
+            else:
                 problems.append(said)
         if result is None:
             if decision == DISABLED and reached:
@@ -439,6 +444,13 @@ def plan_size(stream):
         return int(found.group(1))
     totals = [int(m.group(2)) for m in map(PROGRESS_RE.match, stream.splitlines()) if m]
     return totals[-1] if totals else None
+
+
+def measured_any(stream, counter):
+    """Whether gomutants measured a mutant or took one's outcome from its cache: a `[N/M]` line, `N mutant outcomes
+    reused`, or the live counter (`counter`, a file); finding them (`N found`) is not."""
+    return (bool(REUSED_RE.search(stream)) or any(map(PROGRESS_RE.match, stream.splitlines()))
+            or Path(counter).is_file())
 
 
 def reached_mutants(stream, counter):
@@ -701,7 +713,9 @@ def pinned_version_notes(options):
             "counter; leave options.version out for the latest release" % (version, ", ".join(SUPPORTED_VERSIONS))]
 
 
-NO_SPACE_RE = re.compile(r"no space left on device", re.IGNORECASE)  # ENOSPC as Go and the C library say it
+# ENOSPC as Go, the C library and Python end their error lines with it (`write /x: no space left on device`,
+# `[Errno 28] No space left on device`); a line that only holds the words (source text of a mutant's change) is none
+NO_SPACE_RE = re.compile(r"[:\]]\s*no space left on device$", re.IGNORECASE)
 NO_SPACE_SHOWN = 300  # characters of that line in the report
 
 
@@ -711,8 +725,8 @@ def no_space_line(stream):
     is the project's text). The console is on that disk too, so the line
     may never have been written."""
     for line in stream.splitlines():
+        line = line.strip()
         if NO_SPACE_RE.search(line) and not PROGRESS_RE.match(line):
-            line = line.strip()
             return line if len(line) <= NO_SPACE_SHOWN else line[:NO_SPACE_SHOWN - 3] + "..."
     return None
 

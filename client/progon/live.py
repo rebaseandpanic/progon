@@ -103,7 +103,7 @@ def parse_failures(text):
 
 def parse_survivors(text):
     rows = []
-    for line in (text or "").splitlines():
+    for line in (text or "").split("\n")[:-1]:  # only a row the filter finished (a write may stop half-way)
         parts = line.split("\t")
         if len(parts) == 4 and parts[0]:
             rows.append({"file": parts[0], "line": parts[1], "mutator": parts[2], "replacement": parts[3]})

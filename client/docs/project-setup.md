@@ -326,8 +326,8 @@ installed at their latest release; `options.version = "3.10.0"` pins one; the su
 used. gomutants v0.7.3, v0.7.4 or v0.7.5 keeps each
 run's results in a cache progon reads when the run dies (`results/gomutants/gomutants-run-cache.json`, never reused);
 another version, or a `--cache` of your own in `args`, runs without it, with one line (`options.version` pinned to
-another version with progon's own install and cache: a note before the run too). A run that got to its mutants quotes
-the console's `no space left on device` line. A StrykerJS run that dies keeps the mutants tested so far when its
+another version with progon's own install and cache: a note before the run too). A run that measured a mutant quotes
+the console's `no space left on device` error line. A StrykerJS run that dies keeps the mutants tested so far when its
 config is JSON (or there is none), the command is the default one and @stryker-mutator/core is 10.1.1 (progon reads
 its event-recorder's events); otherwise one line says why not. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest
@@ -515,8 +515,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
   `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`; `--config-file` there is
   relative to `workdir`), `--mutate` in a diff or target run, a YAML `stryker-config` in any run, and a `command`
-  that changes directory (not `dotnet stryker`) while a `stryker-config.json` anywhere in the snapshot sets `since` or
-  `baseline`, unless `options.args` names it: `["--config-file", "tests/X/stryker-config.json"]`;
+  that changes directory (not `dotnet stryker`) while the config in `workdir` competes with another
+  `stryker-config.json`, or, with none in `workdir`, one anywhere in the snapshot sets `since` or `baseline`,
+  unless `options.args` names the one it reads: `["--config-file", "tests/X/stryker-config.json"]`;
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs, named targets
   weighed by the source lines they take: a gomutants pattern its packages', a StrykerJS or Stryker.NET glob its
   files', a range or span its lines; a run estimated

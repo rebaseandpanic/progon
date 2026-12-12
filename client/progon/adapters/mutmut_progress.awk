@@ -73,8 +73,9 @@ function put_counter(text,    tmp) {
 	if (text == counter_written)
 		return  # unchanged: no shell started for a line that changes nothing
 	tmp = sh_quoted(P "/mutants.tsv.tmp")
+	# a copy that failed is removed: on a full disk it holds blocks the next write needs
 	if (system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
-		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv")) == 0)
+		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv") " || { rm -f " tmp "; exit 1; }") == 0)
 		counter_written = text  # a write that failed is tried again with the next line
 }
 
