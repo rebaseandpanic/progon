@@ -17,7 +17,6 @@ credentialed handle of an acquired grant.
 """
 
 import base64
-import errno
 import json
 import os
 import re
@@ -227,6 +226,29 @@ class Prefixed:
         return prefix + self.file.read(size)
 
 
+def _drain(pipe, sink, failed, process):
+    """Copy ssh's stdout into the file `sink` here, not through ssh: a write that finds the local disk full raises its
+    own OSError (ssh's write failure carries no errno, and its exit may still be the remote command's). On a failed
+    write ssh is stopped and the error kept in `failed` for the caller."""
+    try:
+        with pipe:
+            while True:
+                chunk = pipe.read(STREAM_CHUNK)
+                if not chunk:
+                    break
+                sink.write(chunk)
+            sink.flush()
+    except OSError as exc:
+        failed.append(exc)
+        try:
+            process.kill()
+        except OSError:
+            pass
+
+
+STREAM_CHUNK = 1 << 16
+
+
 def _feed(prefix, file, fd):
     """Write `prefix`, then `file`, into the pipe `fd` and close it; a reader that went away ends it quietly."""
     try:
@@ -247,7 +269,8 @@ class SshTransport:
         """(exit code, stdout bytes, stderr bytes) of `argv` on `host`.
 
         `stdin` is bytes, a binary file or a Prefixed one (fed through a pipe); with `stdout` (a binary file) the
-        output goes there and the returned stdout is empty. `interrupt()`
+        output is copied there (_drain) and the returned stdout is empty; a write into it that fails raises its
+        OSError (a full local disk: ENOSPC). `interrupt()`
         returning true kills the call and raises Interrupted. A call past
         `timeout` raises subprocess.TimeoutExpired.
         """
@@ -263,7 +286,7 @@ class SshTransport:
             try:
                 process = subprocess.Popen(command, env=self.env,
                                            stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
-                                           stdout=stdout or subprocess.PIPE, stderr=subprocess.PIPE)
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except OSError as exc:
                 if feeder is not None:
                     os.close(write_end)
@@ -274,12 +297,24 @@ class SshTransport:
                 os.close(read_end)  # ssh holds its own copy
         if feeder is not None:
             feeder.start()
+        copier, failed = None, []
+        if stdout is not None:
+            pipe, process.stdout = process.stdout, None  # communicate() leaves it to the copier
+            copier = threading.Thread(target=_drain, args=(pipe, stdout, failed, process), daemon=True)
+            copier.start()
+
+        def copied():
+            if copier is not None:
+                copier.join()  # ssh is gone: its stdout is at its end
+            if failed:
+                raise failed[0]
         deadline = time.monotonic() + timeout
         while True:
             try:
                 out, err = process.communicate(input=data, timeout=1)
                 if feeder is not None:
                     feeder.join(timeout=5)  # ssh read all of its input: the feeder is at its end
+                copied()
                 if interrupt is not None and interrupt():
                     raise Interrupted()  # the call ended, but an interrupt came during it: it stops the caller too
                 return process.returncode, out or b"", err or b""
@@ -288,10 +323,12 @@ class SshTransport:
                 if interrupt is not None and interrupt():
                     process.kill()
                     process.communicate()
+                    copied()
                     raise Interrupted() from None
                 if time.monotonic() >= deadline:
                     process.kill()
                     process.communicate()
+                    copied()
                     raise subprocess.TimeoutExpired(command, timeout) from None
 
     def copy_from(self, host, remote_path, dest, timeout=300):
@@ -357,10 +394,6 @@ class Server:
         if reply is None or reply.get("ok") is not True:
             # A stream command's error, and a control command's argument error, may come on stderr.
             reply = _json_object(err) if reply is None else reply
-        if code != EXIT_OK and stdout is not None and _out_of_room(stdout, err):
-            # a stream ssh writes straight into a local file: its write found the disk full, not the server failing
-            self._log(command, "local disk full")
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         if code == EXIT_OK and (stdout is not None or (reply is not None and reply.get("ok") is True)):
             self._remember(command, None, started)
             self._log(command, "ok")
@@ -592,21 +625,6 @@ def reach_plan(servers):
     if not asked and not probed:
         return [], list(skipped), {}
     return asked, probed, skipped
-
-
-FULL_BYTES = 1024 ** 2  # a disk with less left than this is full
-
-
-def _out_of_room(output, err):
-    """Whether ssh writing a stream into the file `output` failed for a full disk: it says so, or the file's disk has
-    less than FULL_BYTES left."""
-    if b"No space left on device" in err:
-        return True
-    try:
-        stats = os.fstatvfs(output.fileno())
-    except (OSError, AttributeError, ValueError):
-        return False
-    return stats.f_bavail * stats.f_frsize < FULL_BYTES
 
 
 def call_all(servers, call):

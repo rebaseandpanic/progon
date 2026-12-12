@@ -477,8 +477,10 @@ class RoomTest(RetentionCase):
         self.recorded("older", 3, 900 * MIB)
         self.recorded("last", 1, 20 * MIB)
         self.recorded("other-kind", 0.5, 700 * MIB, kind="mutation")
-        self.cache.run("no-figure", 0.2)  # finished later, but recorded nothing (its results did not arrive whole)
         self.assertEqual(retention.results_bytes(self.config, "demo", "unit"), (20 * MIB, "last"))
+        # a run that finished later without a figure (its results did not arrive whole) is the last: no figure
+        self.cache.run("no-figure", 0.2)
+        self.assertEqual(retention.results_bytes(self.config, "demo", "unit"), (None, "no-figure"))
 
     def test_the_need_is_the_larger_of_the_send_archive_and_twice_the_results_and_the_margin(self):
         self.recorded("last", 1, 100 * MIB)
@@ -489,20 +491,30 @@ class RoomTest(RetentionCase):
             retention.ensure_room(self.config, "demo", "unit", 10 * MIB, [].append, free=lambda path: 263 * MIB)
         reason = caught.exception.reason
         self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("snapshot", EXIT_INFRASTRUCTURE))
-        self.assertTrue(reason.startswith("estimated: only 263 MiB free on the disk of %s; the run needs 264 MiB: "
-                                          "the larger of 10 MiB for the archive of its snapshot and 200 MiB for its "
-                                          "results twice (archive and unpacked; 100 MiB, as the last run of demo unit "
-                                          "recorded (last)), and 64 MiB to spare" % self.config.home), reason)
-        self.assertIn("largest in the cache: last (", reason)
-        self.assertTrue(reason.endswith("free space, or remove older runs with progon clean --days N (it keeps the "
-                                        "runs younger than N days)"), reason)
+        # what the refusal must name: an estimate, where, what is free, what is needed and its parts, the largest
+        # runs, and the cleanup with its note
+        for part in ("estimated", str(self.config.runs_dir), "263 MiB free", "needs 264 MiB", "10 MiB", "200 MiB",
+                     "100 MiB", "(last)", "64 MiB", "largest in the cache: last (", retention.CLEAN_ADVICE):
+            self.assertIn(part, reason)
 
     def test_no_recorded_results_ask_the_default(self):
         with self.assertRaises(ProgonError) as caught:
             retention.ensure_room(self.config, "demo", "unit", MIB, [].append, free=lambda path: 575 * MIB)
-        self.assertIn("the run needs 576 MiB: the larger of 1 MiB for the archive of its snapshot and 512 MiB for its "
-                      "results twice (archive and unpacked; 256 MiB, no finished run of demo unit recorded its results)",
-                      caught.exception.reason)
+        for part in ("needs 576 MiB", "512 MiB", "256 MiB", "no finished run of demo unit"):
+            self.assertIn(part, caught.exception.reason)
+        self.cache.run("no-figure", 0.2)  # the last run recorded nothing: the default too
+        with self.assertRaises(ProgonError) as caught:
+            retention.ensure_room(self.config, "demo", "unit", MIB, [].append, free=lambda path: 575 * MIB)
+        self.assertIn("needs 576 MiB", caught.exception.reason)
+
+    def test_the_free_space_is_the_runs_filesystems(self):
+        # (progon-264) the archives and the results are written under runs/, which may be another filesystem
+        frees = {str(self.config.runs_dir): 10 * MIB, str(self.config.home): 10 * 1024 ** 3}
+        with self.assertRaises(ProgonError) as caught:
+            retention.ensure_room(self.config, "demo", "unit", MIB, [].append, free=lambda path: frees[str(path)])
+        self.assertIn("free on the disk of %s;" % self.config.runs_dir, caught.exception.reason)
+        frees = {str(self.config.runs_dir): 10 * 1024 ** 3, str(self.config.home): 10 * MIB}
+        retention.ensure_room(self.config, "demo", "unit", MIB, [].append, free=lambda path: frees[str(path)])
 
     def test_a_split_asks_its_parts_archives_together_and_each_parts_results(self):
         self.recorded("last", 1, 50 * MIB, kind="mutation")
@@ -511,8 +523,8 @@ class RoomTest(RetentionCase):
         with self.assertRaises(ProgonError) as caught:
             retention.ensure_room(self.config, "demo", "mutation", 30 * MIB, [].append, parts=3,
                                   free=lambda path: 363 * MIB)
-        self.assertIn("the run needs 364 MiB: the larger of 30 MiB for the archives of its 3 parts and 300 MiB for "
-                      "its results twice (archive and unpacked; 50 MiB a part", caught.exception.reason)
+        for part in ("needs 364 MiB", "30 MiB", "3 parts", "300 MiB", "50 MiB a part"):
+            self.assertIn(part, caught.exception.reason)
 
     def test_too_little_room_cleans_at_once_then_refuses(self):
         for n in range(6):
@@ -550,11 +562,24 @@ class RoomTest(RetentionCase):
         with mock.patch.object(retention.time, "sleep"):
             self.assertIsNone(retention.automatic(self.config, now=NOW, clock=lambda: next(ticks), force=True))
 
+    def test_the_forced_pass_stops_at_its_time_also_in_the_trash(self):
+        for name in ("a", "b"):
+            (self.config.home / retention.TRASH / name).mkdir(parents=True)
+        ticks = iter([0] + [retention.ROOM_PASS_SECONDS + 1] * 50)
+        result = retention.automatic(self.config, now=NOW, clock=lambda: next(ticks), force=True)
+        self.assertFalse(result.complete)
+        self.assertEqual(len(list((self.config.home / retention.TRASH).iterdir())), 2)  # left to the next pass
+        self.assertFalse((self.config.home / retention.STAMP).exists())
+
     def test_the_full_disk_line(self):
         with mock.patch.object(retention, "_free_bytes", return_value=3 * MIB):
-            self.assertEqual(retention.no_space_text("/c/runs/r1"),
-                             "no space left on the disk of /c/runs/r1 (3 MiB free): free space, or remove older runs "
-                             "with progon clean --days N (it keeps the runs younger than N days)")
+            text = retention.no_space_text("/c/runs/r1")
+            self.assertEqual(text, "no space left on the disk of /c/runs/r1 (3 MiB free): free space, or remove "
+                                   "older runs with " + retention.CLEAN_ADVICE)
+            deep = "/c/" + "d" * 300
+            text = retention.no_space_text(deep)
+        self.assertIn("..." + deep[-(retention.PATH_SHOWN - 3):] + " (3 MiB free)", text)  # a long path keeps the rest
+        self.assertLessEqual(len("while finishing the run: " + text), 300)  # a stage's reason is cut at 300
 
 
 class CleanCommandTest(RetentionCase):
@@ -638,8 +663,7 @@ class RunStartTest(RetentionCase):
             code = cli.main(["demo", "unit"])
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         self.assertEqual(err.getvalue(), "progon: no space left on the disk of /c/runs/r1/x (0 KiB free): free space, "
-                                         "or remove older runs with progon clean --days N (it keeps the runs younger "
-                                         "than N days)\n")
+                                         "or remove older runs with %s\n" % retention.CLEAN_ADVICE)
 
 
 if __name__ == "__main__":

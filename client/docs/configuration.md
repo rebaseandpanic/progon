@@ -478,24 +478,28 @@ stay. One line: `removed <what>: <size>`,
 `would remove <what>: <size>`, or `nothing to remove: runs stay 14 days, their raw results 2, and the 5
 newest of each project and kind stay`.
 
-**Free space.** Once a run's snapshot is made (sources, history bundle, kept state, runner script; every part
-of a split run), progon checks the free space of the filesystem `<home>` is on, before the plan is written and
-before a grant is requested. The snapshot is already on the disk; from then on the run needs, estimated, the larger
-of the archive its snapshot is sent in (about the snapshot's size measured on disk; a split's parts together) and
-twice its results (their archive, then unpacked; a split's parts each), and 64 MiB to spare. Both archives are
-made in the run's directory, so the one check covers them. The results are what the last finished run of the same
-project and kind recorded (`results_disk_bytes` in its `state.json`, written only when its results arrived whole),
-else 256 MiB. With less, progon makes a pass at once (whatever the hour, for at most 30 s, the wait for another
-pass included), then checks again; still too little ends the command with exit 2 and removes the snapshot (a split:
-every part and the group, none started): `infrastructure failure: stage=snapshot reason=estimated: only 263 MiB
-free on the disk of <home>; the run needs 264 MiB: the larger of 10 MiB for the archive of its snapshot and 200 MiB
-for its results twice (archive and unpacked; 100 MiB, as the last run of demo unit recorded (<run>)), and 64 MiB to
-spare; largest in the cache: <run> (1.2 GiB), <group> (800 MiB), <run> (300 MiB); free space, or remove older runs
-with progon clean --days N (it keeps the runs younger than N days)`.
+**Free space.** Before a grant is requested, progon checks the free space of the filesystem `<home>/runs` is on,
+where the snapshot, both archives (the upload and the results) and the results are. A single run is checked once
+its snapshot is made (sources, history bundle, kept state, runner script), before its plan is written; a split run
+once, after every part's snapshot is made, before the group is written and any part starts. The snapshot is already
+on the disk; from then on the run needs, estimated, the larger of the archive its snapshot is sent in (about the
+snapshot's size measured on disk; a split's parts together) and twice its results (their archive, then unpacked; a
+split's parts each), and 64 MiB to spare. The results are what the last finished run of the same project and kind
+recorded (`results_disk_bytes` in its `state.json`, written only when its results arrived whole); 256 MiB when there
+is no such run or it recorded none. With less, progon makes a pass at once (whatever the hour, within about 30 s,
+the wait for another pass included; what is left goes in the next pass), then checks again; still too little ends
+the command with exit 2 and removes the snapshot (a split: every part and the group, none started):
+`infrastructure failure: stage=snapshot reason=estimated: only 263 MiB free on the disk of <home>/runs; the run
+needs 264 MiB: the larger of 10 MiB for the archive of its snapshot and 200 MiB for its results twice (archive and
+unpacked; 100 MiB, as the last run of demo unit recorded (<run>)), and 64 MiB to spare; largest in the cache: <run>
+(1.2 GiB), <group> (800 MiB), <run> (300 MiB); free space, or remove older runs with progon clean --days N (keeps
+runs younger than N days, not their raw results)`. `progon clean --days N` removes the runs that ended more than N
+days ago; the raw results of younger ones still go after `run.keep_results_days`.
 
 The estimate can fall short. A disk that fills later is one line, not a traceback: unpacking the results or
 receiving their archive over ssh fails the run's `collection` stage with `results: no space left on the disk of
-<run directory> (<free> free): free space, or remove older runs with progon clean --days N (it keeps the runs
-younger than N days)`; a full disk anywhere else in the run is `during the run: ...` or `while finishing the run:
-...` of the same form, and one met by a command outside a run is `progon: no space left on the disk of <path> ...`
-on stderr with exit 2.
+<run directory> (<free> free): free space, or remove older runs with progon clean --days N (...)`, or is a warning
+beside a timeout, a cancel or an earlier failure that ended the run; a full disk anywhere else in the run is
+`during the run: ...` or `while finishing the run: ...` of the same form, and one met by a command outside a run
+is `progon: no space left on the disk of <path> ...` on stderr with exit 2. A path longer than 100 characters is
+shown by its end.

@@ -1120,7 +1120,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
     except OSError as exc:
         if not retention.no_space(exc):
             raise
-        outcome["error"] = outcome["error"] or _error("collection", "results: %s" % retention.no_space_text(run_dir))
+        outcome["results_no_space"] = "results: %s" % retention.no_space_text(run_dir)
+        outcome["error"] = outcome["error"] or _error("collection", outcome["results_no_space"])
     except archive.ArchiveError as exc:
         outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
 
@@ -1424,6 +1425,10 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"]["image_build"] = model.new_image_build((plan.get("images") or {}).get("final"),
                                                               outcome["image_stage"], outcome.get("image_logs"))
     _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activity)
+    lost = (outcome or {}).get("results_no_space")
+    if lost and not any(lost in stage["reason"] for stage in report["stages"] if stage["status"] == "fail"):
+        # a timeout, a cancel or an earlier error is the run's cause: the full disk is said beside it
+        report["meta"].setdefault("warnings", []).append(lost)
     _died_without_results(report, run_dir / "results", adapter)
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)

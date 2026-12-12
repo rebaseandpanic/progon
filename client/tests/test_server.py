@@ -126,24 +126,6 @@ class CallTest(unittest.TestCase):
             grant.upload(io.BytesIO(b"tar"))
         self.assertEqual((caught.exception.code, caught.exception.exit_code), ("upload_too_large", 4))
 
-    def test_a_stream_into_a_file_on_a_full_disk_is_a_full_disk_not_a_server_failure(self):
-        # (progon-264) ssh writes the results archive straight into the local file
-        said = b"write: No space left on device\n"
-        for err, free, full in ((said, 10 * 1024 ** 3, True), (b"", 0, True), (b"ssh: lost connection\n",
-                                                                               10 * 1024 ** 3, False)):
-            with self.subTest(err=err, free=free), tempfile.TemporaryFile() as output, \
-                    mock.patch.object(server.os, "fstatvfs",
-                                      return_value=mock.Mock(f_bavail=free // 4096, f_frsize=4096)):
-                transport = FakeTransport({("h1", "results"): (255, b"", err)})
-                grant = Grant(servers(transport, 1)[0], "g1", "secret")
-                if full:
-                    with self.assertRaises(OSError) as caught:
-                        grant.results(output)
-                    self.assertEqual(caught.exception.errno, 28)
-                else:
-                    with self.assertRaises(ServerError):
-                        grant.results(output)
-
     def test_ssh_failure_without_a_reply_is_a_transport_failure(self):
         transport = FakeTransport({("h1", "status"): (255, b"", b"ssh: connect to host h1 port 22: No route\n")})
         with self.assertRaises(ServerError) as caught:
@@ -797,6 +779,24 @@ class SshTransportTest(unittest.TestCase):
     def test_an_interrupt_during_a_call_that_answered_is_raised_all_the_same(self):
         with self.assertRaises(server.Interrupted):
             SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "status"], interrupt=lambda: True)
+
+    def test_a_stream_is_copied_into_its_file_and_a_full_disk_there_is_its_own_error(self):
+        # (progon-264) the copy is made here, not by ssh: the write's ENOSPC is seen, whatever ssh's exit says
+        big = self.directory / "ssh"
+        big.write_text("#!/bin/sh\nhead -c 300000 /dev/zero\n")
+        with tempfile.TemporaryFile() as output:
+            code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "results"], stdout=output)
+            self.assertEqual((code, out, output.tell()), (0, b"", 300000))
+
+        class Full:
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+            def flush(self):
+                pass
+        with self.assertRaises(OSError) as caught:
+            SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "results"], stdout=Full(), timeout=30)
+        self.assertEqual(caught.exception.errno, 28)
 
     def test_without_ssh_or_scp_on_path_the_call_is_a_configuration_error(self):
         bare = dict(self.env, PATH=str(self.directory / "empty"))

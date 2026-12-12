@@ -232,8 +232,10 @@ class RunFlowTest(RunFlowCase):
 
     def test_results_that_arrived_whole_record_what_they_took_before_they_are_removed(self):
         # (progon-264) the next run of the project and kind asks room for as much (retention.ensure_room)
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=False))
         code, _ = self.run_with(FakeServer(self.clock, default_replies()))
         self.assertEqual(code, EXIT_GREEN)
+        self.assertFalse((self.run_dir / "results").exists())  # a green run's raw results are gone; the figure stays
         self.assertGreater(store.read_state(self.run_dir)["results_disk_bytes"], 0)
 
     def test_results_that_did_not_arrive_record_nothing(self):
@@ -263,6 +265,16 @@ class RunFlowTest(RunFlowCase):
         self.assertRegex(failed["reason"], r"^results: no space left on the disk of %s \(.+ free\): free space, or "
                                            r"remove older runs with progon clean --days N" % re.escape(str(self.run_dir)))
         self.assertNotIn("results_disk_bytes", store.read_state(self.run_dir))
+
+    def test_a_full_disk_collecting_the_results_of_a_timed_out_run_is_said_beside_the_timeout(self):
+        replies = default_replies()
+        replies["wait"] = ok(state="running")
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=OSError(28, "No space left on device")):
+            code, report = self.run_with(FakeServer(self.clock, replies))
+        self.assertEqual(code, EXIT_TIMEOUT)
+        self.assertTrue(self.failed(report).get("timeout"))
+        self.assertTrue(any(w.startswith("results: no space left on the disk of ")
+                            for w in report["meta"].get("warnings", [])), report["meta"].get("warnings"))
 
     def test_a_quota_wait_shows_in_the_live_lines(self):
         store.write_json(self.run_dir / "plan.json", dict(PLAN, interval=0))  # every heartbeat prints
@@ -2222,13 +2234,15 @@ class DeclaredExportsTest(RunFlowCase):
         asked = []
 
         def room(size):
-            asked.append((size, (run_dir_of / "plan.json").exists()))
+            # the runner script is written after the history bundle and the kept state: all of them are counted
+            asked.append((size, (run_dir_of / "plan.json").exists(),
+                          (run_dir_of / "src" / orchestrate.script.SCRIPT_DIR / orchestrate.script.SCRIPT_NAME).is_file()))
         run_dir_of = self.config.runs_dir / "demo-unit-2"
         run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2", room=room)
         self.assertEqual(store.read_json(run_dir / "run.json")["export_paths"], DECLARED)
         self.assertEqual(adapter.asked, [("unit", selection, "/work/repo")])
         # (progon-264) the room is asked of the finished snapshot as it stands on disk, before the plan is written
-        self.assertEqual(asked, [(retention.dir_bytes(run_dir / "src"), False)])
+        self.assertEqual(asked, [(retention.dir_bytes(run_dir / "src"), False, True)])
         self.assertGreater(asked[0][0], 0)
 
         def refuse(size):

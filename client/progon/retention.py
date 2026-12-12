@@ -46,6 +46,8 @@ ROOM_MARGIN_BYTES = 64 * 1024 ** 2  # what a run needs beyond its archives and r
 RESULTS_DEFAULT_BYTES = 256 * 1024 ** 2  # a run's results when no finished run of its project and kind recorded them
 ROOM_PASS_SECONDS = 30  # the most the cleanup a refused free-space check makes may take, the wait for its lock included
 LARGEST_SHOWN = 3  # the largest runs or groups of the cache a refusal names
+PATH_SHOWN = 100  # the most of a path a full disk's line shows: with its prefix it fits a stage's reason
+CLEAN_ADVICE = "progon clean --days N (keeps runs younger than N days, not their raw results)"
 
 # A run or a group: `paths` are the run directories it holds (one for a run, every part for a group), `ended` the
 # time its last run ended (None while one may still be going), `key` its (project, kind) when known.
@@ -242,12 +244,14 @@ def _retire(home, path):
     return True, 0 if _remove(holder) else _usage(holder)
 
 
-def _empty_trash(home):
+def _empty_trash(home, out_of_time=lambda: False):
     """Delete what an earlier pass left in the trash (cut off between moving a run or group out of the cache and
-    deleting it, or a deletion that failed): the bytes this freed."""
+    deleting it, or a deletion that failed): the bytes this freed. Stops, before an entry, once `out_of_time()`."""
     trash = Path(home) / TRASH
     freed = 0
     for entry in _entries(trash):
+        if out_of_time():
+            break
         held = _usage(trash / entry)
         freed += held if _remove(trash / entry) else held - _usage(trash / entry)
     return freed
@@ -405,10 +409,6 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
     whole, raw = due(units(config), now, keep_days, keep_results_days)
     result = Result()
-    if not dry_run:
-        result.trash = _empty_trash(config.home)
-        result.bytes += result.trash
-    groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
 
     def out_of_time():
         if deadline is not None and clock() >= deadline:
@@ -416,6 +416,10 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             return True
         return False
 
+    if not dry_run:
+        result.trash = _empty_trash(config.home, out_of_time)
+        result.bytes += result.trash
+    groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
     for unit in whole:
         if out_of_time():
             return result
@@ -434,6 +438,8 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             # stays counts apart); a group that stays keeps its parts
             gone, left = _retire(config.home, unit.path)
             for path in unit.paths if gone else ():
+                if out_of_time():
+                    return result  # the parts left are runs of their own now: the next pass removes them
                 part_held = _usage(path)
                 part_gone, part_left = _retire(config.home, path)
                 left += part_left if part_gone else part_held
@@ -542,16 +548,17 @@ def dir_bytes(path):
 
 
 def results_bytes(config, project, kind):
-    """What the results of the last finished run of `project` and `kind` in the cache took on the disk (its state's
-    `results_disk_bytes`, recorded when they arrived whole): (bytes, run id), or (None, None) when none recorded it."""
+    """The last finished run of `project` and `kind` in the cache and what its results took on the disk (its state's
+    `results_disk_bytes`, recorded only when they arrived whole): (bytes or None, run id or None)."""
     last = None
     for path in _directories(config.runs_dir):
         state = _json_object(path / "state.json") or {}
-        size, finished = state.get("results_disk_bytes"), state.get("finished")
-        if state.get("status") != "finished" or not _count(size) or not _count(finished):
+        finished = state.get("finished")
+        if state.get("status") != "finished" or not _count(finished):
             continue
         if _key(_json_object(path / "plan.json")) == (project, kind) and (last is None or finished > last[0]):
-            last = (finished, size, path.name)
+            size = state.get("results_disk_bytes")
+            last = (finished, size if _count(size) else None, path.name)
     return (last[1], last[2]) if last else (None, None)
 
 
@@ -570,8 +577,11 @@ def no_space_text(path):
         have = size_text(_free_bytes(path))
     except OSError:
         have = "an unknown amount"
-    return ("no space left on the disk of %s (%s free): free space, or remove older runs with progon clean --days N "
-            "(it keeps the runs younger than N days)" % (path, have))
+    shown = str(path)
+    if len(shown) > PATH_SHOWN:
+        shown = "..." + shown[-(PATH_SHOWN - 3):]  # its end: a stage's reason is cut at its length, the rest must stay
+    return ("no space left on the disk of %s (%s free): free space, or remove older runs with %s"
+            % (shown, have, CLEAN_ADVICE))
 
 
 def _largest(config):
@@ -590,10 +600,11 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
     recorded, else RESULTS_DEFAULT_BYTES. Too little: the cleanup goes through what is due within ROOM_PASS_SECONDS;
     still too little is a refusal that says the estimate, its parts and the largest runs of the cache."""
     free = _free_bytes if free is None else free
+    where = config.runs_dir  # where the snapshots, the archives and the results are
     recorded, last = results_bytes(config, project, kind)
     results = (RESULTS_DEFAULT_BYTES if recorded is None else int(recorded)) * parts
     need = max(send_bytes, 2 * results) + ROOM_MARGIN_BYTES
-    if free(config.home) >= need:
+    if free(where) >= need:
         return
     try:
         line = removed_line(automatic(config, force=True))
@@ -601,18 +612,18 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
         line = "progon: run cache: the cleanup failed: %s" % " ".join(str(e).split())[:300]
     if line:
         emit(line)
-    have = free(config.home)
+    have = free(where)
     if have >= need:
         return
     source = ("as the last run of %s %s recorded (%s)" % (project, kind, last) if recorded is not None
-              else "no finished run of %s %s recorded its results" % (project, kind))
+              else "the last run of %s %s recorded none (%s)" % (project, kind, last) if last is not None
+              else "no finished run of %s %s" % (project, kind))
     largest = _largest(config)
     raise ProgonError("snapshot", "estimated: only %s free on the disk of %s; the run needs %s: the larger of %s for "
                                   "the archive%s and %s for its results twice (archive and unpacked; "
-                                  "%s%s, %s), and %s to spare%s; free space, or remove older runs with progon clean "
-                                  "--days N (it keeps the runs younger than N days)"
-                      % (size_text(have), config.home, size_text(need), size_text(send_bytes),
+                                  "%s%s, %s), and %s to spare%s; free space, or remove older runs with %s"
+                      % (size_text(have), where, size_text(need), size_text(send_bytes),
                          "s of its %d parts" % parts if parts > 1 else " of its snapshot", size_text(2 * results),
                          size_text(results // parts), " a part" if parts > 1 else "", source,
                          size_text(ROOM_MARGIN_BYTES),
-                         "; largest in the cache: " + ", ".join(largest) if largest else ""))
+                         "; largest in the cache: " + ", ".join(largest) if largest else "", CLEAN_ADVICE))
