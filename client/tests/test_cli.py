@@ -1150,8 +1150,16 @@ class SourceLineTest(unittest.TestCase):
         store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))
         store.write_json(run_dir / "live-state.json", {"updated": "13:24:54", "phase": "test"})
         expected = self.command("status", run_dir.name)
-        (run_dir / "plan.json").write_text("{not json")
-        self.assertEqual(self.command("status", run_dir.name), [line for line in expected if "source:" not in line])
+        plan = store.read_json(run_dir / "plan.json")
+        for name, text in (("not JSON", "{not json"),
+                           ("a repository that is not an object", json.dumps(dict(
+                               plan, snapshot=dict(plan["snapshot"], repositories=[None])))),
+                           ("a head that is not text", json.dumps(dict(plan, snapshot=dict(
+                               plan["snapshot"], repositories=[dict(plan["snapshot"]["repositories"][0], head=7)]))))):
+            with self.subTest(plan=name):
+                (run_dir / "plan.json").write_text(text)
+                self.assertEqual(self.command("status", run_dir.name),
+                                 [line for line in expected if "source:" not in line])
 
     def test_show_of_a_run_an_earlier_client_finished_adds_the_line_once(self):
         run_dir = self.prepare()
@@ -1183,13 +1191,35 @@ class SourceLineTest(unittest.TestCase):
                     self.head(self.repo), marks["repo"], self.head(lib), marks["lib"]))
 
     def test_a_destination_that_is_not_one_token_is_quoted(self):
+        # a space or a comma would run into the next source; a quote or a backslash would look like a quoted label
         lib = self.repository("lib", {"lib.go": "package lib\n"})
-        self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\n'
-                                     'dest = "my lib, v2"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
-                                     '[kind.unit]\n')
-        run_dir = self.prepare()
+        for dest, label in (("my lib, v2", '"my lib, v2"'), ('a"b\\c', '"a\\"b\\\\c"')):
+            with self.subTest(dest=dest):
+                self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\n'
+                                             "dest = '%s'\n[defaults]\nadapter = \"go\"\nimage = \"golang:1.27\"\n"
+                                             "[kind.unit]\n" % dest)
+                run_dir = self.prepare()
+                self.finish_green(run_dir)
+                self.assert_everywhere(run_dir, "source: . %s, %s %s" % (self.head(self.repo), label, self.head(lib)))
+
+    def test_a_selection_with_a_line_break_keeps_one_source_line_under_the_verdict(self):
+        # the verdict line carries the selection as given; a line break in it spreads that line over two
+        from progon import orchestrate
+        profile, adapter, _ = self.unit()
+        selection = adapter.parse_narrowing(["-run", "TestA|\nTestB"], profile)
+        run_dir = orchestrate.prepare(self.config(), profile, adapter, selection, {})
         self.finish_green(run_dir)
-        self.assert_everywhere(run_dir, 'source: . %s, "my lib, v2" %s' % (self.head(self.repo), self.head(lib)))
+        summary = (run_dir / "summary.txt").read_text().splitlines()
+        source = "source: %s" % self.head(self.repo)
+        self.assertEqual(summary.index(source), 2, summary)  # under both lines of the verdict
+        self.assertEqual(self.source_lines(self.command("show", run_dir.name)), [source])
+        # an earlier client's summary.txt of that run: the line goes under the whole verdict line, once
+        (run_dir / "summary.txt").write_text("\n".join(summary[:2] + summary[3:]) + "\n")
+        for argv in (["show", run_dir.name], ["status", run_dir.name]):
+            with self.subTest(argv=argv):
+                lines = self.command(*argv)
+                self.assertEqual(self.source_lines(lines), [source])
+                self.assertEqual(lines[lines.index(summary[0]):][:3], summary[:3])
 
     def test_a_repository_without_a_commit(self):
         shutil.rmtree(self.repo)

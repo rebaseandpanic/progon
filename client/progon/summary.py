@@ -211,9 +211,18 @@ def image_line(image):
 
 def source_state(snapshot):
     """What a run tested, as its snapshot's meta records it: [(dest, HEAD or None, dirty)] per source, [] when none is
-    recorded. Two runs with the same state name the same commits with the same uncommitted-changes mark."""
-    return [(repo.get("dest", "?"), repo.get("head"), bool(repo.get("dirty")))
-            for repo in (snapshot or {}).get("repositories") or []]
+    recorded. Two runs with the same state name the same commits with the same uncommitted-changes mark. Meta of
+    another shape (a plan or report edited by hand, or damaged) records none: the line is left out, never a failure."""
+    repos = snapshot.get("repositories") if isinstance(snapshot, dict) else None
+    if not isinstance(repos, list):
+        return []
+    state = []
+    for repo in repos:
+        if not (isinstance(repo, dict) and isinstance(repo.get("dest"), str)
+                and isinstance(repo.get("head"), (str, type(None))) and isinstance(repo.get("dirty"), bool)):
+            return []
+        state.append((repo["dest"], repo["head"], repo["dirty"]))
+    return state
 
 
 def source_line(snapshot):
@@ -221,8 +230,8 @@ def source_line(snapshot):
     each source's commit (HEAD, 12 hex digits; `no commit` in a repository without one), followed by
     ` + uncommitted changes` when that source's directory had changes, e.g. `source: 0123456789ab + uncommitted changes`;
     with several sources each is named by its `dest`, `source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`
-    (a `dest` with a space, a comma or a character that is not printable is written as a JSON string, so the line stays
-    one line). None without a recorded source."""
+    (a `dest` with a space, a comma, a quote, a backslash or a character that is not printable is written as a JSON
+    string, so the line stays one line and two destinations never share a label). None without a recorded source."""
     repos = source_state(snapshot)
     if not repos:
         return None
@@ -237,7 +246,7 @@ def source_line(snapshot):
 
 
 def _dest_label(dest):
-    if dest and all(c.isprintable() and c not in " ," for c in dest):
+    if dest and all(c.isprintable() and c not in ' ,"\\' for c in dest):
         return dest
     return json.dumps(dest)
 

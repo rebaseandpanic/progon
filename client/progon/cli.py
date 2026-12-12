@@ -967,16 +967,20 @@ def _run_summary_text(config, run_dir):
 
 def _with_source(run_dir, text):
     """A summary.txt an earlier client wrote, without the `source:` line under its first line: with it, from the
-    report's snapshot meta. As written when it has the line, or the report gives none or cannot be read."""
-    from .summary import source_line
-    lines = text.split("\n")
-    if len(lines) > 1 and lines[1].startswith("source: "):
-        return text
+    report's snapshot meta. The first line is the report's verdict line, which a selection with a line break spreads
+    over several physical lines. As written when it has the line, or the report gives none or cannot be read."""
+    from .summary import source_line, summary_lines
     try:
-        line = source_line(model.read_report(run_dir / "report.json")["meta"].get("snapshot"))
-    except (OSError, ValueError, KeyError):
+        report = model.read_report(run_dir / "report.json")
+        line = source_line(report["meta"].get("snapshot"))
+        head = summary_lines(report)[0][0]
+    except (OSError, ValueError, KeyError, TypeError):
         return text
-    return "\n".join(lines[:1] + [line] + lines[1:]) if line else text
+    lines = text.split("\n")
+    at = head.count("\n") + 1  # the physical lines of the verdict line
+    if not line or "\n".join(lines[:at]) != head or (len(lines) > at and lines[at].startswith("source: ")):
+        return text
+    return "\n".join(lines[:at] + [line] + lines[at:])
 
 
 def _logs_on_disk(run_dir, text):

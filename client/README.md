@@ -128,7 +128,7 @@ A run command also says on stderr, once per command, each agent session variable
    and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
    digits; `no commit` in a repository without one) of the source's repository when the run started, followed by
    ` + uncommitted changes` when its directory had changes (that it had changes, not which); several sources are
-   named by their `dest` (a JSON string when it has a space, a comma or a character that is not printable), each
+   named by their `dest` (a JSON string when it has a space, a comma, a quote, a backslash or a character that is not printable), each
    with its own mark, `source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`; a group's says it once when
    every part names the same commits with the same marks, else `part <N>: source: ...` per part. `show` and
    `status` of a run an earlier client finished add the line from its report. After it, one line per VM that the
@@ -228,7 +228,7 @@ A run command also says on stderr, once per command, each agent session variable
 
 **While a run is going** (for an agent that started it with `--background` and
 went on with its work): `progon status <run>` prints `run <id>: running[ on <vm>, grant <id>]`, the summary's
-`source:` line (none when the run's plan cannot be read), and one line, e.g.
+`source:` line (none when the run's plan cannot be read or does not record its sources), and one line, e.g.
 `as of 13:24:54 UTC: stage test; tests: 120 done, 2 failed, 5 skipped` or
 `...: stage fixture; fixture pg: waiting for ready, 25/60 s, last: ...` or
 `...; mutants: 6746/12240, 680 survived, ~2m left`, with `; broker refused N
