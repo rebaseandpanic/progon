@@ -418,7 +418,7 @@ class AutomaticTest(RetentionCase):
         self.assertEqual(retention.automatic(self.config, now=NOW + 3601).runs, 1)
 
     def test_a_pass_the_time_budget_cut_leaves_the_rest_to_the_next_run(self):
-        ticks = iter([0, 0, 100] + [100] * 50)
+        ticks = iter([0, 0, 0, 100] + [100] * 50)  # the start, the check before the unit and before its removal
         cut = retention.automatic(self.config, now=NOW, clock=lambda: next(ticks))
         self.assertFalse(cut.complete)
         self.assertEqual(cut.runs, 1)
@@ -571,6 +571,31 @@ class RoomTest(RetentionCase):
         self.assertEqual(len(list((self.config.home / retention.TRASH).iterdir())), 2)  # left to the next pass
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
+    def test_the_forced_pass_does_not_start_a_removal_once_sizing_took_its_time(self):
+        # (progon-264) the time can run out while a run is sized: the removal it would start is not started
+        self.cache.run("old", 400)  # due whole: the newest runs of its project and kind are kept
+        for n in range(retention.KEEP_NEWEST):
+            self.cache.run("new-%d" % n, 0.1)
+        now = [0]
+
+        def sizing(path, real=retention._usage):
+            now[0] = retention.ROOM_PASS_SECONDS + 1
+            return real(path)
+        with mock.patch.object(retention, "_usage", side_effect=sizing):
+            result = retention.automatic(self.config, now=NOW, clock=lambda: now[0], force=True)
+        self.assertFalse(result.complete)
+        self.assertEqual(result.runs, 0)
+        self.assertTrue((self.config.runs_dir / "old").is_dir())
+
+    def test_the_largest_shown_are_not_the_refused_runs_own(self):
+        self.cache.run("kept", 3)
+        mine = self.cache.run("mine", 0)
+        (mine / "src" / "big").write_bytes(b"x" * (2 * MIB))
+        with self.assertRaises(ProgonError) as caught:
+            retention.ensure_room(self.config, "demo", "unit", MIB, [].append, free=lambda path: 0, own=[mine])
+        self.assertIn("largest in the cache: kept (", caught.exception.reason)
+        self.assertNotIn("mine (", caught.exception.reason)
+
     def test_the_full_disk_line(self):
         with mock.patch.object(retention, "_free_bytes", return_value=3 * MIB):
             text = retention.no_space_text("/c/runs/r1")
@@ -664,6 +689,16 @@ class RunStartTest(RetentionCase):
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         self.assertEqual(err.getvalue(), "progon: no space left on the disk of /c/runs/r1/x (0 KiB free): free space, "
                                          "or remove older runs with %s\n" % retention.CLEAN_ADVICE)
+
+    def test_a_full_disk_without_a_path_is_said_of_the_runs(self):
+        # (progon-264) a snapshot's write (relative to an open directory) names no file: it is one into the runs
+        err = io.StringIO()
+        with mock.patch.object(cli, "_main", side_effect=OSError(28, "No space left on device")), \
+                mock.patch.object(cli, "load_config", return_value=self.config), \
+                mock.patch.object(retention, "_free_bytes", return_value=0), contextlib.redirect_stderr(err):
+            code = cli.main(["demo", "unit"])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertIn("no space left on the disk of %s (" % self.config.runs_dir, err.getvalue())
 
 
 if __name__ == "__main__":

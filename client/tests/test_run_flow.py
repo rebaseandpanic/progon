@@ -2233,7 +2233,8 @@ class DeclaredExportsTest(RunFlowCase):
         selection = adapter.parse_narrowing([], profile)
         asked = []
 
-        def room(size):
+        def room(size, made):
+            self.assertEqual(made, run_dir_of)
             # the runner script is written after the history bundle and the kept state: all of them are counted
             asked.append((size, (run_dir_of / "plan.json").exists(),
                           (run_dir_of / "src" / orchestrate.script.SCRIPT_DIR / orchestrate.script.SCRIPT_NAME).is_file()))
@@ -2245,7 +2246,7 @@ class DeclaredExportsTest(RunFlowCase):
         self.assertEqual(asked, [(retention.dir_bytes(run_dir / "src"), False, True)])
         self.assertGreater(asked[0][0], 0)
 
-        def refuse(size):
+        def refuse(size, made):
             raise ProgonError("snapshot", "estimated: only 1 MiB free")
         with self.assertRaises(ProgonError):
             orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-3", room=refuse)

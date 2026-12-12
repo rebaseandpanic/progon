@@ -60,8 +60,9 @@ ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 def prepare(config, profile, adapter, selection, run_options, run_id=None, group=None, room=None):
     """Validate, snapshot and write the plan. No VM is contacted. Returns the run directory.
 
-    `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group). `room(bytes)` is given what the
-    finished snapshot takes on disk, before the plan is written: its refusal (retention.ensure_room) removes the run.
+    `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group). `room(bytes, run_dir)` is given what
+    the finished snapshot takes on disk, before the plan is written: its refusal (retention.ensure_room) removes the
+    run.
     """
     # The netrc file goes to the VM only as a secret (`build_spec`), never with the sources: every file copied into
     # the snapshot (sources, baseline patch, kept state) is checked on the descriptor it is copied from, the history
@@ -193,7 +194,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             store.write_json(run_dir / SNAPSHOT_FILES, snapshot_files)
         if room is not None:
             # the snapshot as sent: sources, history bundle, kept state, the runner script
-            room(retention.dir_bytes(src))
+            room(retention.dir_bytes(src), run_dir)
         store.write_json(run_dir / "plan.json", plan)
         # the owner the run asks with, kept in the state the cleanup leaves: `status --json` shows it after the run
         store.update_state(run_dir, status="prepared", owner=spec["owner"])

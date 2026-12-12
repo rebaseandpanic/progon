@@ -8,7 +8,9 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -797,6 +799,26 @@ class SshTransportTest(unittest.TestCase):
         with self.assertRaises(OSError) as caught:
             SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "results"], stdout=Full(), timeout=30)
         self.assertEqual(caught.exception.errno, 28)
+
+    def test_a_copy_stalled_on_the_disk_times_the_call_out(self):
+        # (progon-264) ssh has ended, its output's copy is stuck writing: the call ends at its deadline
+        big = self.directory / "ssh"
+        big.write_text("#!/bin/sh\nexec head -c 300000 /dev/zero\n")
+        release = threading.Event()
+
+        class Stalled:
+            def write(self, data):
+                release.wait(30)
+
+            def flush(self):
+                pass
+        started = time.monotonic()
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "results"], stdout=Stalled(), timeout=2)
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - started, 15)
 
     def test_without_ssh_or_scp_on_path_the_call_is_a_configuration_error(self):
         bare = dict(self.env, PATH=str(self.directory / "empty"))

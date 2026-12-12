@@ -247,6 +247,7 @@ def _drain(pipe, sink, failed, process):
 
 
 STREAM_CHUNK = 1 << 16
+COPY_END_SECONDS = 5  # how long a killed call waits for its output's copy to end
 
 
 def _feed(prefix, file, fd):
@@ -303,9 +304,13 @@ class SshTransport:
             copier = threading.Thread(target=_drain, args=(pipe, stdout, failed, process), daemon=True)
             copier.start()
 
-        def copied():
+        def copied(wait=None):
+            """After ssh ended: the copy of its output ended too, within `wait` s (the call's deadline when None);
+            a copy still writing then (a stalled disk) times the call out; a failed write raises its error."""
             if copier is not None:
-                copier.join()  # ssh is gone: its stdout is at its end
+                copier.join(max(0.0, deadline - time.monotonic()) if wait is None else wait)
+                if copier.is_alive():
+                    raise subprocess.TimeoutExpired(command, timeout)
             if failed:
                 raise failed[0]
         deadline = time.monotonic() + timeout
@@ -323,12 +328,12 @@ class SshTransport:
                 if interrupt is not None and interrupt():
                     process.kill()
                     process.communicate()
-                    copied()
+                    copied(wait=COPY_END_SECONDS)
                     raise Interrupted() from None
                 if time.monotonic() >= deadline:
                     process.kill()
                     process.communicate()
-                    copied()
+                    copied(wait=COPY_END_SECONDS)
                     raise subprocess.TimeoutExpired(command, timeout) from None
 
     def copy_from(self, host, remote_path, dest, timeout=300):

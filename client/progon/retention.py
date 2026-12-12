@@ -253,6 +253,8 @@ def _empty_trash(home, out_of_time=lambda: False):
         if out_of_time():
             break
         held = _usage(trash / entry)
+        if out_of_time():
+            break  # sizing it took the rest of the time
         freed += held if _remove(trash / entry) else held - _usage(trash / entry)
     return freed
 
@@ -423,7 +425,8 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     for unit in whole:
         if out_of_time():
             return result
-        held = _usage(unit.path) + (sum(_usage(p) for p in unit.paths) if unit.kind == "group" else 0)
+        parts_held = {p: _usage(p) for p in unit.paths} if unit.kind == "group" else {}
+        held = _usage(unit.path) + sum(parts_held.values())
         if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
@@ -431,18 +434,21 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             raw.insert(0, unit)
             continue
         left = 0  # bytes of it not freed: its deletion left them in the trash, or a part of it stayed
+        if not dry_run and out_of_time():
+            return result  # sizing it and keeping its evidence took the rest of the time: nothing of it is removed
         if dry_run:
             gone = True
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age (a part that
             # stays counts apart); a group that stays keeps its parts
             gone, left = _retire(config.home, unit.path)
-            for path in unit.paths if gone else ():
+            for index, path in enumerate(unit.paths if gone else ()):
                 if out_of_time():
-                    return result  # the parts left are runs of their own now: the next pass removes them
-                part_held = _usage(path)
+                    # the parts left are runs of their own now: the next pass removes them; they are not counted
+                    left += sum(parts_held[p] for p in unit.paths[index:])
+                    break
                 part_gone, part_left = _retire(config.home, path)
-                left += part_left if part_gone else part_held
+                left += part_left if part_gone else parts_held[path]
                 result.failed += 0 if part_gone else 1
         else:
             gone, left = _retire(config.home, unit.path)
@@ -584,15 +590,17 @@ def no_space_text(path):
             % (shown, have, CLEAN_ADVICE))
 
 
-def _largest(config):
-    """The LARGEST_SHOWN largest runs and groups of the cache: "name (size)" each, the largest first."""
+def _largest(config, own=()):
+    """The LARGEST_SHOWN largest runs and groups of the cache but `own` (what the refused run made, removed with the
+    refusal): "name (size)" each, the largest first."""
+    own = {Path(path).name for path in own}
     sizes = [(_usage(path), path.name) for parent in (config.runs_dir, config.groups_dir)
-             for path in _directories(parent)]
+             for path in _directories(parent) if path.name not in own]
     sizes.sort(key=lambda item: (-item[0], item[1]))
     return ["%s (%s)" % (name, size_text(size)) for size, name in sizes[:LARGEST_SHOWN] if size]
 
 
-def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
+def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None, own=()):
     """Once a run's snapshot is made (`parts` > 1: every part of a split): the disk of the cache must have room for
     what the run writes from then on, estimated: the larger of `send_bytes` (the archive its snapshot is sent in,
     about the snapshot's size; a split's parts together) and twice its results (their archive, then unpacked; a
@@ -601,7 +609,7 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
     still too little is a refusal that says the estimate, its parts and the largest runs of the cache."""
     free = _free_bytes if free is None else free
     where = config.runs_dir  # where the snapshots, the archives and the results are
-    recorded, last = results_bytes(config, project, kind)
+    recorded, last = results_bytes(config, project, kind)  # `own`: the run's or group's directories, not ranked
     results = (RESULTS_DEFAULT_BYTES if recorded is None else int(recorded)) * parts
     need = max(send_bytes, 2 * results) + ROOM_MARGIN_BYTES
     if free(where) >= need:
@@ -618,7 +626,7 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
     source = ("as the last run of %s %s recorded (%s)" % (project, kind, last) if recorded is not None
               else "the last run of %s %s recorded none (%s)" % (project, kind, last) if last is not None
               else "no finished run of %s %s" % (project, kind))
-    largest = _largest(config)
+    largest = _largest(config, own)
     raise ProgonError("snapshot", "estimated: only %s free on the disk of %s; the run needs %s: the larger of %s for "
                                   "the archive%s and %s for its results twice (archive and unpacked; "
                                   "%s%s, %s), and %s to spare%s; free space, or remove older runs with %s"

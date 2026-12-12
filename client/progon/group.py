@@ -59,6 +59,9 @@ def create(config, profile, adapter, selections, run_options, works=None, stoppe
     group_id, group_dir = store.create_new_dir(config.groups_dir, config.runs_dir, profile.project, profile.kind)
     prepared = []
     sizes = []
+
+    def room(size, run_dir):
+        sizes.append(size)
     try:
         parts = []
         for number, selection in enumerate(selections, 1):
@@ -66,10 +69,10 @@ def create(config, profile, adapter, selections, run_options, works=None, stoppe
             info = {"id": group_id, "part": number, "parts": len(selections)}
             prepared.append(orchestrate.prepare(config, profile, adapter, selection,
                                                 dict(run_options, background=True, work=works[number - 1] if works else None),
-                                                run_id=run_id, group=info, room=sizes.append))
+                                                run_id=run_id, group=info, room=room))
             parts.append({"part": number, "run_id": run_id, "selection_text": adapter.describe_selection(selection)})
         retention.ensure_room(config, profile.project, profile.kind, sum(sizes), emit or (lambda line: None),
-                              parts=len(selections))
+                              parts=len(selections), own=[group_dir, *prepared])
         store.write_json(group_dir / GROUP_FILE, {
             "group_id": group_id, "project": profile.project, "kind": profile.kind, "adapter": adapter.name,
             "parts": parts, "created": time.time(),

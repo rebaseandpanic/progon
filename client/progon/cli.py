@@ -411,7 +411,8 @@ def cmd_run(config, project, kind, args):
     selection = plan.selections[0]
     from . import retention
     run_dir = orchestrate.prepare(config, profile, adapter, selection, dict(options, work=plan.works[0]),
-                                  room=lambda size: retention.ensure_room(config, project, kind, size, _warn))
+                                  room=lambda size, made: retention.ensure_room(config, project, kind, size, _warn,
+                                                                                own=[made]))
     run_id = run_dir.name
     if options.get("background"):
         orchestrate.start_background(config, run_dir)
@@ -2215,7 +2216,7 @@ def main(argv=None):
         where = exc.filename if isinstance(exc.filename, str) and os.path.isabs(exc.filename) else None
         if where is None:
             try:
-                where = load_config().home
+                where = load_config().runs_dir  # where a run's writes are: its snapshot, archives and results
             except Exception:  # noqa: BLE001 - the configuration's own error is not this one's
                 where = os.getcwd()
         sys.stderr.write("progon: %s\n" % retention.no_space_text(where))
