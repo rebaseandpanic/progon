@@ -1226,9 +1226,9 @@ class StrykerNetDiffTest(ModeCase):
         self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
                          ["/work/repo/Calc.Tests/stryker-config.json"])
 
-    def test_a_linked_config_the_planning_does_not_list_is_refused_on_the_snapshot(self):
-        # a symlink is no file of the planning's list (regular files only); the snapshot keeps it, and a command
-        # that changes into its directory reads the config it names
+    def test_a_linked_config_is_refused_and_named_in_the_args_as_a_file_is(self):
+        # the snapshot keeps a symlink, and a command that changes into its directory reads the config it names:
+        # the check refuses it as the run does, and the args line the refusal gives is one the check takes
         import json
         from progon import orchestrate
         self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]')
@@ -1238,9 +1238,38 @@ class StrykerNetDiffTest(ModeCase):
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "linked config")
         self.feature("stryker-net")
-        profile, adapter, selection, _ = self.resolve()
+        code, out, err = self.check()
+        self.assertEqual(code, EXIT_USAGE, out)
+        self.assertIn('["--config-file", "Calc.Tests/stryker-config.json"]', err)
         with self.assertRaisesRegex(UsageError, "Calc.Tests/stryker-config.json sets a since or baseline"):
-            orchestrate.prepare(load_config(), profile, adapter, selection, {})
+            self.resolve()  # the run refuses it as the check does, before its snapshot
+        self.profile.write_text(self.profile.read_text().replace(
+            "command = ", 'args = ["--config-file", "Calc.Tests/stryker-config.json"]\ncommand = '))
+        code, out, err = self.check()
+        self.assertEqual(code, 0, err)
+        profile, adapter, selection, _ = self.resolve()
+        orchestrate.prepare(load_config(), profile, adapter, selection, {})
+
+    def test_a_yaml_config_beside_the_workdir_json_one_is_not_read_and_does_not_compete(self):
+        # Stryker.NET reads the first of stryker-config.json, .yml, .yaml of a directory
+        import json
+        self.sample("stryker-net", 'command = ["sh", "-ec", "exec dotnet stryker \\"$@\\"", "s"]')
+        (self.repo / "Calc.Tests" / "stryker-config.json").write_text(
+            json.dumps({"stryker-config": {"test-case-filter": "Category=Fast"}}))
+        (self.repo / "Calc.Tests" / "stryker-config.yaml").write_text("stryker-config:\n  since: true\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "configs")
+        self.feature("stryker-net")
+        code, out, err = self.check()
+        self.assertEqual(code, 0, err)
+
+    def test_a_yaml_config_beside_the_json_one_a_changing_directory_command_reads_is_not_read(self):
+        self.wrapped({"test-case-filter": "Category=Fast"})
+        (self.repo / "Calc.Tests" / "stryker-config.yaml").write_text("stryker-config:\n  since: true\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "yaml beside")
+        code, out, err = self.check()
+        self.assertEqual(code, 0, err)
 
     def test_a_config_that_is_not_json_is_not_offered_as_the_args_config_file(self):
         self.sample("stryker-net", 'command = ["sh", "-ec", "cd b && exec dotnet stryker \\"$@\\"", "s"]')

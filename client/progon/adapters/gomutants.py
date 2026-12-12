@@ -369,10 +369,9 @@ class GomutantsAdapter(MutationAdapter):
             said = "the disk under the run filled up (%s)" % full
             if result is not None and result["source"] == "final":
                 notes.append("gomutants: " + said)
-            elif result is not None:
-                problems.append(said)
             elif not measured_any(stream, report_dir.parent / MUTANTS_FILE):
-                # found its mutants (or not even that) and measured none: no result lost, the tool's failure
+                # found its mutants (or not even that) and measured none, nor took one from its cache (a cache kept
+                # from an earlier run holds no result of this one): no result lost, the tool's failure
                 return tests, [], None
             else:
                 problems.append(said)
@@ -716,17 +715,25 @@ def pinned_version_notes(options):
 # ENOSPC as Go, the C library and Python end their error lines with it (`write /x: no space left on device`,
 # `[Errno 28] No space left on device`); a line that only holds the words (source text of a mutant's change) is none
 NO_SPACE_RE = re.compile(r"[:\]]\s*no space left on device$", re.IGNORECASE)
+# the end of a mutant's record, its duration (`(276ms)`, `(1.003s)`, `(1m2.5s)`): a change of several lines puts the
+# lines between its `[N/M]` line and this one, the project's text
+RECORD_END_RE = re.compile(r" \((?:[0-9.]+(?:ns|us|\u00b5s|\u03bcs|ms|s|m|h))+\)$")
 NO_SPACE_SHOWN = 300  # characters of that line in the report
 
 
 def no_space_line(stream):
     """The first line of the console that says a write found no space left on device (it names the file it wrote,
-    hence the disk), cut to NO_SPACE_SHOWN characters; None without one. A mutant's own line is not one (its change
-    is the project's text). The console is on that disk too, so the line
-    may never have been written."""
+    hence the disk), cut to NO_SPACE_SHOWN characters; None without one. A mutant's own lines are not one (its change
+    is the project's text): its `[N/M]` line and, of a change of several lines, those up to the one its duration
+    ends. The console is on that disk too, so the line may never have been written."""
+    record = False  # inside a mutant's record of several lines
     for line in stream.splitlines():
         line = line.strip()
-        if NO_SPACE_RE.search(line) and not PROGRESS_RE.match(line):
+        if PROGRESS_RE.match(line):
+            record = not RECORD_END_RE.search(line)
+        elif record:
+            record = not RECORD_END_RE.search(line)
+        elif NO_SPACE_RE.search(line):
             return line if len(line) <= NO_SPACE_SHOWN else line[:NO_SPACE_SHOWN - 3] + "..."
     return None
 

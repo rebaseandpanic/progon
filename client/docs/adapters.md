@@ -109,7 +109,9 @@ A mutation adapter's filter writes instead:
   soon as it is known (empty fields when unknown), appended; after an append that failed (it may
   stop half-way) the file is rewritten from the rows written whole before, then the new row, by a
   copy moved in, so a row written half-way never joins the next one; a reader takes only the lines
-  that end. A copy that failed is removed (on a full disk it holds blocks). The file
+  that end. A copy that failed is removed (on a full disk it holds blocks). A row is kept short
+  (gomutants cuts a change to 1000 characters): the shell gets it as one word, and mawk's
+  `sprintf` stops the filter past 8 KiB, so a row is built by concatenation, not formatted. The file
   is what `progon show <run> --survived` reads while the run goes on.
 
 An adapter without a filter (`progress_awk()` returns `None`) may write the same

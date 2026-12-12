@@ -247,8 +247,8 @@ def unseen_configs(profile, files, keep_since):
         return [], None, []
     own = project_config(profile, files)[0]
     found, readable = [], []
-    for name in sorted(files):
-        if posixpath.basename(name) not in CONFIG_NAMES or name == own:
+    for name in _read_by_default(files):
+        if name == own:
             continue
         try:
             section = read_project_config(name, files[name])
@@ -260,6 +260,20 @@ def unseen_configs(profile, files, keep_since):
             if section is not None:
                 readable.append(name)
     return found, own, readable
+
+
+def _read_by_default(files):
+    """The configs of `files` Stryker.NET reads when it runs in their directory, sorted: of each directory the first of
+    CONFIG_NAMES there (a `stryker-config.yaml` beside a `stryker-config.json` is never read)."""
+    chosen = {}
+    for name in files:
+        base = posixpath.basename(name)
+        if base not in CONFIG_NAMES:
+            continue
+        directory = posixpath.dirname(name)
+        if directory not in chosen or CONFIG_NAMES.index(base) < CONFIG_NAMES.index(posixpath.basename(chosen[directory])):
+            chosen[directory] = name
+    return sorted(chosen.values())
 
 
 def refuse_unseen_configs(profile, files, keep_since):
@@ -1360,10 +1374,17 @@ def prune_baseline_report(document):
 
 
 def _local_files(profile):
-    """{snapshot-relative path: local path} of the profile's sources; {} for a profile without them."""
-    from ..snapshot import snapshot_files
+    """{snapshot-relative path: local path} of the profile's sources; {} for a profile without them. A config that is
+    a symlink to a file is one of them, as in the snapshot, which keeps the link: Stryker.NET reads what it names."""
+    from ..snapshot import snapshot_files, snapshot_links
     sources = getattr(profile, "sources", None)
-    return snapshot_files(sources) if sources else {}
+    if not sources:
+        return {}
+    files = snapshot_files(sources)
+    for name, path in snapshot_links(sources).items():
+        if posixpath.basename(name) in CONFIG_NAMES and Path(path).is_file():
+            files[name] = path
+    return files
 
 
 def _snapshot_names(src):

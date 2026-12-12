@@ -174,6 +174,25 @@ def snapshot_files(sources):
     return files
 
 
+def snapshot_links(sources):
+    """{snapshot-relative path: local path} of the symlinks a snapshot of `sources` keeps as links, without reading
+    them: the same selection as `snapshot_files`, which leaves them out (the snapshot checks each when it takes it)."""
+    found = {}
+    for source in sources:
+        repo = Path(source["repo"])
+        if not _inside_work_tree(repo):
+            raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
+        prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
+        with links.Tree(repo) as tree:
+            for name in list_files(repo):
+                if source_excluded(name, source):
+                    continue
+                info = tree.lstat(PurePosixPath(name).parts)
+                if info is not None and stat.S_ISLNK(info.st_mode):
+                    found[prefix + name] = repo / name
+    return found
+
+
 class TooLarge(Exception):
     """A file `copy_checked` refused because it is larger than the bytes left (`max_bytes`)."""
 

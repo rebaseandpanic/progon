@@ -515,8 +515,8 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
   `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`; `--config-file` there is
   relative to `workdir`), `--mutate` in a diff or target run, a YAML `stryker-config` in any run, and a `command`
-  that changes directory (not `dotnet stryker`) while the config in `workdir` competes with another
-  `stryker-config.json`, or, with none in `workdir`, one anywhere in the snapshot sets `since` or `baseline`,
+  that changes directory (not `dotnet stryker`) while the config in `workdir` competes with another config
+  (the one Stryker.NET reads in its directory), or, with none in `workdir`, one anywhere in the snapshot sets `since` or `baseline`,
   unless `options.args` names the one it reads: `["--config-file", "tests/X/stryker-config.json"]`;
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs, named targets
   weighed by the source lines they take: a gomutants pattern its packages', a StrykerJS or Stryker.NET glob its

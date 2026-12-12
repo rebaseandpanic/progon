@@ -282,12 +282,30 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                 (report / "progon-channel.txt").write_text(channel + "\n")
                 self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
 
+    def test_a_full_disk_before_any_mutant_of_a_baseline_run_stays_the_tools_failure(self):
+        # a --baseline run starts with the kept cache in its results: when nothing of it was reused (gomutants prints
+        # no `reused` line then) and the disk filled up before the first mutant, that cache holds no result of this run
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        cache = (GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text()
+        for kept in (report.parent / "progon" / "state", report.parent.parent / "src" / ".progon-run" / "state"):
+            kept.mkdir(parents=True)
+            (kept / "gomutants-cache.json").write_text(cache)
+        (report / "stream.log").write_text("Discovering mutants... 44 found\n"
+                                           "go: write /tmp/go-build1/b001/x: no space left on device\n")
+        (report / "progon-channel.txt").write_text("enabled\n")
+        self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2])
+
     def test_a_mutants_line_that_says_no_space_left_is_not_a_full_disk(self):
         # a mutant's change is the project's own text, which may handle ENOSPC
         self.assertIsNone(no_space_line('  [3/9] LIVED disk.go:7:9 "no space left on device" → "" (12ms)\n'))
         # nor the source lines a multi-line change prints below its record
         self.assertIsNone(no_space_line('  [4/9] LIVED disk.go:9:2 {\n\treturn errors.New("no space left on device")\n'
                                         '} → {} (9ms)\n'))
+        # an error's shape included, up to the line its duration ends; the console's own error after it is one
+        record = '  [4/9] LIVED disk.go:9:2 {\n\t// write /cache: no space left on device\n} → {} (1.003s)\n'
+        self.assertIsNone(no_space_line(record))
+        self.assertEqual(no_space_line(record + "go: write /tmp/x: no space left on device\n"),
+                         "go: write /tmp/x: no space left on device")
         self.assertEqual(no_space_line("[3/9] KILLED a.go:1:2 x → y (1ms)\nwrite out: no space left on device\n"),
                          "write out: no space left on device")
 
@@ -5634,6 +5652,23 @@ class MutationProgressTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, rest))
         self.assertEqual((directory / "survivors.tsv").read_text(), rows + "calc.go\t12\t\t+ → -\n")
         self.assertEqual((directory / "mutants.tsv").read_text(), "3\t3\t1\n")
+
+    def test_a_survivor_longer_than_awk_s_buffer_and_a_fresh_run_go_through(self):
+        # mawk's sprintf stops the filter past 8 KiB (and the tool's pipe with it); the change is cut in the
+        # preview, the console keeps it whole. A first run has no survivors.tsv yet: nothing on stderr for it
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        program = directory / "progress.awk"
+        program.write_text(GomutantsAdapter().progress_awk())
+        long = '"' + "x" * 9000 + '"'
+        stream = "  [1/2] LIVED big.go:3:9 %s → \"\" (5ms)\n  [2/2] KILLED big.go:4:1 + → - (3ms)\n" % long
+        result = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+                                input=stream, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, stream, ""))
+        self.assertEqual((directory / "mutants.tsv").read_text(), "2\t2\t1\n")
+        row = (directory / "survivors.tsv").read_text()
+        self.assertTrue(row.startswith('big.go\t3\t\t"xxx') and row.endswith("...\n"), row[:40])
+        self.assertEqual(len(row), len('big.go\t3\t\t') + 1000 + 1)
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

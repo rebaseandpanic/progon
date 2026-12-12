@@ -3,12 +3,14 @@
 # Copies every input line to stdout unchanged (flushed per line). For each
 # `  [N/M] STATUS ...` line it rewrites P/mutants.tsv as `N<TAB>M<TAB>survived`,
 # where survived counts LIVED results, and appends each LIVED result to
-# P/survivors.tsv (`file<TAB>line<TAB><TAB>change`; gomutants prints the file's base name).
+# P/survivors.tsv (`file<TAB>line<TAB><TAB>change`; gomutants prints the file's base name; a change longer than
+# SHOWN characters is cut, the survivors being a live preview and the shell given each row as one word).
 
 BEGIN {
 	# the rows already there, those that end (put_survivor keeps them when it rewrites the file); a last one that
 	# does not, from a write that stopped half-way, is left out at the next survivor
-	command = "wc -l < " sh_quoted(P "/survivors.tsv") " 2>/dev/null"
+	SHOWN = 1000
+	command = "wc -l 2>/dev/null < " sh_quoted(P "/survivors.tsv")  # none yet: no error on stderr
 	if ((command | getline survivors_whole) <= 0)
 		survivors_whole = 0
 	close(command)
@@ -36,10 +38,12 @@ BEGIN {
 			loc = substr(rest, 1, index(rest, " ") - 1)
 			change = substr(rest, index(rest, " ") + 1)
 			sub(/ \([^()]*\)$/, "", change)
+			if (length(change) > SHOWN)
+				change = substr(change, 1, SHOWN - 3) "..."
 			n = split(loc, parts, ":")
-			put_survivor(sprintf("%s\t%s\t\t%s", parts[1], parts[2], change))
+			put_survivor(parts[1] "\t" parts[2] "\t\t" change)  # not sprintf: mawk's buffer for it is 8 KiB
 		}
-		put_counter(sprintf("%d\t%d\t%d", done, total, lived))
+		put_counter((done + 0) "\t" (total + 0) "\t" (lived + 0))
 	}
 }
 
