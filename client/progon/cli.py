@@ -960,9 +960,23 @@ def _run_summary_text(config, run_dir):
     from .summary import summary_lines
     tail = acceptance.tail_or_warning(config, run_dir.name)
     if tail is None:
-        return _logs_on_disk(run_dir, (run_dir / "summary.txt").read_text().rstrip("\n"))
+        return _with_source(run_dir, _logs_on_disk(run_dir, (run_dir / "summary.txt").read_text().rstrip("\n")))
     lines, _ = summary_lines(model.read_report(run_dir / "report.json"))
     return "\n".join(lines + tail)
+
+
+def _with_source(run_dir, text):
+    """A summary.txt an earlier client wrote, without the `source:` line under its first line: with it, from the
+    report's snapshot meta. As written when it has the line, or the report gives none or cannot be read."""
+    from .summary import source_line
+    lines = text.split("\n")
+    if len(lines) > 1 and lines[1].startswith("source: "):
+        return text
+    try:
+        line = source_line(model.read_report(run_dir / "report.json")["meta"].get("snapshot"))
+    except (OSError, ValueError, KeyError):
+        return text
+    return "\n".join(lines[:1] + [line] + lines[1:]) if line else text
 
 
 def _logs_on_disk(run_dir, text):
@@ -1883,10 +1897,9 @@ def _where_text(state):
 
 
 def _source_line(run_dir):
-    """summary.source_line of a run from its plan (written when the command started, with the snapshot), or None."""
-    from .summary import source_line
-    plan = Path(run_dir) / "plan.json"
-    return source_line(store.read_json(plan).get("snapshot")) if plan.is_file() else None
+    """summary.source_line of a run from its plan (written when the run was prepared, with the snapshot), or None."""
+    from .summary import plan_snapshot, source_line
+    return source_line(plan_snapshot(run_dir))
 
 
 def running_pyz():

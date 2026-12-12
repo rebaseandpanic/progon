@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Added: the summary, `progon show <run>` and `progon status <run>` (a running run too) name what was tested in one line under the first, `source: <commit> + uncommitted changes`: the commit of each source's repository (12 hex digits) when the command started, before any VM was asked, and whether its directory had changes; several sources are named by their `dest` (`source: . 0123456789ab, lib 89abcdef0123`); a split's group says it once when every part tested the same state, else per part (progon-267)
+- Added: the summary, `progon show <run>` and `progon status <run>` (a running run too, and a run an earlier client finished) name what was tested in one line under the first, `source: <commit> + uncommitted changes`: the commit of each source's repository (12 hex digits) when the run started, before it asked for a grant, and whether its directory had changes; several sources are named by their `dest`, each with its own mark (`source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`); a split's group says it once when every part names the same commits with the same marks, else per part (progon-267)
 
 ### 0.24.0 - 2026-12-12
 

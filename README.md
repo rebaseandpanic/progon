@@ -124,11 +124,13 @@ A real run of this repository's own tests:
 
 ```
 $ progon client unit tests.test_summary
-run client-unit-20261126-211906-689a: client unit tests.test_summary
-run client-unit-20261126-211906-689a: on vm2, grant 60c929563207485ca00ee70d3aae9b42
-progon client unit: GREEN (tests.test_summary, vm2, 7s)
-  tests.test_summary: 40 passed, 0 failed
-total: 40 passed, 0 failed in 1 suite(s)
+run client-unit-20261212-135352-e2bc: client unit tests.test_summary
+run client-unit-20261212-135352-e2bc: on vm3, grant cac237074dd24bbe9c82f3b9f01a9770
+progon client unit: GREEN (tests.test_summary, vm3, 20s)
+source: 0a2776560bb4 + uncommitted changes
+image: python:3.12.16-bookworm sha256:d1f53c761efb
+  tests.test_summary: 95 passed, 0 failed
+total: 95 passed, 0 failed in 1 suite(s)
 ```
 
 A failed test adds one line, `FAIL <suite> <test> at <file>:<line>: <first assertion line>`

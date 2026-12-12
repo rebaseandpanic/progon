@@ -209,22 +209,48 @@ def image_line(image):
     return text
 
 
+def source_state(snapshot):
+    """What a run tested, as its snapshot's meta records it: [(dest, HEAD or None, dirty)] per source, [] when none is
+    recorded. Two runs with the same state name the same commits with the same uncommitted-changes mark."""
+    return [(repo.get("dest", "?"), repo.get("head"), bool(repo.get("dirty")))
+            for repo in (snapshot or {}).get("repositories") or []]
+
+
 def source_line(snapshot):
-    """The line of what a run tested, from its snapshot's meta (taken when the command started): each source's commit
-    (HEAD, 12 hex digits; `no commit` in a repository without one) and ` + uncommitted changes` when its directory had
-    changes, e.g. `source: 0123456789ab + uncommitted changes`; with several sources each is named by its `dest`,
-    `source: . 0123456789ab, lib 89abcdef0123 + uncommitted changes`. None without a recorded source."""
-    repos = (snapshot or {}).get("repositories") or []
+    """The line of what a run tested, from its snapshot's meta (taken when the run started, before a grant was asked):
+    each source's commit (HEAD, 12 hex digits; `no commit` in a repository without one), followed by
+    ` + uncommitted changes` when that source's directory had changes, e.g. `source: 0123456789ab + uncommitted changes`;
+    with several sources each is named by its `dest`, `source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`
+    (a `dest` with a space, a comma or a character that is not printable is written as a JSON string, so the line stays
+    one line). None without a recorded source."""
+    repos = source_state(snapshot)
     if not repos:
         return None
 
-    def state(repo):
-        text = (repo.get("head") or "no commit")[:12]
-        return text + " + uncommitted changes" if repo.get("dirty") else text
+    def state(head, dirty):
+        text = (head or "no commit")[:12]
+        return text + " + uncommitted changes" if dirty else text
 
     if len(repos) == 1:
-        return "source: " + state(repos[0])
-    return "source: " + ", ".join("%s %s" % (repo.get("dest", "?"), state(repo)) for repo in repos)
+        return "source: " + state(*repos[0][1:])
+    return "source: " + ", ".join("%s %s" % (_dest_label(dest), state(head, dirty)) for dest, head, dirty in repos)
+
+
+def _dest_label(dest):
+    if dest and all(c.isprintable() and c not in " ," for c in dest):
+        return dest
+    return json.dumps(dest)
+
+
+def plan_snapshot(run_dir):
+    """The snapshot meta of a run's plan.json (written when the run was prepared), or None when the plan cannot be read:
+    the line it gives is best effort and never keeps `status` from showing the rest."""
+    try:
+        with open(Path(run_dir) / "plan.json", encoding="utf-8") as handle:
+            plan = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return plan.get("snapshot") if isinstance(plan, dict) else None
 
 
 def summary_lines(report):

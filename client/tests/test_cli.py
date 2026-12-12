@@ -1024,7 +1024,8 @@ class SourceLineTest(unittest.TestCase):
     """The `source:` line of a run (client/README.md, "Output contract", progon-267): the commit each source's
     repository was at when the command started and `+ uncommitted changes` when its directory had changes, in the
     summary, in `progon show <run>` and in `progon status <run>` while the run is going; a group says it once when
-    every part tested the same state, else per part. Real git repositories, the real snapshot, a fake VM."""
+    every part names the same commits with the same marks, else per part. Real git repositories, the real snapshot,
+    a fake VM."""
 
     def setUp(self):
         if not shutil.which("git"):
@@ -1144,15 +1145,51 @@ class SourceLineTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("run %s: running" % run_dir.name), lines)
         self.assertEqual(lines[1], "source: %s + uncommitted changes" % self.head(self.repo))
 
-    def test_two_sources_each_named_by_its_destination(self):
-        lib = self.repository("lib", {"lib.go": "package lib\n"})
-        (lib / "lib.go").write_text("package lib\n\nconst B = 2\n")
-        self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\ndest = "lib"\n'
-                                     '[defaults]\nadapter = "go"\nimage = "golang:1.27"\n[kind.unit]\n')
+    def test_status_of_a_run_still_going_without_a_readable_plan_shows_the_rest(self):
+        run_dir = self.prepare()
+        store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))
+        store.write_json(run_dir / "live-state.json", {"updated": "13:24:54", "phase": "test"})
+        expected = self.command("status", run_dir.name)
+        (run_dir / "plan.json").write_text("{not json")
+        self.assertEqual(self.command("status", run_dir.name), [line for line in expected if "source:" not in line])
+
+    def test_show_of_a_run_an_earlier_client_finished_adds_the_line_once(self):
         run_dir = self.prepare()
         self.finish_green(run_dir)
-        self.assert_everywhere(run_dir, "source: . %s, lib %s + uncommitted changes"
-                               % (self.head(self.repo), self.head(lib)))
+        summary = (run_dir / "summary.txt").read_text().splitlines()
+        # the summary.txt an earlier client wrote: no source line; its report has the snapshot meta
+        (run_dir / "summary.txt").write_text("\n".join(summary[:1] + summary[2:]) + "\n")
+        for argv in (["show", run_dir.name], ["status", run_dir.name]):
+            with self.subTest(argv=argv):
+                lines = self.command(*argv)
+                self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
+                self.assertEqual(lines[lines.index(summary[0]) + 1], "source: %s" % self.head(self.repo))
+
+    def test_two_sources_each_with_its_own_mark(self):
+        lib = self.repository("lib", {"lib.go": "package lib\n"})
+        self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\ndest = "lib"\n'
+                                     '[defaults]\nadapter = "go"\nimage = "golang:1.27"\n[kind.unit]\n')
+        for dirty in ("repo", "lib"):
+            with self.subTest(dirty=dirty):
+                changed = self.root / dirty / ("a.go" if dirty == "repo" else "lib.go")
+                original = changed.read_text()
+                changed.write_text(original + "\nconst C = 3\n")
+                self.addCleanup(changed.write_text, original)
+                run_dir = self.prepare()
+                changed.write_text(original)
+                self.finish_green(run_dir)
+                marks = {name: " + uncommitted changes" if name == dirty else "" for name in ("repo", "lib")}
+                self.assert_everywhere(run_dir, "source: . %s%s, lib %s%s" % (
+                    self.head(self.repo), marks["repo"], self.head(lib), marks["lib"]))
+
+    def test_a_destination_that_is_not_one_token_is_quoted(self):
+        lib = self.repository("lib", {"lib.go": "package lib\n"})
+        self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\n'
+                                     'dest = "my lib, v2"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                     '[kind.unit]\n')
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, 'source: . %s, "my lib, v2" %s' % (self.head(self.repo), self.head(lib)))
 
     def test_a_repository_without_a_commit(self):
         shutil.rmtree(self.repo)
@@ -1162,9 +1199,9 @@ class SourceLineTest(unittest.TestCase):
         self.finish_green(run_dir)
         self.assert_everywhere(run_dir, "source: no commit + uncommitted changes")
 
-    def group(self, edit_after_first=False):
-        """A group of two parts of `demo unit`, not started; with `edit_after_first`, the tree is changed once the
-        first part is prepared (an edit made while the parts are snapshotted one after another)."""
+    def group(self, after_first=None):
+        """A group of two parts of `demo unit`, not started; `after_first` runs once the first part is prepared (an
+        edit or a commit made while the parts are snapshotted one after another)."""
         from progon import group, orchestrate
         real = orchestrate.prepare
         prepared = []
@@ -1172,8 +1209,8 @@ class SourceLineTest(unittest.TestCase):
         def prepare(*args, **kwargs):
             run_dir = real(*args, **kwargs)
             prepared.append(run_dir)
-            if edit_after_first and len(prepared) == 1:
-                (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+            if after_first and len(prepared) == 1:
+                after_first()
             return run_dir
 
         profile, adapter, selection = self.unit()
@@ -1196,13 +1233,45 @@ class SourceLineTest(unittest.TestCase):
         lines = self.command("status", group_dir.name)
         self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
 
-    def test_a_group_whose_parts_tested_different_states_says_each(self):
-        group_dir, parts = self.group(edit_after_first=True)
+    def test_a_group_whose_parts_differ_says_each(self):
+        from progon import group
+        first = self.head(self.repo)
+
+        def dirty():
+            (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+
+        def commit():
+            dirty()
+            self.git(self.repo, "commit", "-qam", "B")
+
+        for change, second in ((dirty, "%s + uncommitted changes" % first), (commit, None)):
+            with self.subTest(change=change.__name__):
+                self.git(self.repo, "reset", "-q", "--hard", first)
+                group_dir, parts = self.group(after_first=change)
+                info = group.load(group_dir)
+                expected = ["part 1: source: %s" % first, "part 2: source: %s" % (second or self.head(self.repo))]
+                self.assertEqual(self.source_lines(group.status_lines(info, group.parts_of(self.config(), info))),
+                                 expected)
+                for run_dir in parts:
+                    self.finish_green(run_dir)
+                self.assertEqual(self.source_lines(self.command("status", group_dir.name)), expected)
+
+    def test_a_group_whose_parts_name_the_same_commits_and_marks_says_it_once(self):
+        # two dirty parts with different edits: the mark says that each tree had changes, not which (README)
+        (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+        group_dir, parts = self.group(after_first=lambda: (self.repo / "a.go").write_text("package demo\n\nconst A = 2\n"))
         for run_dir in parts:
             self.finish_green(run_dir)
-        head = self.head(self.repo)
         self.assertEqual(self.source_lines(self.command("status", group_dir.name)),
-                         ["part 1: source: %s" % head, "part 2: source: %s + uncommitted changes" % head])
+                         ["source: %s + uncommitted changes" % self.head(self.repo)])
+
+    def test_a_group_part_without_a_readable_plan_leaves_the_others(self):
+        from progon import group
+        group_dir, parts = self.group()
+        (parts[1] / "plan.json").write_text("{not json")
+        info = group.load(group_dir)
+        lines = group.status_lines(info, group.parts_of(self.config(), info))
+        self.assertEqual(self.source_lines(lines), ["part 1: source: %s" % self.head(self.repo)])
 
 
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md

@@ -17,8 +17,8 @@ from pathlib import Path
 from . import diagnostics, model, store
 from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
 from .live import status_text
-from .summary import (SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, source_line, stage_tail, unmeasured_reason,
-                      verdict)
+from .summary import (SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, plan_snapshot, source_line, source_state,
+                      stage_tail, unmeasured_reason, verdict)
 
 GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
@@ -136,22 +136,22 @@ class Part:
         path = self.run_dir / "live-state.json"
         return store.read_json(path) if path.is_file() else {}
 
-    def source(self):
-        """summary.source_line of the part: its report's snapshot, else its plan's (both from when it was prepared)."""
+    def snapshot(self):
+        """The part's snapshot meta: its report's, else its plan's (both from when it was prepared); None unread."""
         if self.report is not None:
-            return source_line(self.report["meta"].get("snapshot"))
-        plan = self.run_dir / "plan.json"
-        return source_line(store.read_json(plan).get("snapshot")) if plan.is_file() else None
+            return self.report["meta"].get("snapshot")
+        return plan_snapshot(self.run_dir)
 
 
 def source_lines(parts):
-    """The group's `source:` line when every part tested the same state (the common case: the parts are snapshotted
-    one after another when the command starts), else one line per part that has one."""
-    sources = [(part.number, part.source()) for part in parts]
-    sources = [(number, text) for number, text in sources if text]
-    if sources and len(sources) == len(parts) and len({text for _, text in sources}) == 1:
-        return [sources[0][1]]
-    return ["part %d: %s" % (number, text) for number, text in sources]
+    """The group's `source:` line when every part names the same commits (full HEAD) with the same uncommitted-changes
+    mark (the common case: the parts are snapshotted one after another when the command starts), else one line per
+    part that has one. The mark says that a tree had changes, not which: two dirty parts may hold different edits."""
+    snapshots = [(part.number, part.snapshot()) for part in parts]
+    known = [(number, snapshot) for number, snapshot in snapshots if source_state(snapshot)]
+    if known and len(known) == len(parts) and len({tuple(source_state(s)) for _, s in known}) == 1:
+        return [source_line(known[0][1])]
+    return ["part %d: %s" % (number, source_line(snapshot)) for number, snapshot in known]
 
 
 def parts_of(config, group):

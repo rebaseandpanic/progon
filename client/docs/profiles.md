@@ -167,9 +167,10 @@ of past commits included, which no run checks out. Kept tool state holds no link
 a state with one is not saved (the summary warns once, the previous state stays),
 and a link in a kept state, a single file too, stops the run. A git submodule is
 not entered: its files come only from a `[[source]]` of its own (`repo` = the
-submodule's directory, `dest` = its path). The snapshot is taken when the command
-starts, before any VM is asked; the run records each repository's HEAD and whether
-the source's directory was dirty, and the summary names them in its `source:` line.
+submodule's directory, `dest` = its path). The snapshot is taken when the run
+starts, before it asks for a grant: an edit made while it waits is not in it. The run
+records each repository's HEAD and whether the source's directory was dirty, and the
+summary names them in its `source:` line.
 
 ### `[snapshot]`
 

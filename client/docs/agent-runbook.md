@@ -161,7 +161,8 @@ Fix the profile until the run is green or fails only on real tests, then commit
 `.progon/<project>.toml`.
 
 Long runs: `progon <project> <kind> --background` returns a run id at once;
-`progon status <run>` prints one line, `progon wait <run>` the summary.
+`progon status <run>` prints its state, what it tests (`source:`) and its live progress, `progon wait <run>` the
+summary.
 Several runs at once: start each with `--background`, then wait for all of them
 with one command; it prints each summary as its run ends and exits with the worst
 code:
