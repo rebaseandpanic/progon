@@ -8,7 +8,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+#### Upgrade notes
+
+- A Stryker.NET profile whose `options.command` is not `dotnet stryker` (e.g. `sh -ec 'cd tests/X && exec dotnet stryker "$@"'`), with no `--config-file` in `options.args` and no config in `workdir`, is refused before the run when a `stryker-config.json` below `workdir` sets a `since` or `baseline` progon has to turn off for that run: name it in `options.args` as `["--config-file", "<path relative to workdir>"]`.
+
 - Added: the summary, `progon show <run>` and `progon status <run>` (a running run too, and a run an earlier client finished) name what was tested in one line under the first, `source: <commit> + uncommitted changes`: the commit of each source's repository (12 hex digits) when the run started, before it asked for a grant, and whether its directory had changes; several sources are named by their `dest`, each with its own mark (`source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`); a split's group says it once when every part names the same commits with the same marks, else per part (progon-267)
+- Fixed: a Stryker.NET run whose `options.command` changes directory before Stryker.NET reads `stryker-config.json` no longer runs with that config's own `since` (which stopped it with "Could not locate git repository" and no mutant measured): progon refuses it before the run and names the config to give as `--config-file` in `options.args`; that path is relative to `workdir`, and Stryker.NET now always gets it (or progon's copy of it) by absolute path, so a command that changes directory reads the same file (progon-270)
 
 ### 0.24.0 - 2026-12-12
 

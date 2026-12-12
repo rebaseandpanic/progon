@@ -219,6 +219,50 @@ def project_config(profile, files):
     return None, None
 
 
+def _turned_on(section, key):
+    """Whether Stryker.NET takes the config's `since` or `baseline` as on: the key is there and not `enabled: false`
+    (FileConfigReader: an object present is enabled unless it says otherwise)."""
+    value = section.get(key)
+    return value is not None and not (isinstance(value, dict) and value.get("enabled") is False)
+
+
+def unseen_configs(profile, files, keep_since):
+    """The Stryker.NET configs below `workdir` that progon would have to change for this run (a `since` it turns off
+    unless `keep_since`, a `baseline`; a config it cannot read) but does not see as the run's: the profile's command
+    is not `dotnet stryker` and may change directory before Stryker.NET reads `stryker-config.json` from its own
+    working directory, and neither `--config-file` of the args nor a config in `workdir` names the one it reads.
+    Empty when progon knows the config. `files`: {snapshot-relative name: local path}."""
+    if list(profile.options["command"]) == ["dotnet", "stryker"] or project_config(profile, files)[0] is not None:
+        return []
+    prefix = targets_module.workdir_prefix(profile)
+    found = []
+    for name in sorted(files):
+        if not name.startswith(prefix) or posixpath.basename(name) not in CONFIG_NAMES:
+            continue
+        try:
+            section = read_project_config(name, files[name])
+        except UsageError:
+            found.append(name)
+            continue
+        if _turned_on(section, "baseline") or (not keep_since and _turned_on(section, "since")):
+            found.append(name)
+    return found
+
+
+def refuse_unseen_configs(profile, files, keep_since):
+    """UsageError when `unseen_configs` finds any: Stryker.NET would run with its own since or baseline (a since in
+    the run's tree, which is no git repository, stops it: "Could not locate git repository")."""
+    found = unseen_configs(profile, files, keep_since)
+    if found:
+        prefix = targets_module.workdir_prefix(profile)
+        raise UsageError(
+            "stryker-net: options.command is not `dotnet stryker`, so progon cannot tell which directory Stryker.NET "
+            "reads its config in, and %s sets a since or baseline that progon has to turn off for this run (or "
+            "cannot read); name the config Stryker.NET reads in options.args, relative to workdir: "
+            "[\"--config-file\", \"%s\"] (progon hands Stryker.NET its own copy by absolute path), or run Stryker.NET "
+            "in workdir" % (", ".join(found), found[0][len(prefix):]))
+
+
 def read_project_config(name, path, text=False):
     """The settings of the project config `name` (local `path`), with its text when `text`; UsageError for YAML
     (progon has no YAML reader), a file that is not JSON or cannot be read: progon has to turn the config's own
@@ -272,9 +316,13 @@ class StrykerNetAdapter(MutationAdapter):
     def check_mode(self, selection, profile):
         """A diff run and a run of named targets choose the mutated files themselves: a `--mutate` of the profile's
         args or command would add files to them (Stryker.NET takes every --mutate as one list)."""
-        name, path = project_config(profile, _local_files(profile))
+        files = _local_files(profile)
+        name, path = project_config(profile, files)
         if name is not None:
             read_project_config(name, path)  # refused in every run when it cannot be read
+        # a run of named targets keeps the config's since unless config_since is off (or --since: apply_since)
+        refuse_unseen_configs(profile, files, keep_since=selection.get("mode") == "targets"
+                              and profile.options["config_since"] != "off")
         if selection.get("mode") in ("diff", "targets"):
             for key in ("args", "command"):
                 if option_values(profile.options[key], MUTATE_OPTION)[0]:
@@ -286,8 +334,8 @@ class StrykerNetAdapter(MutationAdapter):
         """The project's Stryker.NET config as progon's run needs it, and the check of the files a diff run names by
         character spans.
 
-        The config (the one Stryker.NET reads: `--config-file` of the args, else stryker-config.json/.yml/.yaml in
-        workdir) gets its own `baseline` left out unless the run is `--full --baseline` (progon passes
+        The config (the one Stryker.NET reads: `--config-file` of the args, relative to workdir and handed over by
+        absolute path, else stryker-config.json/.yml/.yaml in workdir; `refuse_unseen_configs` for one elsewhere) gets its own `baseline` left out unless the run is `--full --baseline` (progon passes
         `--with-baseline` itself), and its own `since` turned off in a run whose mutants progon decides (a diff run
         without named targets, a `--full` run) or with `config_since = "off"`: Stryker.NET's own since would narrow
         or widen the run behind progon's back. A YAML config, or one that is not JSON, is refused in every run (its
@@ -318,8 +366,12 @@ class StrykerNetAdapter(MutationAdapter):
         section, content = read_project_config(name, path, text=True)
         # what the live channel needs of it (test_fragment): the project's own reporters, the report's file name
         selection["config_channel"] = {"reporters": "reporters" in section, "open_report": "open-report" in section}
-        if keep_since and "baseline" not in section:
-            return {}  # nothing to change
+        if keep_since and "baseline" not in section:  # nothing to change
+            if config_file_argument(profile.options["args"])[0]:
+                # by absolute path, as progon read it (relative to workdir): a command that changes directory before
+                # Stryker.NET reads it (relative to its own) reads the same file
+                selection["config_file"] = "/work/repo/" + name
+            return {}
         extras = {NO_SINCE_CONFIG: without_since(content, name, since=keep_since, baseline=False)}
         selection["config_file"] = "/work/repo/.progon-run/" + NO_SINCE_CONFIG  # for test_fragment
         return extras
@@ -369,6 +421,8 @@ class StrykerNetAdapter(MutationAdapter):
         the same: the targets take the files and cut the spans (the config's mutate does not: a command-line
         --mutate replaces it). Stryker.NET's own --since is never used: it reads a git diff of the tree it builds in,
         where build output (bin/, obj/, a BaseIntermediateOutputPath elsewhere, TestResults) is a change to it."""
+        if selection.get("mode") == "targets":  # with --since the config's since is turned off for them too
+            refuse_unseen_configs(profile, _local_files(profile), keep_since=False)
         sources = self.changed_sources(since, profile)
         if not sources:
             raise NothingToMutate("%s: no changed or added %s source lines that may be the product's since %s (obj/, "

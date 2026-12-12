@@ -511,8 +511,10 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not
   part of the change; gomutants and Cosmic Ray need git in the image (Stryker.NET only for `--baseline`), and a change that does not revert on the snapshot fails at stage `since`.
   StrykerJS's incremental options are progon's: `--incremental` or `--incrementalFile` in `options.args` or
-  `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`), `--mutate` in a diff
-  or target run, and a YAML `stryker-config` in any run;
+  `options.command` is refused; for Stryker.NET `--since` and `--with-baseline` there always, `--config-file`/`--test-project` in `options.command` (they belong in `options.args`; `--config-file` there is
+  relative to `workdir`), `--mutate` in a diff or target run, a YAML `stryker-config` in any run, and a `command`
+  that changes directory (not `dotnet stryker`) while a `stryker-config.json` below `workdir` sets `since` or
+  `baseline`, unless `options.args` names it: `["--config-file", "tests/X/stryker-config.json"]`;
   `--split N|auto` (parallel runs as one group; `auto` picks N from the speed of the earlier runs, named targets
   weighed by the source lines they take: a gomutants pattern its packages', a StrykerJS or Stryker.NET glob its
   files', a range or span its lines; a run estimated

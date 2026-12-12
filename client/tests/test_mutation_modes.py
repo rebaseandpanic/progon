@@ -1105,6 +1105,62 @@ class StrykerNetDiffTest(ModeCase):
         section = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())["stryker-config"]
         self.assertEqual((section["since"], "baseline" in section), ({"target": "main"}, False))
 
+    def wrapped(self, config, args=None, command='["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]'):
+        """The sample run from the repository root by a command that changes into the test project, where `config`
+        is its stryker-config.json (as Stryker.NET reads it from its working directory); `feature` changes Numbers.cs."""
+        import json
+        self.sample("stryker-net", "command = %s\n%s" % (command, "args = %s" % json.dumps(args) if args else ""))
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', ""))
+        (self.repo / "Calc.Tests" / "stryker-config.json").write_text(json.dumps({"stryker-config": config}))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.feature("stryker-net")
+
+    def test_a_config_a_changing_directory_command_reads_and_progon_does_not_see_is_refused_before_the_run(self):
+        # (progon-270) Stryker.NET reads stryker-config.json in the directory the command changes into, never seen in
+        # workdir: its own since stayed on in a diff run, in a tree that is no git repository ("Could not locate git
+        # repository"), and no mutant was measured.
+        self.wrapped({"since": {"enabled": True, "target": "main"}})
+        for args in ([], ["--since", "main"], ["--full"], ["--since", "main", "Calc/Numbers.cs"]):
+            with self.subTest(args=args):
+                code, out, err = self.check(*args)
+                self.assertEqual(code, EXIT_USAGE, out)
+                self.assertIn("Calc.Tests/stryker-config.json", err)
+                self.assertIn('["--config-file", "Calc.Tests/stryker-config.json"]', err)
+        # named targets without --since keep the config's since (config_since = "keep"): nothing for progon to change
+        self.assertEqual(self.check("Calc/Numbers.cs")[0], 0)
+
+    def test_a_config_whose_since_and_baseline_are_off_or_a_plain_dotnet_stryker_is_not_refused(self):
+        with self.subTest("since and baseline enabled: false"):
+            self.wrapped({"since": {"enabled": False}, "baseline": {"enabled": False}})
+            self.assertEqual(self.check()[0], 0)
+        shutil.rmtree(self.repo)
+        with self.subTest("`dotnet stryker` runs in workdir, where there is no config: it reads none"):
+            self.wrapped({"since": {"target": "main"}}, command='["dotnet", "stryker"]')
+            self.assertEqual(self.check()[0], 0)
+
+    def test_the_args_config_file_is_relative_to_workdir_and_reaches_stryker_by_absolute_path(self):
+        import json
+        from progon import orchestrate, script
+        from progon.script import test_context
+        self.wrapped({"since": {"target": "main"}}, args=["--config-file", "Calc.Tests/stryker-config.json"])
+        # a diff run: progon's copy, its since off
+        profile, adapter, selection, _ = self.resolve()
+        run_dir = orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        sent = json.loads((run_dir / "src" / ".progon-run" / "stryker-no-since.json").read_text())
+        self.assertFalse(sent["stryker-config"]["since"]["enabled"])
+        ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+        argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
+                         ["/work/repo/.progon-run/stryker-no-since.json"])
+        # named targets keep the config as it is: the project's file, by absolute path, so the command's own
+        # directory does not change which file Stryker.NET reads
+        profile, adapter, selection, _ = self.resolve("Calc/Numbers.cs")
+        orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
+                         ["/work/repo/Calc.Tests/stryker-config.json"])
+
 
 class StrykerNetScopeTest(ModeCase):
     """What a Stryker.NET diff run without named targets keeps: the changed lines, within the profile's targets and
