@@ -83,8 +83,7 @@ class GomutantsAdapter(MutationAdapter):
     def validate_options(self, options, fail):
         result = super().validate_options(options, fail)
         if "install" not in options:
-            result["install"] = "GOBIN=%s go install github.com/gomutants/gomutants@%s" % (
-                str(Path(BINARY).parent), result["version"])
+            result["install"] = install_of(result["version"])
         return result
 
     def validate_selection(self, selection, fail):
@@ -99,7 +98,7 @@ class GomutantsAdapter(MutationAdapter):
         if lines:
             result.update(lines=lines["lines"], line_targets=lines["written"], line_units=lines["units"],
                           lines_workdir=targets_module.workdir_prefix(profile))
-        return result, notes
+        return result, notes + pinned_version_notes(profile.options)
 
     def apply_since(self, selection, since, profile):
         prefix = targets_module.workdir_prefix(profile)
@@ -363,6 +362,14 @@ class GomutantsAdapter(MutationAdapter):
             result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
+        full = no_space_line(stream)
+        if full:
+            # what ran out, in the words of what hit it: a reason when the tool's reports are missing, else a note
+            said = "the disk under the run filled up (%s)" % full
+            if result is None or result["source"] != "final":
+                problems.append(said)
+            else:
+                notes.append("gomutants: " + said)
         if result is None:
             if decision == DISABLED and reached:
                 # nothing was kept on the way: the line that says why stays with whatever is left (a fatal error
@@ -669,6 +676,43 @@ def bind_kills(mutants, stream):
     for mutant in mutants:
         mutant.pop("consoleChange", None)
     return unbound or any(m not in bound for m in errors)
+
+
+def install_of(version):
+    """The install progon runs for `options.version` (`latest`, or a pinned release) when the profile has none."""
+    return "GOBIN=%s go install github.com/gomutants/gomutants@%s" % (str(Path(BINARY).parent), version)
+
+
+def pinned_version_notes(options):
+    """The note, before the run, on a profile that pins (`options.version`) a gomutants version whose cache progon does
+    not read (SUPPORTED_VERSIONS): the runner then turns the run's cache off, and a run that ends before gomutants'
+    reports keeps only its counter. None for the latest release (the runner decides by `gomutants --version`), a
+    project's own `--cache` (args) or an install of the profile's own, whose version progon does not know."""
+    version = options.get("version") or "latest"
+    if version == "latest" or options.get("install") != install_of(version) \
+            or _own_cache(options.get("args") or []):
+        return []
+    tag = "v" + version[1:] if version[:1] in "vV" else "v" + version
+    if tag in SUPPORTED_VERSIONS:
+        return []
+    return ["gomutants: options.version pins %s, whose cache progon does not read (%s): no mutant's result is kept "
+            "on the way, so a run that ends before gomutants' reports (a full disk, its timeout, a kill) keeps only its "
+            "counter; leave options.version out for the latest release" % (version, ", ".join(SUPPORTED_VERSIONS))]
+
+
+NO_SPACE_RE = re.compile(r"no space left on device", re.IGNORECASE)  # ENOSPC as Go and the C library say it
+NO_SPACE_SHOWN = 300  # characters of that line in the report
+
+
+def no_space_line(stream):
+    """The first line of the console that says a write found no space left on device (it names the file it wrote,
+    hence the disk), cut to NO_SPACE_SHOWN characters; None without one. The console is on that disk too, so the line
+    may never have been written."""
+    for line in stream.splitlines():
+        if NO_SPACE_RE.search(line):
+            line = line.strip()
+            return line if len(line) <= NO_SPACE_SHOWN else line[:NO_SPACE_SHOWN - 3] + "..."
+    return None
 
 
 def read_counter(path, problems):

@@ -325,7 +325,8 @@ without output; progon reports it as a failed initial test run and runs that go 
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
 used. gomutants v0.7.3, v0.7.4 or v0.7.5 keeps each
 run's results in a cache progon reads when the run dies (`results/gomutants/gomutants-run-cache.json`, never reused);
-another version, or a `--cache` of your own in `args`, runs without it, with one line. A StrykerJS run that dies keeps the mutants tested so far when its
+another version, or a `--cache` of your own in `args`, runs without it, with one line (`options.version` pinned to
+another version: a note before the run too). A StrykerJS run that dies keeps the mutants tested so far when its
 config is JSON (or there is none), the command is the default one and @stryker-mutator/core is 10.1.1 (progon reads
 its event-recorder's events); otherwise one line says why not. StrykerJS with Vitest: `vitest: { pool:
 'forks' }` in the Stryker config runs the tests as Vitest does (its default is `threads`). Stryker.NET runs on VSTest

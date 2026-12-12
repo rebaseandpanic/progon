@@ -244,6 +244,30 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertIn("v0.8.0", mutation["incomplete_reason"])
         self.assertFalse(mutation.get("notes"))  # one line
 
+    def test_a_full_disk_is_named_in_the_reason_beside_the_counter_it_left(self):
+        # (progon-271) a run whose disk filled up: no report, no cache kept on the way; what ran out is said in the
+        # words of what hit it, which name the file and so the disk
+        full = "go: writing /work/home/.cache/go-build/ab/ab12-d: write /work/home/.cache/go-build/ab/ab12-d: " \
+               "no space left on device"
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        (report / "progon-channel.txt").write_text("disabled: gomutants v0.7.0 is not a version whose cache progon "
+                                                   "reads (v0.7.3, v0.7.4, v0.7.5)\n")
+        (report / "stream.log").write_text((report / "stream.log").read_text() + full + "\n")
+        (report.parent / "progon").mkdir()
+        (report.parent / "progon" / "mutants.tsv").write_text("18\t41\t6\n")
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 18, 41))
+        self.assertIn("the disk under the run filled up (%s)" % full, mutation["incomplete_reason"])
+        self.assertIn("v0.7.0", mutation["incomplete_reason"])
+        # the tool's own report arrived whole: the full disk is a note, and the result stays as it is
+        report = self.copy(GOMUTANTS_SIGTERM)
+        (report / "stream.log").write_text((report / "stream.log").read_text() + full + "\n")
+        whole = self.collect(self.copy(GOMUTANTS_SIGTERM))
+        mutation = self.collect(report)
+        self.assertEqual((mutation["completeness"], len(mutation["mutants"])),
+                         (whole["completeness"], len(whole["mutants"])))
+        self.assertIn("gomutants: the disk under the run filled up (%s)" % full, mutation["notes"])
+
     def test_a_fatal_error_before_any_mutant_reads_alike_whatever_the_version(self):
         # gomutants stopped before its mutants (its baseline failed): nothing could have been kept on the way, so a
         # version whose cache progon does not read leaves no mutation result either, and the run is the tool's failure
@@ -5534,6 +5558,30 @@ class MutationProgressTest(unittest.TestCase):
     def test_mutmut_counter(self):
         data = (FIXTURES / "mutmut" / "stream.log").read_bytes()
         self.assertEqual(self.run_filter(MutmutAdapter(), data), "36\t36\t13\n")
+
+    def test_a_counter_write_that_fails_keeps_the_counter_written_before(self):
+        # (progon-271) on a full disk the counter was rewritten in place: truncated, then its write failed, and the
+        # run kept no counter at all. A write that fails is made here by a file size limit of 0 (SIGXFSZ ignored, so
+        # the write returns EFBIG): truncating and renaming still work, writing any byte to a file does not.
+        import resource
+
+        def limited():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+        for adapter, fixture in ((GomutantsAdapter(), "gomutants/stream.log"),
+                                 (StrykerJsAdapter(), "stryker-js/progress-append-only.log"),
+                                 (MutmutAdapter(), "mutmut/stream.log")):
+            with self.subTest(adapter=adapter.name):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                (directory / "mutants.tsv").write_text("3\t36\t1\n")  # what the run counted before the disk filled
+                data = (FIXTURES / fixture).read_bytes()
+                program = directory / "progress.awk"
+                program.write_text(adapter.progress_awk())  # as the runner writes it, before the limit
+                result = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+                                        input=data, capture_output=True, preexec_fn=limited)
+                self.assertEqual(result.stdout, data)  # the tool's output goes on, whole
+                self.assertEqual((directory / "mutants.tsv").read_text(), "3\t36\t1\n")
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

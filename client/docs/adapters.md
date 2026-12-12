@@ -100,7 +100,11 @@ A test adapter's filter also:
 
 A mutation adapter's filter writes instead:
 - `P "/mutants.tsv"`, rewritten: `done<TAB>total<TAB>survived`, where `done` is an
-  integer and `total` or `survived` is empty when unknown;
+  integer and `total` or `survived` is empty when unknown; replaced whole (written to
+  `mutants.tsv.tmp`, read back, then moved in), never truncated in place, so a write that
+  fails on a full disk keeps the counter written before. The filter sits in the tool's
+  output pipe, and mawk stops on a write to a file that fails, which would take the tool's
+  pipe with it: the filters write their files through `system()`, the shell's errors dropped;
 - optionally `P "/survivors.tsv"`, appended: `file<TAB>line<TAB>mutator<TAB>replacement`
   per survivor as soon as it is known (empty fields when unknown), which
   `progon show <run> --survived` reads while the run goes on.
