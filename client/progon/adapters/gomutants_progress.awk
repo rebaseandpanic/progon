@@ -4,7 +4,7 @@
 # `  [N/M] STATUS ...` line it rewrites P/mutants.tsv as `N<TAB>M<TAB>survived`,
 # where survived counts LIVED results, and appends each LIVED result to
 # P/survivors.tsv (`file<TAB>line<TAB><TAB>change`; gomutants prints the file's base name; a change longer than
-# SHOWN characters is cut, the survivors being a live preview and the shell given each row as one word).
+# SHOWN is cut, the survivors being a live preview and the shell given each row as one word: see cut()).
 
 BEGIN {
 	# the rows already there, those that end (put_survivor keeps them when it rewrites the file); a last one that
@@ -39,7 +39,7 @@ BEGIN {
 			change = substr(rest, index(rest, " ") + 1)
 			sub(/ \([^()]*\)$/, "", change)
 			if (length(change) > SHOWN)
-				change = substr(change, 1, SHOWN - 3) "..."
+				change = cut(change, SHOWN - 3) "..."
 			n = split(loc, parts, ":")
 			put_survivor(parts[1] "\t" parts[2] "\t\t" change)  # not sprintf: mawk's buffer for it is 8 KiB
 		}
@@ -78,6 +78,14 @@ function put_survivor(row,    s, tmp, rows) {
 		survivors_torn = 0
 	} else
 		survivors_torn = 1
+}
+
+# The start of `s` up to `n` long, ending at an ASCII character: mawk counts bytes, and a cut inside a character
+# of several (UTF-8) would leave half of it; an ASCII byte is never part of one, whether awk counts bytes or characters.
+function cut(s, n) {
+	while (n > 0 && substr(s, n, 1) !~ /^[\t -~]$/)
+		n--
+	return substr(s, 1, n)
 }
 
 # `s` as one word of sh, in single quotes (a quote inside as '"'"').

@@ -295,6 +295,27 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         (report / "progon-channel.txt").write_text("enabled\n")
         self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2])
 
+    def test_a_full_disk_keeps_what_the_run_s_cache_recovered_and_an_infra_error_is_no_measurement(self):
+        # the console's lines of the mutants lost (the disk under it full), its own cache still has one of them
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
+        cache = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
+        killed = [e for e in cache["entries"] if e.get("status") == "KILLED"][:1]
+        self.assertEqual(len(killed), 1)
+        (report / "gomutants-run-cache.json").write_text(json.dumps(dict(cache, entries=killed)))
+        (report / "stream.log").write_text("Discovering mutants... 44 found\n"
+                                           "go: write /tmp/go-build1/b001/x: no space left on device\n")
+        (report / "progon-channel.txt").write_text("enabled\n")
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertIsNotNone(mutation)
+        self.assertEqual(model.measured_counts(mutation)["killed"], 1)
+        self.assertIn("the disk under the run filled up", mutation["incomplete_reason"])
+        # an INFRA ERROR measured nothing: with no other trace the run is the tool's failure
+        report = self.copy(GOMUTANTS_BASELINE)
+        (report / "stream.log").write_text("Discovering mutants... 2 found\n"
+                                           "  [1/2] INFRA ERROR calc.go:3:1 + \u2192 - (5ms)\n"
+                                           "go: write /tmp/go-build1/b001/x: no space left on device\n")
+        self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
+
     def test_a_mutants_line_that_says_no_space_left_is_not_a_full_disk(self):
         # a mutant's change is the project's own text, which may handle ENOSPC
         self.assertIsNone(no_space_line('  [3/9] LIVED disk.go:7:9 "no space left on device" → "" (12ms)\n'))
@@ -303,6 +324,9 @@ class GomutantsSourcesTest(GomutantsPartialCase):
                                         '} → {} (9ms)\n'))
         # an error's shape included, up to the line its duration ends; the console's own error after it is one
         record = '  [4/9] LIVED disk.go:9:2 {\n\t// write /cache: no space left on device\n} → {} (1.003s)\n'
+        # a line of the original that ends in a duration does not end the record: the arrow comes first
+        self.assertIsNone(no_space_line('  [5/9] LIVED disk.go:20:2 {\n\t// wait (1s)\n'
+                                        '\t// write /cache: no space left on device\n} → {} (3ms)\n'))
         self.assertIsNone(no_space_line(record))
         self.assertEqual(no_space_line(record + "go: write /tmp/x: no space left on device\n"),
                          "go: write /tmp/x: no space left on device")
@@ -5669,6 +5693,15 @@ class MutationProgressTest(unittest.TestCase):
         row = (directory / "survivors.tsv").read_text()
         self.assertTrue(row.startswith('big.go\t3\t\t"xxx') and row.endswith("...\n"), row[:40])
         self.assertEqual(len(row), len('big.go\t3\t\t') + 1000 + 1)
+        # never cut inside a character of several bytes (mawk counts bytes)
+        (directory / "survivors.tsv").unlink()
+        wide = "xx" + "\u754c" * 400
+        stream = "  [1/1] LIVED wide.go:3:9 %s → \"\" (5ms)\n" % wide
+        result = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+                                input=stream, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (0, stream))
+        row = (directory / "survivors.tsv").read_bytes().decode("utf-8")  # strict: a cut character fails here
+        self.assertTrue(row.startswith("wide.go\t3\t\txx") and row.endswith("...\n"), row[:40])
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

@@ -1600,8 +1600,8 @@ Notes per tool:
   (another unit filter, mutate list, since or baseline), and, with no config in `workdir`, while one anywhere in the
   snapshot sets a `since` or `baseline` progon would turn off for that run (or is one it cannot read). A config here
   is the one Stryker.NET reads in its directory, the first of `stryker-config.json`, `.yml`, `.yaml` (a symlink to a
-  file included: it can be named in `args` as a file is). The refusal lists them and gives the line for `args`,
-  `["--config-file", "tests/X/stryker-config.json"]` (relative to `workdir`, `../` included), or says to give a
+  file the snapshot takes included: it can be named in `args` as a file is). The refusal lists them and gives the
+  line for `args`, `["--config-file", "tests/X/stryker-config.json"]` (relative to `workdir`, `../` included), or says to give a
   YAML one as `stryker-config.json`.
   progon runs Stryker.NET with a copy of it: its own `baseline`
   left out unless the run is `--full --baseline` (progon passes `--with-baseline` then), and in a diff

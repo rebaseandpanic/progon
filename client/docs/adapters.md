@@ -110,7 +110,7 @@ A mutation adapter's filter writes instead:
   stop half-way) the file is rewritten from the rows written whole before, then the new row, by a
   copy moved in, so a row written half-way never joins the next one; a reader takes only the lines
   that end. A copy that failed is removed (on a full disk it holds blocks). A row is kept short
-  (gomutants cuts a change to 1000 characters): the shell gets it as one word, and mawk's
+  (gomutants cuts a change to at most 1000 bytes, at an ASCII character, so never inside one): the shell gets it as one word, and mawk's
   `sprintf` stops the filter past 8 KiB, so a row is built by concatenation, not formatted. The file
   is what `progon show <run> --survived` reads while the run goes on.
 

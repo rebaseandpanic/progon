@@ -1250,6 +1250,29 @@ class StrykerNetDiffTest(ModeCase):
         profile, adapter, selection, _ = self.resolve()
         orchestrate.prepare(load_config(), profile, adapter, selection, {})
 
+    def test_a_linked_config_whose_file_the_snapshot_leaves_out_is_none(self):
+        # the run's tree has the link and not what it names: Stryker.NET finds no config there, and progon neither
+        # refuses for it nor offers it as the args' config file
+        import json
+        from progon import orchestrate
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]')
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', "")
+                                + '\n[[source]]\nexclude = ["local.json"]\n')
+        (self.repo / "local.json").write_text(json.dumps({"stryker-config": {"since": {"target": "main"}}}))
+        (self.repo / "Calc.Tests" / "stryker-config.json").symlink_to("../local.json")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "linked local config")
+        self.feature("stryker-net")
+        code, out, err = self.check()
+        self.assertEqual(code, 0, err)
+        profile, adapter, selection, _ = self.resolve()
+        orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        self.profile.write_text(self.profile.read_text().replace(
+            "command = ", 'args = ["--config-file", "Calc.Tests/stryker-config.json"]\ncommand = '))
+        code, out, err = self.check()
+        self.assertEqual(code, EXIT_USAGE, out)
+        self.assertIn("is not in the snapshot", err)
+
     def test_a_yaml_config_beside_the_workdir_json_one_is_not_read_and_does_not_compete(self):
         # Stryker.NET reads the first of stryker-config.json, .yml, .yaml of a directory
         import json

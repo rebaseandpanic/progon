@@ -390,7 +390,8 @@ class StrykerNetAdapter(MutationAdapter):
         for path, expected in _part_sums(selection).items():
             if "%d %d" % posix_cksum((Path(src) / path).read_bytes()) != expected:
                 raise UsageError("stryker-net: %s changed while the run was prepared; start it again" % path)
-        files = {name: Path(src) / name for name in _snapshot_names(src)}
+        # a link that names nothing in the snapshot (its file left out) is no config Stryker.NET can read
+        files = {name: Path(src) / name for name in _snapshot_names(src) if (Path(src) / name).is_file()}
         managed = selection.get("mode") in ("diff", "full")
         # with --since progon decides the mutants (changed lines) for named targets too
         keep_since = not managed and not selection.get("since") and profile.options["config_since"] != "off"
@@ -1375,16 +1376,38 @@ def prune_baseline_report(document):
 
 def _local_files(profile):
     """{snapshot-relative path: local path} of the profile's sources; {} for a profile without them. A config that is
-    a symlink to a file is one of them, as in the snapshot, which keeps the link: Stryker.NET reads what it names."""
+    a symlink is one of them when it names a file the snapshot takes, as in the snapshot, which keeps the link:
+    Stryker.NET reads what it names. One that names a file left out of the snapshot (or nothing) is none."""
     from ..snapshot import snapshot_files, snapshot_links
     sources = getattr(profile, "sources", None)
     if not sources:
         return {}
     files = snapshot_files(sources)
-    for name, path in snapshot_links(sources).items():
-        if posixpath.basename(name) in CONFIG_NAMES and Path(path).is_file():
-            files[name] = path
+    found = snapshot_links(sources)
+    for name in found:
+        if posixpath.basename(name) in CONFIG_NAMES:
+            target = _link_target(name, files, found)
+            if target is not None:
+                files[name] = files[target]
     return files
+
+
+def _link_target(name, files, found):
+    """The snapshot-relative name of the file of `files` the link `name` names, through links of `found` ({name:
+    local path}) on the way, by their text (as the run's tree resolves them); None when it names none of them."""
+    for _ in range(40):  # the kernel's limit of links on a path
+        try:
+            target = os.readlink(found[name])
+        except OSError:
+            return None
+        if target.startswith("/"):
+            return None  # outside the tree: the snapshot refuses it
+        name = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+        if name in files:
+            return name
+        if name not in found:
+            return None
+    return None
 
 
 def _snapshot_names(src):
