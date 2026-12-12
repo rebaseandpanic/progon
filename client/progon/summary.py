@@ -218,11 +218,32 @@ def source_state(snapshot):
         return []
     state = []
     for repo in repos:
-        if not (isinstance(repo, dict) and isinstance(repo.get("dest"), str)
-                and isinstance(repo.get("head"), (str, type(None))) and isinstance(repo.get("dirty"), bool)):
+        if not (isinstance(repo, dict) and isinstance(repo.get("dest"), str) and "head" in repo
+                and (repo["head"] is None or isinstance(repo["head"], str) and _OBJECT_ID.fullmatch(repo["head"]))
+                and isinstance(repo.get("dirty"), bool)):
             return []
         state.append((repo["dest"], repo["head"], repo["dirty"]))
     return state
+
+
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # what `git rev-parse HEAD` prints: SHA-1 or SHA-256
+
+
+def report_snapshot(report):
+    """The snapshot meta a report records, or None (an earlier client's report, or a meta that is not an object)."""
+    meta = report.get("meta") if isinstance(report, dict) else None
+    return meta.get("snapshot") if isinstance(meta, dict) else None
+
+
+def verdict_line_count(report):
+    """The physical lines the first line of a report's summary takes, as a file read in text mode splits it: one, and
+    one more per line break in the project, kind, selection or VM it names (a selection may hold one). None when the
+    report's meta is not an object."""
+    meta = report.get("meta") if isinstance(report, dict) else None
+    if not isinstance(meta, dict):
+        return None
+    named = [meta.get(key) for key in ("project", "kind", "selection", "vm")]
+    return 1 + sum(len(re.findall(r"\r\n|\r|\n", text)) for text in named if isinstance(text, str))
 
 
 def source_line(snapshot):

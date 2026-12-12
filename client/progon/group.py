@@ -17,8 +17,8 @@ from pathlib import Path
 from . import diagnostics, model, store
 from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
 from .live import status_text
-from .summary import (SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, plan_snapshot, source_line, source_state,
-                      stage_tail, unmeasured_reason, verdict)
+from .summary import (SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, plan_snapshot, report_snapshot, source_line,
+                      source_state, stage_tail, unmeasured_reason, verdict)
 
 GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
@@ -137,10 +137,10 @@ class Part:
         return store.read_json(path) if path.is_file() else {}
 
     def snapshot(self):
-        """The part's snapshot meta: its report's, else its plan's (both from when it was prepared); None unread."""
-        if self.report is not None:
-            return self.report["meta"].get("snapshot")
-        return plan_snapshot(self.run_dir)
+        """The part's snapshot meta: its report's, else its plan's (both from when it was prepared, and the plan's when
+        the report's meta is missing or not an object); None unread."""
+        snapshot = report_snapshot(self.report) if self.report is not None else None
+        return snapshot if snapshot is not None else plan_snapshot(self.run_dir)
 
 
 def source_lines(parts):

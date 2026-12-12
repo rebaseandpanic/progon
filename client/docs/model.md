@@ -464,7 +464,9 @@ neither the counters nor the hints: only the registry's warnings and the stale l
 compile errors only among them, ends with the counters (`nothing to review`). `summary.txt` and `notify_command` get these lines as they stood
 when the run (or the group's last part) ended; `show`, `wait` and `status` print the summary of the report with the
 lines counted again from the registry and the runs' directory as they are now, so an `accept` after the run changes
-them. A run of a client that recorded no run context prints its `summary.txt` as it is. A group with a part `lost`
+them. A run of a client that recorded no run context prints its `summary.txt` as it is, with the `source:` line
+put under its first line when the file has none and the report records the sources ([client README](../README.md)).
+A group with a part `lost`
 hides nothing: its summary ends with one line, `accepted survivors are hidden once the run is finished (part N (<run>)
 is lost)`. A part `unknown` (progon cannot follow it) gives no summary: `status` and `wait` (which still exits with
 its infrastructure failure; a `wait` of several runs too) end with that line, `(part N (<run>) is unknown)`, naming

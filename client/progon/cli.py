@@ -967,18 +967,20 @@ def _run_summary_text(config, run_dir):
 
 def _with_source(run_dir, text):
     """A summary.txt an earlier client wrote, without the `source:` line under its first line: with it, from the
-    report's snapshot meta. The first line is the report's verdict line, which a selection with a line break spreads
-    over several physical lines. As written when it has the line, or the report gives none or cannot be read."""
-    from .summary import source_line, summary_lines
+    report's snapshot meta. The first line is the verdict line as that client wrote it (its verdict may differ from the
+    one this client would give), which a selection with a line break spreads over several physical lines; only the
+    report's snapshot and the names in that line are read, so damage elsewhere in the report changes nothing here.
+    As written when it has the line, or the report gives none or cannot be read."""
+    from .summary import report_snapshot, source_line, verdict_line_count
     try:
         report = model.read_report(run_dir / "report.json")
-        line = source_line(report["meta"].get("snapshot"))
-        head = summary_lines(report)[0][0]
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
         return text
+    line = source_line(report_snapshot(report))
+    at = verdict_line_count(report)
     lines = text.split("\n")
-    at = head.count("\n") + 1  # the physical lines of the verdict line
-    if not line or "\n".join(lines[:at]) != head or (len(lines) > at and lines[at].startswith("source: ")):
+    if (not line or at is None or not lines[0].startswith("progon ") or len(lines) < at
+            or (len(lines) > at and lines[at].startswith("source: "))):
         return text
     return "\n".join(lines[:at] + [line] + lines[at:])
 

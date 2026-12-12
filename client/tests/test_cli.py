@@ -1151,11 +1151,19 @@ class SourceLineTest(unittest.TestCase):
         store.write_json(run_dir / "live-state.json", {"updated": "13:24:54", "phase": "test"})
         expected = self.command("status", run_dir.name)
         plan = store.read_json(run_dir / "plan.json")
+        repo = plan["snapshot"]["repositories"][0]
+
+        def with_repositories(repositories):
+            return json.dumps(dict(plan, snapshot=dict(plan["snapshot"], repositories=repositories)))
+
+        no_head = {key: value for key, value in repo.items() if key != "head"}
         for name, text in (("not JSON", "{not json"),
-                           ("a repository that is not an object", json.dumps(dict(
-                               plan, snapshot=dict(plan["snapshot"], repositories=[None])))),
-                           ("a head that is not text", json.dumps(dict(plan, snapshot=dict(
-                               plan["snapshot"], repositories=[dict(plan["snapshot"]["repositories"][0], head=7)]))))):
+                           ("a repository that is not an object", with_repositories([None])),
+                           ("a head that is not text", with_repositories([dict(repo, head=7)])),
+                           ("no head", with_repositories([no_head])),
+                           ("a head with a line break", with_repositories([dict(repo, head=repo["head"] + "\nx")])),
+                           ("a head that is not a full commit id",
+                            with_repositories([dict(repo, head=repo["head"][:12])]))):
             with self.subTest(plan=name):
                 (run_dir / "plan.json").write_text(text)
                 self.assertEqual(self.command("status", run_dir.name),
@@ -1165,13 +1173,40 @@ class SourceLineTest(unittest.TestCase):
         run_dir = self.prepare()
         self.finish_green(run_dir)
         summary = (run_dir / "summary.txt").read_text().splitlines()
-        # the summary.txt an earlier client wrote: no source line; its report has the snapshot meta
-        (run_dir / "summary.txt").write_text("\n".join(summary[:1] + summary[2:]) + "\n")
-        for argv in (["show", run_dir.name], ["status", run_dir.name]):
-            with self.subTest(argv=argv):
-                lines = self.command(*argv)
-                self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
-                self.assertEqual(lines[lines.index(summary[0]) + 1], "source: %s" % self.head(self.repo))
+        # the summary.txt an earlier client wrote: no source line; its report has the snapshot meta. Its verdict may be
+        # one this client would not give (an earlier client's GREEN for what is now NOT GREEN): the line goes in
+        # all the same
+        for first in (summary[0], summary[0].replace("GREEN", "NOT GREEN (incomplete mutants)")):
+            (run_dir / "summary.txt").write_text("\n".join([first] + summary[2:]) + "\n")
+            for argv in (["show", run_dir.name], ["status", run_dir.name]):
+                with self.subTest(first=first, argv=argv):
+                    lines = self.command(*argv)
+                    self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
+                    self.assertEqual(lines[lines.index(first) + 1], "source: %s" % self.head(self.repo))
+
+    def test_show_of_a_run_whose_report_is_damaged_elsewhere_prints_its_summary(self):
+        # the line is the only thing taken from the report: damage the summary does not need changes nothing
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        expected = {argv: self.command(*argv) for argv in (("show", run_dir.name), ("status", run_dir.name))}
+        report = store.read_json(run_dir / "report.json")
+        for name, damaged in (("an image that is not an object", dict(report, meta=dict(report["meta"], image=1))),
+                              ("a meta that is not an object", dict(report, meta=None))):
+            store.write_json(run_dir / "report.json", damaged)
+            for argv, lines in expected.items():
+                with self.subTest(report=name, argv=argv):
+                    self.assertEqual(self.command(*argv), lines)
+
+    def test_a_group_part_whose_report_meta_is_not_an_object_names_its_plan(self):
+        from progon import group
+        group_dir, parts = self.group()
+        for run_dir in parts:
+            self.finish_green(run_dir)
+        report = store.read_json(parts[1] / "report.json")
+        store.write_json(parts[1] / "report.json", dict(report, meta=None))
+        info = group.load(group_dir)
+        self.assertEqual(group.source_lines(group.parts_of(self.config(), info)),
+                         ["source: %s" % self.head(self.repo)])
 
     def test_two_sources_each_with_its_own_mark(self):
         lib = self.repository("lib", {"lib.go": "package lib\n"})
@@ -1204,22 +1239,25 @@ class SourceLineTest(unittest.TestCase):
 
     def test_a_selection_with_a_line_break_keeps_one_source_line_under_the_verdict(self):
         # the verdict line carries the selection as given; a line break in it spreads that line over two
+        # (a CRLF one too: the report keeps it, summary.txt read in text mode turns it into one line break)
         from progon import orchestrate
         profile, adapter, _ = self.unit()
-        selection = adapter.parse_narrowing(["-run", "TestA|\nTestB"], profile)
-        run_dir = orchestrate.prepare(self.config(), profile, adapter, selection, {})
-        self.finish_green(run_dir)
-        summary = (run_dir / "summary.txt").read_text().splitlines()
         source = "source: %s" % self.head(self.repo)
-        self.assertEqual(summary.index(source), 2, summary)  # under both lines of the verdict
-        self.assertEqual(self.source_lines(self.command("show", run_dir.name)), [source])
-        # an earlier client's summary.txt of that run: the line goes under the whole verdict line, once
-        (run_dir / "summary.txt").write_text("\n".join(summary[:2] + summary[3:]) + "\n")
-        for argv in (["show", run_dir.name], ["status", run_dir.name]):
-            with self.subTest(argv=argv):
-                lines = self.command(*argv)
-                self.assertEqual(self.source_lines(lines), [source])
-                self.assertEqual(lines[lines.index(summary[0]):][:3], summary[:3])
+        for brk in ("\n", "\r\n"):
+            selection = adapter.parse_narrowing(["-run", "TestA|%sTestB" % brk], profile)
+            run_dir = orchestrate.prepare(self.config(), profile, adapter, selection, {})
+            self.finish_green(run_dir)
+            summary = (run_dir / "summary.txt").read_text().splitlines()
+            with self.subTest(brk=brk):
+                self.assertEqual(summary.index(source), 2, summary)  # under both lines of the verdict
+                self.assertEqual(self.source_lines(self.command("show", run_dir.name)), [source])
+            # an earlier client's summary.txt of that run: the line goes under the whole verdict line, once
+            (run_dir / "summary.txt").write_text("\n".join(summary[:2] + summary[3:]) + "\n")
+            for argv in (["show", run_dir.name], ["status", run_dir.name]):
+                with self.subTest(brk=brk, argv=argv):
+                    lines = self.command(*argv)
+                    self.assertEqual(self.source_lines(lines), [source])
+                    self.assertEqual(lines[lines.index(summary[0]):][:3], summary[:3])
 
     def test_a_repository_without_a_commit(self):
         shutil.rmtree(self.repo)
