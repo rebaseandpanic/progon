@@ -137,10 +137,10 @@ class Part:
         return store.read_json(path) if path.is_file() else {}
 
     def snapshot(self):
-        """The part's snapshot meta: its report's, else its plan's (both from when it was prepared, and the plan's when
-        the report's meta is missing or not an object); None unread."""
+        """The part's snapshot meta: its report's when that records a source state, else its plan's (both from when it
+        was prepared; the plan's stands in for a report meta that is missing or damaged); None unread."""
         snapshot = report_snapshot(self.report) if self.report is not None else None
-        return snapshot if snapshot is not None else plan_snapshot(self.run_dir)
+        return snapshot if source_state(snapshot) else plan_snapshot(self.run_dir)
 
 
 def source_lines(parts):

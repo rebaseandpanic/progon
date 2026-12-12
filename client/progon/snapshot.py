@@ -427,8 +427,15 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
                     _origin(origins, dest + parts, index, name)
                     count += 1
             total_files += count
-            repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"], "dirty": state["dirty"],
-                          "files": count})
+            # The state is taken before the copy and again after it: a HEAD moved meanwhile (a checkout or a commit
+            # while the files were read) leaves a tree that may be of neither commit, so the snapshot is refused; a
+            # tree that had changes at either time is marked as having them.
+            after = repository_state(repo)
+            if after["head"] != state["head"]:
+                raise ProgonError("snapshot", "%s: HEAD moved from %s to %s while the snapshot was taken; run again"
+                                  % (repo, state["head"] or "no commit", after["head"] or "no commit"))
+            repos.append({"path": str(repo), "dest": source["dest"], "head": state["head"],
+                          "dirty": state["dirty"] or after["dirty"], "files": count})
     # Each link stays inside its own source; the sources together must keep it inside the snapshot too (a link of
     # one through a link of another), before anything reads the snapshot
     try:

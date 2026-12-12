@@ -169,8 +169,10 @@ and a link in a kept state, a single file too, stops the run. A git submodule is
 not entered: its files come only from a `[[source]]` of its own (`repo` = the
 submodule's directory, `dest` = its path). The snapshot is taken when the run
 starts, before it asks for a grant: an edit made while it waits is not in it. The run
-records each repository's HEAD and whether the source's directory was dirty, and the
-summary names them in its `source:` line.
+records each repository's HEAD and whether the source's directory was dirty, both read
+before and after its files are copied, and the summary names them in its `source:` line:
+a HEAD that moved while they were copied stops the run (stage `snapshot`), and a directory
+dirty at either time is marked dirty.
 
 ### `[snapshot]`
 

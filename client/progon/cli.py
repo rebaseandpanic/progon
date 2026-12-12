@@ -960,22 +960,23 @@ def _run_summary_text(config, run_dir):
     from .summary import summary_lines
     tail = acceptance.tail_or_warning(config, run_dir.name)
     if tail is None:
-        return _with_source(run_dir, _logs_on_disk(run_dir, (run_dir / "summary.txt").read_text().rstrip("\n")))
+        text = (run_dir / "summary.txt").read_text().rstrip("\n")
+        try:
+            report = model.read_report(run_dir / "report.json")
+        except (OSError, ValueError, RecursionError):  # RecursionError: nested deeper than the decoder goes
+            return text
+        return _with_source(report, _logs_on_disk(report, text))
     lines, _ = summary_lines(model.read_report(run_dir / "report.json"))
     return "\n".join(lines + tail)
 
 
-def _with_source(run_dir, text):
+def _with_source(report, text):
     """A summary.txt an earlier client wrote, without the `source:` line under its first line: with it, from the
     report's snapshot meta. The first line is the verdict line as that client wrote it (its verdict may differ from the
     one this client would give), which a selection with a line break spreads over several physical lines; only the
     report's snapshot and the names in that line are read, so damage elsewhere in the report changes nothing here.
-    As written when it has the line, or the report gives none or cannot be read."""
+    As written when it has the line, or the report gives none."""
     from .summary import report_snapshot, source_line, verdict_line_count
-    try:
-        report = model.read_report(run_dir / "report.json")
-    except (OSError, ValueError):
-        return text
     line = source_line(report_snapshot(report))
     at = verdict_line_count(report)
     lines = text.split("\n")
@@ -985,14 +986,13 @@ def _with_source(run_dir, text):
     return "\n".join(lines[:at] + [line] + lines[at:])
 
 
-def _logs_on_disk(run_dir, text):
+def _logs_on_disk(report, text):
     """A summary.txt written when the run ended, with each failed stage's ` log=<path>` the run directory no longer
-    holds marked (summary.on_disk): the raw results go before the run (retention). As written when the report cannot
-    be read."""
+    holds marked (summary.on_disk): the raw results go before the run (retention). As written when the report has
+    no stages."""
     from .summary import on_disk
-    try:
-        stages = model.read_report(run_dir / "report.json")["stages"]
-    except (OSError, ValueError, KeyError):
+    stages = report.get("stages")
+    if not isinstance(stages, list):
         return text
     for stage in stages:
         log = stage.get("log") if stage.get("status") == "fail" else None

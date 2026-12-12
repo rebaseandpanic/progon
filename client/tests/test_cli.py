@@ -1137,6 +1137,39 @@ class SourceLineTest(unittest.TestCase):
         self.assertNotEqual(self.head(self.repo), tested)
         self.assert_everywhere(run_dir, "source: %s" % tested)
 
+    def copying(self, change):
+        """orchestrate.prepare with `change` made in the source while its first file is copied (a real git command
+        or edit between the state read before the copy and the one after)."""
+        from progon import snapshot
+        real = snapshot.copy_checked
+        done = []
+
+        def copy(*args, **kwargs):
+            if not done:
+                done.append(True)
+                change()
+            return real(*args, **kwargs)
+
+        with mock.patch.object(snapshot, "copy_checked", side_effect=copy):
+            return self.prepare()
+
+    def test_a_head_moved_while_the_files_are_copied_stops_the_run(self):
+        # the copied tree may be of neither commit: no line could name it
+        def commit():
+            (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+            self.git(self.repo, "commit", "-qam", "B")
+
+        before = self.head(self.repo)
+        with self.assertRaises(ProgonError) as caught:
+            self.copying(commit)
+        self.assertEqual(caught.exception.stage, "snapshot")
+        self.assertIn("HEAD moved from %s" % before, caught.exception.reason)
+
+    def test_a_tree_changed_while_the_files_are_copied_is_marked(self):
+        run_dir = self.copying(lambda: (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n"))
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: %s + uncommitted changes" % self.head(self.repo))
+
     def test_status_of_a_run_still_going_names_the_source(self):
         (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
         run_dir = self.prepare()
@@ -1158,6 +1191,7 @@ class SourceLineTest(unittest.TestCase):
 
         no_head = {key: value for key, value in repo.items() if key != "head"}
         for name, text in (("not JSON", "{not json"),
+                           ("nested deeper than the decoder goes", "[" * 100000),
                            ("a repository that is not an object", with_repositories([None])),
                            ("a head that is not text", with_repositories([dict(repo, head=7)])),
                            ("no head", with_repositories([no_head])),
@@ -1190,23 +1224,27 @@ class SourceLineTest(unittest.TestCase):
         self.finish_green(run_dir)
         expected = {argv: self.command(*argv) for argv in (("show", run_dir.name), ("status", run_dir.name))}
         report = store.read_json(run_dir / "report.json")
-        for name, damaged in (("an image that is not an object", dict(report, meta=dict(report["meta"], image=1))),
-                              ("a meta that is not an object", dict(report, meta=None))):
-            store.write_json(run_dir / "report.json", damaged)
+        for name, damaged in (("an image that is not an object",
+                               json.dumps(dict(report, meta=dict(report["meta"], image=1)))),
+                              ("a meta that is not an object", json.dumps(dict(report, meta=None)))):
+            (run_dir / "report.json").write_text(damaged)
             for argv, lines in expected.items():
                 with self.subTest(report=name, argv=argv):
                     self.assertEqual(self.command(*argv), lines)
 
-    def test_a_group_part_whose_report_meta_is_not_an_object_names_its_plan(self):
+    def test_a_group_part_whose_report_records_no_source_state_names_its_plan(self):
         from progon import group
         group_dir, parts = self.group()
         for run_dir in parts:
             self.finish_green(run_dir)
         report = store.read_json(parts[1] / "report.json")
-        store.write_json(parts[1] / "report.json", dict(report, meta=None))
-        info = group.load(group_dir)
-        self.assertEqual(group.source_lines(group.parts_of(self.config(), info)),
-                         ["source: %s" % self.head(self.repo)])
+        for name, damaged in (("a meta that is not an object", dict(report, meta=None)),
+                              ("an empty snapshot", dict(report, meta=dict(report["meta"], snapshot={})))):
+            with self.subTest(report=name):
+                store.write_json(parts[1] / "report.json", damaged)
+                info = group.load(group_dir)
+                self.assertEqual(group.source_lines(group.parts_of(self.config(), info)),
+                                 ["source: %s" % self.head(self.repo)])
 
     def test_two_sources_each_with_its_own_mark(self):
         lib = self.repository("lib", {"lib.go": "package lib\n"})
@@ -1228,7 +1266,8 @@ class SourceLineTest(unittest.TestCase):
     def test_a_destination_that_is_not_one_token_is_quoted(self):
         # a space or a comma would run into the next source; a quote or a backslash would look like a quoted label
         lib = self.repository("lib", {"lib.go": "package lib\n"})
-        for dest, label in (("my lib, v2", '"my lib, v2"'), ('a"b\\c', '"a\\"b\\\\c"')):
+        # a character that is not ASCII is escaped: the line stays ASCII, whatever stdout can encode
+        for dest, label in (("my lib, v2", '"my lib, v2"'), ('a"b\\c', '"a\\"b\\\\c"'), ("lib\u00e9", '"lib\\u00e9"')):
             with self.subTest(dest=dest):
                 self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\n'
                                              "dest = '%s'\n[defaults]\nadapter = \"go\"\nimage = \"golang:1.27\"\n"

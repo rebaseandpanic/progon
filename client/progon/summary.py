@@ -251,8 +251,9 @@ def source_line(snapshot):
     each source's commit (HEAD, 12 hex digits; `no commit` in a repository without one), followed by
     ` + uncommitted changes` when that source's directory had changes, e.g. `source: 0123456789ab + uncommitted changes`;
     with several sources each is named by its `dest`, `source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`
-    (a `dest` with a space, a comma, a quote, a backslash or a character that is not printable is written as a JSON
-    string, so the line stays one line and two destinations never share a label). None without a recorded source."""
+    (a `dest` with a space, a comma, a quote, a backslash or a character that is not printable ASCII is written as an
+    ASCII JSON string, so the line stays one ASCII line and two destinations never share a label). None without a
+    recorded source."""
     repos = source_state(snapshot)
     if not repos:
         return None
@@ -267,7 +268,7 @@ def source_line(snapshot):
 
 
 def _dest_label(dest):
-    if dest and all(c.isprintable() and c not in ' ,"\\' for c in dest):
+    if dest and all(c.isascii() and c.isprintable() and c not in ' ,"\\' for c in dest):
         return dest
     return json.dumps(dest)
 
@@ -278,7 +279,7 @@ def plan_snapshot(run_dir):
     try:
         with open(Path(run_dir) / "plan.json", encoding="utf-8") as handle:
             plan = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):  # RecursionError: nested deeper than the decoder goes
         return None
     return plan.get("snapshot") if isinstance(plan, dict) else None
 

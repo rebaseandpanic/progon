@@ -128,8 +128,9 @@ A run command also says on stderr, once per command, each agent session variable
    and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
    digits; `no commit` in a repository without one) of the source's repository when the run started, followed by
    ` + uncommitted changes` when its directory had changes (that it had changes, not which); several sources are
-   named by their `dest` (a JSON string when it has a space, a comma, a quote, a backslash or a character that is not printable), each
-   with its own mark, `source: . 0123456789ab + uncommitted changes, lib 89abcdef0123`; a group's says it once when
+   named by their `dest` (a JSON string, in ASCII, when it has a space, a comma, a quote, a backslash or a character
+   that is not printable ASCII), each with its own mark, `source: . 0123456789ab + uncommitted changes, lib
+   89abcdef0123`; a group's says it once when
    every part names the same commits with the same marks, else `part <N>: source: ...` per part. `show` and
    `status` of a run an earlier client finished add the line from its report. After it, one line per VM that the
    choice skipped because it did not answer before (`vm2 skipped: unreachable since
