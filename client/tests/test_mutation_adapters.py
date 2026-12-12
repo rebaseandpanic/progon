@@ -5693,9 +5693,10 @@ class MutationProgressTest(unittest.TestCase):
         row = (directory / "survivors.tsv").read_text()
         self.assertTrue(row.startswith('big.go\t3\t\t"xxx') and row.endswith("...\n"), row[:40])
         self.assertEqual(len(row), len('big.go\t3\t\t') + 1000 + 1)
-        # never cut inside a character of several bytes (mawk counts bytes)
+        # never cut inside a character of several bytes (mawk counts bytes, gawk in a UTF-8 locale characters: the
+        # change is past the preview's length either way)
         (directory / "survivors.tsv").unlink()
-        wide = "xx" + "\u754c" * 400
+        wide = "xx" + "\u754c" * 1200
         stream = "  [1/1] LIVED wide.go:3:9 %s → \"\" (5ms)\n" % wide
         result = subprocess.run(["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
                                 input=stream, capture_output=True, text=True)
