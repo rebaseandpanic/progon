@@ -6,6 +6,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### 0.25.1 - 2026-12-12
+
+0.25.0 was tagged but never published: a test failed in its release run (the fix below). 0.25.1 ships everything listed under 0.25.0. (progon-271)
+
+- Fixed: the test of the survivor preview of the mutation progress filters no longer depends on whether awk counts bytes or characters: on a machine whose awk counts characters (a CI runner) the wide change it cuts was shorter than the preview and the test failed (progon-271)
+
 ### 0.25.0 - 2026-12-12
 
 #### Upgrade notes
