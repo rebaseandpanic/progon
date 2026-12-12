@@ -17,6 +17,7 @@ credentialed handle of an acquired grant.
 """
 
 import base64
+import errno
 import json
 import os
 import re
@@ -356,6 +357,10 @@ class Server:
         if reply is None or reply.get("ok") is not True:
             # A stream command's error, and a control command's argument error, may come on stderr.
             reply = _json_object(err) if reply is None else reply
+        if code != EXIT_OK and stdout is not None and _out_of_room(stdout, err):
+            # a stream ssh writes straight into a local file: its write found the disk full, not the server failing
+            self._log(command, "local disk full")
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
         if code == EXIT_OK and (stdout is not None or (reply is not None and reply.get("ok") is True)):
             self._remember(command, None, started)
             self._log(command, "ok")
@@ -587,6 +592,21 @@ def reach_plan(servers):
     if not asked and not probed:
         return [], list(skipped), {}
     return asked, probed, skipped
+
+
+FULL_BYTES = 1024 ** 2  # a disk with less left than this is full
+
+
+def _out_of_room(output, err):
+    """Whether ssh writing a stream into the file `output` failed for a full disk: it says so, or the file's disk has
+    less than FULL_BYTES left."""
+    if b"No space left on device" in err:
+        return True
+    try:
+        stats = os.fstatvfs(output.fileno())
+    except (OSError, AttributeError, ValueError):
+        return False
+    return stats.f_bavail * stats.f_frsize < FULL_BYTES
 
 
 def call_all(servers, call):

@@ -238,7 +238,7 @@ class CommandHelpTest(unittest.TestCase):
         os.environ.update({"PROGON_VM_HOSTS": "u@h1", "PROGON_VM_ROOT": "/srv/progon"})
         prepared = []
 
-        def prepare(config, profile, adapter, selection, options):
+        def prepare(config, profile, adapter, selection, options, room=None):
             prepared.append((profile.image, selection["keyword"]))
             raise UsageError("stopped before the VMs")
 

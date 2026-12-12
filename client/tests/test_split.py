@@ -10,14 +10,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, estimate, group, model, server, store
+from progon import cli, estimate, group, model, retention, server, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutmut import MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.cli import _parse_run_args
 from progon.config import IDENTITY_VARIABLES
-from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, ProgonError, UsageError
 from tests.test_auto_update import FakeVms, assert_warned_once, hello, stop_at_prepare
 from tests.test_mutation_modes import ModeCase, git
 
@@ -807,10 +807,16 @@ class GroupIdTest(unittest.TestCase):
                 with mock.patch("progon.store.secrets.token_hex", side_effect=["d0d6", "beef"]), \
                         mock.patch("progon.store.time.gmtime", side_effect=lambda *a: gmtime(*a) if a else second), \
                         mock.patch.object(orchestrate, "start_background",
-                                          side_effect=lambda config, run_dir: started.append(run_dir.name)):
+                                          side_effect=lambda config, run_dir: started.append(run_dir.name)), \
+                        mock.patch.object(retention, "ensure_room") as room:
                     group_dir = group.create(config, profile, adapter, [dict(selection), dict(selection)], {})
                 new = self.ID % "beef"
                 self.assertEqual(group_dir, config.groups_dir / new)
+                # (progon-264) one free-space check for the group: every part's snapshot together, two parts
+                self.assertEqual(room.call_count, 1)
+                self.assertEqual((room.call_args.args[1:3], room.call_args.kwargs["parts"]), (("demo", "unit"), 2))
+                self.assertEqual(room.call_args.args[3], sum(retention.dir_bytes(config.runs_dir / name / "src")
+                                                             for name in (new + "-p1", new + "-p2")))
                 self.assertEqual(group.load(group_dir)["group_id"], new)
                 self.assertEqual(started, [new + "-p1", new + "-p2"])
                 for name in started:
@@ -819,6 +825,17 @@ class GroupIdTest(unittest.TestCase):
                 self.assertEqual([p.name for p in taken.iterdir()], [document])
                 if taken_in == "runs":
                     self.assertFalse((config.groups_dir / (self.ID % "d0d6")).exists())
+                # (progon-264) a refusal before any part starts leaves no part and no group
+                before = (sorted(p.name for p in config.runs_dir.iterdir()),
+                          sorted(p.name for p in config.groups_dir.iterdir()))
+                with mock.patch.object(orchestrate, "start_background") as start, \
+                        mock.patch.object(retention, "ensure_room",
+                                          side_effect=ProgonError("snapshot", "estimated: only 1 MiB free")), \
+                        self.assertRaises(ProgonError):
+                    group.create(config, profile, adapter, [dict(selection), dict(selection)], {})
+                start.assert_not_called()
+                self.assertEqual((sorted(p.name for p in config.runs_dir.iterdir()),
+                                  sorted(p.name for p in config.groups_dir.iterdir())), before)
 
 
 class ResolveTest(unittest.TestCase):

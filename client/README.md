@@ -318,7 +318,9 @@ still going nor the 5 newest of each project and kind. A run makes that pass bef
 hour and within about 10 s, and says on stderr what it removed (`progon: run cache: removed 3 runs and the raw
 results of 56 runs: 5.6 GiB (...)`). `progon clean` makes it at once and prints one line (`removed ...`,
 `would remove ...` with `--dry-run`, or `nothing to remove: ...`); `--days N` keeps runs N days this time. A run
-whose disk has less free than its snapshots and 1 GiB is refused, after a pass, with exit 2 (stage `snapshot`).
+whose disk has less free than it needs once its snapshot is made (estimated: the larger of the snapshot's archive
+and twice the results the last run of its project and kind recorded, or 256 MiB, and 64 MiB) is refused, after a
+pass, with exit 2 (stage `snapshot`); a disk that fills later is one line naming where and what is free.
 [docs/configuration.md](docs/configuration.md#run-cache) ("Run cache").
 
 ## Exit codes

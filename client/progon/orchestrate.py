@@ -57,10 +57,11 @@ RECLAIM_WAIT_SECONDS = 30
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
-def prepare(config, profile, adapter, selection, run_options, run_id=None, group=None):
+def prepare(config, profile, adapter, selection, run_options, run_id=None, group=None, room=None):
     """Validate, snapshot and write the plan. No VM is contacted. Returns the run directory.
 
-    `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group).
+    `group` ({"id", "part", "parts"}) marks a part of a split run (progon.group). `room(bytes)` is given what the
+    finished snapshot takes on disk, before the plan is written: its refusal (retention.ensure_room) removes the run.
     """
     # The netrc file goes to the VM only as a secret (`build_spec`), never with the sources: every file copied into
     # the snapshot (sources, baseline patch, kept state) is checked on the descriptor it is copied from, the history
@@ -117,10 +118,10 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         dropped = 0
         if state_files and not run_options.get("fresh"):
             # The kept state is uploaded with the sources, under the same limit; the copy stops once it is exceeded.
-            room = max(profile.max_snapshot_mib * 1024 * 1024 - snapshot_meta["bytes"], 0)
+            state_room = max(profile.max_snapshot_mib * 1024 * 1024 - snapshot_meta["bytes"], 0)
             try:
                 restored, origins = state.restore_first(sources, state_files, tooling / state.SNAPSHOT_DIR, secret,
-                                                        max_bytes=room)
+                                                        max_bytes=state_room)
             except state.TooLarge as exc:
                 raise ProgonError("snapshot", "the sources (%d bytes) and the kept state (over %d bytes, in %s) exceed "
                                               "snapshot.max_mib=%d; raise snapshot.max_mib, or run with --fresh"
@@ -190,6 +191,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         if snapshot_files is not None:
             plan["context"] = run_context(profile, adapter, selection, group)
             store.write_json(run_dir / SNAPSHOT_FILES, snapshot_files)
+        if room is not None:
+            # the snapshot as sent: sources, history bundle, kept state, the runner script
+            room(retention.dir_bytes(src))
         store.write_json(run_dir / "plan.json", plan)
         # the owner the run asks with, kept in the state the cleanup leaves: `status --json` shows it after the run
         store.update_state(run_dir, status="prepared", owner=spec["owner"])
@@ -314,14 +318,18 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
             report["stages"].append(model.new_stage(exc.stage, "fail", exc.reason, exc.log))
         except Exception as exc:  # noqa: BLE001 - a defect of progon still ends the run with a report and a state
             # A grant it holds is released by _run_remote on the way out.
-            report["stages"].append(model.new_stage("server", "fail", _internal_text("during the run", exc)))
+            report["stages"].append(model.new_stage("collection", "fail", "during the run: %s"
+                                                    % retention.no_space_text(run_dir)) if retention.no_space(exc)
+                                    else model.new_stage("server", "fail", _internal_text("during the run", exc)))
         report["meta"]["seconds"] = int(clock.monotonic() - started)
         try:
             _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
             _keep_state(report, run_dir, plan, adapter, bool(outcome and outcome.get("results_whole")))
         except Exception as exc:  # noqa: BLE001 - the run still ends: a report, a summary, the state `finished`
-            report["stages"].append(model.new_stage("collection", "fail", _internal_text("while finishing the run",
-                                                                                         exc)))
+            report["stages"].append(model.new_stage("collection", "fail", "while finishing the run: %s"
+                                                    % retention.no_space_text(run_dir)) if retention.no_space(exc)
+                                    else model.new_stage("collection", "fail",
+                                                         _internal_text("while finishing the run", exc)))
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
@@ -330,8 +338,14 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     # the lines of accepting as they stand at the end; `show`, `wait` and `status` count them again
     lines += acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir) or []
     (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
-    # The result is kept: the run is finished now, whatever printing it or tidying up after it meets.
-    store.update_state(run_dir, status="finished", exit=code, finished=time.time())
+    # The result is kept: the run is finished now, whatever printing it or tidying up after it meets. With what its
+    # results take on the disk while they are there (before _cleanup), when they arrived whole: the next run of the
+    # project and kind asks room for as much (retention.ensure_room).
+    recorded = {}
+    if outcome and outcome.get("results_whole"):
+        recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
+            run_dir / files.ASIDE)
+    store.update_state(run_dir, status="finished", exit=code, finished=time.time(), **recorded)
     try:
         for line in lines:
             emit(line, final=True)
@@ -1063,7 +1077,7 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         stage = "quota"
         if interrupted():
             raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
-        with tempfile.TemporaryFile() as tar:
+        with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
             archive.pack(run_dir / "src", tar)
             tar.seek(0)
             grant.upload(tar, interrupt=interrupted)
@@ -1096,13 +1110,17 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
     printer.activity = "runner started; waiting for its first stage"
     _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock)
     try:
-        with tempfile.TemporaryFile() as tar:
+        with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
             grant.results(tar)
             tar.seek(0)
             archive.unpack(tar, run_dir / "results")
         outcome["results_whole"] = True  # fetched and unpacked to the end: the only results state is kept from
     except server.ServerError as exc:
         outcome["error"] = outcome["error"] or _server_error("collection", exc)
+    except OSError as exc:
+        if not retention.no_space(exc):
+            raise
+        outcome["error"] = outcome["error"] or _error("collection", "results: %s" % retention.no_space_text(run_dir))
     except archive.ArchiveError as exc:
         outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
 

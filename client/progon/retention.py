@@ -14,10 +14,12 @@ Nothing is removed while it may still be going: a run whose supervisor is alive,
 cannot be told apart from it. A run directory still being made (no plan.json yet) counts from its own last change.
 
 `automatic` runs before a run starts, at most once an hour (STAMP), never two at once (LOCK), and within
-AUTO_BUDGET_SECONDS; `clean` is `progon clean`; `ensure_room` refuses a run when the disk is too full for it.
+AUTO_BUDGET_SECONDS; `clean` is `progon clean`; `ensure_room` refuses a run when the disk is too full for it, once
+its snapshot is made (client/docs/configuration.md, "Free space").
 """
 
 import contextlib
+import errno
 import fcntl
 import os
 import shutil
@@ -40,7 +42,10 @@ LOCK = "clean.lock"
 LIVE_FILES = ("state.json", "progress.log", "live-state.json")  # what a run's supervisor writes while it runs
 AUTO_INTERVAL_SECONDS = 3600
 AUTO_BUDGET_SECONDS = 10
-ROOM_MARGIN_BYTES = 1024 ** 3  # what a run needs beyond its snapshot: its results, its state, its reports
+ROOM_MARGIN_BYTES = 64 * 1024 ** 2  # what a run needs beyond its archives and results: its state, its reports
+RESULTS_DEFAULT_BYTES = 256 * 1024 ** 2  # a run's results when no finished run of its project and kind recorded them
+ROOM_PASS_SECONDS = 30  # the most the cleanup a refused free-space check makes may take, the wait for its lock included
+LARGEST_SHOWN = 3  # the largest runs or groups of the cache a refusal names
 
 # A run or a group: `paths` are the run directories it holds (one for a run, every part for a group), `ended` the
 # time its last run ended (None while one may still be going), `key` its (project, kind) when known.
@@ -463,16 +468,21 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
 
 
 @contextlib.contextmanager
-def _locked(home, wait):
-    """The cache's cleanup lock: yields True when held, False when another holds it and `wait` is false."""
+def _locked(home, wait, until=None, clock=time.monotonic):
+    """The cache's cleanup lock: yields True when held, False when another holds it and `wait` is false, or when it
+    is still held by another at `until` (on `clock`; None: waits as long as it takes)."""
     Path(home).mkdir(parents=True, exist_ok=True)
     handle = os.open(Path(home) / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        try:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
-        except BlockingIOError:
-            yield False
-            return
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait and until is None else fcntl.LOCK_NB))
+                break
+            except BlockingIOError:
+                if not wait or clock() >= until:
+                    yield False
+                    return
+                time.sleep(0.2)
         yield True
     finally:
         os.close(handle)
@@ -487,14 +497,16 @@ def clean(config, days=None, dry_run=False):
 
 def automatic(config, now=None, clock=time.monotonic, force=False):
     """The pass before a run starts: a Result, or None when it was not this process's turn (another pass holds the
-    lock, or the last complete pass is less than an hour old). `force`: whatever the hour, and waiting for the lock."""
+    lock, or the last complete pass is less than an hour old). `force` (a free-space check that failed): whatever the
+    hour, waiting for the lock, all within ROOM_PASS_SECONDS (None when the lock is still held then)."""
     asked, now = now, time.time() if now is None else now
     stamp = Path(config.home) / STAMP
     if not force:
         last = _mtime(stamp)
         if last is not None and 0 <= now - last < AUTO_INTERVAL_SECONDS:
             return None
-    with _locked(config.home, wait=force) as held:
+    until = clock() + ROOM_PASS_SECONDS if force else None
+    with _locked(config.home, wait=force, until=until, clock=clock) as held:
         if not held:
             return None
         if not force:  # another pass may have gone through everything while this one waited for its turn
@@ -502,7 +514,7 @@ def automatic(config, now=None, clock=time.monotonic, force=False):
             last = _mtime(stamp)
             if last is not None and 0 <= now - last < AUTO_INTERVAL_SECONDS:
                 return None
-        deadline = None if force else clock() + AUTO_BUDGET_SECONDS
+        deadline = until if force else clock() + AUTO_BUDGET_SECONDS
         result = run(config, now=now, deadline=deadline, clock=clock)
         if result.complete:
             stamp.touch()
@@ -524,22 +536,83 @@ def _free_bytes(path):
     return shutil.disk_usage(path).free
 
 
-def ensure_room(config, snapshot_bytes, emit, free=_free_bytes):
-    """Before a run: the filesystem of the cache must have `snapshot_bytes` (the snapshots the run makes, at most)
-    and ROOM_MARGIN_BYTES free. When it has not, everything due is removed at once; still too little is a refusal."""
-    need = snapshot_bytes + ROOM_MARGIN_BYTES
+def dir_bytes(path):
+    """The bytes the files under `path` take on disk (whole blocks), links not followed; what cannot be read counts 0."""
+    return _usage(path)
+
+
+def results_bytes(config, project, kind):
+    """What the results of the last finished run of `project` and `kind` in the cache took on the disk (its state's
+    `results_disk_bytes`, recorded when they arrived whole): (bytes, run id), or (None, None) when none recorded it."""
+    last = None
+    for path in _directories(config.runs_dir):
+        state = _json_object(path / "state.json") or {}
+        size, finished = state.get("results_disk_bytes"), state.get("finished")
+        if state.get("status") != "finished" or not _count(size) or not _count(finished):
+            continue
+        if _key(_json_object(path / "plan.json")) == (project, kind) and (last is None or finished > last[0]):
+            last = (finished, size, path.name)
+    return (last[1], last[2]) if last else (None, None)
+
+
+def _count(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0
+
+
+def no_space(error):
+    """Whether `error` is a write that found its disk full."""
+    return isinstance(error, OSError) and error.errno == errno.ENOSPC
+
+
+def no_space_text(path):
+    """The one line of a write into `path` (a file or a directory, made or not) that found its disk full."""
+    try:
+        have = size_text(_free_bytes(path))
+    except OSError:
+        have = "an unknown amount"
+    return ("no space left on the disk of %s (%s free): free space, or remove older runs with progon clean --days N "
+            "(it keeps the runs younger than N days)" % (path, have))
+
+
+def _largest(config):
+    """The LARGEST_SHOWN largest runs and groups of the cache: "name (size)" each, the largest first."""
+    sizes = [(_usage(path), path.name) for parent in (config.runs_dir, config.groups_dir)
+             for path in _directories(parent)]
+    sizes.sort(key=lambda item: (-item[0], item[1]))
+    return ["%s (%s)" % (name, size_text(size)) for size, name in sizes[:LARGEST_SHOWN] if size]
+
+
+def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None):
+    """Once a run's snapshot is made (`parts` > 1: every part of a split): the disk of the cache must have room for
+    what the run writes from then on, estimated: the larger of `send_bytes` (the archive its snapshot is sent in,
+    about the snapshot's size; a split's parts together) and twice its results (their archive, then unpacked; a
+    split's parts each), and ROOM_MARGIN_BYTES. The results are what the last finished run of the project and kind
+    recorded, else RESULTS_DEFAULT_BYTES. Too little: the cleanup goes through what is due within ROOM_PASS_SECONDS;
+    still too little is a refusal that says the estimate, its parts and the largest runs of the cache."""
+    free = _free_bytes if free is None else free
+    recorded, last = results_bytes(config, project, kind)
+    results = (RESULTS_DEFAULT_BYTES if recorded is None else int(recorded)) * parts
+    need = max(send_bytes, 2 * results) + ROOM_MARGIN_BYTES
     if free(config.home) >= need:
         return
     try:
         line = removed_line(automatic(config, force=True))
     except OSError as e:  # what it freed before it failed still counts
-        line = "progon: run cache: the cleanup failed: %s" % e
+        line = "progon: run cache: the cleanup failed: %s" % " ".join(str(e).split())[:300]
     if line:
         emit(line)
     have = free(config.home)
     if have >= need:
         return
-    raise ProgonError("snapshot", "only %s free in %s; the run needs %s (%s for its snapshots, %s for its results): "
-                                  "free space, or remove older runs with progon clean --days N"
-                      % (size_text(have), config.home, size_text(need), size_text(snapshot_bytes),
-                         size_text(ROOM_MARGIN_BYTES)))
+    source = ("as the last run of %s %s recorded (%s)" % (project, kind, last) if recorded is not None
+              else "no finished run of %s %s recorded its results" % (project, kind))
+    largest = _largest(config)
+    raise ProgonError("snapshot", "estimated: only %s free on the disk of %s; the run needs %s: the larger of %s for "
+                                  "the archive%s and %s for its results twice (archive and unpacked; "
+                                  "%s%s, %s), and %s to spare%s; free space, or remove older runs with progon clean "
+                                  "--days N (it keeps the runs younger than N days)"
+                      % (size_text(have), config.home, size_text(need), size_text(send_bytes),
+                         "s of its %d parts" % parts if parts > 1 else " of its snapshot", size_text(2 * results),
+                         size_text(results // parts), " a part" if parts > 1 else "", source,
+                         size_text(ROOM_MARGIN_BYTES),
+                         "; largest in the cache: " + ", ".join(largest) if largest else ""))

@@ -26,6 +26,7 @@ Several runs: start each with --background, then `progon wait <run> <run>...` on
 """
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -404,11 +405,13 @@ def cmd_run(config, project, kind, args):
     mode = _mode_line(since)
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
-    _clean_cache(config, profile, len(plan.selections))
+    _clean_cache(config)
     if plan.grouped:
         return _run_split(config, profile, adapter, plan.selections, plan.works, options, stop_cancels=plan.auto)
     selection = plan.selections[0]
-    run_dir = orchestrate.prepare(config, profile, adapter, selection, dict(options, work=plan.works[0]))
+    from . import retention
+    run_dir = orchestrate.prepare(config, profile, adapter, selection, dict(options, work=plan.works[0]),
+                                  room=lambda size: retention.ensure_room(config, project, kind, size, _warn))
     run_id = run_dir.name
     if options.get("background"):
         orchestrate.start_background(config, run_dir)
@@ -419,20 +422,20 @@ def cmd_run(config, project, kind, args):
     return orchestrate.supervise(config, run_dir, _emit, transport=transport)
 
 
-def _clean_cache(config, profile, snapshots):
-    """Before a run: the automatic pass over the run cache (at most hourly, progon.retention), then the room the run's
-    `snapshots` need on its disk. A pass that fails says so on stderr and the run goes on; too little room ends it."""
-    from . import retention
+def _warn(line):
+    sys.stderr.write(line + "\n")
 
-    def warn(line):
-        sys.stderr.write(line + "\n")
+
+def _clean_cache(config):
+    """Before a run: the automatic pass over the run cache (at most hourly, progon.retention). A pass that fails says
+    so on stderr and the run goes on. The room the run needs is asked once its snapshot is made (prepare)."""
+    from . import retention
     try:
         line = retention.removed_line(retention.automatic(config))
     except OSError as exc:
         line = "progon: run cache: the cleanup failed: %s" % " ".join(str(exc).split())[:300]
     if line:
-        warn(line)
-    retention.ensure_room(config, snapshots * profile.max_snapshot_mib * 1024 * 1024, warn)
+        _warn(line)
 
 
 def cmd_clean(config, args):
@@ -498,7 +501,7 @@ def _run_split(config, profile, adapter, selections, works, options, stop_cancel
         previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         group_dir = group.create(config, profile, adapter, selections, options, works,
-                                 stopped=(lambda: stop["requested"]) if stop else None)
+                                 stopped=(lambda: stop["requested"]) if stop else None, emit=_warn)
         info = group.load(group_dir)
         group_id = info["group_id"]
         _emit("started group %s: %d parts in the background, each its own request" % (group_id, len(info["parts"])))
@@ -2205,14 +2208,31 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
         return _main(argv)
-    except Exception as exc:  # noqa: BLE001 - the last line of defence: no traceback, no exit 1
-        if os.environ.get(TRACEBACK_ENV) == "1":
-            import traceback
-            traceback.print_exc()
-        text = " ".join(str(exc).split())[:300]
-        sys.stderr.write("progon: internal error: %s%s (%s=1 prints the traceback)\n"
-                         % (type(exc).__name__, ": " + text if text else "", TRACEBACK_ENV))
+    except OSError as exc:
+        if exc.errno != errno.ENOSPC:
+            return _internal(exc)
+        from . import retention
+        where = exc.filename if isinstance(exc.filename, str) and os.path.isabs(exc.filename) else None
+        if where is None:
+            try:
+                where = load_config().home
+            except Exception:  # noqa: BLE001 - the configuration's own error is not this one's
+                where = os.getcwd()
+        sys.stderr.write("progon: %s\n" % retention.no_space_text(where))
         return EXIT_INFRASTRUCTURE
+    except Exception as exc:  # noqa: BLE001 - the last line of defence: no traceback, no exit 1
+        return _internal(exc)
+
+
+def _internal(exc):
+    """An unexpected exception: one line on stderr, exit 2."""
+    if os.environ.get(TRACEBACK_ENV) == "1":
+        import traceback
+        traceback.print_exc()
+    text = " ".join(str(exc).split())[:300]
+    sys.stderr.write("progon: internal error: %s%s (%s=1 prints the traceback)\n"
+                     % (type(exc).__name__, ": " + text if text else "", TRACEBACK_ENV))
+    return EXIT_INFRASTRUCTURE
 
 
 def _command_profile_note(argv):

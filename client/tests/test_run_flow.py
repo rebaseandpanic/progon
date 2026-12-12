@@ -16,13 +16,13 @@ from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, cli, debts, install, live, model, orchestrate, reach, store
+from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
 from progon.config import IDENTITY_VARIABLES, Config, load_config
-from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE
+from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, ProgonError
 from progon.orchestrate import CALLS_LOG, supervise
 from progon.server import Interrupted
 from progon.summary import verdict
@@ -229,6 +229,40 @@ class RunFlowTest(RunFlowCase):
                          ("vm1", "g-1", "released"))
         state = store.read_state(self.run_dir)  # what `progon status` names the run's VM and grant from
         self.assertEqual((state["vm"], state["grant_id"]), ("vm1", "g-1"))
+
+    def test_results_that_arrived_whole_record_what_they_took_before_they_are_removed(self):
+        # (progon-264) the next run of the project and kind asks room for as much (retention.ensure_room)
+        code, _ = self.run_with(FakeServer(self.clock, default_replies()))
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertGreater(store.read_state(self.run_dir)["results_disk_bytes"], 0)
+
+    def test_results_that_did_not_arrive_record_nothing(self):
+        replies = default_replies()
+        replies["results"] = fail("results_unavailable", 4)
+        self.run_with(FakeServer(self.clock, replies))
+        self.assertNotIn("results_disk_bytes", store.read_state(self.run_dir))
+
+    def test_both_archives_are_made_in_the_run_directory(self):
+        # (progon-264) on the cache's disk, which the free-space check asked room of
+        made = []
+        real = orchestrate.tempfile.TemporaryFile
+
+        def temporary(*args, **kwargs):
+            made.append(kwargs.get("dir"))
+            return real(*args, **kwargs)
+        with mock.patch.object(orchestrate.tempfile, "TemporaryFile", side_effect=temporary):
+            self.run_with(FakeServer(self.clock, default_replies()))
+        self.assertEqual(made, [self.run_dir, self.run_dir])
+
+    def test_a_full_disk_while_the_results_are_unpacked_is_one_line(self):
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=OSError(28, "No space left on device")):
+            code, report = self.run_with(FakeServer(self.clock, default_replies()))
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "collection")
+        self.assertRegex(failed["reason"], r"^results: no space left on the disk of %s \(.+ free\): free space, or "
+                                           r"remove older runs with progon clean --days N" % re.escape(str(self.run_dir)))
+        self.assertNotIn("results_disk_bytes", store.read_state(self.run_dir))
 
     def test_a_quota_wait_shows_in_the_live_lines(self):
         store.write_json(self.run_dir / "plan.json", dict(PLAN, interval=0))  # every heartbeat prints
@@ -494,7 +528,8 @@ class RunFlowTest(RunFlowCase):
 
         with mock.patch("progon.orchestrate.store.update_state", side_effect=failing):
             code, report = self.run_with(fake)
-        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "server"))
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "collection"))
+        self.assertRegex(self.failed(report)["reason"], r"^during the run: no space left on the disk of ")
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
         self.assertNotIn("image", fake.commands())
 
@@ -2184,9 +2219,23 @@ class DeclaredExportsTest(RunFlowCase):
         profile = load_profile(self.home / "demo.toml", "unit")
         adapter = DeclaringGo()
         selection = adapter.parse_narrowing([], profile)
-        run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2")
+        asked = []
+
+        def room(size):
+            asked.append((size, (run_dir_of / "plan.json").exists()))
+        run_dir_of = self.config.runs_dir / "demo-unit-2"
+        run_dir = orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-2", room=room)
         self.assertEqual(store.read_json(run_dir / "run.json")["export_paths"], DECLARED)
         self.assertEqual(adapter.asked, [("unit", selection, "/work/repo")])
+        # (progon-264) the room is asked of the finished snapshot as it stands on disk, before the plan is written
+        self.assertEqual(asked, [(retention.dir_bytes(run_dir / "src"), False)])
+        self.assertGreater(asked[0][0], 0)
+
+        def refuse(size):
+            raise ProgonError("snapshot", "estimated: only 1 MiB free")
+        with self.assertRaises(ProgonError):
+            orchestrate.prepare(self.config, profile, adapter, selection, {}, run_id="demo-unit-3", room=refuse)
+        self.assertFalse((self.config.runs_dir / "demo-unit-3").exists())  # the refusal leaves no run behind
 
     def spec(self):
         return dict(SPEC, export_paths=list(DECLARED))

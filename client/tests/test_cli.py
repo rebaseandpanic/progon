@@ -384,7 +384,7 @@ class StopOfASplitRunTest(unittest.TestCase):
                 signalled.append(sig)
                 os.kill(os.getpid(), sig)
 
-        def prepare(config, profile, adapter, selection, options, run_id=None, group=None):
+        def prepare(config, profile, adapter, selection, options, run_id=None, group=None, room=None):
             run_dir = config.runs_dir / run_id
             run_dir.mkdir()
             return run_dir
@@ -417,6 +417,7 @@ class StopOfASplitRunTest(unittest.TestCase):
                 mock.patch.object(cli, "_plan", return_value=plan), \
                 mock.patch.object(cli, "auto_update"), \
                 mock.patch.object(cli, "_clean_cache"), \
+                mock.patch("progon.retention.ensure_room"), \
                 mock.patch("progon.server.local_transport"), \
                 mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
                 mock.patch("progon.orchestrate.start_background", side_effect=start_background), \

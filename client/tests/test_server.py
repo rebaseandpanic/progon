@@ -11,6 +11,7 @@ import stat
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from progon import archive, server
@@ -124,6 +125,24 @@ class CallTest(unittest.TestCase):
         with self.assertRaises(ServerError) as caught:
             grant.upload(io.BytesIO(b"tar"))
         self.assertEqual((caught.exception.code, caught.exception.exit_code), ("upload_too_large", 4))
+
+    def test_a_stream_into_a_file_on_a_full_disk_is_a_full_disk_not_a_server_failure(self):
+        # (progon-264) ssh writes the results archive straight into the local file
+        said = b"write: No space left on device\n"
+        for err, free, full in ((said, 10 * 1024 ** 3, True), (b"", 0, True), (b"ssh: lost connection\n",
+                                                                               10 * 1024 ** 3, False)):
+            with self.subTest(err=err, free=free), tempfile.TemporaryFile() as output, \
+                    mock.patch.object(server.os, "fstatvfs",
+                                      return_value=mock.Mock(f_bavail=free // 4096, f_frsize=4096)):
+                transport = FakeTransport({("h1", "results"): (255, b"", err)})
+                grant = Grant(servers(transport, 1)[0], "g1", "secret")
+                if full:
+                    with self.assertRaises(OSError) as caught:
+                        grant.results(output)
+                    self.assertEqual(caught.exception.errno, 28)
+                else:
+                    with self.assertRaises(ServerError):
+                        grant.results(output)
 
     def test_ssh_failure_without_a_reply_is_a_transport_failure(self):
         transport = FakeTransport({("h1", "status"): (255, b"", b"ssh: connect to host h1 port 22: No route\n")})
@@ -1016,6 +1035,18 @@ class ArchiveTest(unittest.TestCase):
                 tar.addfile(info, io.BytesIO(b"data") if info.isfile() else None)
         buffer.seek(0)
         return buffer
+
+    def test_a_full_disk_while_unpacking_is_not_a_bad_archive(self):
+        # (progon-264) the caller says where the disk filled; any other write failure stays the archive's
+        import tarfile
+        member = tarfile.TarInfo("a.txt")
+        member.size = 4
+        for code, expected in ((28, OSError), (13, archive.ArchiveError)):
+            with self.subTest(errno=code), mock.patch.object(archive.shutil, "copyfileobj",
+                                                             side_effect=OSError(code, os.strerror(code))):
+                with self.assertRaises(expected) as caught:
+                    archive.unpack(self._tar(member), self.directory / "out")
+                self.assertIs(type(caught.exception), expected)
 
     def test_results_with_unsafe_members_are_refused(self):
         import tarfile

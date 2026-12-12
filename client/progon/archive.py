@@ -3,6 +3,7 @@
 Member names are relative: the snapshot's to the run's `repo/`, the results' to its `results/`.
 """
 
+import errno
 import os
 import shutil
 import stat
@@ -119,6 +120,10 @@ def unpack(archive, dest):
                     count += 1
                 else:
                     raise ArchiveError("member %r is not a regular file or directory" % member.name)
-    except (tarfile.TarError, EOFError, OSError) as exc:
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC:
+            raise  # a full disk, not a bad archive: the caller says where and how much is free
+        raise ArchiveError("cannot extract the archive: %s" % exc) from None
+    except (tarfile.TarError, EOFError) as exc:
         raise ArchiveError("cannot extract the archive: %s" % exc) from None
     return count
