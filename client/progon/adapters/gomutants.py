@@ -364,12 +364,13 @@ class GomutantsAdapter(MutationAdapter):
                 result["completeness"] = model.PARTIAL
         full = no_space_line(stream)
         if full:
-            # what ran out, in the words of what hit it: a reason when the tool's reports are missing, else a note
+            # what ran out, in the words of what hit it: a reason when the tool's reports are missing, else a note;
+            # before the first mutant it is the tool's failure, as any other (the stage quotes its error line)
             said = "the disk under the run filled up (%s)" % full
-            if result is None or result["source"] != "final":
-                problems.append(said)
-            else:
+            if result is not None and result["source"] == "final":
                 notes.append("gomutants: " + said)
+            elif result is not None or reached:
+                problems.append(said)
         if result is None:
             if decision == DISABLED and reached:
                 # nothing was kept on the way: the line that says why stays with whatever is left (a fatal error
@@ -706,10 +707,11 @@ NO_SPACE_SHOWN = 300  # characters of that line in the report
 
 def no_space_line(stream):
     """The first line of the console that says a write found no space left on device (it names the file it wrote,
-    hence the disk), cut to NO_SPACE_SHOWN characters; None without one. The console is on that disk too, so the line
+    hence the disk), cut to NO_SPACE_SHOWN characters; None without one. A mutant's own line is not one (its change
+    is the project's text). The console is on that disk too, so the line
     may never have been written."""
     for line in stream.splitlines():
-        if NO_SPACE_RE.search(line):
+        if NO_SPACE_RE.search(line) and not PROGRESS_RE.match(line):
             line = line.strip()
             return line if len(line) <= NO_SPACE_SHOWN else line[:NO_SPACE_SHOWN - 3] + "..."
     return None

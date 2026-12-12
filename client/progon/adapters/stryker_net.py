@@ -151,6 +151,7 @@ def read_json_config(text):
 
 
 CONFIG_NAMES = ("stryker-config.json", "stryker-config.yml", "stryker-config.yaml")  # Stryker.NET's own order
+DEFAULT_COMMAND = ["dotnet", "stryker"]  # options.command when the profile names none
 
 
 def option_values(args, names):
@@ -226,18 +227,24 @@ def _turned_on(section, key):
     return value is not None and not (isinstance(value, dict) and value.get("enabled") is False)
 
 
+def own_command(profile):
+    """Whether the profile's command is not `dotnet stryker`: it may change directory before Stryker.NET reads
+    `stryker-config.json` from its own working directory."""
+    return list(profile.options.get("command") or DEFAULT_COMMAND) != DEFAULT_COMMAND
+
+
 def unseen_configs(profile, files, keep_since):
-    """The Stryker.NET configs below `workdir` that progon would have to change for this run (a `since` it turns off
-    unless `keep_since`, a `baseline`; a config it cannot read) but does not see as the run's: the profile's command
-    is not `dotnet stryker` and may change directory before Stryker.NET reads `stryker-config.json` from its own
-    working directory, and neither `--config-file` of the args nor a config in `workdir` names the one it reads.
-    Empty when progon knows the config. `files`: {snapshot-relative name: local path}."""
-    if list(profile.options["command"]) == ["dotnet", "stryker"] or project_config(profile, files)[0] is not None:
+    """The Stryker.NET configs of the snapshot that progon would have to change for this run (a `since` it turns off
+    unless `keep_since`, a `baseline`; a config it cannot read) but does not hand to Stryker.NET: the profile's
+    command is not `dotnet stryker` and may change directory (anywhere in the snapshot) before Stryker.NET reads its
+    config, and neither `--config-file` of the args nor a config in `workdir` names the one it reads (progon hands
+    either to Stryker.NET by absolute path: `snapshot_extras`). Empty when progon knows the config.
+    `files`: {snapshot-relative name: local path}."""
+    if not own_command(profile) or project_config(profile, files)[0] is not None:
         return []
-    prefix = targets_module.workdir_prefix(profile)
     found = []
     for name in sorted(files):
-        if not name.startswith(prefix) or posixpath.basename(name) not in CONFIG_NAMES:
+        if posixpath.basename(name) not in CONFIG_NAMES:
             continue
         try:
             section = read_project_config(name, files[name])
@@ -253,14 +260,21 @@ def refuse_unseen_configs(profile, files, keep_since):
     """UsageError when `unseen_configs` finds any: Stryker.NET would run with its own since or baseline (a since in
     the run's tree, which is no git repository, stops it: "Could not locate git repository")."""
     found = unseen_configs(profile, files, keep_since)
-    if found:
-        prefix = targets_module.workdir_prefix(profile)
-        raise UsageError(
-            "stryker-net: options.command is not `dotnet stryker`, so progon cannot tell which directory Stryker.NET "
-            "reads its config in, and %s sets a since or baseline that progon has to turn off for this run (or "
-            "cannot read); name the config Stryker.NET reads in options.args, relative to workdir: "
-            "[\"--config-file\", \"%s\"] (progon hands Stryker.NET its own copy by absolute path), or run Stryker.NET "
-            "in workdir" % (", ".join(found), found[0][len(prefix):]))
+    if not found:
+        return
+    workdir = targets_module.workdir_prefix(profile).rstrip("/") or "."
+    readable = [name for name in found if name.endswith(".json")]
+    if readable:
+        how = ("name the config Stryker.NET reads in options.args, relative to workdir: [\"--config-file\", \"%s\"] "
+               "(progon hands Stryker.NET its own copy by absolute path), or run Stryker.NET in workdir"
+               % posixpath.relpath(readable[0], workdir))
+    else:
+        how = ("progon reads a config only as JSON: give the one Stryker.NET reads as stryker-config.json and name it "
+               "in options.args (`--config-file`, relative to workdir), or run Stryker.NET in workdir")
+    raise UsageError(
+        "stryker-net: options.command is not `dotnet stryker`, so progon cannot tell which directory Stryker.NET "
+        "reads its config in, and %s sets a since or baseline that progon has to turn off for this run (or cannot "
+        "read); %s" % (", ".join(found), how))
 
 
 def read_project_config(name, path, text=False):
@@ -335,7 +349,8 @@ class StrykerNetAdapter(MutationAdapter):
         character spans.
 
         The config (the one Stryker.NET reads: `--config-file` of the args, relative to workdir and handed over by
-        absolute path, else stryker-config.json/.yml/.yaml in workdir; `refuse_unseen_configs` for one elsewhere) gets its own `baseline` left out unless the run is `--full --baseline` (progon passes
+        absolute path, else stryker-config.json/.yml/.yaml in workdir, handed over by absolute path too when options.command is
+        not `dotnet stryker`; `refuse_unseen_configs` for one elsewhere) gets its own `baseline` left out unless the run is `--full --baseline` (progon passes
         `--with-baseline` itself), and its own `since` turned off in a run whose mutants progon decides (a diff run
         without named targets, a `--full` run) or with `config_since = "off"`: Stryker.NET's own since would narrow
         or widen the run behind progon's back. A YAML config, or one that is not JSON, is refused in every run (its
@@ -367,9 +382,9 @@ class StrykerNetAdapter(MutationAdapter):
         # what the live channel needs of it (test_fragment): the project's own reporters, the report's file name
         selection["config_channel"] = {"reporters": "reporters" in section, "open_report": "open-report" in section}
         if keep_since and "baseline" not in section:  # nothing to change
-            if config_file_argument(profile.options["args"])[0]:
+            if config_file_argument(profile.options["args"])[0] or own_command(profile):
                 # by absolute path, as progon read it (relative to workdir): a command that changes directory before
-                # Stryker.NET reads it (relative to its own) reads the same file
+                # Stryker.NET reads its config (relative to its own) reads the same file, not another one
                 selection["config_file"] = "/work/repo/" + name
             return {}
         extras = {NO_SINCE_CONFIG: without_since(content, name, since=keep_since, baseline=False)}

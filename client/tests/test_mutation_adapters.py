@@ -26,7 +26,7 @@ from unittest import mock
 from pathlib import Path
 
 from progon import model, summary
-from progon.adapters.gomutants import GomutantsAdapter
+from progon.adapters.gomutants import GomutantsAdapter, no_space_line
 from progon.adapters.mutmut import SUPPORTED_VERSIONS, MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
@@ -267,6 +267,20 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual((mutation["completeness"], len(mutation["mutants"])),
                          (whole["completeness"], len(whole["mutants"])))
         self.assertIn("gomutants: the disk under the run filled up (%s)" % full, mutation["notes"])
+
+    def test_a_full_disk_before_any_mutant_stays_the_tools_failure(self):
+        # gomutants stopped before its mutants: no mutation result, as for any fatal error then (the run's stage
+        # quotes the tool's error line), whatever the line says
+        report = self.copy(GOMUTANTS_BASELINE)
+        (report / "stream.log").write_text((report / "stream.log").read_text() +
+                                           "go: write /tmp/go-build1/b001/x: no space left on device\n")
+        self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
+
+    def test_a_mutants_line_that_says_no_space_left_is_not_a_full_disk(self):
+        # a mutant's change is the project's own text, which may handle ENOSPC
+        self.assertIsNone(no_space_line('  [3/9] LIVED disk.go:7:9 "no space left on device" → "" (12ms)\n'))
+        self.assertEqual(no_space_line("[3/9] KILLED a.go:1:2 x → y (1ms)\nwrite out: no space left on device\n"),
+                         "write out: no space left on device")
 
     def test_a_fatal_error_before_any_mutant_reads_alike_whatever_the_version(self):
         # gomutants stopped before its mutants (its baseline failed): nothing could have been kept on the way, so a
@@ -5582,6 +5596,29 @@ class MutationProgressTest(unittest.TestCase):
                                         input=data, capture_output=True, preexec_fn=limited)
                 self.assertEqual(result.stdout, data)  # the tool's output goes on, whole
                 self.assertEqual((directory / "mutants.tsv").read_text(), "3\t36\t1\n")
+
+    def test_a_survivor_write_that_fails_half_way_leaves_no_torn_row(self):
+        # (progon-271) an append that stopped half-way on a full disk left a row without its end, and the next
+        # survivor, written once there was room again, joined it. A limit just above the rows written before lets
+        # a write start and fail in the middle of the next row.
+        import resource
+        rows = "calc.go\t5\t\t< → <=\n"
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        (directory / "survivors.tsv").write_text(rows)
+        program = directory / "progress.awk"
+        program.write_text(GomutantsAdapter().progress_awk())
+        lived = "  [1/2] LIVED calc.go:9:7 > → >= (3ms)\n  [2/2] LIVED calc.go:12:3 + → - (3ms)\n"
+
+        def limited():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(rows.encode()) + 5, len(rows.encode()) + 5))
+        run = ["awk", "-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)]
+        subprocess.run(run, input=lived.splitlines(True)[0], capture_output=True, text=True, preexec_fn=limited,
+                       check=True)
+        self.assertEqual((directory / "survivors.tsv").read_text(), rows)
+        subprocess.run(run, input=lived.splitlines(True)[1], capture_output=True, text=True, check=True)
+        self.assertEqual((directory / "survivors.tsv").read_text(), rows + "calc.go\t12\t\t+ → -\n")
 
     def test_stryker_net_log_monitor(self):
         program = Path(__file__).resolve().parent.parent / "progon" / "adapters" / "stryker_net_progress.awk"

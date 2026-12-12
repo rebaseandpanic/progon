@@ -105,8 +105,9 @@ A mutation adapter's filter writes instead:
   fails on a full disk keeps the counter written before. The filter sits in the tool's
   output pipe, and mawk stops on a write to a file that fails, which would take the tool's
   pipe with it: the filters write their files through `system()`, the shell's errors dropped;
-- optionally `P "/survivors.tsv"`, appended: `file<TAB>line<TAB>mutator<TAB>replacement`
-  per survivor as soon as it is known (empty fields when unknown), which
+- optionally `P "/survivors.tsv"`: `file<TAB>line<TAB>mutator<TAB>replacement` per survivor as
+  soon as it is known (empty fields when unknown), each new row added by replacing the file whole
+  as `mutants.tsv` is (a row written half-way would join the next one), which
   `progon show <run> --survived` reads while the run goes on.
 
 An adapter without a filter (`progress_awk()` returns `None`) may write the same

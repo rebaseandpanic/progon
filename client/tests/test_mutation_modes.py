@@ -1167,6 +1167,51 @@ class StrykerNetDiffTest(ModeCase):
             self.wrapped({"since": {"target": "main"}}, command='["dotnet", "stryker"]')
             self.assertEqual(self.check()[0], 0)
 
+    def test_a_config_outside_workdir_is_refused_too_and_the_args_may_name_it_from_workdir(self):
+        # a command that changes into a parent (or sibling) of workdir reads a config no scan of workdir sees
+        import json
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd .. && exec dotnet stryker \\"$@\\"", "s"]')
+        (self.repo / "stryker-config.json").write_text(json.dumps({"stryker-config": {"since": {"target": "main"}}}))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.feature("stryker-net")
+        code, out, err = self.check()
+        self.assertEqual(code, EXIT_USAGE, out)
+        self.assertIn('["--config-file", "../stryker-config.json"]', err)
+        self.profile.write_text(self.profile.read_text().replace(
+            "command = ", 'args = ["--config-file", "../stryker-config.json"]\ncommand = '))
+        self.assertEqual(self.check()[0], 0)
+
+    def test_a_config_in_workdir_reaches_a_changing_directory_command_by_absolute_path(self):
+        # the config in workdir is the one progon reads; a command that changes into a test project with a config of
+        # its own (its baseline on) gets the workdir's by absolute path, not the other one from its own directory
+        import json
+        from progon import orchestrate, script
+        from progon.script import test_context
+        self.wrapped({"baseline": {"enabled": True}, "since": {"target": "main"}})
+        (self.repo / "stryker-config.json").write_text(json.dumps({"stryker-config": {"mutation-level": "Standard"}}))
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "root config")
+        profile, adapter, selection, _ = self.resolve("Calc/Numbers.cs")
+        orchestrate.prepare(load_config(), profile, adapter, selection, {})
+        ctx = test_context(load_config_profile(self, "mutation"), "stryker-net", script.Paths())
+        argv = fragment_argv(adapter.test_fragment(profile, selection, ctx))
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--config-file"],
+                         ["/work/repo/stryker-config.json"])
+
+    def test_a_config_progon_cannot_read_is_not_offered_as_the_args_config_file(self):
+        self.sample("stryker-net", 'command = ["sh", "-ec", "cd Calc.Tests && exec dotnet stryker \\"$@\\"", "s"]')
+        self.profile.write_text(self.profile.read_text().replace('workdir = "Calc.Tests"', ""))
+        (self.repo / "Calc.Tests" / "stryker-config.yml").write_text("stryker-config:\n  since:\n    enabled: false\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "config")
+        self.feature("stryker-net")
+        code, out, err = self.check()
+        self.assertEqual(code, EXIT_USAGE, out)
+        self.assertIn("Calc.Tests/stryker-config.yml", err)
+        self.assertIn("progon reads a config only as JSON", err)
+        self.assertNotIn('["--config-file"', err)
+
     def test_the_args_config_file_is_relative_to_workdir_and_reaches_stryker_by_absolute_path(self):
         import json
         from progon import orchestrate, script

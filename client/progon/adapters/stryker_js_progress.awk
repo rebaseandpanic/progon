@@ -22,9 +22,12 @@
 # read back as written, and the counter written before stays. The shell writes it, not awk: awk stops on a write that
 # fails (mawk), and the filter stopped would take the tool's output pipe with it.
 function put_counter(text,    tmp) {
+	if (text == counter_written)
+		return  # unchanged: no shell started for a line that changes nothing
 	tmp = sh_quoted(P "/mutants.tsv.tmp")
-	system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
-		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv"))
+	if (system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
+		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv")) == 0)
+		counter_written = text  # a write that failed is tried again with the next line
 }
 
 # `s` as one word of sh, in single quotes (a quote inside as '"'"').

@@ -23,9 +23,7 @@
 			change = substr(rest, index(rest, " ") + 1)
 			sub(/ \([^()]*\)$/, "", change)
 			n = split(loc, parts, ":")
-			# by the shell, as the counter (put_counter): a write that fails loses this line, not the filter
-			system("(printf '%s\\t%s\\t\\t%s\\n' " sh_quoted(parts[1]) " " sh_quoted(parts[2]) " " sh_quoted(change) \
-				" >> " sh_quoted(P "/survivors.tsv") ") 2>/dev/null")
+			put_survivor(sprintf("%s\t%s\t\t%s", parts[1], parts[2], change))
 		}
 		put_counter(sprintf("%d\t%d\t%d", done, total, lived))
 	}
@@ -35,9 +33,22 @@
 # read back as written, and the counter written before stays. The shell writes it, not awk: awk stops on a write that
 # fails (mawk), and the filter stopped would take the tool's output pipe with it.
 function put_counter(text,    tmp) {
+	if (text == counter_written)
+		return  # unchanged: no shell started for a line that changes nothing
 	tmp = sh_quoted(P "/mutants.tsv.tmp")
-	system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
-		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv"))
+	if (system("(printf '%s\\n' " sh_quoted(text) " > " tmp ") 2>/dev/null && [ \"$(cat " tmp " 2>/dev/null)\" = " \
+		sh_quoted(text) " ] && mv -f " tmp " " sh_quoted(P "/mutants.tsv")) == 0)
+		counter_written = text  # a write that failed is tried again with the next line
+}
+
+# P/survivors.tsv is replaced whole too (its rows and the new one, written to a copy, then moved in): an append that
+# fails half-way on a full disk would leave a row without its end, and the next row would join it. A survivor whose
+# write fails is lost, not the rows before it.
+function put_survivor(row,    s, tmp) {
+	s = sh_quoted(P "/survivors.tsv")
+	tmp = sh_quoted(P "/survivors.tsv.tmp")
+	system("(if [ -e " s " ]; then cat " s "; fi && printf '%s\\n' " sh_quoted(row) ") > " tmp " 2>/dev/null && mv -f " \
+		tmp " " s)
 }
 
 # `s` as one word of sh, in single quotes (a quote inside as '"'"').
