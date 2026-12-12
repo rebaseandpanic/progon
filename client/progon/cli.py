@@ -1296,6 +1296,9 @@ def cmd_status(config, args):
     if state.get("status") == "finished":
         _emit(_run_summary_text(config, run_dir))
         return 0
+    line = _source_line(run_dir)
+    if line:
+        _emit(line)
     live = run_dir / "live-state.json"
     if live.is_file():
         _emit(status_text(store.read_json(live)))
@@ -1877,6 +1880,13 @@ def _where_text(state):
     if not state.get("vm"):
         return ""
     return " on %s" % state["vm"] + (", grant %s" % state["grant_id"] if state.get("grant_id") else "")
+
+
+def _source_line(run_dir):
+    """summary.source_line of a run from its plan (written when the command started, with the snapshot), or None."""
+    from .summary import source_line
+    plan = Path(run_dir) / "plan.json"
+    return source_line(store.read_json(plan).get("snapshot")) if plan.is_file() else None
 
 
 def running_pyz():

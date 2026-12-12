@@ -36,7 +36,8 @@ progon <command> --help | -h, progon help <command>               # one command'
 ```
 
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
-the git working trees, generates the runner script, acquires a grant on the VM
+the git working trees when the command starts, before any VM is asked (an edit made while the run waits for a VM is
+not in it; the summary's `source:` line names the commit tested), generates the runner script, acquires a grant on the VM
 with the most room, for a kind with `image_build` builds its image there from `.progon/images/<name>/` (or takes
 the one the VM has), uploads the sources, starts the runner, follows live
 progress, downloads the results, parses the reports into one normalized model,
@@ -123,7 +124,11 @@ A run command also says on stderr, once per command, each agent session variable
    an infrastructure failure: its stage, reason and log path, the last five lines
    of that log (equal lines once, with `×N`), the broker's refused requests
    (`broker refused 58 request(s): docker_api_error 409 ×57, broker_error 503 ×1`),
-   and `where: <vm>, grant <id>`. After the first line, one line per VM that the
+   and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
+   digits; `no commit` in a repository without one) of the source's repository when the command started, with
+   ` + uncommitted changes` when its directory had changes; several sources are named by their `dest`,
+   `source: . 0123456789ab, lib 89abcdef0123 + uncommitted changes`; a group's says it once when every part tested
+   the same state, else `part <N>: source: ...` per part. After it, one line per VM that the
    choice skipped because it did not answer before (`vm2 skipped: unreachable since
    10:12, next probe 10:27 UTC`) or that gave no reply to `acquire` (`vm1 did not
    answer acquire; ran on vm2 (the grant it made on vm1 is released)`); see
@@ -219,7 +224,8 @@ A run command also says on stderr, once per command, each agent session variable
    a build that had not started its steps, a log that did not arrive; a group's, part by part.
 
 **While a run is going** (for an agent that started it with `--background` and
-went on with its work): `progon status <run>` prints one line, e.g.
+went on with its work): `progon status <run>` prints `run <id>: running[ on <vm>, grant <id>]`, the summary's
+`source:` line, and one line, e.g.
 `as of 13:24:54 UTC: stage test; tests: 120 done, 2 failed, 5 skipped` or
 `...: stage fixture; fixture pg: waiting for ready, 25/60 s, last: ...` or
 `...; mutants: 6746/12240, 680 survived, ~2m left`, with `; broker refused N

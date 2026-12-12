@@ -209,6 +209,24 @@ def image_line(image):
     return text
 
 
+def source_line(snapshot):
+    """The line of what a run tested, from its snapshot's meta (taken when the command started): each source's commit
+    (HEAD, 12 hex digits; `no commit` in a repository without one) and ` + uncommitted changes` when its directory had
+    changes, e.g. `source: 0123456789ab + uncommitted changes`; with several sources each is named by its `dest`,
+    `source: . 0123456789ab, lib 89abcdef0123 + uncommitted changes`. None without a recorded source."""
+    repos = (snapshot or {}).get("repositories") or []
+    if not repos:
+        return None
+
+    def state(repo):
+        text = (repo.get("head") or "no commit")[:12]
+        return text + " + uncommitted changes" if repo.get("dirty") else text
+
+    if len(repos) == 1:
+        return "source: " + state(repos[0])
+    return "source: " + ", ".join("%s %s" % (repo.get("dest", "?"), state(repo)) for repo in repos)
+
+
 def summary_lines(report):
     meta = report["meta"]
     code, label = verdict(report)
@@ -224,6 +242,9 @@ def summary_lines(report):
     if details:
         head += " (%s)" % ", ".join(details)
     lines.append(head)
+    line = source_line(meta.get("snapshot"))
+    if line:
+        lines.append(line)
     # VMs the choice skipped as unreachable, or that gave no reply to acquire: one line each.
     lines += meta.get("vm_notes") or []
     lines += ["WARNING: " + warning for warning in meta.get("warnings") or []]

@@ -484,7 +484,10 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   summary); an `acquire` without reply moves on to the next VM, and in a wait is asked again on its VM with the
   same key (whatever room the VM shows: the grant it made is the one it gives back); a grant the silent VM may
   hold is released or expires;
-- one short summary: verdict, counters, failed tests with place and cause;
+- snapshots the sources when the command starts, before any VM is asked: an edit made while the run waits is not in
+  it;
+- one short summary: verdict, counters, failed tests with place and cause, and what was tested,
+  `source: <commit>[ + uncommitted changes]` (also in `progon show <run>` and `progon status <run>`);
 - `progon status <run>` — live progress, with `no progress for Nm` once nothing has changed for 5 minutes (in a
   phase the tool logs nothing in, such as Stryker.NET's per-test coverage capture, that phase instead, and no stall);
   `progon wait <run> <run>...` (or `--all`): several background runs in one command, no polling loop;

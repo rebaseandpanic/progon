@@ -1020,6 +1020,191 @@ class OwnerAfterTheRunTest(unittest.TestCase):
         self.assertIsNone(document["owner"])
 
 
+class SourceLineTest(unittest.TestCase):
+    """The `source:` line of a run (client/README.md, "Output contract", progon-267): the commit each source's
+    repository was at when the command started and `+ uncommitted changes` when its directory had changes, in the
+    summary, in `progon show <run>` and in `progon status <run>` while the run is going; a group says it once when
+    every part tested the same state, else per part. Real git repositories, the real snapshot, a fake VM."""
+
+    def setUp(self):
+        if not shutil.which("git"):
+            self.skipTest("git is not installed in this environment")
+        from progon import cli
+        from progon.config import IDENTITY_VARIABLES
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        environment = mock.patch.dict(os.environ, {
+            "PROGON_CONFIG": str(self.root / "none.toml"), "PROGON_HOME": str(self.root / "home"),
+            "PROGON_OWNER": "agent", "PROGON_VM_HOSTS": "u@h1,u@h2", "PROGON_VM_ROOT": "/srv/progon"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        for name in ("PROGON_ENV_SCRIPT", cli.AUTO_UPDATED, cli.OWNER_WARNED) + \
+                tuple(name for _, name in IDENTITY_VARIABLES):
+            os.environ.pop(name, None)
+        self.repo = self.repository("repo", {"go.mod": "module example.com/demo\n", "a.go": "package demo\n"})
+        self.profile_file = self.root / "demo.toml"
+        self.profile_file.write_text('schema = 1\nroot = "repo"\n[defaults]\nadapter = "go"\nimage = "golang:1.27"\n'
+                                     '[kind.unit]\n')
+
+    def repository(self, name, files, commit=True):
+        """A git repository under the test root holding `files`, committed unless `commit` is false."""
+        repo = self.root / name
+        repo.mkdir()
+        for path, text in files.items():
+            (repo / path).write_text(text)
+        self.git(repo, "init", "-q")
+        if commit:
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-qm", "A")
+        return repo
+
+    @staticmethod
+    def git(repo, *args):
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def head(self, repo):
+        return self.git(repo, "rev-parse", "HEAD")[:12]
+
+    @staticmethod
+    def config():
+        from progon.config import load_config
+        return load_config()
+
+    def unit(self):
+        from progon.adapters import get_adapter
+        from progon.profile import load_profile
+        profile = load_profile(self.profile_file, "unit")
+        adapter = get_adapter(profile.adapter)
+        return profile, adapter, adapter.parse_narrowing([], profile)
+
+    def prepare(self):
+        from progon import orchestrate
+        return orchestrate.prepare(self.config(), *self.unit(), {})
+
+    def finish_green(self, run_dir):
+        from progon import orchestrate
+        from tests.test_run_flow import Clock, FakeServer, default_replies
+        fake = FakeServer(Clock(), default_replies())
+        self.assertEqual(orchestrate.supervise(self.config(), run_dir, lambda line, final=False: None,
+                                               transport=fake, clock=fake.clock), 0)
+
+    def command(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            main(list(argv))
+        return out.getvalue().splitlines()
+
+    def source_lines(self, lines):
+        return [line for line in lines if "source:" in line]
+
+    def assert_everywhere(self, run_dir, expected):
+        """The summary, `show` and `status` of the finished run each have `expected` as their one source line,
+        right after the summary's first line."""
+        summary = (run_dir / "summary.txt").read_text().splitlines()
+        self.assertEqual(summary[1], expected)
+        for argv in (["show", run_dir.name], ["status", run_dir.name]):
+            with self.subTest(argv=argv):
+                self.assertEqual(self.source_lines(self.command(*argv)), [expected])
+
+    def test_a_clean_tree_names_its_commit(self):
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: %s" % self.head(self.repo))
+
+    def test_a_dirty_tree_names_its_commit_and_the_uncommitted_changes(self):
+        (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")  # a tracked file changed
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: %s + uncommitted changes" % self.head(self.repo))
+
+    def test_an_untracked_file_is_an_uncommitted_change(self):
+        (self.repo / "b.go").write_text("package demo\n")  # untracked, not ignored: it goes into the snapshot
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: %s + uncommitted changes" % self.head(self.repo))
+
+    def test_the_state_is_the_one_when_the_command_started(self):
+        # the snapshot is taken before any VM is asked: an edit and a commit while the run waits do not go into it
+        tested = self.head(self.repo)
+        run_dir = self.prepare()
+        (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+        self.assertEqual(self.source_lines(self.command("status", run_dir.name)), ["source: %s" % tested])
+        self.git(self.repo, "commit", "-qam", "B")
+        self.finish_green(run_dir)
+        self.assertNotEqual(self.head(self.repo), tested)
+        self.assert_everywhere(run_dir, "source: %s" % tested)
+
+    def test_status_of_a_run_still_going_names_the_source(self):
+        (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+        run_dir = self.prepare()
+        store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))
+        lines = self.command("status", run_dir.name)
+        self.assertTrue(lines[0].startswith("run %s: running" % run_dir.name), lines)
+        self.assertEqual(lines[1], "source: %s + uncommitted changes" % self.head(self.repo))
+
+    def test_two_sources_each_named_by_its_destination(self):
+        lib = self.repository("lib", {"lib.go": "package lib\n"})
+        (lib / "lib.go").write_text("package lib\n\nconst B = 2\n")
+        self.profile_file.write_text('schema = 1\n[[source]]\nrepo = "repo"\n[[source]]\nrepo = "lib"\ndest = "lib"\n'
+                                     '[defaults]\nadapter = "go"\nimage = "golang:1.27"\n[kind.unit]\n')
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: . %s, lib %s + uncommitted changes"
+                               % (self.head(self.repo), self.head(lib)))
+
+    def test_a_repository_without_a_commit(self):
+        shutil.rmtree(self.repo)
+        self.repo = self.repository("repo", {"go.mod": "module example.com/demo\n", "a.go": "package demo\n"},
+                                    commit=False)
+        run_dir = self.prepare()
+        self.finish_green(run_dir)
+        self.assert_everywhere(run_dir, "source: no commit + uncommitted changes")
+
+    def group(self, edit_after_first=False):
+        """A group of two parts of `demo unit`, not started; with `edit_after_first`, the tree is changed once the
+        first part is prepared (an edit made while the parts are snapshotted one after another)."""
+        from progon import group, orchestrate
+        real = orchestrate.prepare
+        prepared = []
+
+        def prepare(*args, **kwargs):
+            run_dir = real(*args, **kwargs)
+            prepared.append(run_dir)
+            if edit_after_first and len(prepared) == 1:
+                (self.repo / "a.go").write_text("package demo\n\nconst A = 1\n")
+            return run_dir
+
+        profile, adapter, selection = self.unit()
+        with mock.patch("progon.orchestrate.prepare", side_effect=prepare), \
+                mock.patch("progon.orchestrate.start_background"):
+            group_dir = group.create(self.config(), profile, adapter, [selection, selection], {})
+        self.assertEqual(len(prepared), 2)
+        return group_dir, prepared
+
+    def test_a_group_whose_parts_tested_one_state_says_it_once(self):
+        from progon import group
+        group_dir, parts = self.group()
+        info = group.load(group_dir)
+        # while the parts are going (their plans): the group's line under its first line
+        lines = group.status_lines(info, group.parts_of(self.config(), info))
+        self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
+        self.assertEqual(lines[1], "source: %s" % self.head(self.repo))
+        for run_dir in parts:
+            self.finish_green(run_dir)
+        lines = self.command("status", group_dir.name)
+        self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
+
+    def test_a_group_whose_parts_tested_different_states_says_each(self):
+        group_dir, parts = self.group(edit_after_first=True)
+        for run_dir in parts:
+            self.finish_green(run_dir)
+        head = self.head(self.repo)
+        self.assertEqual(self.source_lines(self.command("status", group_dir.name)),
+                         ["part 1: source: %s" % head, "part 2: source: %s + uncommitted changes" % head])
+
+
 TRACEBACK_ENV = "PROGON_TRACEBACK"  # documented in docs/configuration.md
 
 

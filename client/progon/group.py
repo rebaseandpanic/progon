@@ -17,7 +17,8 @@ from pathlib import Path
 from . import diagnostics, model, store
 from .errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, UsageError
 from .live import status_text
-from .summary import SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, stage_tail, unmeasured_reason, verdict
+from .summary import (SUMMARY_TAIL_LINES, mutation_line, none_ran, on_disk, source_line, stage_tail, unmeasured_reason,
+                      verdict)
 
 GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
@@ -135,6 +136,23 @@ class Part:
         path = self.run_dir / "live-state.json"
         return store.read_json(path) if path.is_file() else {}
 
+    def source(self):
+        """summary.source_line of the part: its report's snapshot, else its plan's (both from when it was prepared)."""
+        if self.report is not None:
+            return source_line(self.report["meta"].get("snapshot"))
+        plan = self.run_dir / "plan.json"
+        return source_line(store.read_json(plan).get("snapshot")) if plan.is_file() else None
+
+
+def source_lines(parts):
+    """The group's `source:` line when every part tested the same state (the common case: the parts are snapshotted
+    one after another when the command starts), else one line per part that has one."""
+    sources = [(part.number, part.source()) for part in parts]
+    sources = [(number, text) for number, text in sources if text]
+    if sources and len(sources) == len(parts) and len({text for _, text in sources}) == 1:
+        return [sources[0][1]]
+    return ["part %d: %s" % (number, text) for number, text in sources]
+
 
 def parts_of(config, group):
     return [Part(info, Path(config.runs_dir) / info["run_id"]) for info in group["parts"]]
@@ -164,6 +182,7 @@ def summary_lines(group, parts):
     code, label = result(parts)
     lines = ["progon %s %s group %s: %s (%d parts)" % (group["project"], group["kind"], group["group_id"], label,
                                                       len(parts))]
+    lines += source_lines(parts)
     for part in parts:
         details = [_shorten(part.selection_text)] if part.selection_text else []
         meta = (part.report or {}).get("meta", {})
@@ -270,6 +289,7 @@ def status_lines(group, parts):
     lines = ["group %s: %d parts, %d finished, %d running%s" % (
         group["group_id"], len(parts), finished, len(parts) - finished - unknown,
         ", %d unknown" % unknown if unknown else "")]
+    lines += source_lines(parts)
     for part in parts:
         if part.done:
             text = "%s exit=%d %s" % (part.status, part.code, part.label)
