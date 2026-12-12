@@ -6,7 +6,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.24.0 - 2026-12-12
+
+#### Upgrade notes
+
+- A Stryker.NET run whose test projects mix xUnit v3 with other test frameworks is now refused before the run: put the xUnit v3 test projects into a kind of their own; a run on xUnit v3 test projects needs dotnet-stryker 4.13.0 or later, an older one stops before Stryker.NET starts, naming the version to install (progon-266)
 
 - Changed: `e2e/run.sh` prints a line as it starts, a progress line every 10 minutes (rows done, mismatches so far; a row is compared once its run has finished, beside its step's `progon wait`, a pair row once its step has ended), then only the rows that do not match and `N of M row(s) match` (a pair's two runs and `--also-root`'s two roots are one row; the VMs no row ran on counted with it), a mismatched run with its VM and host; the whole table, each run with its row and the results as JUnit XML go to `e2e/.work/` (`table.txt`, `runs.txt`, `junit.xml` beside `wait.log`), where it used to print a line for every row and every run id (e2e/README.md) (progon-265)
 - Fixed: a Stryker.NET run whose test projects are all on xUnit v3 gets Stryker.NET's MTP test runner (`--test-runner mtp`, unless `options.args`, `options.command` or the Stryker.NET config sets a runner): on VSTest such a project runs outside the test host, its coverage capture failed and every mutant ran against the whole suite until the run's timeout; the run's test projects are those Stryker.NET 5.2.0 takes, in solution or target-project mode, by its own test-project rule over what every build has (no Condition, through Directory.Build files, imports and project SDKs); a mix of xUnit v3 and other test projects is refused before the run, naming both, and dotnet-stryker older than 4.13.0 (no `--test-runner`) is refused with its own line in the summary (progon-266)
