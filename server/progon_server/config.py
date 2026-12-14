@@ -22,6 +22,13 @@ DEFAULTS = {
     "history_months": 6,
     # seconds gc keeps a project image folder's content in the image store after its last use (protocol §2)
     "context_keep_seconds": 7 * 24 * 3600,
+    # the source store (protocol §2 "Source store"): whether this root uses it, the most bytes a client may send of
+    # the contents the store lacks before it sends the archive instead, how long gc keeps a content after its last use,
+    # and the bytes gc keeps the store below (0: no cap)
+    "source_store_enabled": False,
+    "source_fallback_bytes": 32 * 1024 * 1024,
+    "source_keep_seconds": 24 * 3600,
+    "source_store_max_bytes": 20 * 1024 ** 3,
 }
 
 
@@ -54,6 +61,13 @@ class Config:
     # default below the server user's home (imagestore.configured_path)
     image_store: str | None = None
     context_keep_seconds: int = 7 * 24 * 3600
+    source_store_enabled: bool = False
+    # Optional: the source store directory, shared by every root of the server's user (protocol §2); absent: the
+    # default below the server user's home (sourcestore.configured_path)
+    source_store: str | None = None
+    source_fallback_bytes: int = 32 * 1024 * 1024
+    source_keep_seconds: int = 24 * 3600
+    source_store_max_bytes: int = 20 * 1024 ** 3
     # The whole parsed document: other components (broker, gateway) read their own keys.
     raw: dict = field(default_factory=dict, compare=False)
 
@@ -110,6 +124,11 @@ def parse(document, path="server.toml"):
         run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
         image_store=_absolute_path(document, "image_store", path) if "image_store" in document else None,
         context_keep_seconds=_integer(document, "context_keep_seconds", path, minimum=0),
+        source_store_enabled=_boolean(document, "source_store_enabled", path),
+        source_store=_absolute_path(document, "source_store", path) if "source_store" in document else None,
+        source_fallback_bytes=_integer(document, "source_fallback_bytes", path, minimum=0),
+        source_keep_seconds=_integer(document, "source_keep_seconds", path, minimum=0),
+        source_store_max_bytes=_integer(document, "source_store_max_bytes", path, minimum=0),
         raw=document,
     )
 

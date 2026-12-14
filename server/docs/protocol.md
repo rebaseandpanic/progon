@@ -91,7 +91,11 @@ with its registry, §5; 0 on every `image`), `cpu_floor` (number from 0 to 1, de
 CPU a live grant past its startup window keeps in the admission room, §4; 0 counts only what it measurably uses),
 `history_months` (integer ≥ 1, default 6: how many whole months the run history keeps a month after its last moment,
 below), `context_keep_seconds` (integer ≥ 0, default 604800: how long the image store keeps a project image folder's
-content after its last use, below). The seven defaults are the only ones; any other missing or
+content after its last use, below), `source_store_enabled` (boolean, default false: whether this root uses the source
+store, below), `source_fallback_bytes` (integer ≥ 0, default 33554432), `source_keep_seconds` (integer ≥ 0, default
+86400: how long the source store keeps a content after its last use), `source_store_max_bytes` (integer ≥ 0, default
+21474836480: the bytes gc keeps the source store below; 0: no cap). The eleven defaults are the only ones; any other
+missing or
 invalid key → `config_invalid` (exit 12, `details{path, key}`); a missing, unreadable or
 non-TOML file → `config_invalid` with `details{path}` only. One optional key:
 `buildkit_image`, the pinned rootless BuildKit image of the per-grant daemon (§6, e.g.
@@ -105,7 +109,8 @@ answers `network_ipv6: "unavailable"`. A `start` that finds the grant network an
 grant made with IPv6 tells the run IPv6 only while the host still has the route and the key is on; otherwise it
 records `network_ipv6_unavailable`. A run container an earlier start already made (its create got no answer) is
 started as it was made: the grant says what it was told, and the event says so when the route is gone. One optional
-string: `image_store`, an absolute path (another value → `config_invalid`), the image store below. The protocol check
+string: `image_store`, an absolute path (another value → `config_invalid`), the image store below; one more:
+`source_store`, an absolute path (another value → `config_invalid`), the source store below. The protocol check
 comes before the config is read, and `hello` does not read it.
 
 ### Image store
@@ -276,6 +281,76 @@ oci/incoming/<w>/            its temporary blob files
   `oci.lock` reads the index before it recovers anything. An index that would be larger than 4 MiB is never written.
 - The unique size of a root, what evicting it frees on the store's filesystem, counts its blobs that no other root
   and no living writer reaches.
+
+### Source store
+
+The contents of the files of the projects' sources, by their sha256, kept for every root of the server's user: the
+directory `source_store` of `server.toml`, by default `$HOME/.local/state/progon-source-store` of the server's user.
+Every root that names the same directory shares it. Its contents are never mounted into a container, never placed in
+a workdir, and no command reads a content by its hash.
+
+```
+<source_store>/              0700, owned by the server's uid, writable by nobody else
+  format                     `progon-source-store 1` and a newline: the store's mark
+  objects/<2 hex>/<sha256>   a content, 0400; `<2 hex>` the first two digits of its sha256; its mtime is its last use
+  last_use                   an empty file whose mtime is the last use of the store by any root
+  ops/<r>-<gid>-<op>.json    {grant_id, root, op, kind: ask|fill, state: active|tombstone, marker_path, grant_path,
+                             pid, start_ticks}: an operation `<op>` of grant `<gid>` of root `<r>` (the first 16 hex
+                             of the sha256 of the root's resolved path); `pid` and `start_ticks` its writer, if any
+  incoming/<r>-<gid>-<op>/   what that operation receives, before it is checked
+  quarantine/<r>-<gid>-<op>-<sha256>  a content whose bytes did not match its hash when that operation read it
+  pins/<r>-<gid>-<op>/<sha256>  a pin: a hard link to the content
+  evictable.json             {format: 1, fs, bytes, inodes, updated_at}: the estimate of what eviction may free on the
+                             filesystem `fs` (`st_dev`) of the store
+  evicted.json               {files, bytes}: what eviction removed since the last gc pass
+  lock                       flock of every change of the store
+  busy                       present while a change is made
+```
+
+Making it. Only a root with `source_store_enabled = true` makes the store, and only when its path is absent: a
+directory `<source_store>.tmp-<12 hex>` beside it (missing parents are made 0700) receives the mark, the
+subdirectories, `last_use` and the estimate, and is renamed into place while the path is still absent; a creation that
+lost to a concurrent one removes its own directory and uses the store that won. A path that is there is never made
+again, adopted or changed.
+
+Fitness. The path must be absent, or resolve to a directory of the server's uid that its group and others may not
+write, with the mark of this format, that is not the root, the root's `runs/` or `state/grants/`, or the image store,
+does not lie in one of them and holds none of them. Otherwise the store is unusable, with a reason: `not_directory`,
+`owner`, `mode`, `no_marker` (no `format`), `format` (another mark), `overlap`, `unavailable` (it cannot be read; the
+server user has no home for the default). Nothing in an unusable store is written or removed.
+
+Contents. A content is written to `incoming/` while its sha256 and size are counted by the server, and linked into
+`objects/` only when both match the ones it was sent for (else `source_mismatch`); an existing content wins and is
+never replaced. A content is read with its sha256 counted again: one that does not match moves to `quarantine/`, no pin
+holds it any more, and it is `source_missing` (as is one that is not there). What a content holds of the disk is its
+allocated blocks (`st_blocks * 512`) and one inode. Every use of a content (found when asked for, read into `repo/`,
+received, written by `upload`) sets its mtime, and that of `last_use`, to the time of the use; so does the start of an
+operation.
+
+Pins. A content with `st_nlink > 1` is pinned and is never evicted; one with `st_nlink == 1` may be. An operation pins
+the contents it is going to read by hard links in its own `pins/` directory, so two operations pinning one content
+hold it until both have let it go. An operation is dead when its record is a tombstone, its `marker_path` (its grant's
+open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or, for an `ask` operation, its grant
+(`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read
+keeps the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
+eviction, a new operation or pin, gc) removes its pins. Each change of the store for an operation (a content received,
+linked, pinned) goes through only while its record is active and names that operation (else `source_stale`).
+
+The estimate. `evictable.json` is what eviction may free: the blocks and the number of the contents with
+`st_nlink == 1`. Every change keeps it: a decrease (a pin, a content removed) is written before the change on the
+disk, an increase (a pin removed, a new unpinned content) after it, so it is never more than the fact. `busy` is
+written before a change and removed after it; the next holder of `lock` that finds it, or an estimate that cannot be
+read, counts the estimate again from `objects/`. The estimate of a filesystem (§4) first removes the pins of dead
+operations, then reads the file under `lock`, waiting at most 2 s; a lock not free by then, an absent or unusable
+store, another filesystem or a store that cannot be read give 0. Eviction under pressure removes contents no pin holds,
+the least recently used first, until both the bytes and the inodes asked for are freed, and adds what it removed to
+`evicted.json`.
+
+Locks. `lock` is held for every change of the store; once held it is checked to be the file at `lock` on the disk,
+and a store removed and made again while it was waited for is locked anew. The order is the locks of a root, then
+`ledger.lock` of the image store, then `lock`; `evict.lock` of the image store is never held with it, and
+`ledger.lock` is never taken under it. A failure of the store's input or output is `source_store_unavailable`: the
+store is set aside and the command goes on as without it.
 
 ### Run history
 

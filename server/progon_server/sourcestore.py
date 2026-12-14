@@ -1,0 +1,988 @@
+"""The source store: the contents of the files of the projects' snapshots by their sha256, kept for every root of the
+server's user (protocol §2 "Source store").
+
+`source_store` of `server.toml` (default `$HOME/.local/state/progon-source-store` of the server's user), 0700:
+  format                 `progon-source-store 1\\n`: the store's own mark; a directory without it is not a store
+  objects/<2 hex>/<sha256>  a content, mode 0400, put there only from `incoming/` once the server counted its sha256
+                         and size and they matched; an existing one wins and is never replaced. Its `mtime` is its last
+                         use. What it holds of the disk is its allocated blocks (`st_blocks * 512`), one inode each
+  last_use               an empty file whose `mtime` is the last use of the store by any root
+  ops/<n>.json           {grant_id, root, op, kind: ask|fill, state: active|tombstone, marker_path, grant_path, pid,
+                         start_ticks}: an operation `<n>` = `<r>-<gid>-<op>` (`<r>` imagestage.root_hash of the root)
+  incoming/<n>/          what operation `<n>` receives, before it is checked
+  quarantine/<n>-<sha256>  a content whose bytes did not match its hash when operation `<n>` read it
+  pins/<n>/<sha256>      a pin: a hard link to the content, so a content with `st_nlink > 1` is pinned and one with
+                         `st_nlink == 1` may be evicted
+  evictable.json         {format: 1, fs, bytes, inodes, updated_at}: the estimate of what may be evicted, the contents
+                         with `st_nlink == 1`, on the filesystem `fs` of the store
+  evicted.json           {files, bytes}: what eviction removed since the last gc pass
+  lock                   flock of every change of the store; checked to be the file at `lock` once held (a store
+                         removed and made again meanwhile is locked anew)
+  busy                   written before a change and removed after it: one found by the next holder of the lock means
+                         the previous holder died, and the estimate is counted again from `objects/`
+
+The estimate is kept in the conservative order: a decrease (a pin, a content removed) is written before the change on
+the disk, an increase (a pin removed, a new unpinned content) after it, so it is never more than the fact and after a
+crash less until it is counted again.
+
+A path that is there but is not the server user's directory alone, has no mark of this format, or overlaps the root,
+the image store or the grants' directories is unusable: nothing in it is ever written or removed.
+
+An operation that is dead holds nothing: its record is a tombstone, its grant's open marker is gone, its writer (pid
+and start ticks) no longer lives, or (an `ask` operation) its grant is terminal or waits past its activation deadline.
+The first holder of the lock that sees it (the estimate, eviction, a new operation or pin) removes its pins.
+
+The measures and clocks are the context's (`Context.device`, `now`, `monotonic`, `sleep`, `process_ticks`). A failure
+of the store's input or output is `source_store_unavailable`, which the callers survive.
+
+Lock order: the locks of a root, then `ledger.lock` of the image store, then `lock` here; `evict.lock` of the image
+store is never held with it, and `ledger.lock` is never taken under it.
+"""
+
+import contextlib
+import errno
+import hashlib
+import json
+import os
+import re
+import secrets
+import stat
+import threading
+from collections import namedtuple
+from pathlib import Path
+
+from . import imagestore, store, tree
+from .errors import ProgonError
+
+FORMAT_MARK = b"progon-source-store 1\n"
+ESTIMATE_FORMAT = 1
+DEFAULT_PATH = (".local", "state", "progon-source-store")  # below the server user's home
+SHA_PATTERN = re.compile(r"[0-9a-f]{64}")
+OP_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+NAME_PATTERN = re.compile(r"[0-9a-f]{16}-[0-9a-f]{32}-[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+KINDS = ("ask", "fill")
+ACTIVE, TOMBSTONE = "active", "tombstone"
+SUBDIRECTORIES = ("objects", "ops", "incoming", "pins", "quarantine")
+ESTIMATE_WAIT_SECONDS = 2.0  # how long the estimate waits for the lock; then it is 0
+LOCK_INTERVAL = 0.05  # seconds between two tries of a held lock
+CHUNK = 1024 * 1024
+RECORD_LIMIT = 64 * 1024  # bytes of an operation record read at most
+
+UNAVAILABLE = "source_store_unavailable"
+MISMATCH = "source_mismatch"
+MISSING = "source_missing"
+STALE = "source_stale"
+# Why a path cannot be the store (protocol §2 "Source store")
+REASONS = ("not_directory", "owner", "mode", "no_marker", "format", "overlap", "unavailable")
+
+Estimate = namedtuple("Estimate", "bytes inodes")
+Evicted = namedtuple("Evicted", "bytes files")
+NOTHING = Estimate(0, 0)
+
+
+class Absent:
+    """The configured path is not there: the store may be made there (`create`)."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def __repr__(self):
+        return "Absent(%s)" % self.path
+
+
+class Unusable:
+    """The configured path is there but cannot be the store: `reason` is one of REASONS."""
+
+    def __init__(self, path, reason, message):
+        self.path = None if path is None else Path(path)
+        self.reason = reason
+        self.message = message
+
+    def __repr__(self):
+        return "Unusable(%s, %s)" % (self.path, self.reason)
+
+
+class _Timeout(Exception):
+    """The lock was not free within the wait."""
+
+
+class _Gone(Exception):
+    """The store's directory is gone."""
+
+
+# ---- the path ------------------------------------------------------------------------------------------------------
+
+def configured_path(config):
+    """The store directory of the configuration: `source_store`, else the default below the user's home; None when
+    there is no home for the default."""
+    if config.source_store is not None:
+        return Path(config.source_store)
+    home = os.path.expanduser("~")  # $HOME, else the user's entry in the password database
+    if not os.path.isabs(home):
+        return None
+    return Path(home).joinpath(*DEFAULT_PATH)
+
+
+def check(config, root):
+    """What is at the configured path: Absent, the store's resolved path when it may serve, else Unusable. Writes
+    nothing."""
+    path = configured_path(config)
+    if path is None:
+        return Unusable(None, "unavailable", "the home directory of the server user is unknown")
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return Absent(path)
+    except OSError as exc:
+        return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
+    real = Path(os.path.realpath(path))
+    try:
+        info = os.lstat(real)
+    except FileNotFoundError:
+        return Unusable(path, "not_directory", "the source store is not a directory")
+    except OSError as exc:
+        return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
+    if not stat.S_ISDIR(info.st_mode):
+        return Unusable(path, "not_directory", "the source store is not a directory")
+    if info.st_uid != os.getuid():
+        return Unusable(path, "owner", "the source store belongs to another user")
+    if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+        return Unusable(path, "mode", "others may write the source store")
+    other = _overlap(real, config, root)
+    if other is not None:
+        return Unusable(path, "overlap", "the source store overlaps %s" % other)
+    try:
+        fd = os.open(real / "format", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return Unusable(path, "no_marker", "the directory has no mark of a source store")
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return Unusable(path, "format", "the mark of the source store is not a file")
+        return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
+    try:
+        mark_info = os.fstat(fd)
+        mark = os.read(fd, len(FORMAT_MARK) + 1) if stat.S_ISREG(mark_info.st_mode) else b""
+    except OSError as exc:
+        return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
+    finally:
+        os.close(fd)
+    if mark != FORMAT_MARK:
+        return Unusable(path, "format", "the source store has another format")
+    return real
+
+
+def _overlap(real, config, root):
+    """What of the root, the image store and the grants' directories `real` is, holds or lies in, else None."""
+    places = [("the root", root), ("the grants' workdirs", Path(root) / "runs"),
+              ("the grants' records", store.grants_dir(root))]
+    try:
+        places.append(("the image store", imagestore.configured_path(config)))
+    except imagestore.Unusable:
+        pass  # no home for the image store's default: nothing there to overlap
+    for name, place in places:
+        other = Path(os.path.realpath(place))
+        if real == other or other in real.parents or real in other.parents:
+            return name
+    return None
+
+
+def _usable(ctx):
+    """The store's path, or source_store_unavailable when it is absent or unusable."""
+    found = check(ctx.config, ctx.root)
+    if isinstance(found, Path):
+        return found
+    reason = "absent" if isinstance(found, Absent) else found.reason
+    message = "the source store is absent" if isinstance(found, Absent) else found.message
+    raise ProgonError(UNAVAILABLE, message, {"path": str(found.path), "reason": reason})
+
+
+# ---- making the store ----------------------------------------------------------------------------------------------
+
+def create(ctx):
+    """Make the store when its path is absent: a directory beside it is filled (mark, subdirectories, `last_use`,
+    estimate) and renamed into place while the path is still absent. A path that is there is never made again,
+    adopted or changed: what `check` says of it is returned, as for a concurrent creation that won. Returns the
+    store's path or Unusable. The caller has checked the ledger and claimed the room (sourceroom)."""
+    found = check(ctx.config, ctx.root)
+    if not isinstance(found, Absent):
+        return found
+    path = found.path
+    temporary = path.with_name("%s.tmp-%s" % (path.name, secrets.token_hex(6)))
+    try:
+        _make_parents(path.parent)
+        os.mkdir(temporary, 0o700)
+        try:
+            for name in SUBDIRECTORIES:
+                os.mkdir(temporary / name, 0o700)
+            _write_file(temporary / "format", FORMAT_MARK)
+            _write_file(temporary / "last_use", b"")
+            now = ctx.now()
+            os.utime(temporary / "last_use", (now, now))
+            _write_estimate(ctx, temporary, NOTHING, durable=True)
+            store.sync_directory(temporary)
+            if not os.path.lexists(path):
+                try:
+                    # A concurrent creation that won left a store that is not empty: the rename fails then.
+                    os.rename(temporary, path)
+                except OSError as exc:
+                    if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR):
+                        raise
+                else:
+                    store.sync_directory(path.parent)
+        finally:
+            if os.path.lexists(temporary):
+                tree.remove(temporary)
+    except OSError as exc:
+        raise _unavailable(path, exc) from None
+    return check(ctx.config, ctx.root)
+
+
+def _make_parents(directory):
+    """Make the missing directories down to `directory`, each 0700."""
+    missing = []
+    for candidate in [directory, *directory.parents]:
+        if os.path.lexists(candidate):
+            break
+        missing.append(candidate)
+    for candidate in reversed(missing):
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(candidate, 0o700)
+
+
+def _write_file(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        _write_all(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+# ---- reading -------------------------------------------------------------------------------------------------------
+
+def object_path(path, sha):
+    _require_sha(sha)
+    return Path(path) / "objects" / sha[:2] / sha
+
+
+def has(ctx, sha):
+    """Whether the store holds the content `sha` (its bytes are checked when it is read, not here)."""
+    found = check(ctx.config, ctx.root)
+    if not isinstance(found, Path):
+        return False
+    try:
+        return stat.S_ISREG(os.lstat(object_path(found, sha)).st_mode)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise _unavailable(found, exc) from None
+
+
+def open_verified(ctx, name, sha, sink=None):
+    """Read the content `sha`, its sha256 counted as it is read: each chunk goes to `sink` (its own errors are its
+    caller's), or without a sink the bytes are returned. A content whose bytes do not match moves to
+    `quarantine/<name>-<sha>` with its pins and is `source_missing`, as is one that is not there; the caller must not
+    use what it got then."""
+    path = _usable(ctx)
+    _require_name(name)
+    target = object_path(path, sha)
+    try:
+        fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except (FileNotFoundError, NotADirectoryError):
+        raise _missing(sha) from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise _missing(sha) from None
+        raise _unavailable(path, exc) from None
+    digest = hashlib.sha256()
+    chunks = []
+    try:
+        try:
+            info = os.fstat(fd)
+        except OSError as exc:
+            raise _unavailable(path, exc) from None
+        regular = stat.S_ISREG(info.st_mode)
+        while regular:
+            try:
+                chunk = os.read(fd, CHUNK)
+            except OSError as exc:
+                raise _unavailable(path, exc) from None
+            if not chunk:
+                break
+            digest.update(chunk)
+            if sink is None:
+                chunks.append(chunk)
+            else:
+                sink(chunk)
+    finally:
+        os.close(fd)
+    if not regular or digest.hexdigest() != sha:
+        with _guard(path), _locked(ctx, path):
+            _quarantine(ctx, path, name, sha, info)
+        raise _missing(sha)
+    return b"".join(chunks) if sink is None else info.st_size
+
+
+def _quarantine(ctx, path, name, sha, info):
+    """Under the lock: the content `sha` read as `info` leaves `objects/` for `quarantine/`, and no pin holds it."""
+    target = object_path(path, sha)
+    try:
+        now_info = os.lstat(target)
+    except FileNotFoundError:
+        return
+    if now_info.st_ino != info.st_ino:
+        return  # another content took its place meanwhile
+    with _changing(path):
+        if stat.S_ISREG(now_info.st_mode) and now_info.st_nlink == 1:
+            _adjust(ctx, path, -_size(now_info), -1, durable=True)
+        os.makedirs(path / "quarantine", mode=0o700, exist_ok=True)
+        os.rename(target, path / "quarantine" / ("%s-%s" % (name, sha)))
+        for pin_name in _names(path / "pins"):
+            link = path / "pins" / pin_name / sha
+            try:
+                if os.lstat(link).st_ino == info.st_ino:
+                    os.unlink(link)
+            except FileNotFoundError:
+                continue
+
+
+# ---- use -----------------------------------------------------------------------------------------------------------
+
+def touch(ctx, shas):
+    """Note a use of the contents `shas` and of the store: their `mtime` and that of `last_use` become now. A
+    content that is not there is passed over."""
+    path = _usable(ctx)
+    now = ctx.now()
+    with _guard(path):
+        for sha in shas:
+            with contextlib.suppress(FileNotFoundError):
+                os.utime(object_path(path, sha), (now, now), follow_symlinks=False)
+        _touch_last_use(ctx, path)
+
+
+def _touch_last_use(ctx, path):
+    target = path / "last_use"
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    now = ctx.now()
+    os.utime(target, (now, now))
+
+
+# ---- operations ----------------------------------------------------------------------------------------------------
+
+def op_name(root, gid, op):
+    """`<r>-<gid>-<op>`: the name of operation `op` of grant `gid` of the root in `ops/`, `incoming/`, `pins/`."""
+    from .imagestage import root_hash  # imagestage imports grants, which will import this module
+    if not store.valid_grant_id(gid):
+        raise ValueError("not a grant id: %r" % (gid,))
+    if not isinstance(op, str) or OP_PATTERN.fullmatch(op) is None:
+        raise ValueError("not an operation id: %r" % (op,))
+    return "%s-%s-%s" % (root_hash(root), gid, op)
+
+
+def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None):
+    """Write the record of a new operation, active, and note a use of the store; returns its name. An operation of
+    that name already there is `source_stale`."""
+    if kind not in KINDS:
+        raise ValueError("not an operation kind: %r" % (kind,))
+    name = op_name(root, gid, op)
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _drop_dead_pins(ctx, path)
+        target = _op_path(path, name)
+        if os.path.lexists(target):
+            raise _stale(name)
+        store.write_json(target, {
+            "grant_id": gid, "root": str(Path(root).resolve()), "op": op, "kind": kind, "state": ACTIVE,
+            "marker_path": str(marker_path), "grant_path": str(grant_path), "pid": pid,
+            "start_ticks": None if start_ticks is None else str(start_ticks)})
+        _touch_last_use(ctx, path)
+    return name
+
+
+def op_read(ctx, name):
+    """The record of operation `name`, or None when it is not there or cannot be read."""
+    path = _usable(ctx)
+    found = _read_op(path, name)
+    return found if isinstance(found, dict) else None
+
+
+def op_check(ctx, name, op):
+    """`source_stale` unless operation `name` is active and is `op`."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+
+
+def op_tombstone(ctx, name):
+    """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        found = _read_op(path, name)
+        if isinstance(found, dict) and found.get("state") != TOMBSTONE:
+            store.write_json(_op_path(path, name), dict(found, state=TOMBSTONE))
+
+
+def op_remove(ctx, name):
+    """Remove the record of operation `name`, once everything of it (incoming, pins) is gone."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(_op_path(path, name))
+
+
+def incoming_begin(ctx, name, op):
+    """Make `incoming/<name>/`, where operation `name` receives contents; it must be active and `op`."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        os.makedirs(path / "incoming", mode=0o700, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(path / "incoming" / name, 0o700)
+
+
+def incoming_remove(ctx, name):
+    """Remove `incoming/<name>/`: a file left there that was linked into `objects/` leaves the content unpinned."""
+    path = _usable(ctx)
+    _require_name(name)
+    directory = path / "incoming" / name
+    with _guard(path), _locked(ctx, path):
+        if not os.path.lexists(directory):
+            return
+        with _changing(path):
+            freed_bytes = freed_inodes = 0
+            for entry in _names(directory):
+                sha = entry.split(".", 1)[0]
+                try:
+                    os.unlink(directory / entry)
+                except IsADirectoryError:
+                    tree.remove(directory / entry)
+                    continue
+                except FileNotFoundError:
+                    continue
+                if SHA_PATTERN.fullmatch(sha):
+                    info = _lstat(object_path(path, sha))
+                    if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
+            tree.remove(directory)
+            if freed_bytes or freed_inodes:
+                _adjust(ctx, path, freed_bytes, freed_inodes, durable=False)
+
+
+def _op_path(path, name):
+    _require_name(name)
+    return path / "ops" / (name + ".json")
+
+
+def _read_op(path, name):
+    """The record of operation `name`: a dict, None when it is not there, False when it cannot be read."""
+    data = _read_small(_op_path(path, name), RECORD_LIMIT)
+    if data is None:
+        return None
+    try:
+        found = json.loads(data)
+    except ValueError:
+        return False
+    if not isinstance(found, dict) or found.get("state") not in (ACTIVE, TOMBSTONE) \
+            or not isinstance(found.get("op"), str):
+        return False
+    return found
+
+
+def _check_op(path, name, op):
+    """Under the lock: `source_stale` unless operation `name` is there, active and `op`."""
+    found = _read_op(path, name)
+    if not isinstance(found, dict) or found.get("state") != ACTIVE or found.get("op") != op:
+        raise _stale(name)
+
+
+def _dead(ctx, record):
+    """Whether an operation's record says it is over: a tombstone, its grant's open marker gone, its writer gone, or
+    (an `ask` operation) its grant terminal or waiting past its activation deadline. A grant record that cannot be
+    read keeps the operation alive."""
+    if record.get("state") != ACTIVE:
+        return True
+    marker = record.get("marker_path")
+    if not isinstance(marker, str) or not os.path.lexists(marker):
+        return True
+    pid = record.get("pid")
+    if pid is not None and not _lives(ctx, pid, record.get("start_ticks")):
+        return True
+    if record.get("kind") == "ask":
+        grant_path = record.get("grant_path")
+        grant = imagestore.read_json(grant_path) if isinstance(grant_path, str) else None
+        if isinstance(grant, dict) and _grant_over(ctx, grant):
+            return True
+    return False
+
+
+def _lives(ctx, pid, start_ticks):
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    ticks_of = ctx.process_ticks
+    if ticks_of is None:
+        from .broker.context import process_start_ticks
+        ticks_of = process_start_ticks
+    ticks = ticks_of(pid)
+    return ticks is not None and start_ticks is not None and str(ticks) == str(start_ticks)
+
+
+def _grant_over(ctx, grant):
+    from . import grants  # grants will import this module
+    if grant.get("state") in store.TERMINAL_STATES:
+        return True
+    try:
+        return grants.deadline_passed(ctx, grant) == "activation"
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _drop_dead_pins(ctx, path):
+    """Under the lock: remove the pins of every dead operation, and those no record names."""
+    for name in _names(path / "pins"):
+        if NAME_PATTERN.fullmatch(name) is None:
+            continue
+        found = _read_op(path, name)
+        if found is False or (found is not None and not _dead(ctx, found)):
+            continue
+        _unpin(ctx, path, name)
+
+
+# ---- receiving -----------------------------------------------------------------------------------------------------
+
+def receive(ctx, name, op, sha, size, stream, pin=False):
+    """Receive the content `sha` of `size` bytes from `stream` for operation `name` (`op`): written to
+    `incoming/<name>/` with its sha256 and size counted, linked into `objects/` only when both match, else
+    `source_mismatch`; an existing content is kept and the received copy dropped. With `pin` the content is pinned by
+    the operation (its pin directory must be there). Each change of the store goes through only while the operation
+    is active and `op` (`source_stale`). Returns whether the content is new. Errors of `stream` are its caller's."""
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise ValueError("a size is an integer >= 0")
+    target = object_path(_usable(ctx), sha)
+    path = target.parent.parent.parent
+    directory = path / "incoming" / name
+    temporary = directory / ("%s.%s" % (sha, secrets.token_hex(6)))
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileNotFoundError:
+            raise _stale(name) from None  # its incoming directory went with the operation
+    try:
+        digest, received = hashlib.sha256(), 0
+        try:
+            while received <= size:
+                chunk = stream.read(min(CHUNK, size + 1 - received))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                received += len(chunk)
+                with _guard(path):
+                    _write_all(fd, chunk)
+            with _guard(path):
+                os.fchmod(fd, 0o400)
+        finally:
+            os.close(fd)
+        if received != size or digest.hexdigest() != sha:
+            raise ProgonError(MISMATCH, "the content does not match its hash or size",
+                              {"sha256": sha, "size": size, "received": min(received, size + 1)})
+        with _guard(path), _locked(ctx, path):
+            _check_op(path, name, op)
+            return _store_received(ctx, path, name, sha, temporary, target, pin)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+
+
+def _store_received(ctx, path, name, sha, temporary, target, pin):
+    """Under the lock: link the checked copy into `objects/` (an existing content wins), pin it when asked."""
+    pin_dir = path / "pins" / name
+    if pin and not os.path.isdir(pin_dir):
+        raise _stale(name)  # only `source-ask` makes the pin directory of an operation
+    os.makedirs(target.parent, mode=0o700, exist_ok=True)
+    existing = _lstat(target)
+    with _changing(path):
+        created = False
+        if existing is None:
+            try:
+                os.link(temporary, target)
+                created = True
+            except FileExistsError:
+                existing = _lstat(target)
+        if pin:
+            if not created and existing is not None and existing.st_nlink == 1 \
+                    and not _pinned_by(pin_dir, sha, existing):
+                _adjust(ctx, path, -_size(existing), -1, durable=True)
+            _link_pin(path, pin_dir, sha)
+        now = ctx.now()
+        os.utime(target, (now, now), follow_symlinks=False)
+        _touch_last_use(ctx, path)
+        os.unlink(temporary)
+        if created and not pin:
+            info = _lstat(target)
+            if info is not None and info.st_nlink == 1:
+                _adjust(ctx, path, _size(info), 1, durable=False)
+    return created
+
+
+# ---- pins ----------------------------------------------------------------------------------------------------------
+
+def pin(ctx, name, op, shas):
+    """Pin the contents `shas` for operation `name` (`op`, active): its pin directory is made and a hard link to each
+    content put there. Returns the shas the store does not hold, which are not pinned."""
+    shas = list(dict.fromkeys(shas))
+    for sha in shas:
+        _require_sha(sha)
+    path = _usable(ctx)
+    pin_dir = path / "pins" / name
+    with _guard(path), _locked(ctx, path):
+        _drop_dead_pins(ctx, path)
+        _check_op(path, name, op)
+        os.makedirs(path / "pins", mode=0o700, exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(pin_dir, 0o700)
+        missing, present, taken_bytes, taken = [], [], 0, 0
+        for sha in shas:
+            info = _lstat(object_path(path, sha))
+            if info is None or not stat.S_ISREG(info.st_mode):
+                missing.append(sha)
+                continue
+            present.append(sha)
+            if info.st_nlink == 1 and not _pinned_by(pin_dir, sha, info):
+                taken_bytes, taken = taken_bytes + _size(info), taken + 1
+        with _changing(path):
+            if taken:
+                _adjust(ctx, path, -taken_bytes, -taken, durable=True)
+            for sha in present:
+                _link_pin(path, pin_dir, sha)
+    return missing
+
+
+def unpin(ctx, name):
+    """Remove the pins of operation `name`: what no other pin holds may be evicted again."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _unpin(ctx, path, name)
+
+
+def _unpin(ctx, path, name):
+    _require_name(name)
+    directory = path / "pins" / name
+    if not os.path.lexists(directory):
+        return
+    with _changing(path):
+        freed_bytes = freed_inodes = 0
+        for sha in _names(directory):
+            try:
+                os.unlink(directory / sha)
+            except FileNotFoundError:
+                continue
+            except IsADirectoryError:
+                tree.remove(directory / sha)
+                continue
+            if SHA_PATTERN.fullmatch(sha):
+                info = _lstat(object_path(path, sha))
+                if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
+        os.rmdir(directory)
+        if freed_inodes:
+            _adjust(ctx, path, freed_bytes, freed_inodes, durable=False)
+
+
+def _link_pin(path, pin_dir, sha):
+    """Link the content `sha` into `pin_dir`; a pin of another inode under that name (a content that left for
+    quarantine) is replaced."""
+    target = object_path(path, sha)
+    link = pin_dir / sha
+    try:
+        os.link(target, link)
+    except FileExistsError:
+        found, content = _lstat(link), os.lstat(target)
+        if found is None or found.st_ino != content.st_ino:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(link)
+            os.link(target, link)
+
+
+def _pinned_by(pin_dir, sha, info):
+    found = _lstat(pin_dir / sha)
+    return found is not None and found.st_ino == info.st_ino
+
+
+# ---- the estimate --------------------------------------------------------------------------------------------------
+
+def estimate(ctx, fs):
+    """What eviction of the store may free on filesystem `fs`: Estimate(bytes, inodes) of the contents no pin holds,
+    after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, a lock not
+    free within ESTIMATE_WAIT_SECONDS, or a store that cannot be read."""
+    found = check(ctx.config, ctx.root)
+    if not isinstance(found, Path):
+        return NOTHING
+    try:
+        if ctx.device(found) != fs:
+            return NOTHING
+        with _locked(ctx, found, timeout=ESTIMATE_WAIT_SECONDS):
+            _drop_dead_pins(ctx, found)
+            return _current(ctx, found)
+    except (_Timeout, _Gone, OSError, ProgonError):
+        return NOTHING
+
+
+def evict_lru(ctx, bytes_wanted, inodes_wanted):
+    """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
+    (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
+    added to `evicted.json`."""
+    found = check(ctx.config, ctx.root)
+    if not isinstance(found, Path) or (bytes_wanted <= 0 and inodes_wanted <= 0):
+        return Evicted(0, 0)
+    path = found
+    with _guard(path), _locked(ctx, path):
+        _drop_dead_pins(ctx, path)
+        candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
+        chosen, freed_bytes = [], 0
+        for _, sha, info in candidates:
+            if freed_bytes >= bytes_wanted and len(chosen) >= inodes_wanted:
+                break
+            chosen.append((sha, info))
+            freed_bytes += _size(info)
+        if not chosen:
+            return Evicted(0, 0)
+        with _changing(path):
+            _adjust(ctx, path, -freed_bytes, -len(chosen), durable=True)
+            for sha, info in chosen:
+                os.unlink(object_path(path, sha))
+            evicted = imagestore.read_json(path / "evicted.json")
+            files = _count(evicted, "files") + len(chosen)
+            total = _count(evicted, "bytes") + freed_bytes
+            _write_quick(path / "evicted.json", {"files": files, "bytes": total})
+    return Evicted(freed_bytes, len(chosen))
+
+
+def recount(ctx):
+    """Count the estimate again from `objects/` and write it; returns it."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        return _recount(ctx, path)
+
+
+def _objects(path):
+    """(sha, lstat) of every content in `objects/`."""
+    found = []
+    objects = path / "objects"
+    for prefix in _names(objects):
+        if len(prefix) != 2:
+            continue
+        for sha in _names(objects / prefix):
+            if SHA_PATTERN.fullmatch(sha) is None or sha[:2] != prefix:
+                continue
+            info = _lstat(objects / prefix / sha)
+            if info is not None and stat.S_ISREG(info.st_mode):
+                found.append((sha, info))
+    return found
+
+
+def _recount(ctx, path):
+    value = NOTHING
+    for _, info in _objects(path):
+        if info.st_nlink == 1:
+            value = Estimate(value.bytes + _size(info), value.inodes + 1)
+    _write_estimate(ctx, path, value, durable=True)
+    return value
+
+
+def _current(ctx, path):
+    """Under the lock: the estimate on file, counted again when it is missing, unreadable or of another filesystem."""
+    document = imagestore.read_json(path / "evictable.json")
+    if isinstance(document, dict) and document.get("format") == ESTIMATE_FORMAT \
+            and type(document.get("fs")) is int and document["fs"] == ctx.device(path) \
+            and type(document.get("bytes")) is int and document["bytes"] >= 0 \
+            and type(document.get("inodes")) is int and document["inodes"] >= 0:
+        return Estimate(document["bytes"], document["inodes"])
+    return _recount(ctx, path)
+
+
+def _adjust(ctx, path, bytes_delta, inodes_delta, durable):
+    """Under the lock and `busy`: the estimate moved by the deltas, never below 0. A decrease is written before the
+    change it is for (`durable`), an increase after it."""
+    value = _current(ctx, path)
+    _write_estimate(ctx, path, Estimate(max(0, value.bytes + bytes_delta), max(0, value.inodes + inodes_delta)),
+                    durable)
+
+
+def _write_estimate(ctx, path, value, durable):
+    document = {"format": ESTIMATE_FORMAT, "fs": ctx.device(path), "bytes": value.bytes, "inodes": value.inodes,
+                "updated_at": store.iso(ctx.now())}
+    if durable:
+        store.write_json(path / "evictable.json", document)
+    else:
+        _write_quick(path / "evictable.json", document)
+
+
+def _write_quick(target, document):
+    """Replace a file whole by a rename, without waiting for the disk: for what is never more than the fact when
+    lost (an increase of the estimate, the count of what was evicted)."""
+    temporary = target.with_name("%s.tmp-%s" % (target.name, secrets.token_hex(6)))
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            _write_all(fd, json.dumps(document, sort_keys=True).encode() + b"\n")
+        finally:
+            os.close(fd)
+        os.replace(temporary, target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+# ---- the lock ------------------------------------------------------------------------------------------------------
+
+_held = threading.local()
+
+
+def _held_paths():
+    paths = getattr(_held, "paths", None)
+    if paths is None:
+        paths = _held.paths = set()
+    return paths
+
+
+@contextlib.contextmanager
+def _locked(ctx, path, timeout=None):
+    """Hold `lock` of the store (again, when this thread holds it already). A `busy` left by a holder that died is
+    counted first. `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes."""
+    key = str(path)
+    held = _held_paths()
+    if key in held:
+        yield
+        return
+    fd = _acquire(ctx, path, timeout)
+    held.add(key)
+    try:
+        if os.path.lexists(path / "busy"):
+            _recount(ctx, path)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(path / "busy")
+        yield
+    finally:
+        held.discard(key)
+        os.close(fd)  # closing the only descriptor releases the flock
+
+
+def _acquire(ctx, path, timeout):
+    lock = path / "lock"
+    start = ctx.monotonic()
+    while True:
+        try:
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileNotFoundError:
+            raise _Gone() from None
+        try:
+            while not store.try_flock(fd):
+                elapsed = ctx.monotonic() - start
+                if timeout is not None and elapsed >= timeout:
+                    raise _Timeout()
+                ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
+            on_disk = _lstat(lock)
+            if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:
+                return fd
+        except BaseException:
+            os.close(fd)
+            raise
+        os.close(fd)  # the store was removed, or made again, while this waited: lock the one that is there
+
+
+@contextlib.contextmanager
+def _changing(path):
+    """`busy` while a change is made; it stays when the change fails, so the next holder counts the estimate."""
+    os.close(os.open(path / "busy", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    yield
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path / "busy")
+
+
+# ---- helpers -------------------------------------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def _guard(path):
+    """A failure of the store's input or output becomes `source_store_unavailable`."""
+    try:
+        yield
+    except _Gone:
+        raise ProgonError(UNAVAILABLE, "the source store was removed", {"path": str(path), "reason": "absent"}) \
+            from None
+    except OSError as exc:
+        raise _unavailable(path, exc) from None
+
+
+def _unavailable(path, exc):
+    cause = errno.errorcode.get(exc.errno, str(exc.errno)) if exc.errno is not None else "unknown"
+    return ProgonError(UNAVAILABLE, "the source store cannot be used: %s" % (exc.strerror or exc),
+                       {"path": str(path), "reason": "unavailable", "cause": cause})
+
+
+def _missing(sha):
+    return ProgonError(MISSING, "the source store does not hold the content", {"sha256": sha})
+
+
+def _stale(name):
+    return ProgonError(STALE, "the operation is no longer the grant's current one", {"operation": name})
+
+
+def _write_all(fd, data):
+    view = memoryview(data)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+def _read_small(path, limit):
+    """The bytes of a regular file of at most `limit` bytes; None when it is not there; b"" when it is not such a
+    file. An OSError of reading is raised."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            return b""
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return b""
+        return os.read(fd, limit + 1)
+    finally:
+        os.close(fd)
+
+
+def _names(directory):
+    try:
+        return sorted(os.listdir(directory))
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+
+
+def _lstat(path):
+    try:
+        return os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
+def _size(info):
+    return info.st_blocks * 512
+
+
+def _count(document, key):
+    value = document.get(key) if isinstance(document, dict) else None
+    return value if type(value) is int and value > 0 else 0
+
+
+def _require_sha(sha):
+    if not isinstance(sha, str) or SHA_PATTERN.fullmatch(sha) is None:
+        raise ValueError("a content is named by 64 lowercase hex digits")
+
+
+def _require_name(name):
+    if not isinstance(name, str) or NAME_PATTERN.fullmatch(name) is None:
+        raise ValueError("not an operation name: %r" % (name,))

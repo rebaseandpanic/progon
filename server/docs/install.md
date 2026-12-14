@@ -164,6 +164,33 @@ history_months = 6
 # use; gc removes it afterwards. Default 604800 (7 days).
 context_keep_seconds = 604800
 
+# Whether this root keeps the contents of uploaded sources in the source store (true/false,
+# default false), so a later upload of the same files sends only what the store lacks.
+source_store_enabled = false
+
+# Optional: the source store, an absolute path. Every root of the server user that names
+# the same path shares it (the default is the same for roots of one user). The directory
+# is made 0700 by the first root that uses it, with its mark `format`; a path that is
+# there and is not that (not a directory, another owner, writable by the group or others,
+# no mark, another mark) or that is a root, its runs/ or state/grants/, or the image store,
+# lies in one of them or holds one is unusable: nothing in it is written or removed.
+# Default: $HOME/.local/state/progon-source-store of the server user.
+# source_store = "/srv/progon-source-store"
+
+# Bytes (>= 0) of contents the store lacks up to which a client sends them alone; more,
+# and it sends the whole archive. Default 33554432 (32 MiB).
+source_fallback_bytes = 33554432
+
+# Seconds (>= 0) the source store keeps a content after its last use; gc removes it
+# afterwards. Default 86400 (1 day).
+source_keep_seconds = 86400
+
+# Bytes (>= 0) gc keeps the source store below, the least recently used unpinned contents
+# first; 0: no cap. Default 21474836480 (20 GiB).
+# Give source_keep_seconds and source_store_max_bytes the same values on every root that
+# names the same source_store: each root's gc applies its own, so the stricter one wins.
+source_store_max_bytes = 21474836480
+
 # What admission keeps free for the host itself: room = measured free - reserve (all >= 0).
 [reserve]
 cpu = 2            # CPUs (a number)

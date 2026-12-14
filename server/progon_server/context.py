@@ -49,6 +49,9 @@ class Context:
     image_builder: Any = field(default_factory=lambda: LazyModule("progon_server.imagebuilder"))
     spawn_stage: Any = None
     stage_ticks: Any = None
+    # The start ticks of a pid (None: broker.context.process_start_ticks): whether the writer of a source store
+    # operation still lives (sourcestore)
+    process_ticks: Any = None
 
     def now(self):
         return self.clock()
