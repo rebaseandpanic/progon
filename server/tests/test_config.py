@@ -1,9 +1,12 @@
 """server.toml (protocol §2): required keys refuse with config_invalid, three keys have documented defaults."""
 
+import os
 import tomllib
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from progon_server import config
+from progon_server import config, sourcestore
 from progon_server.errors import ProgonError
 from tests.support import SERVER_TOML
 
@@ -85,6 +88,38 @@ class ConfigTest(unittest.TestCase):
         with self.assertRaises(ProgonError) as caught:
             config.parse(document)
         self.assertEqual((caught.exception.code, caught.exception.details["key"]), ("config_invalid", "buildkit_image"))
+
+    def test_source_store_keys_default_off_with_the_documented_values(self):
+        parsed = config.parse(tomllib.loads(SERVER_TOML))
+        self.assertIs(parsed.source_store_enabled, False)
+        self.assertEqual((parsed.source_fallback_bytes, parsed.source_keep_seconds, parsed.source_store_max_bytes),
+                         (33554432, 86400, 21474836480))
+        with mock.patch.dict(os.environ, {"HOME": "/home/progon-test"}):
+            self.assertEqual(sourcestore.configured_path(parsed),
+                             Path("/home/progon-test/.local/state/progon-source-store"))
+
+    def test_source_store_keys_take_valid_values(self):
+        document = tomllib.loads(SERVER_TOML)
+        document.update(source_store_enabled=True, source_store="/srv/progon-source-store", source_fallback_bytes=0,
+                        source_keep_seconds=0, source_store_max_bytes=0)
+        parsed = config.parse(document)
+        self.assertIs(parsed.source_store_enabled, True)
+        self.assertEqual(sourcestore.configured_path(parsed), Path("/srv/progon-source-store"))
+        self.assertEqual((parsed.source_fallback_bytes, parsed.source_keep_seconds, parsed.source_store_max_bytes),
+                         (0, 0, 0))
+
+    def test_source_store_keys_refuse_wrong_values(self):
+        cases = [("source_store_enabled", "true"), ("source_store_enabled", 1),
+                 ("source_store", "relative/store"), ("source_store", ""),
+                 ("source_fallback_bytes", -1), ("source_keep_seconds", -1), ("source_store_max_bytes", -1),
+                 ("source_fallback_bytes", 1.5), ("source_keep_seconds", True), ("source_store_max_bytes", "20")]
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                document = tomllib.loads(SERVER_TOML)
+                document[key] = value
+                with self.assertRaises(ProgonError) as caught:
+                    config.parse(document)
+                self.assertEqual((caught.exception.code, caught.exception.details["key"]), ("config_invalid", key))
 
     def test_missing_reserve_table_is_refused(self):
         document = tomllib.loads(SERVER_TOML)
