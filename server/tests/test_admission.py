@@ -226,6 +226,101 @@ class EvictableRoomTest(unittest.TestCase):
         self.assertEqual(self.disk_room(), self.base + (10 - 3) * 1024)
 
 
+class SourceStoreRoomTest(unittest.TestCase):
+    """A root of this version adds the net of the source store (protocol §4 "Source store room"): img_net = max(0,
+    img_ev − img_cl − others_unused), src_net = max(0, src_ev − src_cl − writes − max(0, others_unused − max(0, img_ev −
+    img_cl))); the inode check takes ifree + max(0, src_ev_i − src_cl_i)."""
+
+    GIB = EvictableRoomTest.GIB
+    setUp = EvictableRoomTest.setUp
+    snapshot = EvictableRoomTest.snapshot
+    live = EvictableRoomTest.live
+
+    def source(self, size, inodes=0):
+        from progon_server import sourcestore
+        return sourcestore.Estimate(size, inodes)
+
+    def disk_room(self, source):
+        return admission.room(self.sample, [], RESERVE, NOW, FLOOR,
+                              admission.evictable_mib(self.config, self.root, NOW, source=source, fs=self.fs,
+                                                      lives=lambda pid, ticks: False))["disk_mib"]
+
+    def other_unused(self, unused_gib):
+        other = self.root / "other-root"
+        self.live(other, "b" * 32)
+        self.diskledger.publish(self.config, other, "b" * 32, (unused_gib + 1) * self.GIB, used_bytes=1 * self.GIB)
+
+    def test_without_the_source_store_the_room_is_todays(self):
+        self.assertEqual(self.disk_room(self.source(0)), self.base)
+        self.snapshot(10, [(self.fs, 10 * self.GIB)])
+        self.assertEqual(self.disk_room(self.source(0)), self.base + 10240)
+        self.assertEqual(admission.evictable_mib(self.config, self.root, NOW, source=self.source(0), fs=self.fs),
+                         admission.evictable_mib(self.config, self.root, NOW))
+
+    def test_the_source_store_estimate_is_added_less_its_claims_and_live_writes(self):
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 6144)
+        self.live(self.root, "a" * 32)
+        self.diskledger.ensure_directories(self.image_store)
+        self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs, 1 * self.GIB, 0)
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 5120)
+        self.live(self.root, "c" * 32)
+        self.diskledger.source_write_begin(self.image_store, self.root, "c" * 32, "op1", self.fs, self.GIB // 2, 0,
+                                           None, None)
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 4608)  # 6 − 1 − 0.5 GiB
+        dead = self.diskledger.source_write_begin(self.image_store, self.root, "c" * 32, "op2", self.fs, 2 * self.GIB,
+                                                  0, 4242, "1")
+        self.assertTrue(dead.exists())
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 4608)  # its writer does not live
+        self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs, 9 * self.GIB, 0)
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base)  # never below 0
+
+    def test_other_roots_unused_reserves_are_taken_off_the_images_first_and_the_rest_off_the_source_store(self):
+        self.other_unused(4)
+        self.live(self.root, "a" * 32)
+        cases = [
+            # (image store's evictable GiB, image claims GiB, source GiB, added MiB)
+            ("the images cover the unused reserves", 10, 3, 6, (10 - 3 - 4) * 1024 + 6 * 1024),
+            ("the images cover part of them", 2, 1, 6, 0 + (6 - (4 - (2 - 1))) * 1024),
+            ("no images: the source store covers them", 0, 0, 6, (6 - 4) * 1024),
+            ("not covered at all", 0, 0, 3, 0),
+        ]
+        for label, image, claimed, source, added in cases:
+            with self.subTest(label):
+                self.snapshot(10, [(self.fs, image * self.GIB)])
+                for path in (self.image_store / "claims").glob("*.json"):
+                    path.unlink()
+                if claimed:
+                    self.diskledger.claim(self.image_store, self.root, "a" * 32, self.fs, claimed * self.GIB)
+                self.assertEqual(self.disk_room(self.source(source * self.GIB)), self.base + added)
+
+    def test_another_filesystems_records_are_not_taken_off(self):
+        self.live(self.root, "a" * 32)
+        self.diskledger.ensure_directories(self.image_store)
+        self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs + 1, 5 * self.GIB, 0)
+        self.diskledger.source_write_begin(self.image_store, self.root, "a" * 32, "op1", self.fs + 1, self.GIB, 0,
+                                           None, None)
+        self.assertEqual(self.disk_room(self.source(2 * self.GIB)), self.base + 2048)
+
+    def test_the_inode_check_counts_the_source_stores_inodes_less_its_claims(self):
+        requested = {"cpu": 1.0, "memory_mib": 1024, "disk_mib": 1024}
+        sample = host_sample(disk_free_mib=100000, inodes_free=900)
+        self.live(self.root, "a" * 32)
+        self.diskledger.ensure_directories(self.image_store)
+        cases = [(150, 30, True), (150, 50, True), (150, 51, False), (99, 0, False), (0, 0, False)]
+        for estimate, claimed, fits in cases:
+            with self.subTest(estimate=estimate, claimed=claimed):
+                self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs, 0, claimed)
+                inodes = admission.evictable_inodes(self.config, self.root, self.source(0, estimate), self.fs)
+                self.assertEqual(inodes, max(0, estimate - claimed))
+                if fits:
+                    admission.admit(sample, [], RESERVE, NOW, requested, FLOOR, 0, inodes)
+                    continue
+                with self.assertRaises(ProgonError) as caught:
+                    admission.admit(sample, [], RESERVE, NOW, requested, FLOOR, 0, inodes)
+                self.assertEqual((caught.exception.details["kind"], caught.exception.details["resources"]),
+                                 (admission.TRANSIENT_SHORTAGE, ["inodes"]))
+
+
 class FakeTime:
     """time.monotonic and time.sleep of the sampler: time moves only when it sleeps or a double spends it; `on_sleep`
     runs at each sleep, as what the host did meanwhile."""
