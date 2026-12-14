@@ -43,6 +43,7 @@ from pathlib import Path
 
 from . import imagestore, store
 from .admission import MIN_FREE_INODES
+from .errors import ProgonError
 
 RESERVES = "reserves"
 CLAIMS = "claims"
@@ -398,7 +399,7 @@ def strict_entries(config, root, fs, lives=None):
     published = {document["grant_id"] for document in entries.reserves if document["fs"] == fs}
     try:
         grants = store.list_grants(root)
-    except OSError:
+    except (OSError, ProgonError):  # a grant record that cannot be read: what it holds cannot be known
         raise Unavailable("grants", store.grants_dir(root)) from None
     for grant in grants:
         if grant.get("state") in store.TERMINAL_STATES or grant.get("grant_id") in published:
