@@ -5,17 +5,22 @@
 """
 
 import contextlib
+import dataclasses
 import errno
 import fcntl
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
+import subprocess
 import tarfile
 import tempfile
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import cli, history, store
@@ -25,8 +30,12 @@ from progon_server.docker import AccountFile
 from progon_server.errors import ProgonError
 
 START = 1_800_000_000.0
+MIB = 1024 * 1024
 IMAGE = "python:3.12.16-bookworm"
 IMAGE_PATH = "/usr/local/bin:/usr/bin:/bin"
+
+# The streaming commands (cli.STREAM_COMMANDS) whose answer on success is one JSON document on stdout
+JSON_STREAM_COMMANDS = ("upload", "source-put")
 
 SERVER_TOML = """\
 activation_seconds = 900
@@ -524,17 +533,220 @@ def held_history_lock(root):
 
 
 @contextlib.contextmanager
-def failing_open(predicate, error=errno.ENOSPC):
-    """`os.open` fails with `error` for every path `predicate` accepts (a full disk at the OS boundary)."""
+def failing_open(predicate, error=errno.ENOSPC, times=None):
+    """`os.open` fails with `error` for every path `predicate` accepts (a full disk at the OS boundary); with `times`,
+    only for the first that many of them."""
     real = os.open
+    left = [times]
 
     def fake(path, flags, *args, **kwargs):
-        if predicate(os.fspath(path)):
+        if predicate(os.fspath(path)) and left[0] != 0:
+            if left[0] is not None:
+                left[0] -= 1
             raise OSError(error, os.strerror(error), os.fspath(path))
         return real(path, flags, *args, **kwargs)
 
     with mock.patch("os.open", fake):
         yield
+
+
+class WriteBoundary:
+    """`os.write`, `os.rename` and `os.replace` at the OS boundary, for the files and renames `predicate` accepts (the
+    path of the written descriptor, the source of a rename): each such write takes the next item of `writes`
+    (`("short", n)`: only the first n bytes are accepted; `("error", errno)`: the write fails with it, nothing
+    accepted; None: the write goes through), each such rename the next item of `renames` (an errno, or None). Once a
+    list is used up the calls go through. `written` keeps (path, bytes accepted) of every write it saw."""
+
+    def __init__(self, predicate, writes=(), renames=()):
+        self.predicate = predicate
+        self.writes = list(writes)
+        self.renames = list(renames)
+        self.written = []
+        self._write, self._rename, self._replace = os.write, os.rename, os.replace
+
+    def write(self, fd, data):
+        path = fd_path(fd)
+        if path is None or not self.predicate(path) or not self.writes:
+            return self._write(fd, data)
+        item = self.writes.pop(0)
+        if item is None:
+            accepted = self._write(fd, data)
+        elif item[0] == "short":
+            accepted = self._write(fd, bytes(memoryview(data)[:item[1]]))
+        elif item[0] == "error":
+            raise OSError(item[1], os.strerror(item[1]), path)
+        else:
+            raise ValueError("a write item is None, (\"short\", n) or (\"error\", errno): %r" % (item,))
+        self.written.append((path, accepted))
+        return accepted
+
+    def _renaming(self, real, source, target, *args, **kwargs):
+        path = os.fspath(source)
+        if self.predicate(path) and self.renames:
+            item = self.renames.pop(0)
+            if item is not None:
+                raise OSError(item, os.strerror(item), path)
+        return real(source, target, *args, **kwargs)
+
+    def rename(self, source, target, *args, **kwargs):
+        return self._renaming(self._rename, source, target, *args, **kwargs)
+
+    def replace(self, source, target, *args, **kwargs):
+        return self._renaming(self._replace, source, target, *args, **kwargs)
+
+    @contextlib.contextmanager
+    def active(self):
+        with mock.patch("os.write", self.write), mock.patch("os.rename", self.rename), \
+                mock.patch("os.replace", self.replace):
+            yield self
+
+
+class ControlledStream(io.RawIOBase):
+    """stdin of a call that gives `chunks` one after another and, after the chunk numbered `pause_after`, stops until
+    the test calls `resume()`: `paused` is set while it waits. The call then runs in a thread of its own
+    (`Site.call_in_thread`)."""
+
+    def __init__(self, chunks, pause_after=None):
+        super().__init__()
+        self.chunks = [bytes(chunk) for chunk in chunks]
+        self.pause_after = pause_after
+        self.paused = threading.Event()
+        self._resumed = threading.Event()
+        self._index = 0
+        self._offset = 0
+
+    def readable(self):
+        return True
+
+    def resume(self):
+        self._resumed.set()
+
+    def readinto(self, buffer):
+        while self._index < len(self.chunks) and self._offset >= len(self.chunks[self._index]):
+            if self._index == self.pause_after and not self._resumed.is_set():
+                self.paused.set()
+                self._resumed.wait()
+            self._index, self._offset = self._index + 1, 0
+        if self._index >= len(self.chunks):
+            return 0
+        chunk = self.chunks[self._index]
+        size = min(len(buffer), len(chunk) - self._offset)
+        buffer[:size] = chunk[self._offset:self._offset + size]
+        self._offset += size
+        return size
+
+
+class BackgroundCall(threading.Thread):
+    """A `Site.call` in a thread of its own; `result()` waits for it and gives what the call gave."""
+
+    def __init__(self, site, command, arguments, stdin):
+        super().__init__(daemon=True)
+        self._call = (site, command, arguments, stdin)
+        self._result = None
+        self._error = None
+
+    def run(self):
+        site, command, arguments, stdin = self._call
+        try:
+            self._result = site.call(command, *arguments, stdin=stdin)
+        except BaseException as exc:  # handed to the test's thread by result()
+            self._error = exc
+
+    def result(self, timeout=60):
+        self.join(timeout)
+        if self.is_alive():
+            raise AssertionError("the call did not end within %s s" % timeout)
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+class FakeFilesystem:
+    """One filesystem's free bytes and inodes as one source for every measure of a test: `capacity_bytes` and
+    `capacity_inodes` minus the blocks (`st_blocks * 512`) and inodes that really lie under the watched directories
+    (`places`, hard links counted once), plus `added_bytes`/`added_inodes` (what a double frees outside them: Docker
+    removing an image), minus the bytes writer processes still hold (`hold`, until `finish` of that pid). `statvfs`
+    gives the measure with `diverge`'s shift (the second measure under the ledger lock); `sample` the HostSample of
+    admission without it."""
+
+    def __init__(self, capacity_bytes, capacity_inodes, places=(), frsize=4096):
+        self.capacity_bytes = capacity_bytes
+        self.capacity_inodes = capacity_inodes
+        self.places = [Path(place) for place in places]
+        self.frsize = frsize
+        self.added_bytes = 0
+        self.added_inodes = 0
+        self.held = {}  # pid -> bytes its writer holds until it ends
+        self.shift = (0, 0)  # (bytes, inodes) only `statvfs` adds: a second measure that differs from the first
+        self.measures = 0
+
+    def occupied(self):
+        """(bytes, inodes) under the watched directories."""
+        seen, total, inodes = set(), 0, 0
+        for place in self.places:
+            if not os.path.lexists(place):
+                continue
+            for base, dirs, files in os.walk(place):
+                for name in [*dirs, *files, None]:
+                    path = base if name is None else os.path.join(base, name)
+                    try:
+                        info = os.lstat(path)
+                    except OSError:
+                        continue
+                    if (info.st_dev, info.st_ino) in seen:
+                        continue
+                    seen.add((info.st_dev, info.st_ino))
+                    inodes += 1
+                    if not stat.S_ISDIR(info.st_mode):
+                        total += info.st_blocks * 512
+        return total, inodes
+
+    def free(self):
+        """(free bytes, free inodes) now, without the shift."""
+        self.measures += 1
+        used, used_inodes = self.occupied()
+        free_bytes = self.capacity_bytes - used + self.added_bytes - sum(self.held.values())
+        return max(0, free_bytes), max(0, self.capacity_inodes - used_inodes + self.added_inodes)
+
+    def diverge(self, bytes_delta=0, inodes_delta=0):
+        """Every later `statvfs` reads that much more (or less, negative) than `sample` does."""
+        self.shift = (bytes_delta, inodes_delta)
+
+    def hold(self, pid, held_bytes):
+        self.held[pid] = held_bytes
+
+    def finish(self, pid):
+        self.held.pop(pid, None)
+
+    def statvfs(self, path=None):
+        free_bytes, free_inodes = self.free()
+        free_bytes = max(0, free_bytes + self.shift[0])
+        free_inodes = max(0, free_inodes + self.shift[1])
+        blocks = self.capacity_bytes // self.frsize
+        return SimpleNamespace(f_bavail=free_bytes // self.frsize, f_bfree=free_bytes // self.frsize,
+                               f_frsize=self.frsize, f_bsize=self.frsize, f_blocks=blocks,
+                               f_favail=free_inodes, f_ffree=free_inodes, f_files=self.capacity_inodes)
+
+    def sample(self, base):
+        """`base` (a HostSample) with this filesystem's free bytes and inodes."""
+        free_bytes, free_inodes = self.free()
+        return dataclasses.replace(base, disk_total_mib=self.capacity_bytes / MIB, disk_free_mib=free_bytes / MIB,
+                                   inodes_free=free_inodes)
+
+
+def live_process(testcase, ignore_term=False):
+    """A child process (`sh`) that runs until it is killed, ignoring SIGTERM when asked; killed after the test.
+    Returns the Popen: its `pid`, `poll()` and `wait()`."""
+    script = "trap '' TERM; while :; do sleep 1; done" if ignore_term else "while :; do sleep 1; done"
+    process = subprocess.Popen(["sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+
+    def stop():
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+    testcase.addCleanup(stop)
+    return process
 
 
 def force_remove(path):
@@ -558,6 +770,13 @@ class Site:
         testcase.addCleanup(force_remove, self.image_store)
         if "image_store" not in toml:
             toml = "image_store = %s\n%s" % (json.dumps(str(self.image_store)), toml)
+        # the source store, outside the root: its parent made, the store itself absent until a root makes it
+        source_parent = Path(tempfile.mkdtemp(prefix="progon-source-store-test-")).resolve()
+        testcase.addCleanup(force_remove, source_parent)
+        self.source_store = source_parent / "store"
+        if re.search(r"^\s*source_store\s*=", toml, re.MULTILINE) is None:
+            toml = "source_store = %s\n%s" % (json.dumps(str(self.source_store)), toml)
+        self.toml = toml
         (self.root / "server.toml").write_text(toml)
         self.clock = FakeClock()
         self.elapsed = self.clock  # Context.monotonic; a test may give it a clock of its own
@@ -569,6 +788,61 @@ class Site:
         # detachment sets `spawned` to a list and the pass is only recorded there
         self.spawned = None
         self.ipv6_route = True  # whether the host has an IPv6 default route (`run_network_ipv6`)
+        # The free space of the root's filesystem: None keeps today's (host_sample, the real statvfs); a FakeFilesystem
+        # (`use_filesystem`) gives Context.statvfs and the sampler's disk and inodes from one source
+        self.filesystem = None
+        self.devices = None  # {directory: filesystem number} for Context.device (`use_devices`); None: the real one
+        self.sleeps = None  # a list (`control_time`): Context.sleep advances the clock and is recorded there
+        self.on_sleep = None  # called with the clock's time after each such sleep (a test acting at a moment)
+        self.ticks = {}  # pid -> start ticks Context.process_ticks gives instead of the real ones
+
+    def enable_source_store(self, fallback_bytes=33554432, keep_seconds=86400, max_bytes=21474836480):
+        """Turn the source store on for this root: server.toml gets `source_store_enabled = true`, the same store path
+        and the three settings given."""
+        keys = "source_store_enabled = true\nsource_fallback_bytes = %d\nsource_keep_seconds = %d\n" \
+               "source_store_max_bytes = %d\n" % (fallback_bytes, keep_seconds, max_bytes)
+        (self.root / "server.toml").write_text(keys + self.toml)
+
+    def use_filesystem(self, capacity_bytes, capacity_inodes, places=None):
+        """Measure the free space of every Context from one FakeFilesystem: by default the root and the source store
+        are what lies on it."""
+        self.filesystem = FakeFilesystem(capacity_bytes, capacity_inodes,
+                                         [self.root, self.source_store] if places is None else places)
+        return self.filesystem
+
+    def use_devices(self, table):
+        """Context.device from `table` {directory: filesystem number}: a path takes the number of the deepest
+        directory of the table it lies in; a path in none of them its real `st_dev`."""
+        self.devices = {Path(os.path.realpath(directory)): number for directory, number in table.items()}
+
+    def device(self, path):
+        real = Path(os.path.realpath(path))
+        found = [(len(directory.parts), number) for directory, number in self.devices.items()
+                 if real == directory or directory in real.parents]
+        return max(found)[1] if found else os.stat(path).st_dev
+
+    def control_time(self):
+        """Context.sleep advances the clock (Context.clock and, unless a test gave its own, Context.monotonic) instead
+        of waiting; each sleep is recorded in `sleeps`, and `on_sleep` sees the time after it."""
+        self.sleeps = []
+
+    def _sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.clock.advance(seconds)
+        if self.on_sleep is not None:
+            self.on_sleep(self.clock.now)
+
+    def process_ticks(self, pid):
+        if pid in self.ticks:
+            return self.ticks[pid]
+        from progon_server.broker.context import process_start_ticks
+        return process_start_ticks(pid)
+
+    def call_in_thread(self, command, *arguments, stdin=b""):
+        """A call in a thread of its own (its stdin a ControlledStream the test pauses); `result()` waits for it."""
+        call = BackgroundCall(self, command, arguments, stdin)
+        call.start()
+        return call
 
     def spawn_gc(self, ctx):
         if self.spawned is not None:
@@ -579,25 +853,38 @@ class Site:
         return None
 
     def context(self, root, site_config):
-        return Context(root=root, config=site_config, docker=self.docker, clock=self.clock, monotonic=lambda: self.elapsed(),
-                       sampler=lambda ctx, grants: self.sample, broker=self.broker, preparation=self.preparation,
-                       spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route)
+        ctx = Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
+                      monotonic=lambda: self.elapsed(), sampler=lambda ctx, grants: self.sample, broker=self.broker,
+                      preparation=self.preparation, spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route,
+                      process_ticks=self.process_ticks)
+        filesystem = self.filesystem
+        if filesystem is not None:
+            ctx.statvfs = filesystem.statvfs
+            ctx.sampler = lambda ctx, grants: filesystem.sample(self.sample)
+        if self.devices is not None:
+            ctx.device = self.device
+        if self.sleeps is not None:
+            ctx.sleep = self._sleep
+        return ctx
 
     def call(self, command, *arguments, stdin=b"", protocol="1"):
-        """(exit code, parsed JSON document or None, raw stdout bytes)."""
+        """(exit code, parsed JSON document or None, raw stdout bytes). `stdin`: bytes, or a stream (ControlledStream).
+        A streaming command (cli.STREAM_COMMANDS) writes its errors to stderr; its JSON answer, when it has one
+        (`upload`, `source-put`), to stdout."""
         out = io.BytesIO()
         err = io.BytesIO()
         argv = [command, "--protocol", protocol, "--root", str(self.root), *arguments]
-        code = cli.main(argv, stdin=io.BytesIO(stdin), stdout=out, stderr=err, make_context=self.context)
+        source = io.BytesIO(stdin) if isinstance(stdin, (bytes, bytearray)) else io.BufferedReader(stdin)
+        code = cli.main(argv, stdin=source, stdout=out, stderr=err, make_context=self.context)
         raw = out.getvalue()
-        text = err.getvalue() if command in ("upload", "results") else raw
+        text = err.getvalue() if command in cli.STREAM_COMMANDS else raw
         document = None
         if text.strip():
             try:
                 document = json.loads(text.decode().strip().splitlines()[-1])
             except ValueError:
                 document = None
-        if command == "upload" and code == 0:
+        if command in JSON_STREAM_COMMANDS and code == 0:
             document = json.loads(raw)
         return code, document, raw
 
