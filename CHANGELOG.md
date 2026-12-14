@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the live counter of a mutmut run no longer stands still for hours while mutmut measures: its output went through `tr '\r' '\n'`, which holds what it writes to a pipe in a buffer, and with one worker mutmut redraws its counter once per mutant, too seldom to fill it, so `progon status` kept the last phase it had seen with "no progress"; the carriage returns are now turned into newlines by a filter that passes each line on at once (progon-285)
+
 ### 0.25.1 - 2026-12-12
 
 0.25.0 was tagged but never published: a test failed in its release run (the fix below). 0.25.1 ships everything listed under 0.25.0. (progon-271)

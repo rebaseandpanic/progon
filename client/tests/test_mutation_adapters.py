@@ -5107,9 +5107,11 @@ class MutmutChannelTest(MutmutMetaCase):
 class MutmutResultsCommandTest(unittest.TestCase):
     """results.txt is mutmut's only when `mutmut results` succeeded: it prints row by row, with no end mark."""
 
-    def run_fragment(self, results_exit, where="bin"):
+    RUN = "printf '1/2\\r2/2\\n'"
+
+    def run_fragment(self, results_exit, where="bin", run=RUN):
         """The fragment over a mutmut stand-in in `where` (bin, on the PATH; or .local/bin, pip's --user place, which
-        only the fragment puts there); its run prints a counter redrawn with a carriage return."""
+        only the fragment puts there); its run (`run`, sh) prints a counter redrawn with a carriage return."""
         from progon import script
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
@@ -5121,9 +5123,8 @@ class MutmutResultsCommandTest(unittest.TestCase):
               printf '    calc.core.x_sign__mutmut_1: killed\\n'
               exit "$STUB_RESULTS_EXIT"
             fi
-            printf '1/2\\r2/2\\n'
-            exit 0
-            """))
+            [ "$1" = run ] || exit 0
+            """) + run + "\nexit 0\n")
         (directory / where / "mutmut").chmod(0o755)
         options = MutmutAdapter().validate_options({}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
@@ -5148,6 +5149,22 @@ class MutmutResultsCommandTest(unittest.TestCase):
     def test_each_redraw_of_the_counter_is_a_line_of_the_stream(self):
         stream = self.run_fragment(0).parent / "stream.log"
         self.assertEqual(stream.read_bytes().split(b"\n"), [b"1/2", b"2/2", b""])  # splitlines() would split at \r
+
+    def test_a_redraw_reaches_the_stream_while_mutmut_still_runs(self):
+        # one worker: mutmut redraws its counter once per mutant, minutes apart; a redraw held in a buffer (tr's, to a
+        # pipe) left the live counter hours behind. The stand-in waits for its own redraw in the stream.
+        run = textwrap.dedent("""\
+            printf '1/2\\r'
+            seen=no
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              if grep -q '^1/2$' "$PWD/../results/mutmut/stream.log" 2>/dev/null; then seen=yes; break; fi
+              sleep 1
+            done
+            printf '%s\\n' "$seen" > "$PWD/../seen.txt"
+            printf '2/2\\n'
+            """)
+        report = self.run_fragment(0, run=run).parent
+        self.assertEqual((report.parent.parent / "seen.txt").read_text(), "yes\n")
 
 
 class MutmutTest(unittest.TestCase):

@@ -300,9 +300,14 @@ class MutmutAdapter(MutationAdapter):
             "cat > \"$W/mutmut_locate.py\" <<'PROGON_PY_EOF'",
             helper.rstrip("\n"),
             "PROGON_PY_EOF",
+            "cat > \"$W/mutmut_newlines.py\" <<'PROGON_PY_EOF'",
+            resource_text("mutmut_newlines.py").rstrip("\n"),
+            "PROGON_PY_EOF",
         ] + self._live_locate(profile, report) + [
-            # mutmut redraws its counter with carriage returns; one line per redraw for the filter.
-            tool_pipeline(argv, ctx, report + "/" + STREAM, filters=["tr '\\r' '\\n'"]),
+            # mutmut redraws its counter with carriage returns; one line per redraw for the filter, passed on at once
+            # (tr would hold them in its buffer: mutmut_newlines.py)
+            tool_pipeline(argv, ctx, report + "/" + STREAM,
+                          filters=["%s \"$W/mutmut_newlines.py\"" % python]),
             'if [ -n "${progon_mm_live:-}" ]; then kill "$progon_mm_live" 2>/dev/null; fi',
         ] + ([
             # --since patterns that match no mutant: mutmut's assertion, exit 1, is "no mutant measured", not a broken

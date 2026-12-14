@@ -363,8 +363,9 @@ entry that is no object or whose `mutants` is no list, is a `ValueError`. `gomut
 `stryker_js.py` are the shortest examples.
 
 Run the tool with `tool_pipeline(argv, ctx, stream, phase="main", filters=())`: it writes `$?` into
-`ctx.exit_file` as before, its output (stderr too) through `filters` (e.g. `tr '\r' '\n'`) and
-`progon_progress` into `stream`, and starts it through the runner's `progon_tool`, which appends the raw
+`ctx.exit_file` as before, its output (stderr too) through `filters` and
+`progon_progress` into `stream` (a filter must pass each line on as it reads it: `tr` block-buffers what it writes
+to a pipe and holds a slow tool's lines for hours; mutmut's carriage returns go through `mutmut_newlines.py`), and starts it through the runner's `progon_tool`, which appends the raw
 status of that process (the one progon starts: a wrapper, the `dotnet` muxer) to `<ctx.exit_file>.status`,
 one line per run, tab-separated: `phase exit <code> <epoch>`, `phase signal <N> <epoch>`, or
 `phase unknown - <epoch>` when it cannot be read: without `/proc` the tool runs as a plain child and the exit
