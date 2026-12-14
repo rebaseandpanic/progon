@@ -832,6 +832,13 @@ class Site:
         if self.on_sleep is not None:
             self.on_sleep(self.clock.now)
 
+    def sampled_statvfs(self, path=None):
+        """Context.statvfs without a FakeFilesystem: the free bytes and inodes of the site's HostSample."""
+        free_bytes, total_bytes = int(self.sample.disk_free_mib * MIB), int(self.sample.disk_total_mib * MIB)
+        return SimpleNamespace(f_bavail=free_bytes, f_bfree=free_bytes, f_frsize=1, f_bsize=1, f_blocks=total_bytes,
+                               f_favail=self.sample.inodes_free, f_ffree=self.sample.inodes_free,
+                               f_files=self.sample.inodes_free)
+
     def process_ticks(self, pid):
         if pid in self.ticks:
             return self.ticks[pid]
@@ -861,6 +868,8 @@ class Site:
         if filesystem is not None:
             ctx.statvfs = filesystem.statvfs
             ctx.sampler = lambda ctx, grants: filesystem.sample(self.sample)
+        else:
+            ctx.statvfs = self.sampled_statvfs  # the same free space as the sampler's, wherever it is asked
         if self.devices is not None:
             ctx.device = self.device
         if self.sleeps is not None:

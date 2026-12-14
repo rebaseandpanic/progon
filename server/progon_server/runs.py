@@ -167,11 +167,12 @@ def upload(ctx, gid, token, stream):
         _require_open(ctx, grant)
         grants.refresh_activation(ctx, grant)
         snapshot = dict(grant)
+    room = _source_room(ctx, snapshot)
     workdir = workdir_path(ctx, snapshot)
     existing_repo = workdir / "repo"
     used = directory_bytes(workdir) - (directory_bytes(existing_repo) if existing_repo.is_dir() else 0)
     limit = snapshot["disk_mib"] * MIB - used
-    staging, files, size = _extract_repo(ctx, gid, stream, limit)
+    staging, files, size = _extract_repo(ctx, gid, stream, limit, room)
     old = None
     try:
         # Published under the grant lock, and only while no run container exists: `start` creates it under the
@@ -183,8 +184,8 @@ def upload(ctx, gid, token, stream):
             if grant.get("run_container"):
                 raise ProgonError("grant_started", "the run container exists; the sources can no longer change",
                                   {"grant_id": gid, "state": grant["state"]})
-            old = _publish_repo(ctx, gid, workdir, staging)
-            ensure_run_dirs(ctx, workdir)
+            old = _publish_repo(ctx, gid, workdir, staging, room)
+            _with_room(room, lambda: ensure_run_dirs(ctx, workdir))
             grants.refresh_activation(ctx, grant)
             grant["uploaded"] = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
             grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (files, size))
@@ -193,6 +194,27 @@ def upload(ctx, gid, token, stream):
         if old is not None:
             _remove_tree(old)
     return {"files": files, "bytes": size}
+
+
+def _source_room(ctx, grant):
+    """With the source store on the root's filesystem, or a claim of the grant on it (protocol §4 "Source store
+    room"): what the grant was promised is made free before its sources are written, and the writer evicts when the
+    disk is full (sourceroom.Room). Otherwise None: the upload is as without the source store."""
+    from . import sourceroom  # sourceroom imports the image modules, some of which import grants
+    try:
+        if not sourceroom.entry_applies(ctx, grant):
+            return None
+    except OSError:
+        return None
+    try:
+        sourceroom.ensure(ctx, grant)
+    except (OSError, ProgonError):
+        pass  # what is not freed now is freed by the writer when it runs out of room
+    return sourceroom.Room(ctx, grant)
+
+
+def _with_room(room, action):
+    return action() if room is None else room.run(action)
 
 
 def _uploads(ctx, gid):
@@ -210,12 +232,13 @@ def _uploads(ctx, gid):
     return uploads
 
 
-def _extract_repo(ctx, gid, stream, limit):
+def _extract_repo(ctx, gid, stream, limit, room=None):
     """Unpack the archive into a new directory of `_uploads`, outside the workdir: a run container that a `start`
-    creates meanwhile mounts the workdir, and must not reach a tree the server is still writing."""
+    creates meanwhile mounts the workdir, and must not reach a tree the server is still writing. With `room`
+    (sourceroom.Room), what needs bytes or inodes evicts and goes on when the disk is full."""
     directory_mode, file_mode = _modes(ctx)
-    staging = _uploads(ctx, gid) / (".upload-" + secrets.token_hex(6))
-    staging.mkdir(mode=0o700)
+    staging = _with_room(room, lambda: _uploads(ctx, gid)) / (".upload-" + secrets.token_hex(6))
+    _with_room(room, lambda: staging.mkdir(mode=0o700))
     files = 0
     size = 0
     members = 0
@@ -233,19 +256,19 @@ def _extract_repo(ctx, gid, stream, limit):
                             continue
                         raise ProgonError("unsafe_archive", "unsafe entry path", {"entry": member.name[:200]})
                     target = staging.joinpath(*relative.parts)
-                    _make_parents(staging, target, directory_mode)
+                    _make_parents(staging, target, directory_mode, room)
                     if member.isdir():
-                        _make_directory(target, directory_mode)
+                        _make_directory(target, directory_mode, room)
                     elif member.isfile():
                         size += member.size
                         if size > limit:
                             raise ProgonError("upload_too_large", "sources exceed the disk budget of the grant",
                                               {"limit_bytes": max(0, limit)})
                         mode = file_mode | (0o111 if member.mode & 0o100 else 0)
-                        _write_file(target, archive.extractfile(member), member.size, mode)
+                        _write_file(target, archive.extractfile(member), member.size, mode, room)
                         files += 1
                     elif member.issym():
-                        _make_symlink(relative, target, member.linkname)
+                        _make_symlink(relative, target, member.linkname, room)
                     else:
                         raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
                                           {"entry": member.name[:200]})
@@ -258,10 +281,10 @@ def _extract_repo(ctx, gid, stream, limit):
     return staging, files, size
 
 
-def _publish_repo(ctx, gid, workdir, staging):
+def _publish_repo(ctx, gid, workdir, staging, room=None):
     """Make `staging` the workdir's repo/; returns the previous tree's new path (moved into `_uploads`, to remove)
     or None. When `staging` cannot take its place, the previous tree is put back before the error is raised. The
-    caller holds the grant lock."""
+    caller holds the grant lock. With `room`, a rename the disk is too full for evicts and is done again."""
     directory_mode, _ = _modes(ctx)
     os.chmod(staging, directory_mode)  # before the rename: a published repo/ never has the staging mode
     repo = workdir / "repo"
@@ -269,9 +292,9 @@ def _publish_repo(ctx, gid, workdir, staging):
     try:
         if repo.is_symlink() or repo.exists():
             old = _uploads(ctx, gid) / (".repo-old-" + secrets.token_hex(6))
-            os.rename(repo, old)
+            _with_room(room, lambda: os.rename(repo, old))
         try:
-            os.rename(staging, repo)
+            _with_room(room, lambda: os.rename(staging, repo))
         except OSError:
             if old is not None:
                 os.rename(old, repo)  # the previous sources stay published
@@ -284,16 +307,16 @@ def _publish_repo(ctx, gid, workdir, staging):
     return old
 
 
-def _make_parents(staging, target, mode):
+def _make_parents(staging, target, mode, room=None):
     current = staging
     for part in target.relative_to(staging).parts[:-1]:
         current = current / part
-        _make_directory(current, mode)
+        _make_directory(current, mode, room)
 
 
-def _make_directory(path, mode):
+def _make_directory(path, mode, room=None):
     try:
-        os.mkdir(path, 0o700)
+        _with_room(room, lambda: os.mkdir(path, 0o700))
         os.chmod(path, mode)
     except FileExistsError:
         info = path.lstat()
@@ -301,13 +324,16 @@ def _make_directory(path, mode):
             raise ProgonError("unsafe_archive", "entry goes through a non-directory", {"entry": path.name[:200]})
 
 
-def _write_file(target, source, size, mode):
+def _write_file(target, source, size, mode, room=None):
     try:
         os.unlink(target)
     except FileNotFoundError:
         pass
     except IsADirectoryError:
         raise ProgonError("unsafe_archive", "file entry replaces a directory", {"entry": target.name[:200]})
+    if room is not None:
+        _write_file_with_room(target, source, size, mode, room)
+        return
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(fd, "wb") as handle:
         remaining = size
@@ -320,7 +346,28 @@ def _write_file(target, source, size, mode):
         os.fchmod(handle.fileno(), mode)
 
 
-def _make_symlink(relative, target, linkname):
+def _write_file_with_room(target, source, size, mode, room):
+    """`_write_file` through `room`: the file's size made free before it, its creation done again after an eviction,
+    and its data written chunk by chunk, what a full disk did not take written after an eviction from where the file
+    is (the archive is read once, forward)."""
+    from .sourceroom import BLOCK, blocks
+    room.prepare(blocks(size) + BLOCK, 1)
+    fd = room.run(lambda: os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                  0o600))
+    try:
+        remaining = size
+        while remaining > 0:
+            block = source.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise ProgonError("unsafe_archive", "archive entry is truncated", {"entry": target.name[:200]})
+            room.write(fd, block)
+            remaining -= len(block)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
+def _make_symlink(relative, target, linkname, room=None):
     link = PurePosixPath(linkname)
     if not linkname or link.is_absolute():
         raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
@@ -336,7 +383,7 @@ def _make_symlink(relative, target, linkname):
         os.unlink(target)
     except FileNotFoundError:
         pass
-    os.symlink(linkname, target)
+    _with_room(room, lambda: os.symlink(linkname, target))
 
 
 MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)

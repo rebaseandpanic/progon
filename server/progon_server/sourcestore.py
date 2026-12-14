@@ -515,6 +515,11 @@ def _dead(ctx, record):
     return False
 
 
+def process_lives(ctx, pid, start_ticks):
+    """Whether the process `pid` that started at `start_ticks` still lives (Context.process_ticks)."""
+    return _lives(ctx, pid, start_ticks)
+
+
 def _lives(ctx, pid, start_ticks):
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False

@@ -1,0 +1,327 @@
+"""The source store's place in the disk ledger (protocol §4 "Source store room").
+
+What the source store keeps that no pin holds is evictable, like the image store's data, and is counted with it: the
+estimate (sourcestore.estimate) enters `status` and admission, a grant admitted on it has a claim on it
+(`source-claims/`), and what a grant was promised is made free before its sources are written (`ensure`). Every write
+into the store is first reserved under `ledger.lock` (`reserve_write`): it never takes the free space below the line of
+the ledger's grants (diskledger.line_strict), nor writes at all when the ledger cannot be read whole. The writer of a
+grant's sources that runs out of bytes or inodes while something is evictable evicts and goes on (`Room`).
+
+The measures and clocks are the context's (`Context.statvfs`, `device`, `now`, `sleep`, `process_ticks`); an image
+preparation step, which has no context, gives its own measures (`native_context`).
+
+Lock order: the locks of a root, then `ledger.lock` of the image store, then the source store's `lock`;
+`evict.lock` of the image store is never held with the source store's lock, and `ledger.lock` is never held while
+anything is evicted here.
+"""
+
+import contextlib
+import errno
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import diskledger, imagedisk, imagestore, sourcestore
+from .admission import MIB, MIN_FREE_INODES
+from .errors import ProgonError
+
+BLOCK = 4096  # what a file's blocks and a directory are counted with
+PIN_LINK_BYTES = 64  # what one link adds to a pin directory
+NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
+LEDGER, LINE = "ledger", "line"
+
+
+class Refused(Exception):
+    """A write into the source store is not made: `reason` is `ledger` (the ledger cannot be read whole) or `line`
+    (it would take the free space below the line, even after eviction)."""
+
+    def __init__(self, reason, details=None):
+        super().__init__("the write into the source store is not made: %s" % reason)
+        self.reason = reason
+        self.details = dict(details or {})
+
+
+# ---- what a write needs ----------------------------------------------------------------------------------------------
+
+def blocks(size):
+    """`size` bytes as the blocks they take: rounded up to BLOCK."""
+    return -(-max(0, int(size)) // BLOCK) * BLOCK
+
+
+def file_need(size):
+    """(bytes, inodes) of a file of `size` bytes written into the store."""
+    return blocks(size), 1
+
+
+def directory_need():
+    """(bytes, inodes) of a directory made in the store."""
+    return BLOCK, 1
+
+
+def pins_need(links):
+    """(bytes, inodes) of `links` links in a pin directory: no inode, PIN_LINK_BYTES each, rounded up."""
+    return blocks(PIN_LINK_BYTES * max(0, int(links))), 0
+
+
+# ---- measures --------------------------------------------------------------------------------------------------------
+
+def measure(ctx, path=None):
+    """(free bytes, free inodes) of the filesystem of `path` (the root by default), for an unprivileged writer."""
+    info = ctx.statvfs(ctx.root if path is None else path)
+    return info.f_bavail * info.f_frsize, info.f_favail
+
+
+def lives(ctx):
+    """Whether the writer `pid` started at `start_ticks` still lives, for the ledger's reads."""
+    return lambda pid, start_ticks: sourcestore.process_lives(ctx, pid, start_ticks)
+
+
+def _ticks(ctx, pid):
+    ticks_of = ctx.process_ticks
+    if ticks_of is None:
+        from .broker.context import process_start_ticks
+        ticks_of = process_start_ticks
+    return ticks_of(pid)
+
+
+def _ledger(ctx):
+    """The ledger's directory (the image store's), or None when there is none to read."""
+    path = diskledger.store_path(ctx.config)
+    return path if path is not None and path.is_dir() else None
+
+
+def _ledger_lock(ctx, path):
+    return imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep)
+
+
+def store_on(ctx, fs=None):
+    """Whether the source store is there, usable, on the filesystem `fs` (the root's by default)."""
+    found = sourcestore.check(ctx.config, ctx.root)
+    if not isinstance(found, Path):
+        return False
+    try:
+        return ctx.device(found) == (ctx.device(ctx.root) if fs is None else fs)
+    except OSError:
+        return False
+
+
+def entry_applies(ctx, grant):
+    """Whether `upload` of the grant makes its room first and writes its sources evicting when short (`ensure`,
+    `Room`): only with the source store on the root's filesystem, or a claim of the grant on it. Otherwise the upload
+    is as without the source store."""
+    if store_on(ctx):
+        return True
+    path = _ledger(ctx)
+    if path is None:
+        return False
+    return os.path.exists(diskledger.source_claim_path(path, ctx.root, grant["grant_id"]))
+
+
+# ---- a write into the store ------------------------------------------------------------------------------------------
+
+@contextlib.contextmanager
+def reserve_write(ctx, gid, op, need_bytes, need_inodes):
+    """Reserve a write of `need_bytes` and `need_inodes` into the source store for operation `op` of grant `gid`,
+    for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space must
+    stay at the line after the write (diskledger.line_strict, the root's reserve in it); short, one eviction of what
+    no pin holds, then Refused `line` if still short. The record of the write (`source-writes/`) holds its room for
+    the other writers and admissions until the block ends."""
+    path = _ledger(ctx)
+    if path is None:
+        raise Refused(LEDGER)
+    fs = ctx.device(ctx.root)
+    with _ledger_lock(ctx, path):
+        try:
+            entries = diskledger.strict_entries(ctx.config, ctx.root, fs, lives(ctx))
+        except diskledger.Unavailable as exc:
+            raise Refused(LEDGER, {"why": exc.reason}) from None
+        line_bytes, line_inodes = diskledger.line_strict(entries, fs, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
+        free_bytes, free_inodes = measure(ctx)
+        short_bytes = line_bytes + need_bytes - free_bytes
+        short_inodes = line_inodes + need_inodes - free_inodes
+        if short_bytes > 0 or short_inodes > 0:
+            with contextlib.suppress(ProgonError):
+                sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes))
+            free_bytes, free_inodes = measure(ctx)
+            if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
+                raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
+                                     "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
+        pid = os.getpid()
+        record = diskledger.source_write_begin(path, ctx.root, gid, op, fs, need_bytes, need_inodes, pid,
+                                               _ticks(ctx, pid))
+    try:
+        yield
+    finally:
+        diskledger.source_write_end(record)
+
+
+# ---- making room for a grant -----------------------------------------------------------------------------------------
+
+def _settle(ctx, gid, fs, pool, freed_bytes, freed_inodes=0):
+    """The grant's claim of `pool` there is smaller by what was freed, as measured."""
+    path = _ledger(ctx)
+    if path is None or (freed_bytes <= 0 and freed_inodes <= 0):
+        return
+    with _ledger_lock(ctx, path):
+        diskledger.settle(path, gid, fs, freed_bytes, pool=pool, freed_inodes=freed_inodes)
+
+
+def _evict_source(ctx, gid, fs, want_bytes, want_inodes):
+    """One eviction of the source store for the grant; its claim settled by what it freed. Whether it removed any."""
+    if not store_on(ctx, fs):
+        return False
+    before = measure(ctx)
+    try:
+        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes))
+    except ProgonError:
+        return False  # the store cannot be used now: nothing of it is evicted
+    if not evicted.files:
+        return False
+    after = measure(ctx)
+    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1])
+    return True
+
+
+def _bound(ctx):
+    """The image store bound to a daemon, or None."""
+    path = _ledger(ctx)
+    if path is None or ctx.docker is None:
+        return None
+    anchor = imagestore.read_json(path / "anchor.json")
+    if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+        return None
+    return imagestore.Store(path, anchor["daemon_id"])
+
+
+def _evict_images(ctx, gid, fs, target_bytes, project):
+    """Eviction of the image store's data on `fs` until `target_bytes` are free; the grant's claim settled by what it
+    freed. Whether it removed any."""
+    try:
+        bound = _bound(ctx)
+        if bound is None:
+            return False
+        report = imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
+                                 sleep=ctx.sleep)
+    except (imagestore.Unusable, OSError, ValueError, ProgonError):
+        return False
+    _settle(ctx, gid, fs, diskledger.CLAIMS, report["freed_bytes"])
+    return report["count"] > 0
+
+
+def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True):
+    """Evict on `fs` until `target_bytes` and `target_inodes` are free: the source store's contents no pin holds,
+    then (with `images`) the image store's data, the grant's claim of each pool settled after each step by what it
+    freed as measured. Whether the targets are met."""
+    while True:
+        free_bytes, free_inodes = measure(ctx)
+        if free_bytes >= target_bytes and free_inodes >= target_inodes:
+            return True
+        progressed = _evict_source(ctx, gid, fs, target_bytes - free_bytes, target_inodes - free_inodes)
+        if images and measure(ctx)[0] < target_bytes:
+            progressed = _evict_images(ctx, gid, fs, target_bytes, project) or progressed
+        if not progressed:
+            return False
+
+
+def ensure(ctx, grant):
+    """Before the grant's sources are written: free what its admission was promised, so the line of the other grants
+    (diskledger.line_strict without the grant's own records) plus the unused part of its own budget is free in bytes,
+    and the inode floor plus the other grants' claims on the source store in inodes. What cannot be freed is left to
+    the writer (`Room`). Whether the targets are met."""
+    gid = grant["grant_id"]
+    fs = ctx.device(ctx.root)
+    path = _ledger(ctx)
+    entries = diskledger.silent_entries(path, lives(ctx)) if path is not None else diskledger.Entries([], [], [], [])
+    line_bytes, _ = diskledger.line_strict(entries, fs, except_gid=gid, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
+    own = [document for document in entries.reserves if document["grant_id"] == gid and document["fs"] == fs]
+    used = max(0, own[0].get("used_bytes") or 0) if own else 0
+    target_bytes = line_bytes + max(0, int(grant["disk_mib"]) * MIB - used)
+    target_inodes = MIN_FREE_INODES + sum(max(0, document.get("inodes") or 0) for document in entries.source_claims
+                                          if document["fs"] == fs and document["grant_id"] != gid)
+    return free_up(ctx, gid, fs, target_bytes, target_inodes, grant.get("project"))
+
+
+def evict_step(ctx, gid, fs, want_bytes, want_inodes, project=None):
+    """One step of eviction for a writer short of room: the source store's contents no pin holds, else the image
+    store's data. Whether it removed anything."""
+    if _evict_source(ctx, gid, fs, want_bytes, want_inodes):
+        return True
+    if want_bytes > 0:
+        return _evict_images(ctx, gid, fs, measure(ctx)[0] + want_bytes, project)
+    return False
+
+
+class Room:
+    """The writer of a grant's sources, when the entry applies (`entry_applies`): what needs bytes or inodes evicts and
+    goes on instead of failing while something is evictable; nothing left, the error is the one it was."""
+
+    def __init__(self, ctx, grant):
+        self.ctx, self.gid, self.project = ctx, grant["grant_id"], grant.get("project")
+        self.fs = ctx.device(ctx.root)
+
+    def step(self, want_bytes=BLOCK, want_inodes=0):
+        return evict_step(self.ctx, self.gid, self.fs, want_bytes, want_inodes, self.project)
+
+    def prepare(self, need_bytes, need_inodes=1):
+        """Before a file of the tree: `need_bytes` and `need_inodes` free, evicting step by step while short."""
+        while True:
+            free_bytes, free_inodes = measure(self.ctx)
+            if free_bytes >= need_bytes and free_inodes >= need_inodes:
+                return
+            if not self.step(max(0, need_bytes - free_bytes), max(0, need_inodes - free_inodes)):
+                return
+
+    def run(self, action):
+        """`action()`, done again after an eviction for as long as it fails for want of room (an action that can be
+        done again: a directory, a link, a rename)."""
+        while True:
+            try:
+                return action()
+            except OSError as exc:
+                if exc.errno not in NO_ROOM or not self.step(BLOCK, 1):
+                    raise
+
+    def write(self, fd, data):
+        """Write all of `data` to `fd`: what a write did not take stays here and is written from where the file is,
+        after an eviction, when the disk is full."""
+        view = memoryview(data)
+        while view:
+            try:
+                written = os.write(fd, view)
+            except OSError as exc:
+                if exc.errno not in NO_ROOM or not self.step(blocks(len(view)), 0):
+                    raise
+                continue
+            view = view[written:]
+
+
+def with_room(room, action):
+    """`action()` through `room` (Room.run), or as it is without one."""
+    return action() if room is None else room.run(action)
+
+
+# ---- an image preparation step ---------------------------------------------------------------------------------------
+
+def native_context(root, native):
+    """A context for the source store from an image preparation step, which has none: its measures and clock are the
+    step's (`native.disk_free`, `native.inodes_free`, `native.now`)."""
+    from . import config as config_module
+    from .context import Context
+    return Context(root=Path(root), config=config_module.load(root), docker=None, clock=native.now,
+                   statvfs=lambda path: SimpleNamespace(f_bavail=native.disk_free(path), f_frsize=1,
+                                                        f_favail=native.inodes_free(path)),
+                   device=imagedisk.device)
+
+
+def free_for_preparation(root, gid, native, required_bytes):
+    """An ordinary preparation step short of `required_bytes` on the root's filesystem: the source store there is
+    evicted first (its contents no pin holds). Returns what of it could still be evicted (bytes)."""
+    try:
+        ctx = native_context(root, native)
+        fs = ctx.device(ctx.root)
+        if not store_on(ctx, fs):
+            return 0
+        free_up(ctx, gid, fs, required_bytes, 0, images=False)
+        return sourcestore.estimate(ctx, fs).bytes
+    except (OSError, ValueError, ProgonError):
+        return 0

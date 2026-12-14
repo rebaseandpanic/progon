@@ -161,21 +161,21 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
                     now = ctx.now()
+                    fs, source = _source_estimate(ctx)
                     try:
                         admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
-                                        admission.evictable_mib(ctx.config, ctx.root, now))
+                                        _evictable_mib(ctx, now, fs, source),
+                                        admission.evictable_inodes(ctx.config, ctx.root, source, fs, _lives(ctx)))
                     except ProgonError as exc:
-                        if not _measure_again(ctx, exc, now):
+                        if not _measure_again(ctx, exc, now, source):
                             raise
-                        # Refused for disk alone on a snapshot that counted nothing: the evictable space is measured
-                        # under ledger.lock (_secure), which claims what the grant needs of it or refuses again.
-                        secure = True
-                    else:
-                        # Admitted only with the evictable space: that part is claimed under ledger.lock (_secure).
-                        secure = admission.claim_mib(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
-                                                     requested["disk_mib"]) > 0
+                        # Refused for disk or inodes alone on measures that may count too little (a snapshot that
+                        # counted nothing, a source store whose estimate moves): measured again under ledger.lock
+                        # (_secure), which claims what the grant needs of the evictable space or refuses again.
+                    # Every reserve is written under ledger.lock, the free space measured again there (_secure): a
+                    # write into the source store is reserved under the same lock and never overtakes it.
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
-                                   (sample, grants) if secure else None)
+                                   (sample, grants))
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             raise
@@ -184,15 +184,42 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
             return result
 
 
-def _measure_again(ctx, exc, now):
+def _measure_again(ctx, exc, now, source=None):
     """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
-    `transient_shortage` of `disk_mib` alone, on an image store bound to a daemon whose snapshot is missing or older
-    than its 300 s (so the room counted nothing evictable). A fresh snapshot is never measured again."""
+    `transient_shortage` of `disk_mib`, `inodes` or both and nothing else, on an image store bound to a daemon whose
+    snapshot is missing or older than its 300 s (so the room counted nothing evictable), or with the source store on
+    the root's filesystem (`source`: its estimate, measured again under the lock). A fresh snapshot without the source
+    store is never measured again."""
     details = exc.details or {}
+    resources = details.get("resources")
     if exc.code != "insufficient_capacity" or details.get("kind") != admission.TRANSIENT_SHORTAGE \
-            or details.get("resources") != ["disk_mib"]:
+            or not isinstance(resources, list) or not resources or not set(resources) <= {"disk_mib", "inodes"}:
         return False
-    return _snapshot_stale(ctx, now)
+    if source is not None and _source_present(ctx):
+        return True
+    return resources == ["disk_mib"] and _snapshot_stale(ctx, now)
+
+
+def _lives(ctx):
+    from . import sourceroom  # sourceroom imports the image modules, some of which import this one
+    return sourceroom.lives(ctx)
+
+
+def _source_present(ctx):
+    from . import sourceroom  # sourceroom imports the image modules, some of which import this one
+    return sourceroom.store_on(ctx)
+
+
+def _source_estimate(ctx):
+    """(the root's filesystem, the source store's estimate there) for a root of this version (protocol §4 "Source
+    store room"): 0 without a usable store there."""
+    from . import sourcestore
+    fs = ctx.device(ctx.root)
+    return fs, sourcestore.estimate(ctx, fs)
+
+
+def _evictable_mib(ctx, now, fs, source):
+    return admission.evictable_mib(ctx.config, ctx.root, now, source=source, fs=fs, lives=_lives(ctx))
 
 
 def _snapshot_stale(ctx, now):
@@ -351,33 +378,47 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
 
 
 def _secure(ctx, gid, requested, sample, grants):
-    """The grant's reserve, and the claim of the evictable space its admission counted on, or that a refusal for
-    disk on a stale snapshot is decided again on (_measure_again; protocol §4), under `ledger.lock`: the free space
-    and the evictable space are measured again there (the latter writes the store's snapshot), so two roots
-    admitting at once never count on the same bytes. Short of them now, the acquire is refused
-    (`insufficient_capacity`, `transient_shortage`, `disk_mib`, with these numbers) before the grant's record."""
+    """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
+    `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
+    store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
+    roots admitting at once, or a write into the source store, never count on the same bytes. The part of the budget
+    the free bytes do not hold is claimed from the image store's data first (`claims/`), the rest from the source
+    store (`source-claims/`), with the inodes short of the floor. Short of them now, the acquire is refused
+    (`insufficient_capacity`, `transient_shortage`, `disk_mib` and/or `inodes`, with these numbers) before the grant's
+    record. The ledger's directories are made with the reserve, from the first grant on."""
     path = diskledger.store_path(ctx.config)
-    if path is not None and not path.is_dir():
-        path = None  # a store not made yet: no snapshot, nothing evictable, no lock to take
     reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
     with contextlib.ExitStack() as stack:
         if path is not None:
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)  # as the reserve would make it: its lock is in it
             stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
         info = ctx.statvfs(ctx.root)
-        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB)
+        free_inodes = info.f_favail
+        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB, inodes_free=free_inodes)
         now = ctx.now()
+        fs, source = _source_estimate(ctx)
         need = admission.claim_mib(fresh, grants, reserve, now, floor, requested["disk_mib"])
-        if need > 0:
-            fs = diskledger.filesystem(ctx.root)
-            evictable = _measured_evictable(ctx, path, fs, now) if path is not None else 0
-            net = max(0, evictable - diskledger.held(path, fs, ctx.root)) if path is not None else 0
-            if need * MIB > net:
+        need_inodes = max(0, admission.MIN_FREE_INODES - free_inodes)
+        if need > 0 or need_inodes > 0:
+            evictable = _measured_evictable(ctx, path, fs, now) if path is not None and need > 0 else 0
+            held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
+            if path is None:
+                source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
+            net = admission.nets(evictable, held, source)
+            short = (["disk_mib"] if need * MIB > net.image + net.source else []) \
+                + (["inodes"] if need_inodes > net.source_inodes else [])
+            if short:
                 raise admission.refusal(
-                    admission.TRANSIENT_SHORTAGE, "not enough room on this host for disk_mib now", ["disk_mib"],
-                    admission.room(fresh, grants, reserve, now, floor, net / MIB),
+                    admission.TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short), short,
+                    admission.room(fresh, grants, reserve, now, floor, (net.image + net.source) / MIB),
                     admission.static_capacity(fresh, reserve), requested, grants)
-            diskledger.claim(path, ctx.root, gid, fs, need * MIB)
-        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
+            image_part = min(need * MIB, net.image)
+            if image_part > 0:
+                diskledger.claim(path, ctx.root, gid, fs, image_part)
+            if need * MIB - image_part > 0 or need_inodes > 0:
+                diskledger.ensure_directories(path)
+                diskledger.source_claim(path, ctx.root, gid, fs, need * MIB - image_part, need_inodes)
+        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
 
 
 def _measured_evictable(ctx, path, fs, now):
@@ -545,8 +586,9 @@ def status(ctx, owner):
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
+    fs, source = _source_estimate(ctx)
     return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor,
-                                   admission.evictable_mib(ctx.config, ctx.root, ctx.now())),
+                                   _evictable_mib(ctx, ctx.now(), fs, source)),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx)}

@@ -504,19 +504,23 @@ def admit_disk(root, grant, native):
 
 
 def _evict_for(root, grant, native, required):
-    """Evict on the filesystem of the root until `required` bytes are free (imagedisk.evict), naming what went in a
-    grant event; returns what could still be evicted there. Nothing happens without a bound image store or a daemon
-    to ask (`native.store_docker()` None)."""
-    from progon_server import config as config_module, diskledger, imagedisk, imagestore, store as core
+    """Evict on the filesystem of the root until `required` bytes are free: the source store's contents no pin holds
+    first, when the source store is there (sourceroom), whatever the image store; then the image store's data
+    (imagedisk.evict), naming what went in a grant event. Returns what could still be evicted there. Nothing of the
+    image store goes without a bound image store or a daemon to ask (`native.store_docker()` None)."""
+    from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
+    source = sourceroom.free_for_preparation(root, grant.gid, native, required)
+    if native.disk_free(root) >= required:
+        return source
     docker = native.store_docker()
     if docker is None:
-        return 0
+        return source
     try:
         path = imagestore.check_files(config_module.load(root))
         anchor = imagestore.read_json(path / "anchor.json")
         if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
-            return 0
+            return source
         bound = imagestore.Store(path, anchor["daemon_id"])
         fs = imagedisk.device(root)
         project = (core.read_grant(root, grant.gid) or {}).get("project")
@@ -529,9 +533,9 @@ def _evict_for(root, grant, native, required):
             record_event(root, grant.gid, "image_evicted", None, None,
                          "evicted %d of the image store's entries for the preparation" % report["count"],
                          details=imagedisk.event(report))
-        return imagedisk.evictable(bound, docker, imagedisk.device, fs)
+        return source + imagedisk.evictable(bound, docker, imagedisk.device, fs)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
-        return 0
+        return source
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
@@ -696,6 +700,14 @@ class Native:
     def disk_free(self, path):
         stat = os.statvfs(path)
         return stat.f_bavail * stat.f_frsize
+
+    def inodes_free(self, path):
+        """The inodes an unprivileged writer may still make on the filesystem of `path`."""
+        return os.statvfs(path).f_favail
+
+    def now(self):
+        """The wall clock of the step (the source store's times)."""
+        return time.time()
 
 
 class BuildFailed(Exception):

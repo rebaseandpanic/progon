@@ -590,6 +590,8 @@ class FakeNative:
         self.docker = docker
         self.images = {}
         self.free_bytes = free_bytes
+        self.free_inodes = 1_000_000  # Native.inodes_free
+        self.time = 1_800_000_000.0  # Native.now
         self.eviction_docker = None  # the daemon the image store's eviction asks; None: no eviction
         self.pull_exit = 0
         self.pull_stderr = b""
@@ -686,6 +688,12 @@ class FakeNative:
 
     def disk_free(self, path):
         return self.free_bytes
+
+    def inodes_free(self, path):
+        return self.free_inodes
+
+    def now(self):
+        return self.time
 
     def store_docker(self):
         """The daemon the image store's eviction asks: None (no eviction) unless a test gives one."""

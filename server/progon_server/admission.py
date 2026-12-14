@@ -12,6 +12,7 @@ import math
 import os
 import shutil
 import time
+from collections import namedtuple
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -206,22 +207,65 @@ def usage_counts(grant, now, cpu_floor):
     return in_startup_window(grant, now) or floored(grant, now, cpu_floor)
 
 
-def evictable_mib(config, root, now):
+def evictable_mib(config, root, now, source=None, fs=None, lives=None):
     """What eviction could free for this root's admission (protocol §4), in MiB: the evictable space on the root's
     filesystem in the image store's snapshot (`inventory.json`, at most 300 s old; other filesystems never count),
     less every live claim there and the unused reserves of the other roots' grants there. 0 without a usable store,
-    a fresh snapshot or a readable ledger; never below 0."""
+    a fresh snapshot or a readable ledger; never below 0.
+
+    With `source` (sourcestore.estimate of the root's filesystem `fs`, a root of this version) the net of the source
+    store is added (`nets`); `lives(pid, start_ticks)` says whether the writer of a write into it still lives."""
+    from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
+    if source is None:
+        try:
+            path = diskledger.store_path(config)
+            if path is None:
+                return 0
+            evictable, _ = imageready.evictable(path, root, now)
+            if evictable <= 0:
+                return 0
+            return max(0, evictable - diskledger.held(path, diskledger.filesystem(root), root) / MIB)
+        except OSError:
+            return 0
+    image, held = _ledger_view(config, root, now, fs, lives)
+    found = nets(image, held, source)
+    return max(0, (found.image + found.source) / MIB)
+
+
+def evictable_inodes(config, root, source, fs, lives=None):
+    """The inodes eviction of the source store could free for this root's admission: its estimate less the live
+    claims on it on `fs`, never below 0."""
+    _, held = _ledger_view(config, root, None, fs, lives)
+    return max(0, source.inodes - held.source_claim_inodes)
+
+
+def _ledger_view(config, root, now, fs, lives):
+    """(the image store's evictable bytes on `fs` from its snapshot, or 0 without `now`; diskledger.Pools there),
+    read silently: what cannot be read counts nothing."""
     from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
     try:
         path = diskledger.store_path(config)
         if path is None:
-            return 0
-        evictable, _ = imageready.evictable(path, root, now)
-        if evictable <= 0:
-            return 0
-        return max(0, evictable - diskledger.held(path, diskledger.filesystem(root), root) / MIB)
+            return 0, diskledger.NO_POOLS
+        image = imageready.evictable(path, root, now)[0] * MIB if now is not None else 0
+        return max(0, image), diskledger.pools(path, fs, root, lives)
     except OSError:
-        return 0
+        return 0, diskledger.NO_POOLS
+
+
+Nets = namedtuple("Nets", "image source source_inodes")
+
+
+def nets(image_bytes, held, source):
+    """What eviction may free for a new grant on one filesystem, per pool (bytes; inodes of the source store):
+    the image store's data less the claims on it and the other roots' unused reserves, then the source store's
+    estimate less the claims and writes on it and less what of those unused reserves the image store's data left
+    uncovered (protocol §4 "Source store room")."""
+    image_left = max(0, image_bytes - held.image_claims)
+    image = max(0, image_bytes - held.image_claims - held.others_unused)
+    uncovered = max(0, held.others_unused - image_left)
+    source_bytes = max(0, source.bytes - held.source_claims - held.writes - uncovered)
+    return Nets(image, source_bytes, max(0, source.inodes - held.source_claim_inodes))
 
 
 def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
@@ -276,13 +320,14 @@ def static_capacity(sample, reserve):
     }
 
 
-def admit(sample, grants, reserve, now, requested, cpu_floor, evictable_mib=0):
+def admit(sample, grants, reserve, now, requested, cpu_floor, evictable_mib=0, evictable_inodes=0):
     """Raise `insufficient_capacity` unless `requested` {cpu, memory_mib, disk_mib} fits.
 
     A request above the static capacity is `exceeds_static_cap`; one equal to it is
     `measurement_boundary` (measured use of a host is never zero, so it cannot fit either).
     Both are refused before the room is looked at: waiting cannot help. Anything else that
-    does not fit the room now is `transient_shortage`.
+    does not fit the room now is `transient_shortage`. The free inodes count what eviction of the source store could
+    free (`evictable_inodes`).
     """
     free = room(sample, grants, reserve, now, cpu_floor, evictable_mib)
     static = static_capacity(sample, reserve)
@@ -295,7 +340,7 @@ def admit(sample, grants, reserve, now, requested, cpu_floor, evictable_mib=0):
             ", ".join(short), "exceeds" if above else "equals")
     else:
         short = [resource for resource in RESOURCES if requested[resource] > free[resource] + 1e-9]
-        if sample.inodes_free < MIN_FREE_INODES:
+        if sample.inodes_free + max(0, evictable_inodes) < MIN_FREE_INODES:
             short.append("inodes")
         if not short:
             return free

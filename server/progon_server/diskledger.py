@@ -11,26 +11,61 @@ disk, shared through the image store, whose roots run as one uid (install.md).
                            the evictable space; smaller by what the grant's own eviction frees (measured), gone at
                            zero; removed by its cleanup.
 
+  source-claims/<r>-<gid>.json  {grant_id, fs, bytes, inodes, marker_path}: the part of what a grant was admitted on
+                           that eviction of the source store must free for it (sourceroom), bytes and inodes. Written
+                           by `acquire` under `ledger.lock`; smaller by what eviction for the grant freed (measured),
+                           gone at zero; removed by its cleanup.
+  source-writes/<r>-<gid>-<op>.json  {grant_id, fs, bytes, inodes, marker_path, pid, start_ticks}: a write into the
+                           source store about to be made for operation `<op>` of the grant, by the process `pid`
+                           (started at `start_ticks`): written under `ledger.lock` once the write fits the line,
+                           removed after it. One whose marker is gone or whose process no longer lives holds nothing.
+
 A record whose `marker_path` (the grant's open marker, `state/grants/<gid>.open`) is gone holds nothing: its grant is
-closing or ended, or the record outlived a crash. A record that cannot be read holds nothing either.
+closing or ended, or the record outlived a crash. A record that cannot be read holds nothing either, for the silent
+reads (admission, the image steps); the strict read of a write into the source store (`strict_entries`) refuses then.
+A server of the previous version reads `reserves/` and `claims/` only.
 
 `line(fs, except_gid)` is what the image steps of a grant must leave free on `fs`: the preparation floor, plus the
 unused part (`budget_bytes - used_bytes`, never below 0) of every other live reserve on `fs`, plus every other live
 claim on `fs`. The grant's own reserve and claim are not in it, and records of other filesystems never are. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
+`line_strict` is the line of a write into the source store: that line with the source store's claims and writes, and
+never below the threshold of any live grant's ordinary preparation steps.
 """
 
 import contextlib
 import json
 import os
+import re
 import time
+from collections import namedtuple
 from pathlib import Path
 
 from . import imagestore, store
+from .admission import MIN_FREE_INODES
 
 RESERVES = "reserves"
 CLAIMS = "claims"
+SOURCE_CLAIMS = "source-claims"
+SOURCE_WRITES = "source-writes"
+DIRECTORIES = (RESERVES, CLAIMS, SOURCE_CLAIMS, SOURCE_WRITES)
 FLOOR_BYTES = 5 * 1024 ** 3  # the preparation floor (preparation.DISK_FLOOR_BYTES)
+OP_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+
+# Every live record of the ledger, as the strict read or the silent one found them
+Entries = namedtuple("Entries", "reserves claims source_claims writes")
+# What of the evictable space on one filesystem is taken, for admission (bytes, inodes)
+Pools = namedtuple("Pools", "image_claims others_unused source_claims source_claim_inodes writes write_inodes")
+NO_POOLS = Pools(0, 0, 0, 0, 0, 0)
+
+
+class Unavailable(Exception):
+    """The strict read found the ledger incomplete: a write into the source store is not made (`reason` says why)."""
+
+    def __init__(self, reason, path=None):
+        super().__init__("the disk ledger is incomplete: %s" % reason)
+        self.reason = reason
+        self.path = None if path is None else str(path)
 
 
 def filesystem(path):
@@ -51,6 +86,23 @@ def claim_path(store_path, root, gid):
     return Path(store_path) / CLAIMS / _name(root, gid)
 
 
+def source_claim_path(store_path, root, gid):
+    return Path(store_path) / SOURCE_CLAIMS / _name(root, gid)
+
+
+def source_write_path(store_path, root, gid, op):
+    if not isinstance(op, str) or OP_PATTERN.fullmatch(op) is None:
+        raise ValueError("not an operation id: %r" % (op,))
+    return Path(store_path) / SOURCE_WRITES / ("%s-%s.json" % (_name(root, gid)[:-len(".json")], op))
+
+
+def ensure_directories(store_dir):
+    """The ledger's directories, each 0700: made by every reserve a root of this version writes, so the ledger is
+    complete for the source store from the first grant on."""
+    for name in DIRECTORIES:
+        (Path(store_dir) / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
 def store_path(config):
     """The image store directory the ledger lives in, or None when there is none to use (no home for the default, or
     a directory that is not the server user's alone): the root then publishes nothing and reads no reserve."""
@@ -60,13 +112,16 @@ def store_path(config):
         return None
 
 
-def publish(config, root, gid, budget_bytes, used_bytes=0, now=None):
-    """Write the grant's reserve (all of it, replacing what was there). A failed write raises."""
+def publish(config, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
+    """Write the grant's reserve (all of it, replacing what was there), the ledger's directories made first. `fs`: the
+    filesystem of the root (None: measured here). A failed write raises."""
     path = store_path(config)
     if path is None:
         return
+    ensure_directories(path)
     store.write_json(reserve_path(path, root, gid), {
-        "grant_id": gid, "root": str(Path(root).resolve()), "fs": filesystem(root), "budget_bytes": int(budget_bytes),
+        "grant_id": gid, "root": str(Path(root).resolve()), "fs": filesystem(root) if fs is None else fs,
+        "budget_bytes": int(budget_bytes),
         "used_bytes": max(0, int(used_bytes)), "updated_at": store.iso(time.time() if now is None else now),
         "marker_path": str(store.open_path(root, gid))})
 
@@ -88,15 +143,22 @@ def refresh(config, root, gid, used_bytes, now=None):
 
 
 def withdraw(config, root, gid):
-    """At the grant's cleanup, or when its acquire failed before its record: its reserve and claim are removed (a
-    removal needs no room). One that cannot be removed holds nothing once the grant's open marker is gone."""
+    """At the grant's cleanup, or when its acquire failed before its record: its reserve, claims and source store
+    writes are removed (a removal needs no room). One that cannot be removed holds nothing once the grant's open marker
+    is gone."""
     try:
         path = store_path(config)
     except OSError:
         return
     if path is None:
         return
-    for target in (reserve_path(path, root, gid), claim_path(path, root, gid)):
+    writes = []
+    with contextlib.suppress(OSError):
+        prefix = _name(root, gid)[:-len(".json")] + "-"
+        writes = [path / SOURCE_WRITES / name for name in os.listdir(path / SOURCE_WRITES)
+                  if name.startswith(prefix) and name.endswith(".json")]
+    for target in (reserve_path(path, root, gid), claim_path(path, root, gid), source_claim_path(path, root, gid),
+                   *writes):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(target)
 
@@ -162,21 +224,28 @@ def claim(store_dir, root, gid, fs, claimed_bytes):
         "grant_id": gid, "fs": fs, "bytes": int(claimed_bytes), "marker_path": str(store.open_path(root, gid))})
 
 
-def settle(store_dir, gid, fs, freed_bytes):
-    """After the grant's own eviction freed `freed_bytes` on `fs` (measured, not estimated): its claim there is that
-    much smaller, and gone at zero. Under `ledger.lock`; a grant without a claim on `fs` has nothing to settle."""
-    if freed_bytes <= 0:
+def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
+    """After eviction for the grant freed `freed_bytes` (and `freed_inodes`) on `fs` (measured, not estimated): its
+    claim of that pool there (`claims/` for the image store's data, `source-claims/` for the source store's) is that
+    much smaller, and gone at zero. Under `ledger.lock`; a grant without such a claim on `fs` has nothing to settle."""
+    if freed_bytes <= 0 and freed_inodes <= 0:
         return
-    for path in sorted((Path(store_dir) / CLAIMS).glob("*-%s.json" % gid)):
+    for path in sorted((Path(store_dir) / pool).glob("*-%s.json" % gid)):
         document = _read(path)
         if document is None or document["grant_id"] != gid or document["fs"] != fs:
             continue
-        left = _count(document, "bytes") - int(freed_bytes)
-        if left <= 0:
+        left = _count(document, "bytes") - max(0, int(freed_bytes))
+        if pool == CLAIMS:
+            gone = left <= 0
+        else:
+            left_inodes = _count(document, "inodes") - max(0, int(freed_inodes))
+            gone = left <= 0 and left_inodes <= 0
+            document["inodes"] = max(0, left_inodes)
+        if gone:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path)
         else:
-            document["bytes"] = left
+            document["bytes"] = max(0, left)
             store.write_json(path, document)
 
 
@@ -190,3 +259,171 @@ def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES):
         if document["fs"] == fs and document["grant_id"] != except_gid:
             total += _count(document, "bytes")
     return total
+
+
+# ---- the source store's records ---------------------------------------------------------------------------------------
+
+def source_claim(store_dir, root, gid, fs, claimed_bytes, claimed_inodes):
+    """Write the grant's claim on the source store: what of its bytes and inodes the grant's admission counted on, on
+    `fs`. Under `ledger.lock`, with the grant's open marker there. A failed write raises."""
+    store.write_json(source_claim_path(store_dir, root, gid), {
+        "grant_id": gid, "fs": fs, "bytes": max(0, int(claimed_bytes)), "inodes": max(0, int(claimed_inodes)),
+        "marker_path": str(store.open_path(root, gid))})
+
+
+def source_claims(store_dir):
+    """Every live claim on the source store of the daemon's roots."""
+    return _live(Path(store_dir) / SOURCE_CLAIMS)
+
+
+def source_write_begin(store_dir, root, gid, op, fs, write_bytes, write_inodes, pid, start_ticks):
+    """Write the record of a write into the source store about to be made (under `ledger.lock`); returns its path, for
+    `source_write_end` once the write is made. A failed write raises."""
+    path = source_write_path(store_dir, root, gid, op)
+    store.write_json(path, {
+        "grant_id": gid, "fs": fs, "bytes": max(0, int(write_bytes)), "inodes": max(0, int(write_inodes)),
+        "marker_path": str(store.open_path(root, gid)), "pid": pid,
+        "start_ticks": None if start_ticks is None else str(start_ticks)})
+    return path
+
+
+def source_write_end(path):
+    """The write is made, or was not: its record goes (a removal needs no room nor lock)."""
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+
+
+def _writer_lives(document, lives):
+    pid = document.get("pid")
+    return pid is None or lives is None or bool(lives(pid, document.get("start_ticks")))
+
+
+def source_writes(store_dir, lives=None):
+    """Every live write into the source store: its marker there and its process (`lives(pid, start_ticks)`) living."""
+    return [document for document in _live(Path(store_dir) / SOURCE_WRITES) if _writer_lives(document, lives)]
+
+
+def pools(store_dir, fs, root, lives=None):
+    """What of the evictable space on `fs` is taken already, for admission (silent reads): the live claims on the
+    image store's data (of any root), the unused part of the live reserves of the other roots' grants, the live
+    claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes)."""
+    own = str(Path(root).resolve())
+    image_claims = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
+    others = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
+                 for document in reserves(store_dir) if document["fs"] == fs and document.get("root") != own)
+    source = [document for document in source_claims(store_dir) if document["fs"] == fs]
+    writes = [document for document in source_writes(store_dir, lives) if document["fs"] == fs]
+    return Pools(image_claims, others, sum(_count(document, "bytes") for document in source),
+                 sum(_count(document, "inodes") for document in source),
+                 sum(_count(document, "bytes") for document in writes),
+                 sum(_count(document, "inodes") for document in writes))
+
+
+def silent_entries(store_dir, lives=None):
+    """Every live record, read as admission reads them: a record that cannot be read holds nothing."""
+    return Entries(reserves(store_dir), claims(store_dir), source_claims(store_dir), source_writes(store_dir, lives))
+
+
+# The fields each kind of record must have, for the strict read: (name, kind) with kind int (>= 0), str, or
+# "pid" (a positive int or None) and "ticks" (a str or None)
+_FIELDS = {
+    RESERVES: (("grant_id", str), ("root", str), ("fs", int), ("budget_bytes", int), ("used_bytes", int),
+               ("marker_path", str)),
+    CLAIMS: (("grant_id", str), ("fs", int), ("bytes", int), ("marker_path", str)),
+    SOURCE_CLAIMS: (("grant_id", str), ("fs", int), ("bytes", int), ("inodes", int), ("marker_path", str)),
+    SOURCE_WRITES: (("grant_id", str), ("fs", int), ("bytes", int), ("inodes", int), ("marker_path", str),
+                    ("pid", "pid"), ("start_ticks", "ticks")),
+}
+
+
+def _valid(document, kind):
+    if not isinstance(document, dict):
+        return False
+    for name, expected in _FIELDS[kind]:
+        value = document.get(name)
+        if expected is int:
+            if type(value) is not int or value < 0:
+                return False
+        elif expected is str:
+            if not isinstance(value, str) or not value:
+                return False
+        elif expected == "pid":
+            if value is not None and (type(value) is not int or value <= 0):
+                return False
+        elif value is not None and not isinstance(value, str):
+            return False
+    return True
+
+
+def _strict(directory, kind, required):
+    """Every record of `directory`, each read and checked; Unavailable at the first that cannot be (or at the
+    directory itself, unless it is missing and not `required`). Records whose marker is gone are left out."""
+    try:
+        names = sorted(os.listdir(directory))
+    except FileNotFoundError:
+        if required:
+            raise Unavailable("missing", directory) from None
+        return []
+    except OSError:
+        raise Unavailable("unreadable", directory) from None
+    found = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        try:
+            document = json.loads((Path(directory) / name).read_text())
+        except (OSError, ValueError):
+            raise Unavailable("record", Path(directory) / name) from None
+        if not _valid(document, kind):
+            raise Unavailable("record", Path(directory) / name)
+        if os.path.exists(document["marker_path"]):
+            found.append(document)
+    return found
+
+
+def strict_entries(config, root, fs, lives=None):
+    """Every live record, for a write into the source store: Unavailable unless the ledger is complete (protocol §4
+    "Source store room"): the image store is usable, the ledger and its `reserves/` are there, every directory reads,
+    every record reads and has its fields, and every live grant of `root` on `fs` has its reserve (a root that
+    publishes elsewhere keeps a separate ledger)."""
+    path = store_path(config)
+    if path is None:
+        raise Unavailable("no_store")
+    if not os.path.isdir(path):
+        raise Unavailable("missing", path)
+    entries = Entries(_strict(path / RESERVES, RESERVES, True), _strict(path / CLAIMS, CLAIMS, False),
+                      _strict(path / SOURCE_CLAIMS, SOURCE_CLAIMS, False),
+                      [document for document in _strict(path / SOURCE_WRITES, SOURCE_WRITES, False)
+                       if _writer_lives(document, lives)])
+    published = {document["grant_id"] for document in entries.reserves if document["fs"] == fs}
+    try:
+        grants = store.list_grants(root)
+    except OSError:
+        raise Unavailable("grants", store.grants_dir(root)) from None
+    for grant in grants:
+        if grant.get("state") in store.TERMINAL_STATES or grant.get("grant_id") in published:
+            continue
+        if store.open_path(root, grant["grant_id"]).exists():
+            raise Unavailable("separate", reserve_path(path, root, grant["grant_id"]))
+    return entries
+
+
+def line_strict(entries, fs, except_gid=None, reserve_bytes=0, floor_bytes=FLOOR_BYTES):
+    """(bytes, inodes) a write into the source store must leave free on `fs`: bytes `max(L, P)`, `L` the larger of
+    the floor and the root's reserve plus the unused part of every live reserve there, every claim on the image store's
+    data and on the source store there and every live write into the source store there; `P` the threshold of the
+    ordinary preparation steps of the live grant there that needs most (the floor plus its whole budget); inodes the
+    inode floor of admission plus the inodes of those claims and writes. The records of `except_gid` are left out."""
+    def here(documents):
+        return [document for document in documents if document["fs"] == fs and document["grant_id"] != except_gid]
+    reserves_here = here(entries.reserves)
+    unused = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
+                 for document in reserves_here)
+    source_here, writes_here = here(entries.source_claims), here(entries.writes)
+    lower = (max(floor_bytes, reserve_bytes) + unused + sum(_count(document, "bytes") for document in here(entries.claims))
+             + sum(_count(document, "bytes") for document in source_here)
+             + sum(_count(document, "bytes") for document in writes_here))
+    upper = max((floor_bytes + _count(document, "budget_bytes") for document in reserves_here), default=0)
+    inodes = (MIN_FREE_INODES + sum(_count(document, "inodes") for document in source_here)
+              + sum(_count(document, "inodes") for document in writes_here))
+    return max(lower, upper), inodes
