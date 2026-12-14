@@ -1,0 +1,710 @@
+"""The source store (protocol §2 "Source store"): fitness, creation, checked writes, pins, the estimate, eviction, the
+fence of an operation, last use and failures of its input or output."""
+
+import contextlib
+import errno
+import fcntl
+import hashlib
+import io
+import json
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from progon_server import config, sourcestore, store
+from progon_server.errors import ProgonError
+from tests.support import Site, failing_open
+
+GID_A = "a" * 32
+GID_B = "b" * 32
+MARK = b"progon-source-store 1\n"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def fact(path):
+    """What may be evicted, counted from the disk: the blocks and number of the contents with one link."""
+    total = count = 0
+    for directory, _, files in os.walk(Path(path) / "objects"):
+        for name in files:
+            info = os.lstat(os.path.join(directory, name))
+            if info.st_nlink == 1:
+                total += info.st_blocks * 512
+                count += 1
+    return sourcestore.Estimate(total, count)
+
+
+def snapshot(path):
+    """Every entry under `path` (and `path` itself): its mode, bytes (a regular file) and mtime."""
+    path = Path(path)
+    if not os.path.lexists(path):
+        return None
+
+    def entry(full):
+        info = os.lstat(full)
+        content = Path(full).read_bytes() if stat.S_ISREG(info.st_mode) else None
+        return info.st_mode, content, info.st_mtime_ns
+
+    found = {".": entry(path)}
+    if stat.S_ISDIR(os.lstat(path).st_mode):
+        for base, dirs, files in os.walk(path):
+            for name in [*dirs, *files]:
+                full = os.path.join(base, name)
+                found[os.path.relpath(full, path)] = entry(full)
+    return found
+
+
+def stored(path, digest):
+    return Path(path) / "objects" / digest[:2] / digest
+
+
+def recorded_estimate(path):
+    document = json.loads((Path(path) / "evictable.json").read_text())
+    return sourcestore.Estimate(document["bytes"], document["inodes"])
+
+
+class Crash(Exception):
+    """A holder of the store's lock that dies at a point of its change."""
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        self.site.enable_source_store()
+        self.site.control_time()
+        self.ctx = self.load()
+        self.path = None
+
+    def load(self, root=None):
+        return self.site.context(root or self.site.root, config.load(self.site.root))
+
+    def configure(self, path, image_store=None):
+        """Name another source store path (and image store) in server.toml."""
+        text = self.site.toml.replace(json.dumps(str(self.site.source_store)), json.dumps(str(path)))
+        if image_store is not None:
+            text = text.replace(json.dumps(str(self.site.image_store)), json.dumps(str(image_store)))
+        (self.site.root / "server.toml").write_text("source_store_enabled = true\n" + text)
+        self.ctx = self.load()
+
+    def make(self):
+        found = sourcestore.create(self.ctx)
+        self.assertIsInstance(found, Path)
+        self.path = found
+        return found
+
+    def fs(self):
+        return self.ctx.device(self.path)
+
+    def other_root(self):
+        """The root of another progon-server of the same user."""
+        root = Path(tempfile.mkdtemp(prefix="progon-other-root-")).resolve()
+        self.addCleanup(shutil.rmtree, root, True)
+        return root
+
+    def grant(self, gid, state="offered", deadline_in=900, root=None):
+        """The open marker and the record of a grant (of the site's root by default): (marker, record path)."""
+        root = root or self.site.root
+        store.ensure_layout(root)
+        marker = store.open_path(root, gid)
+        marker.touch()
+        record = store.grant_path(root, gid)
+        record.write_text(json.dumps({"grant_id": gid, "state": state,
+                                      "activation_deadline": store.iso(self.site.clock.now + deadline_in)}))
+        return marker, record
+
+    def op(self, gid, op, kind="ask", root=None):
+        root = root or self.site.root
+        marker = store.open_path(root, gid)
+        record = store.grant_path(root, gid)
+        if not marker.exists():
+            marker, record = self.grant(gid, root=root)
+        return sourcestore.op_begin(self.ctx, root, gid, op, kind, marker, record)
+
+    def put(self, name, op, data, pin=False):
+        sourcestore.incoming_begin(self.ctx, name, op)
+        return sourcestore.receive(self.ctx, name, op, sha(data), len(data), io.BytesIO(data), pin=pin)
+
+    def code(self, call, *arguments, **options):
+        with self.assertRaises(ProgonError) as caught:
+            call(*arguments, **options)
+        return caught.exception.code
+
+
+class FitnessTest(StoreTest):
+    def unusable_cases(self):
+        """(name, store path, image store or None, root, expected reason, patch or None): every unusable kind."""
+        base = self.site.source_store.parent
+        root = self.site.root
+        cases = []
+
+        def directory(path, mode=0o700, mark=MARK):
+            path.mkdir(parents=True, exist_ok=True)
+            os.chmod(path, mode)
+            if mark is not None:
+                (path / "format").write_bytes(mark)
+            return path
+
+        a_file = base / "file"
+        a_file.write_bytes(b"not a store")
+        cases.append(("not_directory", a_file, None, root, "not_directory", None))
+        cases.append(("owner", directory(base / "owner"), None, root, "owner",
+                      mock.patch("os.getuid", return_value=os.getuid() + 1)))
+        cases.append(("mode", directory(base / "mode", 0o770), None, root, "mode", None))
+        cases.append(("no_marker", directory(base / "empty", mark=None), None, root, "no_marker", None))
+        cases.append(("format", directory(base / "format", mark=b"progon-source-store 2\n"), None, root, "format",
+                      None))
+        cases.append(("inside the root", directory(root / "inner"), None, root, "overlap", None))
+        holder = directory(base / "holder")
+        cases.append(("holding the root", holder, None, holder / "root", "overlap", None))
+        cases.append(("the root's workdirs", directory(root / "runs"), None, root, "overlap", None))
+        cases.append(("inside the grants' workdirs", directory(root / "runs" / "x"), None, root, "overlap", None))
+        cases.append(("the grants' records", directory(root / "state" / "grants"), None, root, "overlap", None))
+        cases.append(("inside the grants' records", directory(root / "state" / "grants" / "x"), None, root, "overlap",
+                      None))
+        cases.append(("holding the grants' records", directory(root / "state"), None, root, "overlap", None))
+        images = directory(base / "images")
+        cases.append(("inside the image store", directory(images / "sources"), images, root, "overlap", None))
+        holding_images = directory(base / "holding-images")
+        cases.append(("holding the image store", holding_images, holding_images / "images", root, "overlap", None))
+        unreadable = directory(base / "unreadable")
+        real_lstat = os.lstat
+
+        def lstat(name, *args, **kwargs):
+            if os.fspath(name) == str(unreadable):
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(name))
+            return real_lstat(name, *args, **kwargs)
+        cases.append(("unavailable", unreadable, None, root, "unavailable", mock.patch("os.lstat", lstat)))
+        return cases
+
+    def test_an_absent_path_is_absent_and_each_unusable_kind_has_its_reason(self):
+        self.assertIsInstance(sourcestore.check(self.ctx.config, self.site.root), sourcestore.Absent)
+        for name, path, images, root, reason, patch in self.unusable_cases():
+            with self.subTest(case=name):
+                self.configure(path, images)
+                with patch or contextlib.nullcontext():
+                    found = sourcestore.check(self.ctx.config, root)
+                self.assertIsInstance(found, sourcestore.Unusable)
+                self.assertEqual(found.reason, reason)
+
+    def test_no_function_changes_an_unusable_path(self):
+        name = sourcestore.op_name(self.site.root, GID_A, "op1")
+        data = b"content"
+        for case, path, images, root, reason, patch in self.unusable_cases():
+            with self.subTest(case=case):
+                self.configure(path, images)
+                ctx = self.load(root)
+                before = snapshot(path)
+                fs = os.lstat(path).st_dev
+                with patch or contextlib.nullcontext():
+                    self.assertIsInstance(sourcestore.create(ctx), sourcestore.Unusable)
+                    self.assertEqual(self.code(sourcestore.receive, ctx, name, "op1", sha(data), len(data),
+                                               io.BytesIO(data)), "source_store_unavailable")
+                    self.assertEqual(self.code(sourcestore.pin, ctx, name, "op1", [sha(data)]),
+                                     "source_store_unavailable")
+                    self.assertEqual(sourcestore.estimate(ctx, fs), sourcestore.Estimate(0, 0))
+                    self.assertEqual(sourcestore.evict_lru(ctx, 10 ** 12, 10 ** 6), sourcestore.Evicted(0, 0))
+                self.assertEqual(snapshot(path), before)
+
+
+class CreateTest(StoreTest):
+    def test_the_store_is_made_at_an_absent_path_with_its_parents_and_mark(self):
+        path = self.site.source_store.parent / "a" / "b" / "store"
+        self.configure(path)
+        self.assertEqual(self.make(), path)
+        for directory in (path, path.parent, path.parent.parent):
+            self.assertEqual(stat.S_IMODE(os.lstat(directory).st_mode), 0o700, directory)
+        self.assertEqual((path / "format").read_bytes(), MARK)
+        self.assertEqual(os.listdir(path.parent), ["store"])
+        self.assertEqual(sourcestore.check(self.ctx.config, self.site.root), path)
+
+    def test_two_creations_at_once_give_one_store_and_leave_no_temporary_directory(self):
+        real_rename = os.rename
+        inner = []
+        raced = []
+
+        def racing(source, target, *args, **kwargs):
+            if not raced:
+                raced.append(True)
+                inner.append(sourcestore.create(self.ctx))  # the other creation runs to its end in between
+            return real_rename(source, target, *args, **kwargs)
+
+        with mock.patch("os.rename", racing):
+            outer = sourcestore.create(self.ctx)
+        self.assertEqual(outer, self.site.source_store)
+        self.assertEqual(inner, [self.site.source_store])
+        self.assertEqual(os.lstat(outer).st_ino, os.lstat(inner[0]).st_ino)
+        self.assertEqual(os.listdir(self.site.source_store.parent), ["store"])
+        self.assertEqual((outer / "format").read_bytes(), MARK)
+
+    def test_an_existing_unusable_path_is_not_made_again(self):
+        self.site.source_store.mkdir(mode=0o700)
+        inode = os.lstat(self.site.source_store).st_ino
+        found = sourcestore.create(self.ctx)
+        self.assertIsInstance(found, sourcestore.Unusable)
+        self.assertEqual(found.reason, "no_marker")
+        self.assertEqual(os.listdir(self.site.source_store), [])
+        self.assertEqual(os.lstat(self.site.source_store).st_ino, inode)
+
+
+class ReceiveTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.name = self.op(GID_A, "op1")
+
+    def test_a_checked_content_is_stored_read_only(self):
+        data = b"hello, store"
+        self.assertTrue(self.put(self.name, "op1", data))
+        target = stored(self.path, sha(data))
+        self.assertEqual(target.read_bytes(), data)
+        self.assertEqual(stat.S_IMODE(os.lstat(target).st_mode), 0o400)
+        self.assertEqual(os.listdir(self.path / "incoming" / self.name), [])
+
+    def test_a_content_that_does_not_match_its_hash_or_size_is_refused_and_not_stored(self):
+        sourcestore.incoming_begin(self.ctx, self.name, "op1")
+        data = b"what was sent"
+        cases = [("hash", sha(b"what was announced"), len(data)), ("longer", sha(data), len(data) - 1),
+                 ("shorter", sha(data), len(data) + 1)]
+        for case, digest, size in cases:
+            with self.subTest(case=case):
+                self.assertEqual(self.code(sourcestore.receive, self.ctx, self.name, "op1", digest, size,
+                                           io.BytesIO(data)), "source_mismatch")
+                self.assertFalse(os.path.lexists(stored(self.path, digest)))
+                self.assertEqual(os.listdir(self.path / "incoming" / self.name), [])
+        self.assertEqual(list((self.path / "objects").rglob("*")), [])
+
+    def test_a_stored_content_is_never_replaced(self):
+        data = b"kept as it is"
+        self.assertTrue(self.put(self.name, "op1", data))
+        target = stored(self.path, sha(data))
+        inode = os.lstat(target).st_ino
+        self.assertFalse(self.put(self.name, "op1", data))
+        other = self.op(GID_B, "op2")
+        self.assertFalse(self.put(other, "op2", data))
+        self.assertEqual(os.lstat(target).st_ino, inode)
+        self.assertEqual(target.read_bytes(), data)
+
+
+class VerifiedReadTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        self.data = b"the bytes of a file"
+        self.put(self.name, "op1", self.data)
+        self.target = stored(self.path, sha(self.data))
+
+    def test_a_whole_content_is_read_with_its_check(self):
+        self.assertEqual(sourcestore.open_verified(self.ctx, self.name, sha(self.data)), self.data)
+        chunks = []
+        sourcestore.open_verified(self.ctx, self.name, sha(self.data), sink=chunks.append)
+        self.assertEqual(b"".join(chunks), self.data)
+        self.assertEqual(os.listdir(self.path / "quarantine"), [])
+        self.assertTrue(sourcestore.has(self.ctx, sha(self.data)))
+
+    def test_a_changed_content_goes_to_quarantine_and_is_missing(self):
+        os.chmod(self.target, 0o600)
+        self.target.write_bytes(b"THE BYTES OF A FILE")
+        self.assertEqual(self.code(sourcestore.open_verified, self.ctx, self.name, sha(self.data)), "source_missing")
+        self.assertTrue((self.path / "quarantine" / ("%s-%s" % (self.name, sha(self.data)))).is_file())
+        self.assertFalse(os.path.lexists(self.target))
+        self.assertFalse(sourcestore.has(self.ctx, sha(self.data)))
+
+
+class PinTest(StoreTest):
+    def test_the_estimate_follows_every_change_and_a_content_pinned_twice_needs_both_unpinned(self):
+        self.make()
+        first, second = b"x" * 5000, b"y" * 10
+        a = self.op(GID_A, "opa")
+        b = self.op(GID_B, "opb")
+        self.put(a, "opa", first)
+        self.assertEqual(fact(self.path).inodes, 1)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.put(a, "opa", second)
+        self.assertEqual(fact(self.path).inodes, 2)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(first)]), [])
+        self.assertEqual(os.lstat(stored(self.path, sha(first))).st_nlink, 2)
+        self.assertEqual(fact(self.path).inodes, 1)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.assertEqual(sourcestore.pin(self.ctx, b, "opb", [sha(first)]), [])
+        self.assertEqual(os.lstat(stored(self.path, sha(first))).st_nlink, 3)
+        sourcestore.unpin(self.ctx, a)
+        self.assertEqual(os.lstat(stored(self.path, sha(first))).st_nlink, 2)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6)
+        self.assertTrue(stored(self.path, sha(first)).is_file())
+        self.assertFalse(os.path.lexists(stored(self.path, sha(second))))
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        sourcestore.unpin(self.ctx, b)
+        self.assertEqual(fact(self.path).inodes, 1)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs() + 1), sourcestore.Estimate(0, 0))
+
+    def test_a_content_the_store_lacks_is_not_pinned(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        self.put(a, "opa", b"there")
+        missing = sha(b"not there")
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(b"there"), missing]), [missing])
+        self.assertEqual(os.listdir(self.path / "pins" / a), [sha(b"there")])
+
+
+class DeadOperationTest(StoreTest):
+    """Operation A of the site's root pins `both` and `own`; the live operation B of another root pins `both` and
+    `other`."""
+
+    def arrange(self):
+        self.make()
+        self.both, self.own, self.other = b"b" * 5000, b"o" * 6000, b"x" * 7000
+        self.a = self.op(GID_A, "opa")
+        other = self.other_root()
+        self.grant(GID_B, deadline_in=10 ** 6, root=other)
+        self.b = self.op(GID_B, "opb", root=other)
+        for data in (self.both, self.own, self.other):
+            self.put(self.a, "opa", data)
+        sourcestore.pin(self.ctx, self.a, "opa", [sha(self.both), sha(self.own)])
+        sourcestore.pin(self.ctx, self.b, "opb", [sha(self.both), sha(self.other)])
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+
+    def own_blocks(self):
+        return os.lstat(stored(self.path, sha(self.own))).st_blocks * 512
+
+    def test_the_pins_of_a_dead_operation_are_evictable_at_once_as_after_gc(self):
+        deaths = {
+            "activation deadline passed": lambda: self.site.clock.advance(901),
+            "tombstone": lambda: sourcestore.op_tombstone(self.ctx, self.a),
+            "open marker gone": lambda: store.open_path(self.site.root, GID_A).unlink(),
+            "grant released": lambda: self.grant(GID_A, state="released"),
+        }
+        for death, kill in deaths.items():
+            with self.subTest(death=death):
+                self.setUp()
+                self.arrange()
+                kill()
+                found = sourcestore.estimate(self.ctx, self.fs())
+                self.assertEqual(found, sourcestore.Estimate(self.own_blocks(), 1))
+                self.assertFalse(os.path.lexists(self.path / "pins" / self.a))
+                sourcestore.unpin(self.ctx, self.a)  # what gc does with the pins of an operation that ended
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), found)
+                self.assertEqual(os.lstat(stored(self.path, sha(self.both))).st_nlink, 2)
+                self.assertEqual(os.lstat(stored(self.path, sha(self.other))).st_nlink, 2)
+
+    def test_an_unreadable_grant_record_keeps_the_pins(self):
+        self.arrange()
+        store.grant_path(self.site.root, GID_A).write_text("{not json")
+        self.site.clock.advance(901)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+        self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
+
+
+class ConservativeOrderTest(StoreTest):
+    def arrange(self):
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        self.data = b"c" * 5000
+        self.put(self.name, "op1", b"d" * 9000)
+
+    def mutations(self):
+        """(name, arrange, change, the call of the change on the disk)."""
+        def unpinned():
+            self.put(self.name, "op1", self.data)
+
+        def pinned():
+            unpinned()
+            sourcestore.pin(self.ctx, self.name, "op1", [sha(self.data)])
+
+        return [
+            ("pin", unpinned, lambda: sourcestore.pin(self.ctx, self.name, "op1", [sha(self.data)]), "os.link"),
+            ("unpin", pinned, lambda: sourcestore.unpin(self.ctx, self.name), "os.unlink"),
+            ("evict", unpinned, lambda: sourcestore.evict_lru(self.ctx, 1, 0), "os.unlink"),
+            ("receive", lambda: sourcestore.incoming_begin(self.ctx, self.name, "op1"),
+             lambda: sourcestore.receive(self.ctx, self.name, "op1", sha(self.data), len(self.data),
+                                         io.BytesIO(self.data)), "os.link"),
+        ]
+
+    @staticmethod
+    def crash(point, disk_call):
+        """A patch that makes the change die at `point`."""
+        if point in ("estimate before", "estimate after"):
+            real = sourcestore._write_estimate
+
+            def write_estimate(*args, **kwargs):
+                if point == "estimate after":
+                    real(*args, **kwargs)
+                raise Crash(point)
+            return mock.patch.object(sourcestore, "_write_estimate", write_estimate)
+        real_call = getattr(os, disk_call.split(".")[1])
+
+        def on_disk(*args, **kwargs):
+            if point == "disk after":
+                real_call(*args, **kwargs)
+            raise Crash(point)
+        return mock.patch(disk_call, on_disk)
+
+    def test_a_change_that_dies_at_any_point_leaves_no_more_than_the_fact_and_the_next_holder_counts_it(self):
+        for mutation, arrange, change, disk_call in self.mutations():
+            for point in ("estimate before", "estimate after", "disk before", "disk after"):
+                with self.subTest(mutation=mutation, point=point):
+                    self.setUp()
+                    self.arrange()
+                    arrange()
+                    with self.crash(point, disk_call), self.assertRaises(Crash):
+                        change()
+                    left, now = recorded_estimate(self.path), fact(self.path)
+                    self.assertLessEqual(left.bytes, now.bytes)
+                    self.assertLessEqual(left.inodes, now.inodes)
+                    self.assertTrue((self.path / "busy").exists())
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), now)
+                    self.assertFalse((self.path / "busy").exists())
+
+    def test_a_store_made_again_while_the_lock_was_waited_for_is_locked_anew(self):
+        self.make()
+        fs = self.fs()
+        old_lock = os.open(self.path / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+        old_lock_open = [True]
+        self.addCleanup(lambda: os.close(old_lock) if old_lock_open[0] else None)
+        fcntl.flock(old_lock, fcntl.LOCK_EX)
+        data = b"in the new store" * 400
+
+        def remake(now):
+            if not old_lock_open[0]:
+                return
+            self.site.on_sleep = None
+            os.rename(self.path, self.path.with_name("store.gone"))
+            self.make()
+            name = self.op(GID_A, "op1")
+            self.put(name, "op1", data)
+            os.close(old_lock)  # the old store's holder lets go only now
+            old_lock_open[0] = False
+        self.site.on_sleep = remake
+        found = sourcestore.estimate(self.ctx, fs)
+        self.assertFalse(old_lock_open[0])
+        self.assertEqual(found, fact(self.path))
+        self.assertEqual(found.inodes, 1)
+
+
+class LockWaitTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.put(self.op(GID_A, "op1"), "op1", b"e" * 5000)
+        self.holder = os.open(self.path / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+        self.held = [True]
+        self.addCleanup(self.release)
+        fcntl.flock(self.holder, fcntl.LOCK_EX)
+
+    def release(self):
+        if self.held[0]:
+            os.close(self.holder)
+            self.held[0] = False
+
+    def test_a_lock_held_past_two_seconds_gives_zero_after_two_seconds(self):
+        start = self.site.clock.now
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+        self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
+
+    def test_a_lock_let_go_after_one_point_nine_seconds_gives_the_estimate(self):
+        start = self.site.clock.now
+
+        def let_go(now):
+            if now - start >= 1.9 - 1e-9:
+                self.release()
+        self.site.on_sleep = let_go
+        found = sourcestore.estimate(self.ctx, self.fs())
+        self.assertFalse(self.held[0])
+        self.assertEqual(found, fact(self.path))
+        self.assertEqual(found.inodes, 1)
+        self.assertLess(self.site.clock.now - start, 2.0)
+
+
+class EvictTest(StoreTest):
+    """A pinned content, the oldest, then a, b, c, d by their last use."""
+
+    def arrange(self):
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        contents = {"pinned": b"p" * 5000, "a": b"a" * 5000, "b": b"b" * 9000, "c": b"c" * 13000,
+                    "d": b"d" * 17000}
+        self.shas = {key: sha(data) for key, data in contents.items()}
+        for when, (key, data) in enumerate(contents.items()):
+            self.put(self.name, "op1", data)
+            moment = 1_000_000 + 100 * when
+            os.utime(stored(self.path, self.shas[key]), (moment, moment))
+        sourcestore.pin(self.ctx, self.name, "op1", [self.shas["pinned"]])
+
+    def blocks(self, key):
+        return os.lstat(stored(self.path, self.shas[key])).st_blocks * 512
+
+    def left(self):
+        return {key for key, digest in self.shas.items() if os.path.lexists(stored(self.path, digest))}
+
+    def test_eviction_takes_the_least_recently_used_until_each_need_is_met(self):
+        needs = {
+            "bytes only": (lambda: (self.blocks("a") + 1, 0), {"a", "b"}),
+            "inodes only": (lambda: (0, 3), {"a", "b", "c"}),
+            "both, inodes beyond the bytes": (lambda: (1, 2), {"a", "b"}),
+            "both, bytes beyond the inodes": (lambda: (self.blocks("a") + self.blocks("b") + 1, 1), {"a", "b", "c"}),
+        }
+        for case, (need, removed) in needs.items():
+            with self.subTest(case=case):
+                self.setUp()
+                self.arrange()
+                wanted_bytes, wanted_inodes = need()
+                expected_bytes = sum(self.blocks(key) for key in removed)
+                found = sourcestore.evict_lru(self.ctx, wanted_bytes, wanted_inodes)
+                self.assertEqual(found, sourcestore.Evicted(expected_bytes, len(removed)))
+                self.assertEqual(self.left(), {"pinned", "a", "b", "c", "d"} - removed)
+                self.assertEqual(json.loads((self.path / "evicted.json").read_text()),
+                                 {"files": len(removed), "bytes": expected_bytes})
+
+    def test_a_pinned_content_is_never_evicted_and_evicted_json_adds_up(self):
+        self.arrange()
+        first = sourcestore.evict_lru(self.ctx, 1, 1)
+        second = sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6)
+        self.assertEqual(self.left(), {"pinned"})
+        self.assertEqual(json.loads((self.path / "evicted.json").read_text()),
+                         {"files": first.files + second.files, "bytes": first.bytes + second.bytes})
+        self.assertEqual(first.files + second.files, 4)
+
+
+class FenceTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        sourcestore.incoming_begin(self.ctx, self.name, "op1")
+        self.data = b"fenced"
+        self.put(self.op(GID_B, "op2"), "op2", b"already there")
+
+    def nothing_new(self):
+        self.assertFalse(os.path.lexists(stored(self.path, sha(self.data))))
+        incoming = self.path / "incoming" / self.name
+        self.assertEqual(os.listdir(incoming) if incoming.exists() else [], [])
+        pins = self.path / "pins" / self.name
+        self.assertEqual(os.listdir(pins) if pins.exists() else [], [])
+
+    def changes(self, op):
+        return [
+            ("receive", lambda: sourcestore.receive(self.ctx, self.name, op, sha(self.data), len(self.data),
+                                                    io.BytesIO(self.data))),
+            ("receive and pin", lambda: sourcestore.receive(self.ctx, self.name, op, sha(self.data), len(self.data),
+                                                            io.BytesIO(self.data), pin=True)),
+            ("pin", lambda: sourcestore.pin(self.ctx, self.name, op, [sha(b"already there")])),
+        ]
+
+    def test_no_change_goes_through_for_another_operation(self):
+        for change, call in self.changes("another"):
+            with self.subTest(change=change):
+                self.assertEqual(self.code(call), "source_stale")
+                self.nothing_new()
+
+    def test_no_change_goes_through_for_a_tombstone(self):
+        sourcestore.op_tombstone(self.ctx, self.name)
+        for change, call in self.changes("op1"):
+            with self.subTest(change=change):
+                self.assertEqual(self.code(call), "source_stale")
+                self.nothing_new()
+
+    def test_an_operation_that_ends_while_its_content_is_copied_stores_and_pins_nothing(self):
+        for pin in (False, True):
+            with self.subTest(pin=pin):
+                self.setUp()
+                os.mkdir(self.path / "pins" / self.name, 0o700)  # as source-ask leaves it
+                ctx, name = self.ctx, self.name
+
+                class Ending(io.BytesIO):
+                    def read(self, *args):
+                        sourcestore.op_tombstone(ctx, name)  # the store's lock is not held while the bytes are copied
+                        return super().read(*args)
+                self.assertEqual(self.code(sourcestore.receive, self.ctx, self.name, "op1", sha(self.data),
+                                           len(self.data), Ending(self.data), pin=pin), "source_stale")
+                self.nothing_new()
+
+    def test_a_removed_incoming_directory_is_not_made_again(self):
+        shutil.rmtree(self.path / "incoming" / self.name)
+        self.assertEqual(self.code(self.changes("op1")[0][1]), "source_stale")
+        self.assertFalse(os.path.lexists(self.path / "incoming" / self.name))
+        self.nothing_new()
+
+
+class LastUseTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        self.data = b"used" * 2000
+        self.put(self.name, "op1", self.data)
+
+    def mtime(self, path):
+        return os.lstat(path).st_mtime
+
+    def test_touch_sets_the_content_and_last_use_to_now(self):
+        self.site.clock.advance(3600)
+        sourcestore.touch(self.ctx, [sha(self.data)])
+        self.assertAlmostEqual(self.mtime(stored(self.path, sha(self.data))), self.site.clock.now, delta=1e-3)
+        self.assertAlmostEqual(self.mtime(self.path / "last_use"), self.site.clock.now, delta=1e-3)
+
+    def test_a_new_operation_sets_last_use(self):
+        self.site.clock.advance(7200)
+        self.op(GID_B, "op2")
+        self.assertAlmostEqual(self.mtime(self.path / "last_use"), self.site.clock.now, delta=1e-3)
+
+    def test_removing_the_last_content_leaves_last_use(self):
+        used = self.mtime(self.path / "last_use")
+        self.site.clock.advance(3600)
+        self.assertEqual(sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6).files, 1)
+        self.assertEqual([entry for entry in (self.path / "objects").rglob("*") if entry.is_file()], [])
+        self.assertEqual(self.mtime(self.path / "last_use"), used)
+
+
+class FailureTest(StoreTest):
+    def setUp(self):
+        super().setUp()
+        self.make()
+        self.name = self.op(GID_A, "op1")
+        sourcestore.incoming_begin(self.ctx, self.name, "op1")
+        self.data = b"failing" * 1000
+
+    def receive(self):
+        return sourcestore.receive(self.ctx, self.name, "op1", sha(self.data), len(self.data), io.BytesIO(self.data))
+
+    def test_a_failure_of_the_store_is_source_store_unavailable(self):
+        objects = str(self.path / "objects")
+        real_link, real_listdir = os.link, os.listdir
+
+        def link(source, target, *args, **kwargs):
+            if os.fspath(target).startswith(objects):
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(target))
+            return real_link(source, target, *args, **kwargs)
+
+        def listdir(path="."):
+            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith(objects):
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
+            return real_listdir(path)
+
+        cases = [
+            ("incoming EIO", failing_open(lambda p: "/incoming/" in p, errno.EIO), self.receive),
+            ("objects EACCES on the link", mock.patch("os.link", link), self.receive),
+            ("objects EACCES on the walk", mock.patch("os.listdir", listdir),
+             lambda: sourcestore.evict_lru(self.ctx, 1, 0)),
+            ("ops EIO", failing_open(lambda p: "/ops/" in p, errno.EIO), lambda: self.op(GID_B, "op2")),
+            ("ops EACCES", failing_open(lambda p: "/ops/" in p, errno.EACCES),
+             lambda: sourcestore.op_tombstone(self.ctx, self.name)),
+        ]
+        for case, patch, call in cases:
+            with self.subTest(case=case):
+                with patch:
+                    with self.assertRaises(ProgonError) as caught:
+                        call()
+                self.assertEqual(caught.exception.code, "source_store_unavailable")
+
+
+if __name__ == "__main__":
+    unittest.main()
