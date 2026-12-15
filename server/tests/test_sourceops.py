@@ -4,6 +4,7 @@ its recovery, the feature in `acquire`, the room of every write into the store, 
 container."""
 
 import base64
+import contextlib
 import errno
 import fcntl
 import gzip
@@ -411,8 +412,8 @@ class AskAndPutTest(SourceOpsCase):
         answer = self.asked(entries)
         self.assertEqual(answer["action"], "none")
         sourcestore.evict_lru(self.ctx(self.site), 1 << 40, 1 << 30)
-        self.leave(self.site, 0, 0)  # pressure: a write of another grant short of its line evicts what it may
         pressing = self.site.grant(key="pressing", disk="1")
+        self.leave(self.site, 0, 0)  # pressure: a write of another grant short of its line evicts what it may
         with self.assertRaises(sourceroom.Refused):
             with sourceroom.reserve_write(self.ctx(self.site), pressing["grant_id"], "press", 1 << 40, 0):
                 pass
@@ -891,8 +892,9 @@ class PutEntryTest(SourceRoomCase):
                 seen.append((free_bytes + used - baseline[0][0], free_inodes + used_inodes - baseline[0][1]))
             return real_write(target, *arguments)
         entries = [("main.py", "file", b"print(1)\n")]
-        answer = self.site.ok(self.site.call("source-ask", *self.site.cred(grant), stdin=manifest(entries)))
-        self.assertEqual(answer["action"], "need")
+        with IdleRootTest.headroom(self.site):
+            answer = self.site.ok(self.site.call("source-ask", *self.site.cred(grant), stdin=manifest(entries)))
+        self.assertEqual(answer["action"], "need", answer)
         watching = (mock.patch.object(sourceroom, "ensure", ensure),
                     mock.patch.object(repotree, "_write_file_with_room", first))
         with watching[0], watching[1]:
@@ -955,17 +957,17 @@ class IdleRootTest(SourceRoomCase):
             [payloads(expired + live)[digest] for digest in answer["need"]])))
         site.ok(site.call("release", *site.cred(warm)))
         seconds = config.load(site.root).activation_seconds
-        holder = site.grant(key="expiring", disk="1")
+        holder = site.grant(key="expiring", disk="4")  # its sources are 3 MiB
         self.assertEqual(site.ok(site.call("source-ask", *site.cred(holder), stdin=manifest(expired)))["action"],
                          "none")
         site.clock.advance(seconds // 2)
-        other = site.grant(key="live", disk="1")
+        other = site.grant(key="live", disk="2")
         self.assertEqual(site.ok(site.call("source-ask", *site.cred(other), stdin=manifest(live)))["action"], "none")
-        self.leave(site, FLOOR + 2 * MIB + MIB // 2)  # the reserve, the two grants' budgets and half a MiB
-        before = site.ok(site.call("status"))["room"]["disk_mib"]
+        self.leave(site, FLOOR + 6 * MIB + MIB // 2)  # the reserve, the two grants' budgets and half a MiB
+        before = site.ok(site.call("status", "--owner", "someone"))["room"]["disk_mib"]
         site.clock.advance(seconds // 2 + 1)  # the first grant waits past its activation; its open marker stays
         self.assertTrue(store.open_path(site.root, holder["grant_id"]).exists())
-        after = site.ok(site.call("status"))["room"]["disk_mib"]
+        after = site.ok(site.call("status", "--owner", "someone"))["room"]["disk_mib"]
         blocks = sum(os.lstat(self.obj(digest)).st_blocks * 512 for digest in payloads(expired)) / MIB
         self.assertLess(before, 3)
         self.assertAlmostEqual(after - before, blocks, delta=0.05)
@@ -976,6 +978,19 @@ class IdleRootTest(SourceRoomCase):
 
     def obj(self, digest):
         return sourcestore.object_path(self.site.source_store, digest)
+
+    @staticmethod
+    @contextlib.contextmanager
+    def headroom(site):
+        """Room for the writes of an ask above the line, which counts the grant's own promise too; the disk as it
+        was afterwards."""
+        filesystem = site.filesystem
+        added = filesystem.added_bytes
+        filesystem.added_bytes += 64 * MIB
+        try:
+            yield
+        finally:
+            filesystem.added_bytes = added
 
     def test_the_expired_pins_are_room_at_status_acquire_upload_and_put(self):  # row 86
         for how in ("upload", "source-put"):
@@ -993,12 +1008,14 @@ class IdleRootTest(SourceRoomCase):
                     with mock.patch.object(repotree, "_write_file_with_room", first):
                         site.ok(site.call("upload", *site.cred(grant), stdin=make_tar(entries)))
                 else:
-                    answer = site.ok(site.call("source-ask", *site.cred(grant), stdin=manifest(entries)))
+                    with self.headroom(site):
+                        answer = site.ok(site.call("source-ask", *site.cred(grant), stdin=manifest(entries)))
                     with mock.patch.object(sourcestore, "receive", first):
                         site.ok(site.call("source-put", *site.cred(grant),
                                           stdin=answer["op"].encode() + b"\n" + contents_tar([b"print(1)\n"])))
                 self.assertEqual(len(seen), 1)
-                self.assertNotIn(grant["grant_id"], seen[0])
+                # settled by what was freed: at most what its workdir held already is left of the promise
+                self.assertLessEqual(seen[0].get(grant["grant_id"], (0, 0))[0], sourceroom.BLOCK)
                 self.assertLess(len([d for d in payloads(expired) if self.obj(d).exists()]), 3)
                 digest = sha(live[0][2])
                 self.assertEqual(os.lstat(self.obj(digest)).st_nlink, 2)  # the live pin holds it
@@ -1160,7 +1177,8 @@ class PutOnAFullDiskTest(SourceOpsCase):
             with self.subTest(point):
                 self.setUp()
                 self.make_store(self.site)
-                self.site.ok(self.upload_tree([("previous.txt", "file", b"previous\n")]))  # nothing left unpinned
+                with mock.patch.object(sourceops.Fill, "begin", lambda fill: None):  # no copy of it in the store
+                    self.site.ok(self.upload_tree([("previous.txt", "file", b"previous\n")]))  # nothing left unpinned
                 inode = os.lstat(self.repo()).st_ino
                 answer = self.asked(TREE)
                 workdir = Path(self.record()["workdir"])
@@ -1172,7 +1190,9 @@ class PutOnAFullDiskTest(SourceOpsCase):
                 grant = plain.grant(key="plain", disk="64")
                 plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar([("previous.txt", "file", b"p\n")])))
                 plain_workdir = Path(plain.stored(grant)["workdir"])
-                injected, fired = self.fault(point, errno.ENOSPC, plain_workdir, self.of_upload())
+                # without the store a file's data is not written by os.write: the same OSError of the file instead
+                injected, fired = self.fault("file" if point == "data" else point, errno.ENOSPC, plain_workdir,
+                                             self.of_upload())
                 with injected:
                     expected, expected_document, _ = plain.call("upload", *plain.cred(grant), stdin=make_tar(TREE))
                 fired()
@@ -1255,6 +1275,7 @@ class UseTest(SourceOpsCase):
         keep = config.load(self.site.root).source_keep_seconds
         self.site.clock.advance(keep + 100)  # older than the store keeps an unused content
         entries = [("old.txt", "file", old), ("new.txt", "file", new)]
+        self.grant = self.site.grant(key="after", disk="64")  # the first one waited past its activation
         other = self.site.grant(key="pinning", disk="64")
         self.assertEqual(self.asked([("old.txt", "file", old)], other)["action"], "none")  # a live pin of another
         answer = self.asked(entries)

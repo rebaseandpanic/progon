@@ -43,7 +43,7 @@ class TurnedOffTest(SourceRoomCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(set(grant), ACQUIRE_KEYS)
         self.assertEqual((grant["features"], grant["replayed"]), (FEATURES, False))
-        self.assertEqual(set(site.ok(site.call("status"))), STATUS_KEYS)
+        self.assertEqual(set(site.ok(site.call("status", "--owner", "someone"))), STATUS_KEYS)
         images = self.images()
         self.assertEqual(len(images), 3)
         document = site.ok(site.call("upload", *site.cred(grant), stdin=make_tar([("main.py", "file", b"print(1)\n")])))

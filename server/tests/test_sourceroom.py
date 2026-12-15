@@ -18,7 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import config, diskledger, imagestage, imagestore, preparation, repotree, sourceroom, sourcestore, store
+from progon_server import (config, diskledger, imagestage, imagestore, preparation, repotree, sourceops, sourceroom,
+                           sourcestore, store)
 from progon_server.errors import ProgonError
 from tests.support import MIB, SERVER_TOML, FakeFilesystem, Site, make_tar
 
@@ -451,7 +452,9 @@ class UploadEntryTest(SourceRoomCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(self.records(self.site, "source-claims"),
                          {self.other["grant_id"]: (0, 3), grant["grant_id"]: (0, 2)})
-        _, free_inodes = self.upload_watched(grant)
+        # the fill's own reservation (sourceops.Fill) would evict once more for its portion of 1024 inodes
+        with mock.patch.object(sourceops.Fill, "begin", lambda fill: None):
+            _, free_inodes = self.upload_watched(grant)
         self.assertEqual(free_inodes, 1000 + 3)
         self.assertEqual(len(self.present(self.path, contents)), 1)
         self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})

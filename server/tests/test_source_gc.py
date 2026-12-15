@@ -83,7 +83,8 @@ class ExpiryTest(GcCase):
                 self.setUp()
                 self.site.ok(self.upload_tree([("old.txt", "file", old), ("used.txt", "file", used)]))
                 self.site.clock.advance(KEEP - 100)
-                self.site.ok(self.upload_tree([("used.txt", "file", used)]))  # a use, not a write
+                later = self.site.grant(key="later", disk="64")  # the first one waited past its activation
+                self.site.ok(self.upload_tree([("used.txt", "file", used)], later))  # a use, not a write
                 self.site.clock.advance(200)
                 gone = size(self.obj(sha(old)))
                 if label == "the operator's pass":
@@ -119,6 +120,7 @@ class CeilingTest(GcCase):
         with open(target, "wb") as sparse:
             sparse.truncate(len(zeros))  # 8 MiB declared, next to no blocks
         os.chmod(target, 0o400)
+        os.utime(target, (self.site.clock(), self.site.clock()))  # used now, by the site's clock
         self.configure(max_bytes=self.blocks())
         answer = self.gc()
         self.assertEqual(answer["removed"]["cap"], {"files": 0, "bytes": 0})
@@ -325,6 +327,7 @@ class RootsTest(GcCase):
         old, fresh = b"old\n" * 500, b"fresh\n" * 500
         self.site.ok(self.upload_tree([("old.txt", "file", old)]))
         self.site.clock.advance(1500)
+        self.grant = self.site.grant(key="later", disk="64")  # the first one waited past its activation
         self.site.ok(self.upload_tree([("fresh.txt", "file", fresh)]))
         self.site.clock.advance(10)
         answer = self.gc(disabled)
@@ -376,6 +379,7 @@ class PathChangeTest(GcCase):
         self.assertEqual(self.tree(former), before)
         self.assertFalse(moved.exists())
         self.site.source_store = moved
+        self.grant = self.site.grant(key="later", disk="64")  # the first one expired meanwhile
         self.site.ok(self.upload_tree([("a.txt", "file", b"a\n")]))
         self.site.clock.advance(100 * KEEP)
         self.assertEqual(self.gc()["removed"]["expired"]["files"], 1)

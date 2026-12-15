@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import docker, export, repotree, runs, store
+from progon_server import docker, export, repotree, runs, sourceops, store
 from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
 from tests.support import (IMAGE_PATH, SERVER_TOML, FakeClock, Site, WriteBoundary, failing_open, force_remove,
                            make_tar, option_values)
@@ -315,8 +315,7 @@ class UploadOnAFullDiskTest(SourceRoomCase):
         path = None
         if contents is not None:
             path = self.make_store(site)
-            if contents:
-                self.contents(site, contents)
+            self.preloaded = self.contents(site, contents) if contents else []
         grant = site.grant(disk="16")
         workdir = site.root / "runs" / grant["grant_id"]
         inode = None
@@ -340,7 +339,8 @@ class UploadOnAFullDiskTest(SourceRoomCase):
                     self.assertEqual(document, {"ok": True, "files": 3, "bytes": len(BIG) + 19})
                     self.assertEqual(published_tree(workdir / "repo"), PUBLISHED)
                     self.assertTrue((workdir / "home").is_dir())
-                    self.assertLess(len(list((path / "objects").glob("*/*"))), 3)  # the store made the room
+                    # the store made the room: the contents it held went (the upload's own copies are new ones)
+                    self.assertLess(len(self.present(path, self.preloaded)), 3)
 
     def test_with_nothing_to_evict_the_upload_fails_as_without_the_store(self):
         today = {}
@@ -356,7 +356,9 @@ class UploadOnAFullDiskTest(SourceRoomCase):
             for point in self.POINTS:
                 with self.subTest("nothing to evict", error=errno.errorcode[error], point=point):
                     site = self.make_site()
-                    code, document, workdir, inode, _ = self.upload_with_fault(site, point, error, 0)
+                    # the fill's copies of the files unpacked before the fault would be room to evict
+                    with mock.patch.object(sourceops.Fill, "sink", lambda fill, size: fill._skip(size)):
+                        code, document, workdir, inode, _ = self.upload_with_fault(site, point, error, 0)
                     expected = today[error, "file" if point == "data" else point]  # the same OSError of a file
                     self.assertEqual((code, document["error"]["code"], document["error"].get("details")), expected)
                     if inode is not None:  # the previous sources stay published
@@ -1244,7 +1246,7 @@ class ExportResultsTest(unittest.TestCase):
         def populate(repo, results):
             (repo / "a.txt").write_bytes(b"a")
             (results / "report.xml").write_bytes(b"<testsuite/>")
-        refused = mock.patch.object(runs, "_uploads", side_effect=OSError(28, "No space left on device"))
+        refused = mock.patch.object(repotree, "uploads", side_effect=OSError(28, "No space left on device"))
         code, contents, names, marker, _ = self.run_export(["repo/*.txt"], populate, refused)
         self.assertEqual(code, 0)
         self.assertEqual(contents["report.xml"], b"<testsuite/>")

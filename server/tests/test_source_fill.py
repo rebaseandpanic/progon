@@ -35,8 +35,11 @@ class FillCase(SourceOpsCase):
     def leftovers(self):
         """What of a fill would outlive its upload: (records in ops/, files in incoming/, the grant's write records)."""
         store_path = self.site.source_store
-        ops = sorted(os.listdir(store_path / "ops")) if (store_path / "ops").is_dir() else []
-        incoming = [path for path in (store_path / "incoming").rglob("*")] if (store_path / "incoming").is_dir() else []
+        gid = self.grant["grant_id"]  # the store's own priming operation (make_store) is another grant's
+        ops = sorted(name for name in os.listdir(store_path / "ops") if gid in name) \
+            if (store_path / "ops").is_dir() else []
+        incoming = [path for path in (store_path / "incoming").rglob("*") if gid in str(path)] \
+            if (store_path / "incoming").is_dir() else []
         writes = self.site.image_store / diskledger.SOURCE_WRITES
         records = [name for name in (os.listdir(writes) if writes.is_dir() else []) if self.grant["grant_id"] in name]
         return ops, incoming, records
@@ -145,7 +148,7 @@ class FillTest(FillCase):
         self.site.ok(self.upload_tree(ENTRIES))
         before = self.objects()
         self.site.clock.advance(3600)
-        self.site.ok(self.upload_tree(ENTRIES))
+        self.site.ok(self.upload_tree(ENTRIES, self.site.grant(key="later", disk="64")))  # the first one expired
         now = self.site.clock()
         self.assertEqual(self.objects(), before)  # the same inodes
         for digest in before:
