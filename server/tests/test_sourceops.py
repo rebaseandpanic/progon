@@ -766,7 +766,7 @@ class RecoveryTest(SourceOpsCase):
         self.assertEqual(grant["source_op"]["state"], "published")
         self.assertEqual(grant["uploaded"], {"files": 3, "bytes": 10, "at": store.iso(ctx.now()), "via": "source_store",
                                              "sent_files": 0, "sent_bytes": 0})
-        self.assertEqual([event["kind"] for event in events], ["uploaded"])
+        self.assertEqual([(event["kind"], event["message"]) for event in events], [("uploaded", "3 files, 10 bytes")])
         self.assertEqual(self.record()["source_op"]["state"], "published")  # written at once
         for label, source_op in (("another tree", {"staging_ino": inode + 1, "files": 3, "bytes": 10}),
                                  ("no tree and no inode", {"files": 3, "bytes": 10})):
