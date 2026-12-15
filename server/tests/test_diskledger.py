@@ -93,6 +93,7 @@ class LineTest(LedgerCase):
         self.write("reserves", "broken.json", {"grant_id": "z" * 32})
         (self.store / "reserves" / "garbage.json").write_text("{not json")
         self.assertEqual(diskledger.line(self.store, self.fs, "b" * 32), FLOOR)
+        self.assertEqual(diskledger.pools(self.store, self.fs, self.roots[1]).others_unused, 0)
 
 
 class StrictEntriesTest(unittest.TestCase):
@@ -243,6 +244,12 @@ class StrictLineTest(LedgerCase):
         self.assertEqual(diskledger.line_strict(self.entries(), self.fs, except_gid="c" * 32),
                          (FLOOR + 8 * GIB, diskledger.MIN_FREE_INODES))
 
+    def test_a_reserve_used_past_its_budget_leaves_l_as_the_claims_make_it(self):
+        self.grant(self.roots[1], "b" * 32, 1 * GIB, used=3 * GIB)
+        self.records("c" * 32, self.fs, 2 * GIB, 0, 0, 0, 0)
+        self.assertEqual(diskledger.line_strict(self.entries(), self.fs),
+                         (FLOOR + 2 * GIB, diskledger.MIN_FREE_INODES))  # L above P = floor + 1 GiB
+
     def test_another_filesystems_records_and_dead_writes_are_not_in_the_line(self):
         self.grant(self.roots[0], "a" * 32, 4 * GIB)
         self.records("c" * 32, self.fs + 1, 7 * GIB, 7 * GIB, 70, 7 * GIB, 70)
@@ -278,8 +285,13 @@ class SourceRecordsTest(LedgerCase):
         self.assertEqual(write.parent, self.store / "source-writes")
         self.assertEqual((self.files("reserves"), self.files("claims")), before)
         diskledger.source_write_end(write)
+        diskledger.source_write_end(write)  # gone already: nothing to do
         self.assertEqual(self.files("source-writes"), {})
         self.assertEqual((self.files("reserves"), self.files("claims")), before)
+        for op in ("-op", "op/1", "", 5, None):
+            with self.subTest(op=op):
+                with self.assertRaises(ValueError):
+                    diskledger.source_write_path(self.store, root_a, gid, op)
 
     def test_settle_takes_each_pool_and_resource_apart(self):
         root_a, _ = self.roots
