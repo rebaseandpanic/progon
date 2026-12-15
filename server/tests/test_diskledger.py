@@ -176,6 +176,22 @@ class StrictEntriesTest(unittest.TestCase):
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
         self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
 
+    def test_an_open_grant_whose_reserve_names_a_marker_that_is_gone_is_a_separate_ledger(self):
+        from progon_server import sourceroom
+        reserve = diskledger.reserve_path(self.store, self.root, self.gid)
+        document = json.loads(reserve.read_text())
+        document["marker_path"] = str(self.root / "gone.open")  # the file is there; the reserve it is holds nothing
+        reserve.write_text(json.dumps(document))
+        self.assertTrue(store.open_path(self.root, self.gid).exists())  # the grant is open
+        self.assertEqual(self.unavailable(), "separate")
+        ctx = self.site.context(self.root, self.config)
+        with self.assertRaises(sourceroom.Refused) as refused:
+            with sourceroom.reserve_write(ctx, self.gid, "op1", 4096, 1):
+                self.fail("the write was reserved")
+        self.assertEqual(refused.exception.reason, sourceroom.LEDGER)
+        writes = self.store / diskledger.SOURCE_WRITES
+        self.assertEqual(sorted(writes.glob("*.json")) if writes.is_dir() else [], [])
+
     def test_a_grant_record_that_cannot_be_read_makes_the_ledger_incomplete_and_no_write_is_reserved(self):
         from progon_server import sourceroom
         self.assertTrue(diskledger.reserve_path(self.store, self.root, self.gid).exists())
