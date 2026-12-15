@@ -692,6 +692,60 @@ class ImageStepSourceTest(SourceRoomCase):
     and is short of room evicts the store's contents no pin holds on that filesystem first, settling the grant's claim
     by what was freed as measured; a stopped step evicts nothing of it."""
 
+    def test_free_up_evicts_the_store_then_the_images_while_short_and_stops_without_progress(self):
+        ctx = object()
+
+        def run(free, source, image, images=True):
+            measures, calls = iter(free), []
+
+            def evict_source(*arguments):
+                calls.append(("source",) + arguments)
+                return source
+
+            def evict_images(*arguments):
+                calls.append(("images",) + arguments)
+                return image
+            with mock.patch.object(sourceroom, "measure", lambda *arguments: next(measures)), \
+                    mock.patch.object(sourceroom, "_evict_source", evict_source), \
+                    mock.patch.object(sourceroom, "_evict_images", evict_images):
+                done = sourceroom.free_up(ctx, "g", 7, 100, 10, "proj", images=images)
+            return done, calls
+        self.assertEqual(run([(100, 10)], False, False), (True, []))  # exactly free: nothing evicted
+        self.assertEqual(run([(50, 10), (50, 10), (100, 10)], False, True),
+                         (True, [("source", ctx, "g", 7, 50, 0), ("images", ctx, "g", 7, 100, "proj")]))
+        self.assertEqual(run([(50, 10)], False, True, images=False), (False, [("source", ctx, "g", 7, 50, 0)]))
+
+    def test_a_build_makes_free_its_promise_of_the_store_only_with_a_claim_of_bytes_there(self):
+        site = self.make_site()
+        self.make_store(site)
+        ctx = self.ctx(site)
+        fs = ctx.device(ctx.root)
+        gid = site.grant(key="builder", disk="16")["grant_id"]
+        other = site.grant(key="other", disk="4")["grant_id"]
+        diskledger.publish(ctx.config, site.root, gid, 16 * MIB, 6 * MIB, fs=fs)  # 10 MiB of its budget unused
+        realize = sourceroom.promise_for_image_step(ctx, gid)
+        evicting = contextlib.nullcontext
+        calls = []
+        line = 7 * MIB
+
+        def steps():
+            yield "no claim", fs
+            diskledger.source_claim(site.image_store, site.root, gid, fs, 0, 9)
+            yield "a claim of inodes only", fs
+            diskledger.source_claim(site.image_store, site.root, other, fs, 5 * MIB, 0)
+            yield "another grant's claim", fs
+            diskledger.source_claim(site.image_store, site.root, gid, fs + 1, 3 * MIB, 0)
+            yield "its claim on another filesystem", fs
+            yield "a filesystem without the store", fs + 1
+        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments: calls.append(arguments)):
+            for label, where in steps():
+                with self.subTest(label):
+                    realize(where, site.root, line, evicting)
+                    self.assertEqual(calls, [])
+            diskledger.source_claim(site.image_store, site.root, gid, fs, 3 * MIB, 0)
+            realize(fs, site.root, line, evicting)
+        self.assertEqual(calls, [(ctx, gid, fs, site.root, line + 10 * MIB, evicting)])
+
     def test_an_image_step_short_of_room_evicts_the_source_store_before_any_upload(self):
         for stopped in (False, True):
             with self.subTest(stopped=stopped):
