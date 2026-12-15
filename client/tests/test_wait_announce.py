@@ -2,6 +2,7 @@
 goes, the retry without it after `invalid_arguments`, its withdrawal at the end of the wait, and that none of it
 changes the search, the host memory or the run."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -638,6 +639,7 @@ class HostFake(FakeServer):
 
 
 WAITING_SPEC = dict(BASE_SPEC, quota_wait_seconds=600)
+POLLED_LINE = re.compile(r"^\s*\| <time> vm\d+ status: ")
 
 
 class RunTest(OutcomeCase):
@@ -649,6 +651,20 @@ class RunTest(OutcomeCase):
         return HostFake(None, replies, {"h1": vm1 or [busy(features)],
                                         "h2": vm2 or [busy(features), busy(features), roomy(features)]},
                         images=images, on_withdraw=on_withdraw)
+
+    def steady(self, events):
+        """The run's lines with each round's `status` lines in VM order: the VMs are polled at once, so the order in
+        which their answers are logged is not the run's."""
+        lines, polled = [], []
+        for line in self.lines(events) + [None]:
+            if line is not None and POLLED_LINE.match(line):
+                polled.append(line)
+                continue
+            lines += sorted(polled)
+            polled = []
+            if line is not None:
+                lines.append(line)
+        return lines
 
     def waited(self, events):
         [report] = self.reports(events)
@@ -671,16 +687,16 @@ class RunTest(OutcomeCase):
             self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
             self.assertEqual({tuple(args) for _, args, _ in fake.withdrawals},
                              {("--owner", "agent", "--wait-withdraw", RUN_HASH)})
-            self.assertEqual((code, self.lines(events), self.waited(events)),
-                             (control_code, self.lines(control), self.waited(control)))
+            self.assertEqual((code, self.steady(events), self.waited(events)),
+                             (control_code, self.steady(control), self.waited(control)))
             self.assertEqual(self.waited(control), "20")
             hung = True
             fake = self.fake(NEW, on_withdraw=lambda name: (go.wait(30), ok())[1])
             code, events, _, _ = self.run_case(None, spec=WAITING_SPEC, fake=fake)
             self.assertIn("start", fake.order)
             self.assertFalse(any(step.startswith("withdrawn") for step in fake.order))  # still held after the run
-            self.assertEqual((code, self.lines(events), self.waited(events)),
-                             (control_code, self.lines(control), self.waited(control)))
+            self.assertEqual((code, self.steady(events), self.waited(events)),
+                             (control_code, self.steady(control), self.waited(control)))
         self.assertEqual(joins, [10, 10, 10])
 
     def test_the_time_of_a_retry_is_part_of_the_wait_and_of_what_is_left_of_it(self):
@@ -704,8 +720,8 @@ class RunTest(OutcomeCase):
                                                     fake=self.fake(OLD, vm2=[busy(OLD)]))
         fake = self.fake(NEW, vm2=[busy()])
         code, events, _, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25), fake=fake)
-        self.assertEqual((code, self.lines(events), self.reports(events)),
-                         (control_code, self.lines(control), []))
+        self.assertEqual((code, self.steady(events), self.reports(events)),
+                         (control_code, self.steady(control), []))
         self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
         self.assertEqual([kind for _, kind in fake.calls][-2:], ["withdraw", "withdraw"])
 
