@@ -281,6 +281,11 @@ class AskAndPutTest(SourceOpsCase):
             "hard link": [("a.txt", "file", b"a"), ("b.txt", "hardlink", "a.txt")],
             "through a link": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
             "a file named as the tree": [(".", "file", b"x")],
+            "a directory in place of a file": [("f", "file", b"x"), ("f", "dir", None)],
+            "a chain of links out": [("sub", "dir", None), ("sub/b", "symlink", ".."),
+                                     ("sub/a", "symlink", "b/../../outside.txt")],
+            "a long parent path": [("../" + "x" * 300, "file", b"x")],
+            "a long hard link": [("a.txt", "file", b"a"), ("y" * 300, "hardlink", "a.txt")],
             "the tree, then a parent": [(".", "dir", None), ("../escape.txt", "file", b"x")],
             "the tree as a link": [("./", "symlink", "elsewhere")],
         }
@@ -290,7 +295,8 @@ class AskAndPutTest(SourceOpsCase):
                 items = [(name, type_codes.get(kind, kind), payload) for name, kind, payload in entries]
                 code, document, _ = self.ask(items)
                 expected, expected_document, _ = self.upload_tree(entries)
-                self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                                 (expected, expected_document["error"]["code"], expected_document["error"]["details"]))
                 self.assertIn(document["error"]["code"], ("unsafe_archive", "unsafe_path"))
                 self.nothing_begun()
         # a link in place of a directory fails as the writer's unlink of the directory does in upload
@@ -328,6 +334,8 @@ class AskAndPutTest(SourceOpsCase):
         itself = [(".", "dir", None), ("a.txt", "file", b"a\n"), ("./", "dir", None), ("sub", "dir", None)]
         answer = self.asked(itself)
         self.assertEqual((answer["action"], answer["need"]), ("need", [sha(b"a\n")]))
+        self.assertEqual(self.site.ok(self.put(answer["op"], [b"a\n"]))["files"], 1)  # and so is the put's tree
+        self.assertEqual(published_tree(self.repo()), {"a.txt": ("file", b"a\n", False), "sub": ("dir",)})
 
     def test_each_field_of_a_manifest_entry_is_checked_and_a_name_or_link_may_come_in_base64(self):
         good = {"p": "a.txt", "t": "f", "h": "1" * 64, "s": 1, "x": False}
@@ -433,13 +441,20 @@ class AskAndPutTest(SourceOpsCase):
         entries = [("a.txt", "file", b"a\n")]
         for label, name, data in (("manifest not gzip", "manifest.gz", b"junk"),
                                   ("need not a list", "need.json", b"{}"),
-                                  ("need beyond the manifest", "need.json", json.dumps(["1" * 64]).encode())):
+                                  ("need beyond the manifest", "need.json", json.dumps(["1" * 64]).encode()),
+                                  ("need gone", "need.json", None)):
             with self.subTest(label):
                 answer = self.asked(entries)
                 staging = store.uploads_dir(self.site.root, self.grant["grant_id"]) / ("source-" + answer["op"])
-                (staging / name).write_bytes(data)
+                if data is None:
+                    os.unlink(staging / name)
+                else:
+                    (staging / name).write_bytes(data)
                 code, document, _ = self.put(answer["op"], [b"a\n"])
                 self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+                self.assertEqual(document["error"]["details"],
+                                 {"operation": sourcestore.op_name(self.site.root, self.grant["grant_id"],
+                                                                   answer["op"])})
                 self.assertFalse(self.repo().exists())
 
     def test_a_put_overtaken_by_another_ask_while_it_builds_publishes_nothing(self):
@@ -789,6 +804,18 @@ class EndOfOperationTest(SourceOpsCase):
 
     ENTRIES = [("a.txt", "file", b"a\n")]
 
+    def test_an_uploads_own_operation_listed_first_stays_and_the_asked_one_after_it_ends(self):
+        answer = self.asked(self.ENTRIES)
+        ctx, root, gid = self.ctx(self.site), self.site.root, self.grant["grant_id"]
+        fill = sourcestore.fill_begin(ctx, root, gid, "0", store.open_path(root, gid), store.grant_path(root, gid),
+                                      os.getpid(), self.site.process_ticks(os.getpid()))
+        asked = sourcestore.op_name(root, gid, answer["op"])
+        self.assertLess(fill, asked)  # listed first
+        self.asked([("b.txt", "file", b"b\n")])
+        ops = self.site.source_store / "ops"
+        self.assertTrue((ops / (fill + ".json")).exists())  # an upload's own ends with its upload
+        self.assertFalse((ops / (asked + ".json")).exists())
+
     def begin_writer(self, ticks=None, ignore_term=True):
         """An operation asked for, with a living writer process recorded as its writer: (answer, name, process)."""
         self.warm([("kept.txt", "file", b"kept\n")])
@@ -931,6 +958,15 @@ class SlowPutTest(SourceOpsCase):
         self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
         self.assertEqual(published_tree(self.repo()), published(other))
         self.assertFalse(self.obj(sha(bytes(range(256)) * 800)).exists())
+
+    def test_a_put_under_way_names_its_writer_in_its_operations_record(self):
+        answer, stream, call = self.paused_put()
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        record = json.loads((self.site.source_store / "ops" / (name + ".json")).read_text())
+        stream.resume()
+        self.site.ok(call.result())
+        pid = os.getpid()  # the server runs in the test's process
+        self.assertEqual((record["pid"], str(record["start_ticks"])), (pid, str(self.site.process_ticks(pid))))
 
     def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
         self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))
@@ -1480,7 +1516,7 @@ class WriteRoomTest(SourceOpsCase):
 class PutOnAFullDiskTest(SourceOpsCase):
     """A full disk at a write of the tree of `source-put`: the store's unpinned contents make the room."""
 
-    POINTS = ("data", "file", "previous tree moved aside", "publication after the previous tree moved aside")
+    POINTS = ("tree", "data", "file", "previous tree moved aside", "publication after the previous tree moved aside")
 
     @staticmethod
     def of_put(op):
@@ -1495,6 +1531,9 @@ class PutOnAFullDiskTest(SourceOpsCase):
         """The injection of `error` at `point`; `places` (whether a path lies in the staging tree, whether it is the
         staging tree itself)."""
         inside, publishing = places
+        if point == "tree":  # the staging tree's own directory
+            once = _FailOnce("mkdir", lambda path, kw: publishing(path), error)
+            return once.active(), lambda: self.assertEqual(once.fired, 1)
         if point == "data":
             boundary = WriteBoundary(lambda path: inside(path) and path.endswith("/src/big.bin"),
                                      writes=[("short", 1000), ("error", error)])
@@ -1534,6 +1573,18 @@ class PutOnAFullDiskTest(SourceOpsCase):
                     self.assertNotEqual(os.lstat(self.repo()).st_ino, inode)
                     self.assertLess(len(self.present(path, contents)), 3)
 
+    def test_a_full_disk_at_a_parent_the_tree_makes_for_a_file_evicts_the_store_too(self):
+        path = self.make_store(self.site)
+        contents = self.contents(self.site, 3)
+        answer = self.asked([("deep/a.txt", "file", b"a\n")])  # no entry of its own for `deep`
+        marker = "/source-%s/" % answer["op"]
+        once = _FailOnce("mkdir", lambda target, keywords: marker in target and target.endswith("/deep"), errno.ENOSPC)
+        with once.active():
+            self.site.ok(self.put(answer["op"], [b"a\n"]))
+        self.assertEqual(once.fired, 1)
+        self.assertEqual(published_tree(self.repo()), {"deep": ("dir",), "deep/a.txt": ("file", b"a\n", False)})
+        self.assertLess(len(self.present(path, contents)), 3)
+
     def test_with_nothing_to_evict_the_put_fails_as_upload_does(self):  # row 90
         for point in self.POINTS:
             with self.subTest(point):
@@ -1555,9 +1606,10 @@ class PutOnAFullDiskTest(SourceOpsCase):
                 # without the store a file's data is not written by os.write: the same OSError of the file instead
                 injected, fired = self.fault("file" if point == "data" else point, errno.ENOSPC, plain_workdir,
                                              self.of_upload())
-                with injected:
+                with injected, mock.patch.object(sourceroom, "Room", wraps=sourceroom.Room) as rooms:
                     expected, expected_document, _ = plain.call("upload", *plain.cred(grant), stdin=make_tar(TREE))
                 fired()
+                self.assertEqual(rooms.call_count, 0)  # without the store on its filesystem: no room, no eviction
                 self.assertEqual((code, document["error"]["code"]),
                                  (expected, expected_document["error"]["code"]))
                 self.assertEqual(os.lstat(self.repo()).st_ino, inode)
