@@ -687,7 +687,7 @@ class AskAndPutTest(SourceOpsCase):
         inode = os.lstat(self.repo()).st_ino
         free = self.site.filesystem.free()[0]
         answer = self.asked(entries)
-        self.assertEqual(answer["action"], "published")
+        self.assertEqual((answer["action"], answer["op"]), ("published", self.record()["source_op"]["id"]))
         self.assertEqual({key: answer[key] for key in ("files", "bytes", "sent_files", "sent_bytes")},
                          {key: put[key] for key in ("files", "bytes", "sent_files", "sent_bytes")})
         self.assertEqual(self.operations(), [])
