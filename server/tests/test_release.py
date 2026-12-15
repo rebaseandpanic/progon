@@ -980,7 +980,8 @@ class HistoryLinesTest(unittest.TestCase):
                 lines = history_lines(site.root, grant["grant_id"])
                 self.assertEqual([line["kind"] for line in lines], ["grant"])
                 line = lines[0]
-                self.assertEqual(set(line), set(history.FACT_KEYS) | LINE_KEYS)
+                # a grant acquired without --repository has no `repository` fact
+                self.assertEqual(set(line), set(history.FACT_KEYS) - {"repository"} | LINE_KEYS)
                 stored = site.stored(grant)
                 self.assertEqual((line["end"], line["started"], line["exit_code"], line["fseq"]),
                                  (end, started, exit_code, 1))
