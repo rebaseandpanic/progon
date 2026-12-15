@@ -261,14 +261,14 @@ class RightTest(unittest.TestCase):
         go.set()
         self.assertTrue(done.wait(5))
         self.assertIsNone(waiting.args(vm2))
-        polled = len(pool.of("h2"))
-        vm2.status("agent", announce=waiting, again=lambda: True)  # vm2's next status, in a round that announces
-        self.assertEqual([args for _, args in pool.of("h2")[polled:]], [plain()])
         waiting.withdraw()
         waiting.join(5)
         self.assertEqual(pool.withdrawn(), ["h1"])
         self.assertEqual([args for host, kind, args, _, _ in pool.calls if kind == "withdraw"],
                          [["--owner", "agent", "--wait-withdraw", waiting.key_hash]])
+        polled = len(pool.of("h2"))
+        vm2.status("agent", announce=waiting, again=lambda: True)  # vm2's next status, in a round that announces
+        self.assertEqual([args for _, args in pool.of("h2")[polled:]], [plain()])
 
     def test_a_poll_still_going_on_gives_no_withdrawal(self):
         clock = Clock()
