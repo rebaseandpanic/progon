@@ -177,6 +177,8 @@ def upload(ctx, gid, token, stream):
     try:
         if fill is not None:
             fill.begin()
+            if room is None:  # the fill made the store just now: the tree may evict its copies when the disk is full
+                room = _late_room(ctx, snapshot)
         staging, files, size = _extract_repo(ctx, gid, stream, limit, room, fill)
         if fill is not None:
             fill.end()  # before the publication: the store is filled before repo/ is there
@@ -213,6 +215,16 @@ def _source_room(ctx, grant):
     except (OSError, ProgonError):
         pass  # what is not freed now is freed by the writer when it runs out of room
     return sourceroom.Room(ctx, grant)
+
+
+def _late_room(ctx, grant):
+    """The writer's room once the fill made the store on the root's filesystem (none before the upload): the grant had
+    nothing promised of it, so nothing is made free first; only the eviction when the disk is full applies."""
+    from . import sourceroom
+    try:
+        return sourceroom.Room(ctx, grant) if sourceroom.entry_applies(ctx, grant) else None
+    except OSError:
+        return None
 
 
 def _extract_repo(ctx, gid, stream, limit, room=None, copy=None):
