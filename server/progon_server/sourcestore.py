@@ -150,15 +150,29 @@ def check(config, root):
         return Unusable(path, "not_directory", "the source store is not a directory")
     except OSError as exc:
         return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
+    found = _directory(path, info)
+    if found is not None:
+        return found
+    other = _overlap(real, config, root)
+    if other is not None:
+        return Unusable(path, "overlap", "the source store overlaps %s" % other)
+    return _marked(path, real)
+
+
+def _directory(path, info):
+    """Unusable when `info` (the lstat of the store's resolved path) is not a directory of this user that only it may
+    write, else None."""
     if not stat.S_ISDIR(info.st_mode):
         return Unusable(path, "not_directory", "the source store is not a directory")
     if info.st_uid != os.getuid():
         return Unusable(path, "owner", "the source store belongs to another user")
     if info.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
         return Unusable(path, "mode", "others may write the source store")
-    other = _overlap(real, config, root)
-    if other is not None:
-        return Unusable(path, "overlap", "the source store overlaps %s" % other)
+    return None
+
+
+def _marked(path, real):
+    """`real` when it holds the mark of a source store of this format, else Unusable."""
     try:
         fd = os.open(real / "format", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -198,12 +212,32 @@ def usable(ctx):
     """The store's path, or source_store_unavailable when it is absent or unusable. A caller that reads or writes
     many contents in one pass takes it once and hands it to `has`, `reader` and `receive` as `path`: `check` resolves
     the root's places every time, which costs more than the content's own work."""
-    found = check(ctx.config, ctx.root)
+    return _usable_or_raise(check(ctx.config, ctx.root))
+
+
+def _usable_or_raise(found):
     if isinstance(found, Path):
         return found
     reason = "absent" if isinstance(found, Absent) else found.reason
     message = "the source store is absent" if isinstance(found, Absent) else found.message
     raise ProgonError(UNAVAILABLE, message, {"path": str(found.path), "reason": reason})
+
+
+def _for_change(ctx, path):
+    """The store a change (a write, a quarantine) goes into: `path`, as `usable` gave it to the caller's pass, still a
+    directory of this user with the mark of a store, so a store removed or replaced during the pass is refused as
+    `check` refuses it; the root's places, which do not move during a pass, are not resolved again. Without `path`,
+    `usable` now."""
+    if path is None:
+        return usable(ctx)
+    path = Path(path)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return _usable_or_raise(Absent(path))
+    except OSError as exc:
+        raise _unavailable(path, exc) from None
+    return _usable_or_raise(_directory(path, info) or _marked(path, path))
 
 
 # ---- making the store ----------------------------------------------------------------------------------------------
@@ -293,7 +327,7 @@ def reader(ctx, name, sha, size, path=None):
     """The content `sha` of `size` bytes for operation `name`, to be read once, forward (Reader). One that is not
     there is `source_missing`; one that is not a regular file of that size moves to `quarantine/` and is
     `source_missing` too. `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
-    path = usable(ctx) if path is None else Path(path)
+    path = _for_change(ctx, path)  # a content that is not what it should be moves to quarantine/
     _require_name(name)
     try:
         fd = os.open(object_path(path, sha), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -420,10 +454,11 @@ def _quarantine(ctx, path, name, sha, info):
 
 # ---- use -----------------------------------------------------------------------------------------------------------
 
-def touch(ctx, shas):
+def touch(ctx, shas, path=None):
     """Note a use of the contents `shas` and of the store: their `mtime` and that of `last_use` become now. A
-    content that is not there is passed over."""
-    path = usable(ctx)
+    content that is not there is passed over. `path`: the store as `usable` gave it to the caller's pass, else it is
+    checked now."""
+    path = _for_change(ctx, path)
     now = ctx.now()
     with _guard(path):
         for sha in shas:
@@ -509,9 +544,10 @@ def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks):
     return name
 
 
-def fill_open(ctx, name, op):
-    """A new temporary file of the fill `name` (`op`, active) in its `incoming/`: (descriptor, path)."""
-    path = usable(ctx)
+def fill_open(ctx, name, op, path=None):
+    """A new temporary file of the fill `name` (`op`, active) in its `incoming/`: (descriptor, path). `path`: the
+    store as `usable` gave it to the fill, else it is checked now."""
+    path = _for_change(ctx, path)
     temporary = path / "incoming" / name / ("fill.%s" % secrets.token_hex(6))
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
@@ -522,12 +558,13 @@ def fill_open(ctx, name, op):
     return fd, temporary
 
 
-def fill_commit(ctx, name, op, sha, size, temporary):
+def fill_commit(ctx, name, op, sha, size, temporary, path=None):
     """The temporary file of the fill `name` holds the content `sha` of `size` bytes, its sha256 counted as it was
     written: linked into `objects/` when the store lacks it, else the existing content is used (touched); the
-    temporary file goes in either case. Returns whether the content is new."""
+    temporary file goes in either case. Returns whether the content is new. `path`: the store as `usable` gave it to the
+    fill, else it is checked now."""
     _require_sha(sha)
-    path = usable(ctx)
+    path = _for_change(ctx, path)
     target = object_path(path, sha)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
@@ -709,7 +746,7 @@ def receive(ctx, name, op, sha, size, stream, pin=False, path=None):
     `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise ValueError("a size is an integer >= 0")
-    target = object_path(usable(ctx) if path is None else path, sha)
+    target = object_path(_for_change(ctx, path), sha)
     path = target.parent.parent.parent
     directory = path / "incoming" / name
     temporary = directory / ("%s.%s" % (sha, secrets.token_hex(6)))

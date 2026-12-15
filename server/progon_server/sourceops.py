@@ -582,7 +582,7 @@ class Fill:
         begun = self.ctx.monotonic()
         try:
             if sourcestore.has(self.ctx, sha, self.path):
-                sourcestore.touch(self.ctx, [sha])  # a use: nothing is written
+                sourcestore.touch(self.ctx, [sha], self.path)  # a use: nothing is written
             else:
                 self._copy(path, sha, size)
         except sourceroom.Refused as exc:
@@ -599,7 +599,7 @@ class Fill:
         """Copy the staging file into a temporary file of the fill and link it into `objects/`: the temporary file is
         removed on any failure, its descriptor closed once."""
         self.portions.take(*sourceroom.file_need(size))
-        fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op)
+        fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op, self.path)
         try:
             try:
                 with open(path, "rb") as source:
@@ -612,7 +612,7 @@ class Fill:
                             view = view[os.write(fd, view):]
             finally:
                 os.close(fd)
-            sourcestore.fill_commit(self.ctx, self.name, self.op, sha, size, temporary)
+            sourcestore.fill_commit(self.ctx, self.name, self.op, sha, size, temporary, self.path)
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(temporary)  # else removed with the fill's incoming directory

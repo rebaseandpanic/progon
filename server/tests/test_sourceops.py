@@ -1747,6 +1747,89 @@ class UseTest(SourceOpsCase):
         self.assertTrue(self.obj(sha(old)).exists() and self.obj(sha(new)).exists())
 
 
+class StoreChangedMidPassTest(SourceOpsCase):
+    """A pass resolves the store's path once; each change it makes still checks first that the path is the store's
+    directory with its mark, so a store that lost its mark or was replaced during the pass is refused, untouched."""
+
+    def changed(self, label):
+        store_path = self.site.source_store
+        if label == "mark removed":
+            os.unlink(store_path / "format")
+        else:  # another directory now at the path: the store moved aside
+            os.rename(store_path, store_path.with_name(store_path.name + "-aside"))
+            os.mkdir(store_path, 0o700)
+
+    def test_a_pass_resolves_the_store_a_number_of_times_that_does_not_grow_with_its_files(self):
+        # the resolution of the root's places (`_overlap`) cost as much as a content's own work: an ask, a put with
+        # its build, a warm send and the fill of an upload each resolve it a fixed number of times
+        counts = {}
+        for files in (2, 40):
+            self.setUp()
+            entries = [("f%d" % n, "file", b"%d %d\n" % (files, n)) for n in range(files)]
+            uploaded = [("u%d" % n, "file", b"u %d %d\n" % (files, n)) for n in range(files)]
+            with mock.patch.object(sourcestore, "_overlap", wraps=sourcestore._overlap) as overlap:
+                self.send(entries)
+                cold = overlap.call_count
+                self.send(entries, self.site.grant(key="warm", disk="64"))
+                warm = overlap.call_count - cold
+                self.site.ok(self.upload_tree(uploaded))
+                fill = overlap.call_count - cold - warm
+            self.assertEqual(len(self.objects_held()), 2 * files)  # the fill copied every file of the upload
+            counts[files] = (cold, warm, fill)
+        self.assertEqual(counts[2], counts[40])
+
+    def objects_held(self):
+        return [name for _, _, names in os.walk(self.site.source_store / "objects") for name in names]
+
+    def test_a_put_stops_at_the_next_content_once_the_store_changed(self):
+        files = [b"one\n", b"two\n", b"three\n"]
+        entries = [("f%d.txt" % n, "file", data) for n, data in enumerate(files)]
+        for label in ("mark removed", "replaced"):
+            with self.subTest(label):
+                self.setUp()
+                answer = self.asked(entries)
+                order = [data for data in files if sha(data) in answer["need"]]
+                received, real_receive = [], sourcestore.receive
+
+                def receive(*arguments, **keywords):
+                    if received:
+                        self.changed(label)
+                    received.append(real_receive(*arguments, **keywords))
+                    return received[-1]
+                with mock.patch.object(sourcestore, "receive", receive):
+                    code, document, _ = self.put(answer["op"], order)
+                self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
+                self.assertEqual(len(received), 1)  # the second content was refused before it was written
+                if label == "replaced":
+                    self.assertEqual(os.listdir(self.site.source_store), [])  # not even a lock made there
+                else:
+                    self.assertFalse(self.obj(sha(order[1])).exists())
+                self.assertFalse(self.repo().exists())
+
+    def test_a_build_refuses_a_store_that_changed_as_unavailable_not_as_a_missing_content(self):
+        entries = [("a.txt", "file", b"a\n"), ("b.txt", "file", b"b\n")]
+        self.send(entries)  # the store holds both: the send of the tree by another grant only builds it
+        for label in ("mark removed", "replaced"):
+            with self.subTest(label):
+                grant = self.site.grant(key="build", disk="64")
+                answer = self.asked(entries, grant)
+                self.assertEqual(answer["action"], "none", answer)
+                opened, real_reader = [], sourcestore.reader
+
+                def reader(*arguments, **keywords):
+                    if not opened:
+                        self.changed(label)
+                    opened.append(True)
+                    return real_reader(*arguments, **keywords)
+                with mock.patch.object(sourcestore, "reader", reader):
+                    code, document, _ = self.put(answer["op"], [], grant)
+                self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
+                if label == "replaced":
+                    self.assertEqual(os.listdir(self.site.source_store), [])
+                self.setUp()
+                self.send(entries)
+
+
 class TurnedOffMidwayTest(SourceOpsCase):
 
     def test_an_upload_after_the_store_is_turned_off_ends_the_operation_in_flight(self):  # row 98
