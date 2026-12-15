@@ -134,6 +134,9 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
     validate_text("task", task)
     if repository is not None:
         validate_text("repository", repository, REPOSITORY_LIMIT)
+        if not repository.isprintable():  # nor a line or paragraph separator, which a text line would break at
+            raise ProgonError("invalid_arguments", "repository must be 1..%d printable characters" % REPOSITORY_LIMIT,
+                              {"field": "repository"})
     requested = _budget(cpu, memory_mib, disk_mib)
     key_hash = request_key_hash(owner, request_key)
     request = {"project": project, "task": task, **requested}

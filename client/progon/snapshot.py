@@ -51,21 +51,26 @@ def repository_state(repo):
 # The longest repository name `acquire` takes (protocol §3 `--repository`).
 REPOSITORY_LIMIT = 256
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+# git's scp-like form `[user@]host:path`: the userinfo runs up to the last `@` that leaves a host (a bracketed IPv6
+# address or a name without `:`, `@`, `/`) followed by `:`; a path may hold `@` and `:`.
+_SCP = re.compile(r"(?:.*@)?(?P<host>\[[^\]/]*\]|[^:@/\[\]]+):(?P<path>.*)", re.DOTALL)
 
 
 def strip_credentials(url):
-    """A remote's URL without what may hold a credential: the userinfo (`user:token@`) of `scheme://` and of the
-    scp-like `user@host:path` (everything up to the last `@` before the first `/`), and the query and fragment of
-    `scheme://`. A path (`/...`, `.`...) is kept as it is."""
+    """A remote's URL without what may hold a credential: the userinfo (`user:token@`), the query and the fragment of
+    `scheme://` and of git's scp-like `user@host:path`. None for a local repository (`file://`, a path or a name with
+    no `host:` before its first `/`): the grant names it by its directory instead (repository_name)."""
     scheme = _SCHEME.match(url)
     if scheme:
+        if url[:scheme.end()].lower() == "file://":
+            return None
         rest = re.split(r"[?#]", url[scheme.end():], maxsplit=1)[0]
         authority, slash, path = rest.partition("/")
         return url[:scheme.end()] + authority.rpartition("@")[2] + slash + path
-    if url.startswith(("/", ".")):
-        return url
-    head, slash, path = url.partition("/")
-    return head.rpartition("@")[2] + slash + path
+    scp = _SCP.fullmatch(url.partition("/")[0]) and _SCP.fullmatch(url)
+    if not scp or url.startswith(("/", ".", "~")):
+        return None
+    return scp.group("host") + ":" + re.split(r"[?#]", scp.group("path"), maxsplit=1)[0]
 
 
 def _git_text(repo, *args):
@@ -85,12 +90,14 @@ def _usable_name(text):
 
 def repository_name(repo):
     """The repository a run's sources come from, as its grant names it (protocol §3 `acquire --repository`): the URL
-    of the remote `origin` without credentials (strip_credentials); without a usable one, the name of the top-level
+    of the remote `origin` without credentials (strip_credentials); without a usable one (none, a local one, too
+    long, not printable), the name of the top-level
     directory of the git working tree around `repo` (of `repo` itself outside one). None when neither is 1..256
     printable characters."""
     url = _git_text(repo, "config", "--get", "remote.origin.url")
-    if url is not None and _usable_name(strip_credentials(url)):
-        return strip_credentials(url)
+    stripped = strip_credentials(url) if url is not None else None
+    if _usable_name(stripped):
+        return stripped
     top = _git_text(repo, "rev-parse", "--show-toplevel")
     name = Path(top).name if top is not None else Path(repo).resolve().name
     return name if _usable_name(name) else None

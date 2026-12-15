@@ -3713,8 +3713,8 @@ class PreparedBaseTest(ModeCase):
                 self.finish(run_dir, "u@h1", "g-1", "tok-1", GREEN_RESULTS, features)
                 [argv] = [record[2] for record in self.fake.records if record[1] == "acquire"]
                 self.assertNotIn("t0ken", " ".join(argv))
-                self.assertEqual(argv[argv.index("--repository") + 1] if "--repository" in argv else None,
-                                 "https://git.example.org/team/calc.git" if sent else None)
+                self.assertEqual([arg for arg in argv if arg.startswith("--repository")],
+                                 ["--repository=https://git.example.org/team/calc.git"] if sent else [])
 
     def test_a_prepared_run_sends_the_base_of_its_config_not_its_owner(self):
         [run_dir] = self.prepared("./calc")

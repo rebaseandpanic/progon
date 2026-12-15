@@ -30,17 +30,25 @@ class StripCredentialsTest(unittest.TestCase):
                  "https://git.example.org:8443/a/b.git"),
                 ("https://t0k@en@git.example.org/x.git", "https://git.example.org/x.git"),
                 ("https://git.example.org/path@kept.git", "https://git.example.org/path@kept.git"),
+                ("https://u:t0ken@[2001:db8::1]:8443/x.git", "https://[2001:db8::1]:8443/x.git"),
                 ("ssh://git@git.example.org:2222/team/demo.git", "ssh://git.example.org:2222/team/demo.git"),
                 ("git@git.example.org:team/demo.git", "git.example.org:team/demo.git"),
                 ("deploy:t0ken@git.example.org:demo.git", "git.example.org:demo.git"),
                 ("git.example.org:team/v@2.git", "git.example.org:team/v@2.git"),
-                ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git"),
-                ("file:///srv/git/demo.git", "file:///srv/git/demo.git"),
-                ("/srv/git/a@b.git", "/srv/git/a@b.git"),
-                ("../a@b.git", "../a@b.git")):
+                ("git@one.example:team@v2/app.git", "one.example:team@v2/app.git"),
+                ("git@two.example:team@v2/app.git", "two.example:team@v2/app.git"),
+                ("git@git.example.org:team/demo.git?private_token=t0ken#t0ken", "git.example.org:team/demo.git"),
+                ("git@[2001:db8::1]:team/demo.git", "[2001:db8::1]:team/demo.git"),
+                ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git")):
             with self.subTest(url=url):
                 self.assertEqual(strip_credentials(url), expected)
                 self.assertNotIn("t0ken", strip_credentials(url))
+
+    def test_a_local_origin_is_not_a_name_of_its_own(self):
+        for url in ("file:///srv/git/demo.git", "FILE:///srv/git/demo.git", "/srv/git/a@b.git", "../a@b.git",
+                    "./demo.git", "~/git/demo.git", "team@v2/app.git", "demo.git"):
+            with self.subTest(url=url):
+                self.assertIsNone(strip_credentials(url))
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
@@ -64,7 +72,8 @@ class RepositoryNameTest(unittest.TestCase):
                 self.assertEqual(repository_name(where), "https://git.example.org/team/demo.git")
 
     def test_without_a_usable_origin_the_name_of_the_top_level_directory(self):
-        for name, origin in (("plain", None), ("long-origin", "https://git.example.org/" + "a" * 300)):
+        for name, origin in (("plain", None), ("long-origin", "https://git.example.org/" + "a" * 300),
+                             ("local-origin", "/home/someone/private/demo.git")):
             with self.subTest(name=name):
                 repo = self.repo(name, origin)
                 self.assertEqual((repository_name(repo), repository_name(repo / "sub")), (name, name))

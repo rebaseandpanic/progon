@@ -486,7 +486,8 @@ class Server:
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
                                       "--disk-mib", str(request["disk_mib"])]
                           + (["--image-build"] if request.get("image_build") else [])
-                          + (["--repository", request["repository"]]
+                          # One argument, so a name that starts with `-` is never read as an option.
+                          + (["--repository=" + request["repository"]]
                              if request.get("repository") and REPOSITORY in self.features else []))
         if not all(isinstance(reply.get(key), str) and reply[key] for key in ("grant_id", "token")):
             # No usable grant in the reply: as for no reply, the VM may hold one, which the choice reclaims.

@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- A run's grant names the repository its sources come from: the URL of the remote `origin` of the project's repository without its userinfo (user, password, token), query or fragment, else the name of its top-level directory; it goes with `acquire --repository` only to a VM whose `status` names `repository` in `features`, so an older server is asked as before. (progon-310)
+- A run's grant names the repository its sources come from: the URL of the remote `origin` of the project's repository without its userinfo (user, password, token), query or fragment, else (a local origin or none) the name of its top-level directory, never a path; it goes with `acquire --repository` only to a VM whose `status` names `repository` in `features`, so an older server is asked as before. (progon-310)
 - `progon stats --full` shows your repositories, verdicts, expiries and usage by repository, and the repository of each grant; `--json` has the same (`mine.repositories`, `verdicts_by_repository`, `expired_by_repository`, `usage.by_repository`); a VM that does not report repositories counts as none. (progon-310)
 - The configuration guide says how to put the agent and the machine into the run owner with `run.owner` and `run.owner_env`, so the holder of a grant can be told on the VM. (progon-310)
 
@@ -370,7 +370,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
-- `acquire` takes `--repository R` (1..256 printable characters): kept in the grant's record, shown with the caller's grants in `status`, a fact of the run history (only of a grant that has one), and no part of what a replay compares; `status` names the capabilities that need no config in `features`, as `hello` does, which now include `repository`. (progon-310)
+- `acquire` takes `--repository R` (1..256 printable characters, no line or paragraph separator): kept in the grant's record, shown with the caller's grants in `status`, a fact of the run history (only of a grant that has one), and no part of what a replay compares; `status` names the capabilities that need no config in `features`, as `hello` does, which now include `repository`. (progon-310)
 - `stats` groups by repository: `repositories` of your confirmed grants in the short document, `verdicts_by_repository`, `expired_by_repository` and `usage.by_repository` in the full one, where each grant carries its `repository`. (progon-310)
 
 ### 0.14.0 - 2026-12-15

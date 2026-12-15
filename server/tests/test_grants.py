@@ -142,13 +142,22 @@ class RepositoryTest(unittest.TestCase):
                 self.assertEqual(self.site.stored(first)["repository"], self.URL)
 
     def test_a_repository_outside_the_limits_is_a_usage_error_and_makes_no_grant(self):
-        for repository in ("", "r" * 257, "line\nbreak"):
-            with self.subTest(length=len(repository)):
+        for repository in ("", "r" * 257, "line\nbreak", "next\x85line", "line\u2028separator", "zero\u200bwidth"):
+            with self.subTest(repository=repository[:8]):
                 code, document = self.site.acquire(repository=repository)
                 self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
                                  (2, "invalid_arguments", "repository"))
         self.assertEqual(self.site.ok(self.site.call("status", "--owner", "alice"))["active_grants"], 0)
         self.assertEqual(self.site.stored(self.site.grant(repository="r" * 256))["repository"], "r" * 256)
+
+    def test_a_printable_unicode_name_and_one_that_starts_with_a_dash_are_taken(self):
+        for key, repository in (("request-2", "git.example.org:команда/демо.git"), ("request-3", "-demo")):
+            with self.subTest(repository=repository):
+                code, document, _ = self.site.call(
+                    "acquire", "--owner", "alice", "--request-key", key, "--project", "demo", "--task", "unit",
+                    "--cpu", "1", "--memory-mib", "512", "--disk-mib", "256", "--repository=" + repository)
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.site.stored(document)["repository"], repository)
 
 
 class AcquireReserveTest(unittest.TestCase):

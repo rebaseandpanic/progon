@@ -520,7 +520,7 @@ class RepositoryTest(unittest.TestCase):
                 self.assertEqual(argv[:14], ["--owner", "agent", "--request-key", "run-1", "--project", "demo",
                                              "--task", "progon unit run-1", "--cpu", "2", "--memory-mib", "2048",
                                              "--disk-mib", "4096"])
-                self.assertEqual(argv[14:], ["--repository", self.NAMED["repository"]] if sent else [])
+                self.assertEqual(argv[14:], ["--repository=" + self.NAMED["repository"]] if sent else [])
 
     def test_each_vm_is_asked_by_what_its_own_status_named(self):
         # the VM with the most room is an older server; once it refuses for capacity the next one, a current server,
@@ -532,8 +532,8 @@ class RepositoryTest(unittest.TestCase):
         chosen, _ = acquire(servers(transport), self.NAMED)
         self.assertEqual(chosen.label, "vm2")
         acquires = {host: argv[5:] for host, argv, _ in transport.calls if argv[2] == "acquire"}
-        self.assertNotIn("--repository", acquires["h1"])
-        self.assertEqual(acquires["h2"][-2:], ["--repository", self.NAMED["repository"]])
+        self.assertFalse(any(arg.startswith("--repository") for arg in acquires["h1"]))
+        self.assertEqual(acquires["h2"][-1], "--repository=" + self.NAMED["repository"])
 
     def test_the_reclaim_of_a_silent_acquire_repeats_it_with_the_repository(self):
         transport = FakeTransport({("h1", "status"): status(8, 8192, features=self.FEATURES),
@@ -543,7 +543,14 @@ class RepositoryTest(unittest.TestCase):
         vm.status("agent")
         server.reclaim(vm, self.NAMED)
         [argv] = self.acquire_argv(transport)
-        self.assertEqual(argv[-2:], ["--repository", self.NAMED["repository"]])
+        self.assertEqual(argv[-1], "--repository=" + self.NAMED["repository"])
+
+    def test_a_name_that_starts_with_a_dash_is_one_argument(self):
+        transport = FakeTransport({("h1", "status"): status(8, 8192, features=self.FEATURES),
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        acquire(servers(transport, 1), dict(REQUEST, repository="-demo"))
+        [argv] = self.acquire_argv(transport)
+        self.assertEqual(argv[14:], ["--repository=-demo"])
 
 
 FEATURES_ABSENT = object()  # a status without `features`: a server before it
