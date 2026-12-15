@@ -532,6 +532,22 @@ class StepsTest(DiskCase):
                          {"grant_id": gid, "fs": fs, "budget_bytes": budget, "used_bytes": 0,
                           "marker_path": str(store.open_path(root, gid))})
 
+    def test_the_source_store_is_asked_at_the_steps_path_only_when_its_filesystem_is_short(self):
+        calls = []
+        path = self.roots[0] / "step"
+
+        def room(floor):
+            return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
+                                  device=self.device, sleep=quick, monotonic=lambda: self.clock[0],
+                                  source=lambda *arguments: calls.append(("source",) + arguments[:3]),
+                                  promise=lambda *arguments: calls.append(("promise",) + arguments[:3]))
+        room(CAPACITY).require("context", path)  # exactly free: the store is not asked
+        self.assertEqual(calls, [("promise", ROOT_FS, path, CAPACITY)])
+        calls.clear()
+        with self.assertRaises(ProgonError):
+            room(CAPACITY + 1).require("context", path)  # one byte short, and nothing of images to evict
+        self.assertEqual(calls, [("promise", ROOT_FS, path, CAPACITY + 1), ("source", ROOT_FS, path, CAPACITY + 1)])
+
     def test_each_step_evicts_and_measures_its_own_filesystem_and_stops_at_the_line(self):
         self.key(1, 4000, 100)
         self.key(3, 4000, 200)
