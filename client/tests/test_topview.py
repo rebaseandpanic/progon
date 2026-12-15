@@ -53,7 +53,8 @@ class MarksTest(unittest.TestCase):
                                                                               timeout=4000)],
                               waiting="?"),
                  week_reply(days={0: day(DATES[0], state="none"), 1: day(DATES[1], 3, state="partial")}))
-        vm2 = Vm("vm2", reply(grants="?"), week_reply(days={0: day(DATES[0], state="none")}))
+        # neither VM gives good announcements: WAITING is unknown (vm2 keeps RUNNING incomplete with its grants)
+        vm2 = Vm("vm2", reply(grants="?", waiting="?"), week_reply(days={0: day(DATES[0], state="none")}))
         return cycled(vm1, vm2)[0]
 
     def test_the_plain_frame_has_every_mark_and_no_escape(self):
