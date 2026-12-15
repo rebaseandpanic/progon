@@ -262,27 +262,36 @@ def ensure(ctx, grant):
 
 def free_for_image_step(ctx, gid):
     """The source store's part of an image step's room (imagedisk.Room `source`): called as (fs, path,
-    required_bytes) when the filesystem `fs` of `path` has less than `required_bytes` free, it evicts the source
-    store's contents no pin holds there until they are free or nothing is left, the grant's source claim settled by
-    what each eviction freed as measured. Not under `ledger.lock` nor the image store's `evict.lock`."""
-    def free(fs, path, required_bytes):
-        if not store_on(ctx, fs):
-            return
+    required_bytes, evicting) when the filesystem `fs` of `path` has less than `required_bytes` free, it evicts the
+    source store's contents no pin holds there, under `evicting()`, until they are free or nothing is left, the
+    grant's source claim settled by what each eviction freed as measured. Not under `ledger.lock` nor the image
+    store's `evict.lock`."""
+    def free(fs, path, required_bytes, evicting):
+        if store_on(ctx, fs):
+            _evict_source_to(ctx, gid, fs, path, required_bytes, evicting)
+    return free
+
+
+def _evict_source_to(ctx, gid, fs, path, target_bytes, evicting):
+    """Evict the source store on `fs` for the grant until `target_bytes` are free at `path` or nothing is left; the
+    mode `evicting()` held only while something is to be evicted."""
+    if measure(ctx, path)[0] >= target_bytes:
+        return
+    with evicting():
         while True:
             have = measure(ctx, path)[0]
-            if have >= required_bytes or not _evict_source(ctx, gid, fs, required_bytes - have, 0, path):
+            if have >= target_bytes or not _evict_source(ctx, gid, fs, target_bytes - have, 0, path):
                 return
-    return free
 
 
 def promise_for_image_step(ctx, gid):
     """What the grant was promised from the source store, made free before an image step that names no size of its
     own and then writes under the watch, which never evicts (imagedisk.Room `promise`): called as (fs, path,
-    line_bytes), when the grant has a live claim of bytes on the source store on `fs` and the store is there, its
+    line_bytes, evicting), when the grant has a live claim of bytes on the source store on `fs` and the store is there, its
     contents no pin holds are evicted until the line plus the unused part of the grant's own budget there is free on
-    the filesystem of `path`, or nothing is left; the claim settled by what each eviction freed as measured, as
-    `ensure` does for `upload`. Not under `ledger.lock` nor the image store's `evict.lock`."""
-    def realize(fs, path, line_bytes):
+    the filesystem of `path`, or nothing is left, under `evicting()`; the claim settled by what each eviction freed as
+    measured, as `ensure` does for `upload`. Not under `ledger.lock` nor the image store's `evict.lock`."""
+    def realize(fs, path, line_bytes, evicting):
         ledger = _ledger(ctx)
         if ledger is None or not store_on(ctx, fs):
             return
@@ -292,11 +301,7 @@ def promise_for_image_step(ctx, gid):
         unused = sum(max(0, (document.get("budget_bytes") or 0) - (document.get("used_bytes") or 0))
                      for document in diskledger.reserves(ledger)
                      if document["grant_id"] == gid and document["fs"] == fs)
-        target = line_bytes + unused
-        while True:
-            have = measure(ctx, path)[0]
-            if have >= target or not _evict_source(ctx, gid, fs, target - have, 0, path):
-                return
+        _evict_source_to(ctx, gid, fs, path, line_bytes + unused, evicting)
     return realize
 
 

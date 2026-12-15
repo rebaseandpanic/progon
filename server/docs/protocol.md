@@ -546,7 +546,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
   `mode`: `resolving` (the keys and the registries), `waiting` (another stage builds the key), `building` (`step` of
-  `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, §4 "Eviction";
+  `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, of the image store's data or
+  the source store's, §4 "Eviction", "Source store room";
   then the mode it was in again; an eviction while `--context` receives a folder shows no mode), `materializing` (a
   base pulled and stored, a neighbour exported), `awaiting_context` (a folder the client must send: in `need`, also when its content was evicted while the key must
   be built), `present`; `folder` the folder of the chain it is at, `elapsed` the seconds in this mode and folder.
@@ -558,7 +559,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
   evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
-  the folder's steps evicted, §4 "Eviction"), `image_id` (the final folder's),
+  the folder's steps evicted of the image store's data, §4 "Eviction": the source store's contents they evicted, in
+  mode `evicting` as well, are not counted in it), `image_id` (the final folder's),
   `seconds`, `logs[{folder, size, complete}]` (the size of each log to read with `--log` before `release`). On failure
   `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
