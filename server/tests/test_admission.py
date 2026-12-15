@@ -296,6 +296,14 @@ class SourceStoreRoomTest(unittest.TestCase):
                     self.diskledger.claim(self.image_store, self.root, "a" * 32, self.fs, claimed * self.GIB)
                 self.assertEqual(self.disk_room(self.source(source * self.GIB)), self.base + added)
 
+    def test_with_no_images_the_source_store_covers_the_unused_reserves_to_the_byte(self):
+        self.other_unused(4)
+        self.live(self.root, "a" * 32)
+        self.snapshot(10, [(self.fs, 0)])
+        found = admission.evictable_mib(self.config, self.root, NOW, source=self.source(6 * self.GIB), fs=self.fs,
+                                        lives=lambda pid, ticks: False)
+        self.assertEqual(found, (6 - 4) * 1024)  # not a byte of images is left to cover them
+
     def test_another_filesystems_records_are_not_taken_off(self):
         self.live(self.root, "a" * 32)
         self.diskledger.ensure_directories(self.image_store)
