@@ -143,6 +143,40 @@ class CeilingTest(GcCase):
         self.assertEqual(self.present(pinned), [])  # brought to the ceiling once the grant ended
 
 
+class PrefixTest(GcCase):
+
+    def prefixes(self):
+        return sorted(os.listdir(self.site.source_store / "objects"))
+
+    def test_the_prefixes_a_pass_empties_go_and_the_others_stay(self):
+        for label in ("expired", "cap"):
+            with self.subTest(label):
+                self.setUp()
+                self.make_store(self.site)
+                _, old = self.operation(gid="a" * 32, op="old", count=2)
+                if label == "expired":
+                    self.configure(keep_seconds=1000)
+                    self.site.clock.advance(2000)
+                _, kept = self.operation(count=1, pin=True)  # a live one
+                if label == "cap":
+                    self.configure(max_bytes=1)
+                self.assertTrue({digest[:2] for digest in old} <= set(self.prefixes()))
+                answer = self.gc()
+                self.assertEqual(answer["removed"][label]["files"], 2)
+                self.assertEqual(self.present(kept), kept)
+                self.assertEqual(self.prefixes(), sorted({digest[:2] for digest in kept}))
+
+    def test_a_directory_that_is_not_an_empty_prefix_stays(self):
+        self.make_store(self.site)
+        objects = self.site.source_store / "objects"
+        (objects / "not-a-prefix").mkdir()
+        (objects / "ab").mkdir(exist_ok=True)
+        (objects / "ab" / "stray").write_bytes(b"x")
+        self.gc()
+        self.assertTrue((objects / "not-a-prefix").is_dir())
+        self.assertTrue((objects / "ab" / "stray").exists())
+
+
 class PinnedTest(GcCase):
 
     def test_a_content_a_live_grant_of_another_root_pins_survives_every_branch(self):  # row 59
