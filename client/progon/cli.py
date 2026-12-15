@@ -964,18 +964,25 @@ def cmd_show(config, args):
 def _upload_line(upload):
     """The way the run's sources reached its VM, from the `upload` of its state.json (progon.sources):
     `upload: source store, 120 files, 3 sent (40 KiB)`, `upload: archive (fallback source_store_unavailable)` or
-    `upload: unknown`."""
+    `upload: unknown`. A count the record does not hold (the way was read from the VM's diagnostics after lost
+    answers) is left out, never shown as 0: `upload: source store`."""
     from .retention import size_text
 
     def count(key):
         value = upload.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
     via = upload.get("via")
     if via == "source_store":
-        sent = count("sent_bytes")
-        return "upload: source store, %d files, %d sent (%s)" % (
-            count("manifest_files"), count("sent_files"), "%d B" % sent if sent < 1024 else size_text(sent))
+        line = "upload: source store"
+        files, sent, size = count("manifest_files"), count("sent_files"), count("sent_bytes")
+        if files is not None:
+            line += ", %d files" % files
+        if sent is not None:
+            line += ", %d sent" % sent
+            if size is not None:
+                line += " (%s)" % ("%d B" % size if size < 1024 else size_text(size))
+        return line
     if via == "archive":
         why = " ".join(str(upload[key]) for key in ("reason", "code") if upload.get(key))
         return "upload: archive (%s)" % why if why else "upload: archive"

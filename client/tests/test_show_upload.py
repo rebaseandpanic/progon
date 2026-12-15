@@ -1,4 +1,4 @@
-"""`progon show <run>`: the way the run's sources reached its VM, the `upload` its state.json records (US-8, SC-010)."""
+"""`progon show <run>`: the way the run's sources reached its VM, the `upload` its state.json records."""
 
 import contextlib
 import io
@@ -6,9 +6,8 @@ import json
 import unittest
 from unittest import mock
 
-from progon import cli, model, store
+from progon import model, store
 from progon.cli import main
-from progon.config import load_config
 from tests.test_cli import SummaryTailCase
 
 NOW = 1800000000.0  # the clock both outputs of a comparison are read at: a live run's figures follow it
@@ -24,7 +23,15 @@ RECORDS = [  # (the record, the line it shows as)
     ({"via": "archive", "reason": "fallback", "code": "source_store_unavailable"},
      "upload: archive (fallback source_store_unavailable)"),
     ({"via": "unknown"}, "upload: unknown"),
+    # the way read from the VM after lost answers: no counts, none shown as 0; a measured 0 is shown
+    ({"via": "source_store"}, "upload: source store"),
+    ({"via": "source_store", "manifest_files": 9}, "upload: source store, 9 files"),
+    ({"via": "source_store", "manifest_files": 9, "sent_files": 0, "sent_bytes": 0},
+     "upload: source store, 9 files, 0 sent (0 B)"),
+    ({"via": "archive"}, "upload: archive"),
 ]
+# The summary a run without a context shows as written (tests.test_acceptance.Runs, `with_context=False`).
+SUMMARY = "progon demo mutation: GREEN\nsurvived 0\n"
 
 
 class ShowUploadCase(SummaryTailCase):
@@ -44,6 +51,8 @@ class ShowUploadCase(SummaryTailCase):
         for part in self.parts:
             self.finished(part)
         self.running = self.add_run("demo-r", [self.mutant(1, "Pending")], status="running")
+        self.plain = self.runs.run("demo-p", "finished", [self.mutant(1)], with_context=False)
+        (self.plain / "summary.txt").write_text(SUMMARY)
 
     def output(self, *argv):
         """(exit code, stdout, stderr) of `progon <argv>`."""
@@ -57,7 +66,7 @@ class ShowUploadCase(SummaryTailCase):
         store.update_state(run_dir, upload=upload)
 
 
-class ShowUploadLineTest(ShowUploadCase):  # row 78
+class ShowUploadLineTest(ShowUploadCase):
     """The full forms of `show` of a run and of a part: the line last in the text, the key in the JSON."""
 
     def test_the_text_ends_with_the_way_the_sources_went(self):
@@ -73,6 +82,12 @@ class ShowUploadLineTest(ShowUploadCase):  # row 78
                     self.assertEqual(out, before[1] + line + "\n")
                     self.assertEqual((run_dir / "report.json").read_bytes(), report)
 
+    def test_the_line_follows_the_summary_as_written(self):
+        for upload, line in RECORDS:
+            with self.subTest(upload=upload):
+                self.record(self.plain, upload)
+                self.assertEqual(self.output("show", "demo-p"), (0, SUMMARY + line + "\n", ""))
+
     def test_the_json_has_the_record_as_its_key(self):
         for run_dir in (self.run_dir, self.parts[0]):
             report = (run_dir / "report.json").read_bytes()
@@ -85,7 +100,7 @@ class ShowUploadLineTest(ShowUploadCase):  # row 78
                     self.assertEqual((run_dir / "report.json").read_bytes(), report)
 
 
-class ShowWithoutUploadTest(ShowUploadCase):  # row 79
+class ShowWithoutUploadTest(ShowUploadCase):
     """A record without `upload` shows as today; with it, every other form is the same as without."""
 
     FORMS = [
@@ -99,7 +114,9 @@ class ShowWithoutUploadTest(ShowUploadCase):  # row 79
         ("show", "demo-a", "--accepted"), ("show", "demo-a", "--accepted", "--json"),
         ("show", "demo-a", "--build-log"),
         ("show", "demo-a", "t_fail"), ("show", "demo-a", "t_fail", "--json"),
-        ("show", "demo-r"), ("show", "demo-r", "--json"),
+        ("show", "demo-r", "--failed"), ("show", "demo-r", "--failed", "--json"),
+        ("show", "demo-r", "--infra"), ("show", "demo-r", "--infra", "--json"),
+        ("show", "demo-r", "--survived"), ("show", "demo-r", "--survived", "--json"),
         ("status", "demo-a"), ("status", "demo-a", "--json"),
         ("status", "demo-g"), ("status", "demo-g", "--json"),
         ("status", "demo-r"), ("status", "demo-r", "--json"),
@@ -107,16 +124,21 @@ class ShowWithoutUploadTest(ShowUploadCase):  # row 79
     ]
 
     def test_a_record_without_the_field_shows_as_today(self):
+        # the summary as written and report.json as stored: references no code of show makes
+        self.assertNotIn("upload", store.read_state(self.plain))
+        self.assertEqual(self.output("show", "demo-p"), (0, SUMMARY, ""))
+        code, out, err = self.output("show", "demo-p", "--json")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out), json.loads((self.plain / "report.json").read_text()))
         for run_dir in (self.run_dir, self.parts[0]):
             with self.subTest(run=run_dir.name):
-                self.assertNotIn("upload", store.read_state(run_dir))
                 code, out, err = self.output("show", run_dir.name)
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(out, cli._run_summary_text(load_config(), run_dir) + "\n")
+                self.assertTrue(out.startswith("progon "), out)
                 self.assertFalse([line for line in out.splitlines() if line.startswith("upload:")])
                 code, out, err = self.output("show", run_dir.name, "--json")
                 self.assertEqual((code, err), (0, ""))
-                self.assertEqual(out, json.dumps(cli._load_report(run_dir), indent=1) + "\n")
+                self.assertEqual(json.loads(out), json.loads((run_dir / "report.json").read_text()))
 
     def test_every_other_form_is_the_same_with_the_field(self):
         files = [path for run_dir in [self.run_dir, self.running] + self.parts
@@ -127,6 +149,12 @@ class ShowWithoutUploadTest(ShowUploadCase):  # row 79
             self.record(run_dir, STORE)
         for form in self.FORMS:
             with self.subTest(form=" ".join(form)):
+                code, out, err = before[form]
+                # each form answers what it shows, not an error both outputs would share
+                self.assertEqual((code in (0, 1), err), (True, ""), out)
+                self.assertTrue(out.strip(), form)
+                if "--json" in form:
+                    json.loads(out)
                 self.assertEqual(self.output(*form), before[form])
         # the summary and report.json of each run are the files they were
         self.assertEqual({path: path.read_bytes() for path in written}, written)
