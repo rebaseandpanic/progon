@@ -493,8 +493,10 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             data = os.urandom(MIB)  # incompressible: its blocks are its size on any filesystem
             digest = hashlib.sha256(data).hexdigest()
             sourcestore.incoming_begin(ctx, name, op)
-            sourcestore.receive(ctx, name, op, digest, len(data), io.BytesIO(data), pin=pin)
+            sourcestore.receive(ctx, name, op, digest, len(data), io.BytesIO(data))
             shas.append(digest)
+        if pin:
+            self.assertEqual(sourcestore.pin(ctx, name, op, shas), [])  # as `source-ask` pins what it found
         return shas
 
     @staticmethod
