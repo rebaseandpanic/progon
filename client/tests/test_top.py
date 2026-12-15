@@ -170,21 +170,22 @@ class PollStatusTest(unittest.TestCase):
     def test_every_vm_is_asked_with_the_owner_of_top_and_its_source_kept_in_config_order(self):
         vms = [Vm("vm1"), Vm("vm2", error("ssh_failed", "ssh: connect to host h port 22: Network is unreachable")),
                Vm("vm3", error("call_timeout", "no reply within 60 s")), Vm("vm4", error("state_corrupt")),
-               Vm("vm5", error("bad_reply", "exit 1: Traceback"))]
+               Vm("vm5", error("bad_reply", "exit 1: Traceback")), Vm("vm6", RuntimeError("boom"))]
         polled = top.poll_status(vms)
-        self.assertEqual([vm.owners for vm in vms], [["progon-top"]] * 5)
-        self.assertEqual([vm.label for vm in polled], ["vm1", "vm2", "vm3", "vm4", "vm5"])
+        self.assertEqual([vm.owners for vm in vms], [["progon-top"]] * 6)
+        self.assertEqual([vm.label for vm in polled], ["vm1", "vm2", "vm3", "vm4", "vm5", "vm6"])
         self.assertEqual([vm.source for vm in polled], [
             {"state": "ok", "reason": None, "at": VM_NOW},
             {"state": "no_answer", "reason": "ssh: connect to host h port 22: Network is unreachable", "at": None},
             {"state": "no_answer", "reason": "no reply within 60 s", "at": None},
             {"state": "error", "reason": "state_corrupt", "at": None},
-            {"state": "bad_reply", "reason": "exit 1: Traceback", "at": None}])
+            {"state": "bad_reply", "reason": "exit 1: Traceback", "at": None},
+            {"state": "error", "reason": "RuntimeError", "at": None}])  # a defect of one VM's call is its state
         self.assertEqual(polled[0].parts, {"load": GOOD, "grants": GOOD, "waiting": GOOD})
         for vm in polled[1:]:
             self.assertEqual(vm.parts, {name: {"state": vm.source["state"], "reason": vm.source["reason"]}
                                         for name in ("load", "grants", "waiting")})
-        self.assertEqual([vm.answered for vm in polled], [True, False, False, False, False])
+        self.assertEqual([vm.answered for vm in polled], [True, False, False, False, False, False])
 
     def test_a_server_without_a_feature_has_that_part_too_old_and_its_count_kept(self):
         old, no_waits = statuses(reply(features=["stats", "repository"], active=3),
@@ -194,20 +195,46 @@ class PollStatusTest(unittest.TestCase):
         self.assertEqual(no_waits.parts, {"load": GOOD, "grants": GOOD, "waiting": part("too_old", "wait_announce")})
         entry = top.document(shot(reply(features=["stats"], active=3)), "/srv/runs")["vms"][0]
         self.assertEqual((entry["active_grants"], entry["load"], entry["sources"]["status"]["state"]), (3, None, "ok"))
+        unnamed = top.vm_status("vm1", {"ok": True, "active_grants": 1})  # a server that names no feature at all
+        self.assertEqual(unnamed.parts, {"load": part("too_old", "pool_status"),
+                                         "grants": part("too_old", "pool_status"),
+                                         "waiting": part("too_old", "wait_announce")})
+        self.assertIsNone(top.document(shot(reply(active=-1)), "/srv/runs")["vms"][0]["active_grants"])
 
     def test_a_part_named_but_missing_or_unreadable_fails_alone(self):
         no_project = grant()
         del no_project["project"]
+        not_started = grant()
+        not_started["started_at"] = None  # running, yet without a start
+        not_an_object = reply()
+        not_an_object["grants"] = [5]
+        no_project_waits = announced()
+        del no_project_waits["project"]
         cases = {"host null": (reply(host=None), "load", "host: null"),
+                 "load1 a text": (reply(host=host(load1="9.5")), "load", "host.load1"),
+                 "load1 a boolean": (reply(host=host(load1=True)), "load", "host.load1"),
+                 "load1 not finite": (reply(host=host(load1=float("nan"))), "load", "host.load1"),
+                 "room without disk": (reply(room={"cpu": 4, "memory_mib": 8192}), "load", "room.disk_mib"),
                  "grants not a list": (reply(grants="none"), "grants", "grants"),
+                 "a grant not an object": (not_an_object, "grants", "grants[0].not an object"),
                  "a grant without a field": (reply(grants=[no_project]), "grants", "grants[0].project"),
-                 "waiting not a list": (reply(waiting={}), "waiting", "waiting")}
+                 "a grant's project not a text": (reply(grants=[grant(project=5)]), "grants", "grants[0].project"),
+                 "a grant's project empty": (reply(grants=[grant(project="")]), "grants", "grants[0].project"),
+                 "a running grant without a start": (reply(grants=[not_started]), "grants", "grants[0].started_at"),
+                 "waiting not a list": (reply(waiting={}), "waiting", "waiting"),
+                 "an announcement without a field": (reply(waiting=[no_project_waits]), "waiting",
+                                                     "waiting[0].project"),
+                 "waiting_incomplete not a boolean": (reply(incomplete="no"), "waiting", "waiting_incomplete")}
         for name, (answer, broken, reason) in cases.items():
             with self.subTest(name):
                 vm = top.vm_status("vm1", answer)
                 self.assertEqual(vm.source["state"], "ok")
                 self.assertEqual(vm.parts, {other: part("bad_reply", reason) if other == broken else GOOD
                                             for other in ("load", "grants", "waiting")})
+        vm = top.vm_status("vm1", reply(now="12:07"))  # the moment both the load and the grants are counted on
+        self.assertEqual((vm.source, vm.parts), ({"state": "ok", "reason": None, "at": None},
+                                                 {"load": part("bad_reply", "now"), "grants": part("bad_reply", "now"),
+                                                  "waiting": GOOD}))
 
     def test_a_null_host_keeps_the_count_of_grants_and_fails_only_the_load(self):
         entry = top.document(shot(reply(host=None, grants=[grant()])), "/srv/runs")["vms"][0]
@@ -256,7 +283,11 @@ class WeekCacheTest(unittest.TestCase):
         steps = [(120, ["vm2"]), (179, []), (1, ["vm1"]), (119, []), (1, ["vm2"])]  # t0+120, +299, +300, +419, +420
         for seconds, expected in steps:
             self.clock.advance(seconds)
-            self.assertEqual(self.cycle([vm1, vm2])[1], expected, "at t0+%d" % (self.clock.mono - 5000))
+            frame, asked = self.cycle([vm1, vm2])
+            self.assertEqual(asked, expected, "at t0+%d" % (self.clock.mono - 5000))
+            if not asked:  # not due: each VM's week is that of its last answer, by that answer's moment
+                self.assertEqual(frame.week_sources, {label: {"state": "ok", "reason": None, "at": VM_NOW}
+                                                      for label in ("vm1", "vm2")})
         self.clock.wall = float(top.moment("2026-12-16T00:00:05Z"))
         self.clock.mono += 10
         vm1.week_outcome = error("call_timeout", "no reply within 15 s")
@@ -295,6 +326,7 @@ class WeekCacheTest(unittest.TestCase):
     def test_a_failed_request_keeps_the_data_tells_its_failure_and_asks_in_the_next_cycle(self):
         cases = [(error("state_corrupt"), {"state": "error", "reason": "state_corrupt", "at": None}),
                  (error("ssh_failed", "ssh: gone"), {"state": "no_answer", "reason": "ssh: gone", "at": None}),
+                 (RuntimeError("boom"), {"state": "error", "reason": "RuntimeError", "at": None}),
                  ({"ok": True, "format": 1, "week": {"now": VM_NOW}}, {"state": "bad_reply", "reason": "capacity_cpu",
                                                                      "at": None})]
         for outcome, expected in cases:
@@ -320,6 +352,10 @@ class WeekCacheTest(unittest.TestCase):
         frame, _ = self.cycle([vm])
         self.assertEqual((frame.week_sources["vm1"], frame.week),
                          ({"state": "too_old", "reason": "stats_week", "at": None}, None))
+        fresh = Vm("vm2", week={"ok": True, "format": 1, "pool": {}})  # no data before its first answer
+        frame, _ = self.cycle([fresh])
+        self.assertEqual((frame.week_sources["vm2"], frame.week),
+                         ({"state": "too_old", "reason": "stats_week", "at": None}, None))
 
     def test_a_present_week_part_that_cannot_be_read_keeps_the_data_and_an_absent_one_drops_them(self):
         # rule "Week" 1 and protocol §3: an answer without the week part is a server too old, whose data go; a week
@@ -329,7 +365,20 @@ class WeekCacheTest(unittest.TestCase):
             record = day(DATES[index], 2)
             record.update(values)
             return week_reply(days={index: record})
+
+        def changed(change):
+            answer = week_reply()
+            change(answer["week"])
+            return answer
+        no_since = day(DATES[0])
+        del no_since["since"]
         cases = [({"ok": True, "format": 1, "week": None}, "week"),
+                 (contradicted(4, coverage={"state": "full", "reasons": None}), "days[4].coverage"),
+                 (changed(lambda week: week["days"].__setitem__(0, 5)), "days"),
+                 (week_reply(dates=DATES[1:] + ["2026-12-16"]), "days"),  # the week of another date
+                 (week_reply(days={0: no_since}), "days[0].since"),
+                 (changed(lambda week: week["top"].pop("since")), "top.since"),
+                 (week_reply(projects=[("", 3)]), "top.projects[0].project"),
                  (contradicted(3, cpu_hours=None), "days[3].cpu_hours"),
                  (contradicted(2, wait=None), "days[2].wait"),
                  (contradicted(0, coverage={"state": "none", "reasons": ["before_data"]}), "days[0].cpu_hours"),
@@ -385,6 +434,8 @@ class WhoseTest(unittest.TestCase):
                 "me@box", [["ci", "job-42"], ["codex", "abcdefghijkl"]], "abcdefgh (codex)"),
             "me@box": ("me@box", [], "me@box"),
             "agent": ("agent", [], "agent"),
+            "me@box/9x=job": ("me@box/9x=job", [], "me@box/9x=job"),  # not a label: no pairs, the owner whole
+            "me/box/claude=0123456789ab": ("me/box", [["claude", "0123456789ab"]], "01234567 (claude)"),
         }
         for owner, (base, pairs, text) in table.items():
             with self.subTest(owner):
@@ -410,11 +461,13 @@ class GrantRowsTest(unittest.TestCase):
                                   grant("run", state="running", started=400, created=500),
                                   grant("done", state="exited", started=900, created=950),
                                   grant("late", state="running", started=7000, overdue="lease"),
-                                  grant("never", state="offered", created=1200, overdue="activation"))
+                                  grant("never", state="offered", created=1200, overdue="activation"),
+                                  grant("fresh", state="offered", created=0), grant("now", started=0))
         self.assertEqual({name: (entry["state"], entry["seconds"], entry["overdue"])
                           for name, entry in entries.items()},
                          {"prep": ("prep", 125, None), "run": ("running", 400, None), "done": ("done", 900, None),
-                          "late": ("overdue", None, "lease"), "never": ("overdue", None, "activation")})
+                          "late": ("overdue", None, "lease"), "never": ("overdue", None, "activation"),
+                          "fresh": ("prep", 0, None), "now": ("running", 0, None)})
 
     def test_the_mark_comes_at_80_percent_of_a_known_timeout_of_a_running_grant(self):
         entries, _ = self.entries(grant("below", started=799, timeout=1000), grant("at", started=800, timeout=1000),
@@ -442,6 +495,13 @@ class GrantRowsTest(unittest.TestCase):
         self.assertEqual([(entry["grant_id"], entry["repository"]) for entry in document["grants"]],
                          [("a", "https://example.org/team/demo.git"), ("b", "https://example.org/team/demo.git"),
                           ("c", None), ("d", "git@example.org:team/tool")])
+        for repository, repo in (("git@example.org:tool.git", "tool"), ("https://example.org/team/demo/", "demo"),
+                                 ("https://example.org/team/TeX/", "TeX"),
+                                 ("https://example.org/team/project", "project"),
+                                 ("https://example.org/team/.git", ".git")):
+            with self.subTest(repository=repository):
+                _, frame = self.entries(grant("a", repository=repository))
+                self.assertEqual([row["repo"] for row in frame.running["rows"]], [repo])
 
 
 class FoldTest(unittest.TestCase):
@@ -652,8 +712,10 @@ class TopViewTest(unittest.TestCase):
                           {"project": "c1-002", "cpu_hours": 10}])
 
     def test_fewer_than_five_none_and_an_incomplete_window(self):
-        _, few = top.week_view(shown(week_reply(projects=[("b", 2), ("a", 2), ("c", 5)])), TODAY, 1)
-        self.assertEqual([entry["project"] for entry in few["projects"]], ["c", "a", "b"])
+        _, few = top.week_view(shown(week_reply(projects=[("b", 2), ("a", 2), ("c", 5), ("z", 0), ("half", 0.25)])),
+                               TODAY, 1)
+        self.assertEqual(few["projects"], [{"project": "c", "cpu_hours": 5}, {"project": "a", "cpu_hours": 2},
+                                           {"project": "b", "cpu_hours": 2}, {"project": "half", "cpu_hours": 0.25}])
         _, empty = top.week_view(shown(week_reply()), TODAY, 1)
         self.assertEqual((empty["projects"], empty["incomplete"]), ([], False))
         _, partial = top.week_view(shown(week_reply(), week_reply(top_state="partial", top_reasons=["skipped_lines"])),
@@ -743,6 +805,7 @@ class DocumentTest(unittest.TestCase):
         frame = shot(error("ssh_failed", "ssh: down"), error("state_corrupt"))
         self.assertFalse(frame.answered)
         lost = json.loads(json.dumps(top.document(frame, "/r", one_shot_lost=True)))
+        self.assertEqual((lost["format"], lost["at"], lost["root"]), (1, "2026-12-15T12:00:00Z", "/r"))
         self.assertEqual({key: lost[key] for key in ("grants", "waiting", "week", "top")},
                          {"grants": None, "waiting": None, "week": None, "top": None})
         self.assertEqual([entry["sources"]["status"]["state"] for entry in lost["vms"]], ["no_answer", "error"])
