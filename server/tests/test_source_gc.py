@@ -183,9 +183,12 @@ class PrefixTest(GcCase):
         (objects / "not-a-prefix").mkdir()
         (objects / "ab").mkdir(exist_ok=True)
         (objects / "ab" / "stray").write_bytes(b"x")
+        for name in ("XX", "zz", "ff"):  # two letters that are no hex digits, first in order, and an empty prefix
+            (objects / name).mkdir(exist_ok=True)
         self.gc()
         self.assertTrue((objects / "not-a-prefix").is_dir())
         self.assertTrue((objects / "ab" / "stray").exists())
+        self.assertEqual(sorted(os.listdir(objects)), ["XX", "ab", "not-a-prefix", "zz"])
 
 
 class PinnedTest(GcCase):
