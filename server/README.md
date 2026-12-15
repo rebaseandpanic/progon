@@ -12,7 +12,7 @@ object (contract: [docs/protocol.md](docs/protocol.md)). The root is the parent 
 the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md](docs/install.md),
 section 3, and [docs/protocol.md](docs/protocol.md) §2). There is no daemon and no cron job: `gc` and
 `drain --status` run the cleanup of expired grants (and move the facts of finished grants into the run history,
-`state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle"; key images go only by eviction, below), `acquire` starts it in the background (`gc --detached`), and so does `status` while the image store's snapshot of evictable space is missing or stale (protocol §4) or a live grant of the root is past its deadline, a command on a grant past its deadline ends that grant, and a
+`state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle"; key images go only by eviction, below), `acquire` starts it in the background (`gc --detached`), and so does `status` while the image store's snapshot of evictable space is missing or stale (protocol §4) or a live grant of the root is past its deadline or the root holds its limit of wait announcements (1024, protocol §2 `state/waits/`; the pass sweeps the expired ones), a command on a grant past its deadline ends that grant, and a
 grant's broker process lives as long as the grant. On an idle VM a grant whose client died therefore stays until
 the next of these calls, or until the operator releases it by its id: `release --grant ID --force --reason TEXT`
 (no token; the grant's events keep the reason, `operator_release`).

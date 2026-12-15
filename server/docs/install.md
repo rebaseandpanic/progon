@@ -276,7 +276,9 @@ The end of `install.sh` prints two JSON lines:
   `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7); `now`,
   `host` (load average, cores, memory and the root's filesystem; `null` when the load
   average cannot be read) and `grants` (`[]` on a fresh root: the live grants of every
-  owner, which anyone who can run `status` as the SSH user sees, as with `stats --full`).
+  owner, which anyone who can run `status` as the SSH user sees, as with `stats --full`);
+  `waiting` (`[]` on a fresh root: the wait announcements of clients waiting for quota,
+  every owner's, seen the same way) and `waiting_incomplete` (`false` on a fresh root).
   A `config_invalid` error names the file and, when one is at fault, the key.
 
 `status`, the first command of the root that reads `server.toml`, also tries to enable the
