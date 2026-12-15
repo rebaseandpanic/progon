@@ -477,7 +477,9 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         except OSError:
             pass
 
-    servers = server.servers_from(config, transport, log, reach.HostMemory(config.home))
+    # the run's wall clock, when it keeps one, is the one a grant's activation deadline counts in (progon.sources)
+    servers = server.servers_from(config, transport, log, reach.HostMemory(config.home),
+                                  clock=getattr(clock, "time", time.time))
     printer = ProgressPrinter(emit, plan["interval"])
     interrupted = lambda: terminate["requested"]  # noqa: E731
     quota_wait = spec["quota_wait_seconds"]

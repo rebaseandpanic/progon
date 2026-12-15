@@ -1143,7 +1143,8 @@ def pause(seconds, interrupted, clock):
         clock.sleep(min(1, left))
 
 
-def servers_from(config, transport, log=None, memory=None):
-    """One Server per configured host, labelled vm1, vm2... in config order; `memory` is the hosts' HostMemory."""
-    return [Server(transport, host, config.root, "vm%d" % index, log, memory)
+def servers_from(config, transport, log=None, memory=None, clock=time.time):
+    """One Server per configured host, labelled vm1, vm2... in config order; `memory` is the hosts' HostMemory,
+    `clock` the wall clock its calls are sent by."""
+    return [Server(transport, host, config.root, "vm%d" % index, log, memory, clock)
             for index, host in enumerate(config.hosts, 1)]
