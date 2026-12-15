@@ -179,9 +179,13 @@ An agent progon does not recognise gets an owner of its own from `PROGON_OWNER`
 set in the environment of its session, or from a variable of its own named in
 `run.owner_env`.
 
-**Telling who holds a grant.** The owner is what a VM's operator sees of a grant
-(`status`, `progon stats --full`), next to the repository the run's sources come
-from, which the grant names on its own (server/docs/protocol.md §3 `acquire`).
+**Telling who holds a grant.** The owner is what names the holder of a grant on
+a VM, next to the repository the run's sources come from, which the grant names
+on its own (server/docs/protocol.md §3 `acquire`): both are in the grant's record
+under the server's root, which the VM's operator reads for a live grant, and in
+the run history, from which `progon stats --full` prints a line per ended grant
+with its owner and repository. `status --owner O` on the VM lists the live grants
+of an owner you already know, with their repositories.
 The default base `<user>@<hostname>` names the machine only where the host name
 means something: inside a container it is often a generated id that maps to no
 one. To name the agent and the machine, give them to the owner:
