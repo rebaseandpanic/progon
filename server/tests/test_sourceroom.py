@@ -645,6 +645,75 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertEqual(self.records(site, "source-claims"), {})
                 self.assertEqual(room.evicted["count"], 0)  # nothing of the image store's data was needed
 
+    @staticmethod
+    def bind(site):
+        (site.image_store / "format").write_text("%d\n" % imagestore.FORMAT)
+        (site.image_store / "anchor.json").write_text(json.dumps({"daemon_id": site.docker.info["ID"],
+                                                                  "path": str(site.image_store)}))
+        return imagestore.Store(site.image_store, site.docker.info["ID"])
+
+    def test_another_grants_promise_from_the_store_stays_in_the_line_of_an_image_step(self):
+        for extra, passes in ((MIB, True), (3 * MIB, False)):
+            with self.subTest(extra=extra):
+                site = self.make_site()
+                bound = self.bind(site)
+                path = self.make_store(site)
+                stepping = site.grant(key="stepping", disk="1")["grant_id"]  # 1 MiB unused: in A's admission
+                contents = self.contents(site, 4)
+                self.leave(site, FLOOR + 2 * MIB)
+                code, grant = site.acquire(key="promised", disk="3")  # 1 MiB free for it: 2 MiB from the store
+                self.assertEqual(code, 0, grant)
+                promised = grant["grant_id"]
+                self.assertEqual(self.records(site, "source-claims"), {promised: (2 * MIB, 0)})
+                # the line of the other grant's step: the floor, A's 3 MiB unused and A's 2 MiB promise
+                line = FLOOR + 3 * MIB + 2 * MIB
+                room = imagestage._room(self.ctx(site), bound, stepping, "demo", imagestore.never)
+                self.assertEqual(room.line(site.root), line)
+                if passes:
+                    room.require("context", site.root, extra)
+                else:
+                    with self.assertRaises(ProgonError) as caught:
+                        room.require("context", site.root, extra)
+                    self.assertEqual(caught.exception.code, "image_insufficient_disk")
+                self.assertEqual(self.present(path, contents), [])  # all of the store went, as free space
+                self.assertGreaterEqual(site.filesystem.free()[0], line)  # A's promise is still free beyond it
+                self.assertEqual(self.records(site, "source-claims"), {promised: (2 * MIB, 0)})
+
+    def test_a_live_write_into_the_store_stays_in_the_line_of_an_image_step(self):
+        live_pid, live_ticks = 4242, "7"
+        site = self.make_site()
+        site.ticks[live_pid] = live_ticks
+        bound = self.bind(site)
+        self.make_store(site)
+        writer = site.grant(key="writer", disk="1")["grant_id"]  # 1 MiB unused
+        stepping = site.grant(key="stepping", disk="2")["grant_id"]
+        self.leave(site, FLOOR + 4 * MIB)
+        fs = os.stat(site.root).st_dev
+        cases = [
+            # (label, the write's writer (pid, ticks) or None for no write, the step's line)
+            ("a live write", (live_pid, live_ticks), FLOOR + MIB + 2 * MIB),
+            ("its writer ended", (live_pid, "8"), FLOOR + MIB),
+            ("no write", None, FLOOR + MIB),
+        ]
+        for label, writer_process, line in cases:
+            with self.subTest(label):
+                record = None
+                if writer_process is not None:
+                    record = diskledger.source_write_begin(site.image_store, site.root, writer, "op1", fs, 2 * MIB, 1,
+                                                           *writer_process)
+                try:
+                    room = imagestage._room(self.ctx(site), bound, stepping, "demo", imagestore.never)
+                    self.assertEqual(room.line(site.root), line)
+                    if line + 2 * MIB > FLOOR + 4 * MIB:
+                        with self.assertRaises(ProgonError) as caught:
+                            room.require("context", site.root, 2 * MIB)
+                        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+                    else:
+                        room.require("context", site.root, 2 * MIB)
+                finally:
+                    if record is not None:
+                        diskledger.source_write_end(record)
+
 
 class _NoRoomFile:
     """os.fdopen of a file FullDisk watches: its data is refused while the disk is full."""
