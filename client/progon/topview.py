@@ -198,7 +198,7 @@ def running_lines(model, paint):
             kind = row["kind"] or DASH
             if row["count"] > 1:
                 kind = "%s ×%d" % (kind, row["count"])
-            lines.append("%-5s %s %s %s %5s %8s   %s %s" % (
+            lines.append("%-5s %s %s %s%5s %8s   %s %s" % (
                 row["vm"], pad(row["project"], 19), pad(kind, 13), pad(for_text(row, paint), 15),
                 number(row["cpu"]), gigabytes(row["memory_mib"]) + " GB", pad(row["repo"] or DASH, 15),
                 row["whose"]["text"]))
