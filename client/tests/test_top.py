@@ -368,7 +368,8 @@ class WeekCacheTest(unittest.TestCase):
 
 
 class WhoseTest(unittest.TestCase):
-    """Row 42: WHOSE from the owner (ИНВ-4)."""
+    """WHOSE from the owner: the agent of its last `name=value` pair, an agent CLI's session cut to its first 8
+    characters with the CLI named, any other value whole."""
 
     def test_the_agent_is_the_last_pair_and_only_the_agent_clis_are_cut(self):
         table = {
