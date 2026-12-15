@@ -103,6 +103,13 @@ class UploadTest(unittest.TestCase):
         self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
                          (2, "unsafe_archive", {"entry": "sub/out"}))
 
+    def test_a_file_in_place_of_a_directory_names_the_entry(self):
+        for name in ("dir", "d" * 250):
+            with self.subTest(length=len(name)):
+                code, document, _ = self.upload(make_tar([(name, "dir", None), (name, "file", b"x")]))
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                                 (2, "unsafe_archive", {"entry": name[:200]}))
+
     def test_links_that_go_down_and_back_up_inside_the_tree_are_taken(self):
         code, document, _ = self.upload(make_tar([
             ("a", "dir", None), ("x", "file", b"x"), ("l", "symlink", "a/../x"),
