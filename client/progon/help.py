@@ -133,8 +133,8 @@ Every VM is asked at once; top changes nothing on them.
   --json      one JSON object (format 1) per screen: client/README.md "progon top"
   --watch [N] a new screen every N seconds (default 10, at least 5) until Ctrl-C; the week is asked again every
               5 minutes and on a new UTC day
-Exit codes: 0 with at least one VM's answer, 2 with none (the reasons on stderr; --json still prints its object;
---watch goes on), 64 usage.""",
+Exit codes: 0 with at least one VM's answer, 2 with none (the reasons on stderr; with --json they are in its object
+and stderr stays empty; --watch goes on), 64 usage.""",
     "check": """\
 progon check <project> <kind> [options] [narrowing...]
 

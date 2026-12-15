@@ -386,9 +386,9 @@ UTC), `root` (`vm.root`), and
 
 Unknown is null, a measured zero 0, an empty list `[]`, an unknown list null: `grants`, `waiting.items`, `week` and
 `top` are null when no VM gave them. A one-shot `--json` run no VM answered prints the `vms` with their errors and
-null for `grants`, `waiting`, `week` and `top`. Exit codes: 0 when any VM's `status` answered, 2 when none did (one
-line on stderr with each VM's reason, nothing on stdout but the `--json` document), 64 for a wrong argument, before
-any VM.
+null for `grants`, `waiting`, `week` and `top`. Exit codes: 0 when any VM's `status` answered, 2 when none did (in
+text one line on stderr with each VM's reason and nothing on stdout; with `--json` the document alone, each VM's
+reason in its `vms[].sources`, and nothing on stderr), 64 for a wrong argument, before any VM.
 
 ## Exit codes
 
