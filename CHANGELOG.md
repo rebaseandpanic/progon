@@ -6,11 +6,14 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### 0.25.2 - 2026-12-14
-- Fixed: the live counter of a mutmut run no longer stands still for hours while mutmut measures: its output went through `tr '\r' '\n'`, which holds what it writes to a pipe in a buffer, and with one worker mutmut redraws its counter once per mutant, too seldom to fill it, so `progon status` kept the last phase it had seen with "no progress"; the carriage returns are now turned into newlines by a filter that passes each line on at once (progon-285)
-### Unreleased
+### 0.26.0 - 2026-12-15
+
 - A VM whose operator enables the source store gets a manifest of the sources and then only the contents its store lacks, instead of the whole archive: `source-ask`, then `source-put`; without the store, with `PROGON_NO_SOURCE_STORE=1`, or after a failure of that way that `upload` survives, the archive goes up with `upload` on the same grant as before, and the run's `state.json` records the way as `upload`. (progon-284)
 - `progon show <run>` of a run or a part ends with one line of the way its sources went up, `upload: source store, <N> files, <k> sent (<size>)`, `upload: archive (<reason>[ <code>])` or `upload: unknown`, and its `--json` has the key `upload`; `report.json`, the summary, `status`, `wait` and the other forms of `show` do not change. (progon-284)
+
+### 0.25.2 - 2026-12-14
+
+- Fixed: the live counter of a mutmut run no longer stands still for hours while mutmut measures: its output went through `tr '\r' '\n'`, which holds what it writes to a pipe in a buffer, and with one worker mutmut redraws its counter once per mutant, too seldom to fill it, so `progon status` kept the last phase it had seen with "no progress"; the carriage returns are now turned into newlines by a filter that passes each line on at once (progon-285)
 
 ### 0.25.1 - 2026-12-12
 
@@ -359,7 +362,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.14.0 - 2026-12-15
 
 - Added: the source store's way of sending sources, offered as the feature `source_store` (with `activation_seconds` in the answer of `acquire`) while a root enables the store, it is usable and the disk ledger reads whole: `source-ask` takes a manifest of the tree (gzip JSON) and answers the contents the store lacks (`need`), `none`, `published`, or `archive` with a reason; `source-put` takes those contents, builds the tree from the store by copy and publishes it as `repo/`; one operation per grant, ended by the next `source-ask`, `upload` or the cleanup; `uploaded.via` in `diagnostics`; the codes `source_store_disabled`, `source_store_unavailable`, `source_missing`, `source_mismatch`, `source_stale`; the event `source_store_unusable` (server/docs/protocol.md §3 "Source store operations") (progon-284)
 - Added: on a root that enables the source store, `upload` copies every regular file the store lacks into it as it unpacks the archive (a content it holds is only used), before `repo/` is published, so the next run of the same tree sends only what changed; the copy is bounded in time (`max(2 s, 30 %)` of the unpacking, none after 600 s), and any refusal of the store stops only the fill, recorded as the grant event `source_store_skipped` (server/docs/protocol.md §3 "Source store operations") (progon-284)
