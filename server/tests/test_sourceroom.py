@@ -632,7 +632,13 @@ class ImageStepSourceTest(SourceRoomCase):
                 gid = grant["grant_id"]
                 self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
                 stop = (lambda: "cancelled") if stopped else imagestore.never
-                room = imagestage._room(self.ctx(site), bound, gid, "demo", stop)
+                modes = []
+
+                @contextlib.contextmanager
+                def evicting():  # the stage's mode `evicting`, recorded
+                    modes.append("evicting")
+                    yield
+                room = imagestage._room(self.ctx(site), bound, gid, "demo", stop, evicting)
                 # the received folder of the project's image: the grant's whole budget beyond its line (the floor)
                 if stopped:
                     with self.assertRaises((ProgonError, imagestore.Stopped)):
@@ -644,6 +650,8 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertEqual(len(self.present(path, contents)), 2)  # what was short, no more
                 self.assertEqual(self.records(site, "source-claims"), {})
                 self.assertEqual(room.evicted["count"], 0)  # nothing of the image store's data was needed
+                self.assertEqual(room.evicted["freed_bytes"], 0)  # the stage counts the image store's data only
+                self.assertEqual(modes, ["evicting"])  # the store's eviction is shown as the stage's mode
 
     @staticmethod
     def bind(site):
