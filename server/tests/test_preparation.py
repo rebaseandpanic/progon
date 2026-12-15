@@ -771,6 +771,13 @@ class AdmissionEvictionTest(unittest.TestCase):
         evicted = [event for event in events if event["kind"] == "image_evicted"]
         self.assertEqual(evicted[0]["details"]["evicted"], 1)
 
+    def test_the_steps_measures_and_clock_are_the_doubles_not_the_machines(self):
+        from progon_server import sourceroom
+        self.native.free_bytes, self.native.free_inodes, self.native.time = 12345, 678, 1_900_000_000.0
+        ctx = sourceroom.native_context(self.root, self.native)
+        info = ctx.statvfs(self.root)
+        self.assertEqual((info.f_bavail * info.f_frsize, info.f_favail, ctx.now()), (12345, 678, 1_900_000_000.0))
+
     def test_an_ordinary_step_eviction_cannot_help_is_refused_with_the_numbers(self):
         self.key(1, GIB // 2)
         with self.assertRaises(BrokerError) as raised:
