@@ -321,3 +321,9 @@ by hand is recorded as such, with why.
    - Two versions on one VM. Install the previous server version on another root of the same VM. Read `status` and
      `acquire`'s numbers on the new root, run `gc` of the old version on its root, and read them again: the same
      numbers. Then the same the other way round, the old root's numbers around a `gc` of the new one.
+6. Many files. A tree of about 2000 small files (say 8 KiB each, all new, under `source_fallback_bytes` together) on
+   a root that keeps thousands of grant records, as a pool's roots do (grants are kept until their retention ends),
+   timed as in 2 with the archive (`PROGON_NO_SOURCE_STORE=1`) on the same VM. Expected: the cold run's upload phase,
+   `source-ask` with `source-put` of every file, is at most a few seconds longer than the archive's; the warm run's,
+   the same tree again, is not longer than the archive's. Write down the three times and the root's number of grant
+   records (`ls <root>/grants | wc -l`).

@@ -215,8 +215,9 @@ rename, an execute bit and a link: only the two new contents and `run.sh` are se
 `archive`/`client_off`); `#plain` runs on the usual root, which does not enable the store (`archive`/`no_feature`).
 The project `source-store-many` sends a tree of many small contents through `source-put` on the same root: its
 workspace makes 600 files of 256 bytes from a new nonce each set (`unique_files`), below the line, so `#cold` sends them
-all, each its own file, and must end `source_store`; a put that grows slow with its files runs into the client's
-bound for a call and goes up as the archive, a mismatch. `#warm` then sends only `.progon-run/run.sh`.
+all, each its own file, and must end `source_store` with a tree of exactly those files. `#warm` then sends only
+`.progon-run/run.sh`. The rows check the way and the counts of such a put, not its time: a put of thousands of files
+timed against the archive is a check by hand (`client/docs/verification.md`, "Source store").
 
 ```sh
 PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh source-store-many

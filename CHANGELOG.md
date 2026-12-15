@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- The acceptance set has a `source-store-many` project: 600 small files new each set (`[workspace] unique_files`) sent through `source-put` on the source store's root, then the same tree warm, so a put whose cost grows with its files shows as a mismatch (e2e/README.md). (progon-321)
+- The acceptance set has a `source-store-many` project: 600 small files new each set (`[workspace] unique_files`) sent through `source-put` on the source store's root, then the same tree warm: the way and the counts of a put of hundreds of files (e2e/README.md); its time against the archive is a check by hand (client/docs/verification.md). (progon-321)
 
 ### 0.27.0 - 2026-12-15
 
