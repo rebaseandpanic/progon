@@ -4,6 +4,7 @@ import contextlib
 import errno
 import fcntl
 import json
+import math
 import os
 import re
 import shutil
@@ -187,7 +188,7 @@ class EvictableAdmissionTest(unittest.TestCase):
                 self.free += size
             return done
         self.docker.untag_image = freeing
-        self.statvfs = lambda path: SimpleNamespace(f_bavail=self.free, f_frsize=1)
+        self.statvfs = lambda path: SimpleNamespace(f_bavail=self.free, f_frsize=1, f_favail=1_000_000)
         for site in (self.a, self.b):
             self.wire(site)
 
@@ -240,14 +241,14 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.status(self.a)["room"]["disk_mib"], 1024 + 16384)
         # (b) two roots at once count on the same bytes: b is admitted on the snapshot, a claims first, and b's
         # claim, measured again under ledger.lock, would be more than is left
-        real, made = grants.admission.claim_mib, {}
+        real, made = grants._secure, {}
 
         def a_first(*arguments):
-            if not made:  # b's first call, right after its admission: a's whole acquire comes in between
+            if not made:  # b's reserve, right after its admission: a's whole acquire comes in between
                 made["started"] = True
                 made["a"] = self.acquire(self.a, 3072)
             return real(*arguments)
-        with mock.patch.object(grants.admission, "claim_mib", a_first):
+        with mock.patch.object(grants, "_secure", a_first):
             code, refused = self.acquire(self.b, 16384)
         code_a, first = made["a"]
         self.assertEqual(code_a, 0, first)
@@ -434,6 +435,305 @@ class EvictableAdmissionTest(unittest.TestCase):
         (self.a.image_store / "anchor.json").unlink()
         self.status(self.a)
         self.assertEqual(self.a.spawned, [])
+
+
+class SourceStoreAdmissionTest(unittest.TestCase):
+    """A root of this version counts what the source store may evict (protocol §4 "Source store room"): read from the
+    store itself, without a gc pass; the part of a budget the free space does not hold promised in `source-claims/`
+    under ledger.lock on the free space measured there, the image store's own records left as they are."""
+
+    LIVE_PID, LIVE_TICKS = 4242, "7"  # the writer of a `fill` operation that still runs
+
+    @staticmethod
+    def inodes(free, *sites):
+        """The host of `sites` has `free` inodes from now on (set after the contents are received)."""
+        import dataclasses
+        sample = dataclasses.replace(sites[0].sample, inodes_free=free)
+        for site in sites:
+            site.sample = sample
+
+    def make_site(self, disk_free_mib, inodes_free=1_000_000, other=None):
+        """A root with the source store on (sharing `other`'s image store, source store, daemon, clock and host when
+        given); no gc pass is run."""
+        from tests.support import SERVER_TOML
+        toml = SERVER_TOML if other is None else "image_store = %s\nsource_store = %s\n%s" % (
+            json.dumps(str(other.image_store)), json.dumps(str(other.source_store)), SERVER_TOML)
+        site = Site(self, toml=toml)
+        site.enable_source_store()
+        site.control_time()
+        site.spawned = []
+        site.sample = host_sample(disk_free_mib=disk_free_mib, inodes_free=inodes_free)
+        if other is not None:
+            site.docker, site.clock, site.elapsed, site.sample = other.docker, other.clock, other.elapsed, other.sample
+            site.source_store = other.source_store
+        site.ticks[self.LIVE_PID] = self.LIVE_TICKS
+        return site
+
+    def ctx(self, site):
+        from progon_server import config
+        return site.context(site.root, config.load(site.root))
+
+    def make_store(self, site):
+        from progon_server import sourcestore
+        path = sourcestore.create(self.ctx(site))
+        self.assertIsInstance(path, Path)
+        return path
+
+    def contents(self, site, gid, op, count, kind="ask", pid=None, pin=True):
+        """`count` contents of 1 MiB each received by operation `op` of grant `gid` (pinned by it with `pin`): their
+        shas."""
+        import hashlib
+        import io
+        from progon_server import sourcestore
+        ctx = self.ctx(site)
+        name = sourcestore.op_begin(ctx, site.root, gid, op, kind, store.open_path(site.root, gid),
+                                    store.grant_path(site.root, gid), pid, None if pid is None else self.LIVE_TICKS)
+        shas = []
+        for _ in range(count):
+            data = os.urandom(MIB)  # incompressible: its blocks are its size on any filesystem
+            digest = hashlib.sha256(data).hexdigest()
+            sourcestore.incoming_begin(ctx, name, op)
+            sourcestore.receive(ctx, name, op, digest, len(data), io.BytesIO(data), pin=pin)
+            shas.append(digest)
+        return shas
+
+    @staticmethod
+    def object_info(path, digest):
+        return os.lstat(path / "objects" / digest[:2] / digest)
+
+    def blocks(self, path, shas):
+        return sum(self.object_info(path, digest).st_blocks * 512 for digest in shas)
+
+    def evictable_on_disk(self, path):
+        """What eviction may free, counted from the disk: the blocks and number of the contents no pin links."""
+        found = [os.lstat(os.path.join(base, name)) for base, _, names in os.walk(path / "objects") for name in names]
+        return (sum(info.st_blocks * 512 for info in found if info.st_nlink == 1),
+                sum(1 for info in found if info.st_nlink == 1))
+
+    def room(self, site):
+        return site.ok(site.call("status", "--owner", "alice"))["room"]["disk_mib"]
+
+    def records(self, site, directory):
+        """{grant id: (bytes, inodes)} of the records in the image store's `directory`."""
+        found = {}
+        for path in sorted((site.image_store / directory).glob("*.json")):
+            document = json.loads(path.read_text())
+            found[document["grant_id"]] = (document["bytes"], document.get("inodes"))
+        return found
+
+    def refusal(self, result, resources):
+        code, document = result
+        self.assertEqual(code, 10, document)
+        self.assertEqual((document["error"]["code"], document["error"]["details"]["kind"],
+                          document["error"]["details"]["resources"]),
+                         ("insufficient_capacity", "transient_shortage", resources))
+
+    def bind(self, site):
+        from progon_server import imagestore
+        (site.image_store / "format").write_text("%d\n" % imagestore.FORMAT)
+        (site.image_store / "anchor.json").write_text(json.dumps({"daemon_id": site.docker.info["ID"],
+                                                                  "path": str(site.image_store)}))
+
+    def test_an_idle_root_counts_the_pins_of_a_grant_past_its_activation_without_a_gc_pass(self):
+        from tests.support import force_remove
+        for image_store in ("absent", "not bound", "bound"):
+            with self.subTest(image_store=image_store):
+                site = self.make_site(5120 + 2048 + 1)
+                expired = site.grant(key="expired")["grant_id"]  # offered, never started
+                running = site.grant(key="running")["grant_id"]
+                path = self.make_store(site)
+                pinned = self.contents(site, expired, "op1", 3)
+                live = self.contents(site, running, "op1", 2, kind="fill", pid=self.LIVE_PID)
+                free = self.contents(site, running, "op2", 1, kind="fill", pid=self.LIVE_PID, pin=False)
+                if image_store == "absent":
+                    force_remove(site.image_store)
+                elif image_store == "bound":
+                    self.bind(site)
+                site.clock.advance(901)  # past the activation deadline of both; nothing expired them
+                evictable = self.blocks(path, pinned + free)
+                # the room: 1 MiB beyond the reserve and both budgets, plus the expired pins and the unpinned content
+                self.assertEqual(self.room(site), math.floor(1 + evictable / MIB))
+                self.assertEqual(self.evictable_on_disk(path), (evictable, 4))  # what a gc pass would leave
+                code, document = site.acquire(key="fits-with-the-store", disk=str(1 + 3))
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (3 * MIB, 0)})
+                self.assertEqual(self.records(site, "claims"), {})
+                for digest in live:  # the other grant's live pin is whole
+                    self.assertEqual(self.object_info(path, digest).st_nlink, 2)
+
+    def under_held_ledger_lock(self, site, call):
+        """`call()` while another holds the ledger lock, let go at the first wait: (its result, the waits)."""
+        from progon_server import imagestore
+        holder = os.open(site.image_store / "ledger.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        released = []
+
+        def release(now):
+            if not released:
+                released.append(now)
+                os.close(holder)
+        site.on_sleep = release
+        try:
+            result = call()
+        finally:
+            if not released:
+                os.close(holder)
+            site.on_sleep = None
+        return result, [seconds for seconds in site.sleeps if seconds == imagestore.WAIT_INTERVAL]
+
+    def diverge(self, site, mib, inodes):
+        """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
+        base = site.sample
+
+        def measure(path=None):
+            free = int((base.disk_free_mib + mib) * MIB)
+            return SimpleNamespace(f_bavail=free, f_bfree=free, f_frsize=1, f_bsize=1, f_blocks=free,
+                                   f_favail=base.inodes_free + inodes, f_ffree=base.inodes_free + inodes,
+                                   f_files=base.inodes_free + inodes)
+        site.sampled_statvfs = measure
+
+    def test_every_acquire_with_the_store_there_waits_for_the_ledger_lock_and_promises_what_it_needs(self):
+        from progon_server import admission
+        floor = admission.MIN_FREE_INODES
+        cases = [
+            # (label, free inodes, disk MiB, its promise in source-claims/)
+            ("a byte shortage the store covers", floor + 100, 4, (3 * MIB, 0)),
+            ("an inode shortage alone", floor - 2, 1, (0, 2)),
+            ("both", floor - 2, 4, (3 * MIB, 2)),
+            ("no shortage", floor + 100, 1, None),
+        ]
+        for label, inodes, disk, promise in cases:
+            with self.subTest(label):
+                site = self.make_site(5120 + 1)  # 1 MiB beyond the reserve
+                path = self.make_store(site)
+                self.unpinned(site, 6)
+                self.inodes(inodes, site)
+                self.assertEqual(self.evictable_on_disk(path)[1], 6)
+                (code, document), waits = self.under_held_ledger_lock(site, lambda: site.acquire(disk=str(disk)))
+                self.assertEqual(code, 0, document)
+                self.assertEqual(waits, [1.0])
+                self.assertEqual(self.records(site, "source-claims"),
+                                 {} if promise is None else {document["grant_id"]: promise})
+                self.assertEqual(self.records(site, "claims"), {})
+
+    def unpinned(self, site, count):
+        """`count` contents of 1 MiB no pin holds, received by an operation of a grant that then closed."""
+        gid = site.grant(key="filler", disk="1")
+        shas = self.contents(site, gid["grant_id"], "op1", count, kind="fill", pid=self.LIVE_PID, pin=False)
+        site.ok(site.call("release", *site.cred(gid)))
+        return shas
+
+    def test_the_measure_under_the_lock_decides_the_code_the_resources_and_the_promise(self):
+        from progon_server import admission
+        floor = admission.MIN_FREE_INODES
+        cases = [
+            # (label, free inodes at admission, disk MiB, measured again (MiB, inodes), outcome)
+            ("more bytes, too few inodes", floor + 100, 4, (3, -107), ["inodes"]),
+            ("more bytes, fewer inodes the store covers", floor + 100, 4, (3, -104), (0, 4)),
+            ("fewer bytes than the store covers, more inodes", floor - 3, 1, (-7, 3), ["disk_mib"]),
+            ("fewer bytes the store covers, more inodes", floor - 3, 1, (-2, 3), (2 * MIB, 0)),  # room −1 MiB
+            ("both fewer than the store covers", floor + 100, 1, (-7, -107), ["disk_mib", "inodes"]),
+        ]
+        for label, inodes, disk, (mib, inodes_delta), outcome in cases:
+            with self.subTest(label):
+                site = self.make_site(5120 + 1)
+                self.make_store(site)
+                self.unpinned(site, 6)
+                self.inodes(inodes, site)
+                self.diverge(site, mib, inodes_delta)
+                result = site.acquire(disk=str(disk))
+                if isinstance(outcome, list):
+                    self.refusal(result, outcome)
+                    self.assertEqual([g["grant_id"] for g in store.list_grants(site.root)
+                                      if g["state"] not in store.TERMINAL_STATES], [])
+                    self.assertEqual(self.records(site, "source-claims"), {})
+                    continue
+                code, document = result
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: outcome})
+
+    def test_two_roots_counting_on_the_same_contents_the_second_is_refused(self):
+        from progon_server import admission
+        floor = admission.MIN_FREE_INODES
+        cases = [
+            # (label, free inodes, disk MiB of each, the first's promise, the second's refusal)
+            ("bytes", floor + 100, 3, (2 * MIB, 0), ["disk_mib"]),
+            ("inodes", floor - 5, 1, (0, 5), ["inodes"]),
+        ]
+        for label, inodes, disk, promise, resources in cases:
+            with self.subTest(label):
+                first = self.make_site(5120 + 1)
+                self.make_store(first)
+                self.unpinned(first, 6)
+                second = self.make_site(5120 + 1, other=first)
+                self.inodes(inodes, first, second)
+                code, document = first.acquire(key="first", disk=str(disk))
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
+                # the second: 6 contents less the first's promise (and, in bytes, the first's unused reserve)
+                self.refusal(second.acquire(key="second", disk=str(disk)), resources)
+                self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
+
+    def test_the_image_stores_records_stay_as_they_are_and_the_room_does_not_read_the_snapshot(self):
+        from progon_server import diskledger, sourcestore
+        site = self.make_site(5120 + 2048 + 1)  # the image store not bound: nothing but the test writes its snapshot
+        held = site.grant(key="held", disk="2048")
+        path = self.make_store(site)
+        self.unpinned(site, 4)
+        store.write_json(site.image_store / "inventory.json", {
+            "measured_at": store.iso(site.clock()), "filesystems": [{"st_dev": os.stat(site.root).st_dev,
+                                                                       "evictable_bytes": 0}]})
+        diskledger.claim(site.image_store, site.root, held["grant_id"], os.stat(site.root).st_dev, 7 * MIB)
+        site.ok(site.call("gc"))  # what a gc pass does without the store's operations
+
+        def image_records():
+            return {str(file.relative_to(site.image_store)): file.read_bytes()
+                    for file in [site.image_store / "inventory.json",
+                                 *sorted((site.image_store / "claims").glob("*.json")),
+                                 *sorted((site.image_store / "reserves").glob("*.json"))]}
+        before = image_records()
+        reserve_keys = set(json.loads(diskledger.reserve_path(site.image_store, site.root,
+                                                              held["grant_id"]).read_text()))
+        ctx = self.ctx(site)
+        fs = ctx.device(site.root)
+        self.assertGreater(sourcestore.estimate(ctx, fs).bytes, 0)
+        code, document = site.acquire(key="promised", disk=str(1 + 2))  # 1 MiB beyond the claims: 2 promised
+        self.assertEqual(code, 0, document)
+        write = diskledger.source_write_begin(site.image_store, site.root, document["grant_id"], "op1", fs, MIB, 1,
+                                              None, None)
+        diskledger.source_write_end(write)
+        self.assertEqual(sourcestore.evict_lru(ctx, MIB, 0).files, 1)
+        site.ok(site.call("gc"))
+        after = image_records()
+        reserve = diskledger.reserve_path(site.image_store, site.root, document["grant_id"])
+        added = str(reserve.relative_to(site.image_store))
+        self.assertEqual({name: data for name, data in after.items() if name != added}, before)
+        self.assertEqual(set(json.loads(after[added])), reserve_keys)  # the new grant's reserve, as any other
+        self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (2 * MIB, 0)})
+        # the snapshot rewritten or removed (a gc pass of a root of the previous version): the store still counts;
+        # 1 MiB beyond the reserve less the two budgets, plus the store's contents less the promise
+        evictable = self.evictable_on_disk(path)[0]
+        expected = math.floor(1 - 3 + max(0, evictable - 2 * MIB) / MIB)
+        store.write_json(site.image_store / "inventory.json", {"measured_at": store.iso(site.clock()),
+                                                               "filesystems": []})
+        self.assertEqual(self.room(site), expected)
+        (site.image_store / "inventory.json").unlink()
+        self.assertEqual(self.room(site), expected)
+
+    def test_a_clean_install_leaves_the_ledger_complete_after_the_first_acquire_and_its_release(self):
+        from progon_server import config, diskledger
+        from tests.support import force_remove
+        site = self.make_site(400000)
+        force_remove(site.image_store)  # no ledger and no image store bound
+        grant = site.grant()
+        conf = config.load(site.root)
+        fs = os.stat(site.root).st_dev
+        entries = diskledger.strict_entries(conf, site.root, fs)
+        self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
+        for directory in diskledger.DIRECTORIES:
+            self.assertTrue((site.image_store / directory).is_dir(), directory)
+        site.ok(site.call("release", *site.cred(grant)))
+        self.assertEqual(diskledger.strict_entries(conf, site.root, fs).reserves, [])
 
 
 class DeadlineTest(unittest.TestCase):
