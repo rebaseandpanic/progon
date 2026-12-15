@@ -289,8 +289,9 @@ class AskAndPutTest(SourceOpsCase):
             many = [("f%d.txt" % n, "file", b"%d" % n) for n in range(6)]
             code, document, _ = self.ask(many)
             expected, expected_document, _ = self.upload_tree(many)
-        self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
-        self.nothing_begun()
+            self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
+            self.assertEqual(document["error"]["code"], "unsafe_archive")
+            self.nothing_begun()
         workdir = Path(self.record()["workdir"])
         (workdir / "taken.bin").write_bytes(os.urandom(MIB))  # the grant used part of its budget
         limit = runs.upload_limit(self.ctx(self.site), self.record())
@@ -305,6 +306,8 @@ class AskAndPutTest(SourceOpsCase):
         self.site.enable_source_store(fallback_bytes=64 * MIB)
         answer = self.site.ok(self.ask(raw=manifest(None, exact)))
         self.assertEqual((answer["action"], answer["need_bytes"]), ("need", limit))
+        with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
+            self.assertIn(self.asked(many[:5])["action"], ("need", "none"))  # as many members as the limit: taken
 
     def test_a_manifest_the_server_cannot_read_is_answered_with_the_archive(self):  # row 35
         self.assertEqual(sourceops.MANIFEST_LIMIT, 64 * MIB)
