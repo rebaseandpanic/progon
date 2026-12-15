@@ -412,6 +412,14 @@ class UploadEntryTest(SourceRoomCase):
         self.assertEqual(len(seen), 1)
         return seen[0]
 
+    def test_the_image_store_is_bound_to_its_daemon_and_to_none_without_docker(self):
+        self.prepare()
+        ctx = self.ctx(self.site)
+        bound = sourceroom._bound(ctx)
+        self.assertEqual((bound.path, bound.daemon_id), (self.site.image_store, self.site.docker.info["ID"]))
+        ctx.docker = None
+        self.assertIsNone(sourceroom._bound(ctx))
+
     def test_ensure_asks_for_the_others_line_plus_the_unused_budget_and_the_others_inode_claims(self):
         site = self.make_site()
         ctx = self.ctx(site)
@@ -637,6 +645,24 @@ class StoreOnItsOwnFilesystemTest(SourceRoomCase):
         with sourceroom.reserve_write(self.both(), self.writer["grant_id"], "op1", self.NEED, need_inodes):
             during()
         return seen
+
+    def test_the_place_of_the_store_and_a_writers_step_name_the_grant_its_filesystem_and_project(self):
+        site = self.site
+        self.assertEqual(sourceroom.store_place(self.ctx(site)), site.source_store)
+        shutil.rmtree(site.source_store)
+        deeper = site.source_store / "a" / "b"
+        site.enable_source_store()
+        (site.root / "server.toml").write_text(
+            (site.root / "server.toml").read_text().replace(json.dumps(str(site.source_store)), json.dumps(str(deeper))))
+        self.assertEqual(sourceroom.store_place(self.ctx(site)), site.source_store.parent)  # the nearest one there
+        with mock.patch.object(sourcestore, "configured_path", return_value=None):
+            self.assertEqual(sourceroom.store_place(self.ctx(site)), Path(site.root))
+        record = site.stored(self.writer)
+        ctx = self.ctx(site)
+        room = sourceroom.Room(ctx, record)
+        with mock.patch.object(sourceroom, "evict_step", return_value=True) as step:
+            self.assertTrue(room.step())
+        step.assert_called_once_with(ctx, record["grant_id"], self.ROOT_FS, sourceroom.BLOCK, 0, record["project"])
 
     def test_the_line_the_measure_and_the_record_are_those_of_the_stores_filesystem(self):
         # no reserve lies on the store's filesystem: its line is the floor (the root's reserve) and the inode floor
