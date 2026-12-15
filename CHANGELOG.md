@@ -357,6 +357,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Added: the source store's way of sending sources, offered as the feature `source_store` (with `activation_seconds` in the answer of `acquire`) while a root enables the store, it is usable and the disk ledger reads whole: `source-ask` takes a manifest of the tree (gzip JSON) and answers the contents the store lacks (`need`), `none`, `published`, or `archive` with a reason; `source-put` takes those contents, builds the tree from the store by copy and publishes it as `repo/`; one operation per grant, ended by the next `source-ask`, `upload` or the cleanup; `uploaded.via` in `diagnostics`; the codes `source_store_disabled`, `source_store_unavailable`, `source_missing`, `source_mismatch`, `source_stale`; the event `source_store_unusable` (server/docs/protocol.md §3 "Source store operations") (progon-284)
+
 ### 0.13.0 - 2026-12-10
 
 - Added: the image store, the state of project images shared by every root on a Docker daemon: the `server.toml` keys `image_store` (an absolute path, default `$HOME/.local/state/progon-image-store` of the server user) and `context_keep_seconds` (default 604800); the store is bound to the daemon by its `anchor.json` and a labelled volume `progon-image-store`, and another daemon's store, a second store for one daemon, another format or owner, or a directory others may write make it unusable (`image_store_unusable`, `image_store_conflict`); a key image is ready only when its record reads and names the image under its tag (server/docs/protocol.md §2) (progon-164)

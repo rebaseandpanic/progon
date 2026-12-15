@@ -30,6 +30,10 @@ EXIT_CODES = {
     "not_started": EXIT_STATE,
     "image_missing": EXIT_STATE,
     "upload_too_large": EXIT_STATE,
+    "source_store_disabled": EXIT_STATE,
+    "source_missing": EXIT_STATE,
+    "source_mismatch": EXIT_STATE,
+    "source_stale": EXIT_STATE,
     "buildkit_unavailable": EXIT_STATE,
     # the image stage of a project image (protocol §3 `image-build`)
     "image_build_invalid": EXIT_USAGE,
@@ -58,6 +62,7 @@ EXIT_CODES = {
     "state_corrupt": EXIT_INFRASTRUCTURE,
     "report_unrecorded": EXIT_INFRASTRUCTURE,
     "remove_failed": EXIT_INFRASTRUCTURE,
+    "source_store_unavailable": EXIT_INFRASTRUCTURE,
     "internal_error": EXIT_INFRASTRUCTURE,
 }
 

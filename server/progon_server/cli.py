@@ -1,7 +1,7 @@
 """Command line of progon-server (protocol §3).
 
 Control commands print one JSON object on stdout. The stream commands (`upload`
-reads stdin, `results` writes stdout) print errors as the same JSON on stderr.
+and `source-put` read stdin, `results` writes stdout) print errors as the same JSON on stderr.
 Exit codes: 0 ok, 2 usage, 3 credential, 4 state, 10 retryable, 12 infrastructure.
 """
 
@@ -15,12 +15,14 @@ import traceback
 import zipfile
 from pathlib import Path
 
-from . import PROTOCOL, config, drain, grants, history, imagestage, release, runs, server_version, stats, store
+from . import (PROTOCOL, config, drain, grants, history, imagestage, release, runs, server_version, sourceops, stats,
+               store)
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
-STREAM_COMMANDS = ("upload", "results")
-CREDENTIALED = ("image", "upload", "secret", "start", "wait", "live", "stop", "results", "diagnostics", "release")
+STREAM_COMMANDS = ("upload", "source-put", "results")
+CREDENTIALED = ("image", "upload", "source-ask", "source-put", "secret", "start", "wait", "live", "stop", "results",
+                "diagnostics", "release")
 # Commands that take and ignore arguments they do not know (protocol §3): a newer client may send more.
 TOLERANT = ("report", "stats")
 
@@ -98,7 +100,7 @@ def build_parser():
     live = commands.add_parser("live", parents=[common, credential])
     live.add_argument("--file", action="append", default=[])
     live.add_argument("--max-bytes", type=int, required=True)
-    for name in ("upload", "start", "stop", "results", "diagnostics"):
+    for name in ("upload", "source-ask", "source-put", "start", "stop", "results", "diagnostics"):
         commands.add_parser(name, parents=[common, credential])
     report = commands.add_parser("report", parents=[common, credential], allow_abbrev=False,
                                  help="the client's outcome of the grant's run (unknown arguments are ignored)")
@@ -248,6 +250,10 @@ def dispatch(ctx, args, stdin, stdout):
         return _image_build(ctx, args, gid, token, stdin)
     if command == "upload":
         return runs.upload(ctx, gid, token, stdin)
+    if command == "source-ask":
+        return sourceops.source_ask(ctx, gid, token, stdin)
+    if command == "source-put":
+        return sourceops.source_put(ctx, gid, token, stdin)
     if command == "secret":
         return runs.secret(ctx, gid, token, args.kind, stdin)
     if command == "start":

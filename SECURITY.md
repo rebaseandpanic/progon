@@ -21,6 +21,16 @@ untrusted code.
   the replacement off; a client installed as a package (`uv tool install
   progon`, `pipx install progon`) never replaces itself from the VMs and only
   names its upgrade command.
+- The source store, where a root enables it, is shared by every grant of the
+  roots that name it: a grant learns from `source-ask` whether the store holds a
+  content of a given sha256, so whoever can acquire a grant can tell whether a
+  file with known bytes was sent by another grant, of any project. The contents
+  stay after their grant ends, until eviction or the operator removes the
+  store's directory (with no grant of its roots live). They are never mounted
+  into a container: a tree is copied out of the store, its bytes checked against
+  their sha256, into the grant's own `repo/`; a content that does not match is
+  moved to the store's `quarantine/`. A root that must not share sources keeps
+  `source_store_enabled` false, its default.
 
 ## What a run is hardened against
 

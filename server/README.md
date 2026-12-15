@@ -38,6 +38,12 @@ with the marker `.progon-export/export.json` last: what was declared, taken, ski
 whether a limit cut the walk. `acquire` names the capability in `features`, and a client sends the key only to a
 server that names it, so clients and servers of either age work together (protocol §3, "Declared exports").
 
+A root that enables the source store (`source_store_enabled`, protocol §2) also takes a grant's sources as a manifest and the
+contents the store lacks: `source-ask` answers what to send, `source-put` receives it, builds the tree from the store
+and publishes it as `repo/` as `upload` does. `acquire` names `source_store` in `features` while the store serves;
+one operation per grant, which the next `source-ask`, `upload` or the grant's cleanup ends (protocol §3, "Source store
+operations").
+
 A client tells the server how its run ended with `report` (verdict, seconds it waited for quota, the owner's base,
 test counters), with the grant's credential, before or after the grant's end; the record keeps it and the run
 history gets it with the grant's facts. A server that takes it names `report` in `features` (protocol §3).

@@ -1,0 +1,549 @@
+"""The source store's way of sending a grant's sources (protocol §3 `source-ask`, `source-put`): a manifest of the
+tree, then only the contents the source store does not hold.
+
+`source-ask` reads the manifest, checks it as `upload` checks an archive (repotree.Model, the same errors), and
+answers what the store lacks (`need`), that nothing is lacking (`none`), that the archive must be sent (`archive`,
+with a reason), or that the same manifest was published already (`published`). For `need` and `none` it starts an
+operation of the grant: its record in the store (`ops/`), the pins of the contents it found, its manifest in
+`state/uploads/<gid>/source-<op>/`, and `source_op` in the grant record. `source-put` receives the contents of
+`need`, builds the tree from the store (copied, never linked) through repotree.Writer and publishes it as `repo/`.
+
+The operation of a grant, `source_op` in its record: {id, manifest_sha, state, staging_ino, files, bytes, sent_files,
+sent_bytes}, changed only under the grant lock. `asked` after `source-ask`; `publishing` written before the rename
+of `source-put` with the inode of its tree, so the next command of the grant that takes its lock (`recover`) knows
+whether the rename was made (`published`) or not (`cancelled`); `cancelled` by the next `source-ask` or `upload`,
+which first end the previous operation (`finish_op`): its record a tombstone, its writer stopped, its tree, incoming
+files and pins removed, then its record.
+
+`source-put` holds the grant lock only at its entry and at its publication: a slow one holds up neither `source-ask`
+nor `upload`, which end it (its later writes into the store are refused as stale, its tree is gone).
+"""
+
+import base64
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import signal
+import tarfile
+import zlib
+from collections import namedtuple
+from pathlib import Path, PurePosixPath
+
+from . import diskledger, grants, repotree, sourceroom, sourcestore, store, tree
+from .errors import ProgonError
+
+FEATURE = "source_store"
+MANIFEST_FORMAT = 1
+MANIFEST_LIMIT = 64 * 1024 * 1024  # bytes of a manifest, uncompressed
+READ_CHUNK = 1024 * 1024
+OP_LINE_LIMIT = 128  # bytes of the line that names the operation on the stdin of `source-put`
+RECORD_BYTES = 4096  # what the record of an operation is counted with
+CREATE_DIRECTORIES = 1 + len(sourcestore.SUBDIRECTORIES)
+CREATE_FILES = 4  # the mark, `last_use`, the estimate and its temporary file
+TERM_SECONDS = 5.0  # how long the writer of an ended operation has after SIGTERM
+STOP_SECONDS = 10.0  # how long its end is waited for in all
+POLL_SECONDS = 0.1
+ASKED, PUBLISHING, PUBLISHED, CANCELLED = "asked", "publishing", "published", "cancelled"
+VIA_STORE, VIA_ARCHIVE = "source_store", "archive"
+DISABLED = "source_store_disabled"
+
+Manifest = namedtuple("Manifest", "sha raw entries")
+Entry = namedtuple("Entry", "type name sha size executable link")
+
+
+# ---- whether the source store serves ---------------------------------------------------------------------------------
+
+def available(ctx):
+    """Whether this root offers the source store (`source_store` in `acquire`'s features): it is enabled, its store
+    is usable or absent, and the ledger reads whole. (offered, the reason of an unusable store or None)."""
+    if not ctx.config.source_store_enabled:
+        return False, None
+    found = sourcestore.check(ctx.config, ctx.root)
+    if isinstance(found, sourcestore.Unusable):
+        return False, found.reason
+    try:
+        diskledger.strict_entries(ctx.config, ctx.root, sourceroom.lives(ctx))
+    except diskledger.Unavailable:
+        return False, None
+    return True, None
+
+
+def _require_enabled(ctx):
+    if not ctx.config.source_store_enabled:
+        raise ProgonError(DISABLED, "the source store is not enabled on this root")
+
+
+# ---- the manifest ----------------------------------------------------------------------------------------------------
+
+def read_manifest(stream):
+    """The manifest on `stream` (gzip of the JSON `{"format": 1, "entries": [...]}`), or None when it cannot be used:
+    larger than MANIFEST_LIMIT uncompressed (the reading stops there), not gzip, not JSON, another format, an entry
+    without its fields. An entry: `p` (UTF-8) or `pb` (base64 of the name's bytes), `t` (`f`, `d`, `l`; any other
+    is a member of a type `upload` refuses); a file has `h` (sha256), `s` (size), `x` (its owner's execute bit); a
+    link `l` or `lb`, its text."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    raw, data, total = [], [], 0
+    try:
+        while not decompressor.eof:
+            chunk = stream.read(READ_CHUNK)
+            if not chunk:
+                return None
+            raw.append(chunk)
+            pending = chunk
+            while pending and not decompressor.eof:
+                part = decompressor.decompress(pending, MANIFEST_LIMIT + 1 - total)
+                total += len(part)
+                if total > MANIFEST_LIMIT:
+                    return None
+                data.append(part)
+                pending = decompressor.unconsumed_tail
+            if decompressor.eof and (decompressor.unused_data or stream.read(1)):
+                return None
+    except zlib.error:
+        return None
+    text = b"".join(data)
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(document, dict) or document.get("format") != MANIFEST_FORMAT \
+            or not isinstance(document.get("entries"), list):
+        return None
+    entries = []
+    for item in document["entries"]:
+        entry = _entry(item)
+        if entry is None:
+            return None
+        entries.append(entry)
+    return Manifest(hashlib.sha256(text).hexdigest(), b"".join(raw), entries)
+
+
+def _entry(item):
+    if not isinstance(item, dict) or not isinstance(item.get("t"), str):
+        return None
+    name = _text(item, "p", "pb")
+    if name is None:
+        return None
+    kind = item["t"]
+    if kind == "f":
+        sha, size, executable = item.get("h"), item.get("s"), item.get("x")
+        if not isinstance(sha, str) or sourcestore.SHA_PATTERN.fullmatch(sha) is None \
+                or not isinstance(size, int) or isinstance(size, bool) or size < 0 \
+                or not isinstance(executable, bool):
+            return None
+        return Entry("f", name, sha, size, executable, None)
+    if kind == "l":
+        link = _text(item, "l", "lb")
+        return None if link is None else Entry("l", name, None, None, None, link)
+    return Entry(kind, name, None, None, None, None)
+
+
+def _text(item, plain, encoded):
+    """The text of `plain` (a string) or of `encoded` (base64 of bytes, decoded as the server's paths are); exactly
+    one of them."""
+    if (plain in item) == (encoded in item):
+        return None
+    if plain in item:
+        return item[plain] if isinstance(item[plain], str) else None
+    try:
+        return os.fsdecode(base64.b64decode(item[encoded], validate=True))
+    except (TypeError, ValueError):
+        return None
+
+
+def check(entries, limit_bytes):
+    """Check the tree of `entries` as `upload` checks an archive of the same members, with the same errors; (files,
+    bytes) of the tree."""
+    model = repotree.Model(limit_bytes)
+    for entry in entries:
+        model.count()
+        relative = repotree.relative_path(entry.name)
+        if relative is None:
+            if entry.type == "d" and PurePosixPath(entry.name).parts in ((), (".",)):
+                continue
+            raise ProgonError("unsafe_archive", "unsafe entry path", {"entry": entry.name[:200]})
+        if entry.type == "d":
+            model.directory(relative)
+        elif entry.type == "f":
+            model.file(relative, entry.size)
+        elif entry.type == "l":
+            model.symlink(relative, entry.link)
+        else:
+            model.parents(relative)
+            raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
+                              {"entry": entry.name[:200]})
+    return model.finish()
+
+
+def _contents(entries):
+    """{sha: size} of the files of `entries`, in their order; None when one content has two sizes."""
+    sizes = {}
+    for entry in entries:
+        if entry.type == "f" and sizes.setdefault(entry.sha, entry.size) != entry.size:
+            return None
+    return sizes
+
+
+# ---- source-ask ------------------------------------------------------------------------------------------------------
+
+def source_ask(ctx, gid, token, stream):
+    from . import runs  # runs imports this module
+    grants.open_grant(ctx, gid, token)
+    _require_enabled(ctx)
+    manifest = read_manifest(stream)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        runs._require_open(ctx, grant)
+        recover(ctx, grant)
+        grants.refresh_activation(ctx, grant)
+        current = grant.get("source_op") or {}
+        uploaded = grant.get("uploaded") or {}
+        if manifest is not None and current.get("manifest_sha") == manifest.sha \
+                and current.get("state") == PUBLISHED and uploaded.get("via") == VIA_STORE:
+            return _answer(ctx, grant, op=current["id"], action="published", files=uploaded["files"],
+                           bytes=uploaded["bytes"], sent_files=uploaded.get("sent_files", 0),
+                           sent_bytes=uploaded.get("sent_bytes", 0))
+        finish_op(ctx, grant)
+        store.write_grant(ctx.root, grant)  # the previous operation is over, whatever the outcome of this one
+        sizes = None if manifest is None else _contents(manifest.entries)
+        if sizes is None:
+            return _answer(ctx, grant, action="archive", reason="manifest")
+        files, size = check(manifest.entries, runs.upload_limit(ctx, grant))
+        return _ask(ctx, grant, manifest, sizes, files, size)
+
+
+def _ask(ctx, grant, manifest, sizes, files, size):
+    """Under the grant lock, the manifest checked: the store made when absent, what it lacks, and an operation that
+    pins what it holds."""
+    gid = grant["grant_id"]
+    op = secrets.token_hex(8)
+    found = sourcestore.check(ctx.config, ctx.root)
+    if isinstance(found, sourcestore.Unusable):
+        raise ProgonError(sourcestore.UNAVAILABLE, found.message,
+                          {"path": None if found.path is None else str(found.path), "reason": found.reason})
+    name = sourcestore.op_name(ctx.root, gid, op)
+    begun = False
+    try:
+        if isinstance(found, sourcestore.Absent):
+            with sourceroom.reserve_write(ctx, gid, op, (CREATE_DIRECTORIES + CREATE_FILES) * sourceroom.BLOCK,
+                                          CREATE_DIRECTORIES + CREATE_FILES):
+                found = sourcestore.create(ctx)
+            if not isinstance(found, Path):
+                raise ProgonError(sourcestore.UNAVAILABLE, "the source store could not be made",
+                                  {"path": str(sourcestore.configured_path(ctx.config)),
+                                   "reason": getattr(found, "reason", "absent")})
+        missing = [sha for sha in sizes if not sourcestore.has(ctx, sha)]
+        need_bytes = sum(sizes[sha] for sha in missing)
+        if need_bytes > ctx.config.source_fallback_bytes:
+            return _answer(ctx, grant, action="archive", reason="miss")
+        lacking = set(missing)
+        present = [sha for sha in sizes if sha not in lacking]
+        pins_bytes, _ = sourceroom.pins_need(len(present))
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2):
+            begun = True
+            sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
+                                 store.grant_path(ctx.root, gid))
+            try:
+                lost = sourceroom.pin_promised(ctx, gid, name, op, present)
+            except sourcestore.Promised:
+                _abandon(ctx, gid, name, op)
+                begun = False
+                return _answer(ctx, grant, action="archive", reason="promised")
+        if lost:  # evicted since it was looked at: sent like the others, within the threshold or not at all
+            missing += lost
+            need_bytes += sum(sizes[sha] for sha in lost)
+            if need_bytes > ctx.config.source_fallback_bytes:
+                _abandon(ctx, gid, name, op)
+                begun = False
+                return _answer(ctx, grant, action="archive", reason="miss")
+        sourcestore.touch(ctx, [sha for sha in present if sha not in lost])
+        staging = _staging(ctx, gid, op)
+        os.mkdir(staging, 0o700)
+        (staging / "manifest.gz").write_bytes(manifest.raw)
+        (staging / "need.json").write_text(json.dumps(missing))
+    except sourceroom.Refused as exc:
+        if begun:
+            _abandon(ctx, gid, name, op)
+        return _answer(ctx, grant, action="archive", reason=exc.reason)
+    except BaseException:
+        if begun:
+            _abandon(ctx, gid, name, op)
+        raise
+    grant["source_op"] = {"id": op, "manifest_sha": manifest.sha, "state": ASKED, "staging_ino": None,
+                          "files": files, "bytes": size, "sent_files": 0, "sent_bytes": 0}
+    if missing:
+        return _answer(ctx, grant, op=op, action="need", need=missing, need_bytes=need_bytes)
+    return _answer(ctx, grant, op=op, action="none")
+
+
+def _answer(ctx, grant, **fields):
+    return {**fields, "activation_seconds": ctx.config.activation_seconds,
+            "activation_deadline": grant["activation_deadline"]}
+
+
+def _staging(ctx, gid, op):
+    return repotree.uploads(ctx, gid) / ("source-" + op)
+
+
+# ---- source-put ------------------------------------------------------------------------------------------------------
+
+def source_put(ctx, gid, token, stream):
+    from . import runs  # runs imports this module
+    grants.open_grant(ctx, gid, token)
+    _require_enabled(ctx)
+    op = _op_line(stream)
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        runs._require_open(ctx, grant)
+        recover(ctx, grant)
+        current = grant.get("source_op") or {}
+        name = sourcestore.op_name(ctx.root, gid, op)
+        if current.get("id") != op or current.get("state") != ASKED:
+            raise sourcestore._stale(name)
+        grants.refresh_activation(ctx, grant)
+        pid = os.getpid()
+        runs.workdir_path(ctx, grant)
+        sourcestore.op_writer(ctx, name, op, pid, sourceroom._ticks(ctx, pid))
+        snapshot = dict(grant)
+    staging = _staging(ctx, gid, op)
+    try:
+        with open(staging / "manifest.gz", "rb") as kept:
+            manifest = read_manifest(kept)
+        need = json.loads((staging / "need.json").read_text())
+    except (OSError, ValueError):
+        raise sourcestore._stale(name) from None  # its operation ended meanwhile
+    sizes = None if manifest is None else _contents(manifest.entries)
+    if sizes is None or not isinstance(need, list) or any(sha not in sizes for sha in need):
+        raise sourcestore._stale(name)
+    sent_files, sent_bytes = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need})
+    room = runs._source_room(ctx, snapshot)
+    tree_path = staging / "repo"
+    counters = _build(ctx, snapshot, name, manifest, tree_path, room)
+    sourcestore.touch(ctx, list(sizes))
+    extra = {"sent_files": sent_files, "sent_bytes": sent_bytes}
+
+    def before(locked):
+        current = locked.get("source_op") or {}
+        if current.get("id") != op or current.get("state") != ASKED:
+            raise sourcestore._stale(name)
+        current.update(state=PUBLISHING, staging_ino=os.lstat(tree_path).st_ino)
+        store.write_grant(ctx.root, locked)  # the intent, before the rename (recover)
+
+    def after(locked):
+        locked["source_op"].update(state=PUBLISHED, **extra)
+
+    answer = repotree.publish(ctx, snapshot, tree_path, counters, room, via=VIA_STORE, extra=extra, before=before,
+                              after=after)
+    _end_quietly(ctx, gid, name, op)
+    fresh = store.read_grant(ctx.root, gid) or snapshot
+    return {**answer, **extra, "activation_seconds": ctx.config.activation_seconds,
+            "activation_deadline": fresh["activation_deadline"]}
+
+
+def _op_line(stream):
+    line = stream.readline(OP_LINE_LIMIT + 1)
+    if not line.endswith(b"\n"):
+        raise ProgonError("invalid_arguments", "the first line of the input names the operation", {"field": "op"})
+    op = line[:-1].decode("ascii", errors="replace")
+    if sourcestore.OP_PATTERN.fullmatch(op) is None:
+        raise ProgonError("invalid_arguments", "the first line of the input names the operation", {"field": "op"})
+    return op
+
+
+def _receive(ctx, gid, name, op, stream, need):
+    """Receive the contents `need` ({sha: size}) from the gzip tar on `stream`, each member named by its sha256, into
+    the store, pinned by the operation; (files, bytes) received. An empty input sends nothing. A member not in
+    `need`, one sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content
+    of `need` not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`."""
+    received = set()
+    first = stream.read(1)
+    try:
+        with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
+            sourcestore.incoming_begin(ctx, name, op)
+        archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
+        with archive or contextlib.nullcontext([]) as members:
+            for member in members:
+                sha = member.name
+                if sha not in need or sha in received or not member.isfile() or member.size != need[sha]:
+                    raise ProgonError(sourcestore.MISMATCH, "the member was not asked for as it is",
+                                      {"member": sha[:80]})
+                need_bytes, need_inodes = sourceroom.file_need(member.size)
+                with sourceroom.reserve_write(ctx, gid, op, need_bytes + sourceroom.pins_need(1)[0], need_inodes):
+                    sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True)
+                received.add(sha)
+    except (tarfile.TarError, EOFError, zlib.error) as exc:
+        raise ProgonError(sourcestore.MISMATCH, "the contents cannot be read: %s" % exc) from None
+    except sourceroom.Refused as exc:
+        raise ProgonError(sourcestore.UNAVAILABLE, "the source store has no room for the contents",
+                          {"reason": exc.reason, **exc.details}) from None
+    absent = [sha for sha in need if sha not in received]
+    if absent:
+        raise ProgonError(sourcestore.MISSING, "contents asked for were not sent",
+                          {"sha256": absent[0], "missing": len(absent)})
+    return len(received), sum(need[sha] for sha in received)
+
+
+class _Prefixed:
+    """`stream` with the bytes `first`, read from it already, before the rest."""
+
+    def __init__(self, first, stream):
+        self.first, self.stream = first, stream
+
+    def read(self, size=-1):
+        if self.first:
+            if size is None or size < 0:
+                data, self.first = self.first + self.stream.read(), b""
+                return data
+            data, self.first = self.first[:size], self.first[size:]
+            return data
+        return self.stream.read(size)
+
+
+def _build(ctx, grant, name, manifest, tree_path, room):
+    """The tree of `manifest` in `tree_path` (a new directory of the operation's), every file copied from the store
+    with its bytes checked; (files, bytes). The tree is removed when it cannot be made."""
+    from . import runs  # runs imports this module
+    directory_mode, file_mode = runs._modes(ctx)
+    sourceroom.with_room(room, lambda: os.mkdir(tree_path, 0o700))  # never made again: its removal ends the writer
+    writer = repotree.Writer(tree_path, runs.upload_limit(ctx, grant), directory_mode, file_mode, room)
+    try:
+        for entry in manifest.entries:
+            writer.count()
+            relative = repotree.relative_path(entry.name)
+            if relative is None:
+                if entry.type == "d" and PurePosixPath(entry.name).parts in ((), (".",)):
+                    continue
+                raise ProgonError("unsafe_archive", "unsafe entry path", {"entry": entry.name[:200]})
+            if entry.type == "d":
+                writer.directory(relative)
+            elif entry.type == "f":
+                with sourcestore.reader(ctx, name, entry.sha, entry.size) as source:
+                    writer.file(relative, entry.executable, source, entry.size)
+                    source.verify()
+            elif entry.type == "l":
+                writer.symlink(relative, entry.link)
+            else:
+                writer.parents(relative)
+                raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
+                                  {"entry": entry.name[:200]})
+        return writer.finish()
+    except BaseException:
+        tree.remove(tree_path)
+        raise
+
+
+# ---- the operation's end and its publication's recovery --------------------------------------------------------------
+
+def recover(ctx, grant):
+    """Under the grant lock: an operation whose publication was begun is `published` when `repo/` is the tree it
+    renamed (its inode), with the upload recorded; else `cancelled`."""
+    current = grant.get("source_op")
+    if not isinstance(current, dict) or current.get("state") != PUBLISHING:
+        return
+    try:
+        inode = os.lstat(Path(grant["workdir"]) / "repo").st_ino
+    except OSError:
+        inode = None
+    if inode is not None and inode == current.get("staging_ino"):
+        current["state"] = PUBLISHED
+        grant["uploaded"] = {"files": current["files"], "bytes": current["bytes"], "at": store.iso(ctx.now()),
+                             "via": VIA_STORE, "sent_files": current.get("sent_files", 0),
+                             "sent_bytes": current.get("sent_bytes", 0)}
+        grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (current["files"], current["bytes"]))
+    else:
+        current["state"] = CANCELLED
+
+
+def finish_op(ctx, grant, stop_seconds=STOP_SECONDS):
+    """End every operation of the grant's own (`ask`) that is not over: under the grant lock (or at its cleanup), the
+    grant's `source_op` cancelled unless published, then for each its record a tombstone, its writer stopped (SIGTERM,
+    SIGKILL after TERM_SECONDS, waited for at most `stop_seconds`), its tree, incoming files and pins removed, and its
+    record last. What fails is left to the next end, estimate or gc pass; the caller goes on."""
+    gid = grant["grant_id"]
+    current = grant.get("source_op")
+    if isinstance(current, dict) and current.get("state") in (ASKED, PUBLISHING):
+        current["state"] = CANCELLED
+    found = sourcestore.check(ctx.config, ctx.root)
+    operations = []
+    if isinstance(found, Path):
+        try:
+            operations = sourcestore.grant_ops(ctx, ctx.root, gid)
+        except (OSError, ProgonError):
+            operations = []
+    prefix = sourcestore.op_name(ctx.root, gid, "x")[:-1]
+    for name, record in operations:
+        if record is not None and record.get("kind") != "ask":
+            continue  # an upload's own, which ends with it
+        op = name[len(prefix):]
+        try:
+            sourcestore.op_tombstone(ctx, name)
+            if record is not None:
+                _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
+            _remove_staging(ctx, gid, op)
+            sourcestore.incoming_remove(ctx, name)
+            sourcestore.unpin(ctx, name)
+            sourcestore.op_remove(ctx, name)
+        except (OSError, ProgonError):
+            continue  # its tombstone stays: the next end, estimate or gc pass finishes it
+    for staging in _stagings(ctx, gid):  # the trees of operations the store has nothing of
+        if staging.name[len("source-"):] not in {name[len(prefix):] for name, _ in operations}:
+            tree.remove(staging)
+
+
+def _stop_writer(ctx, pid, start_ticks, stop_seconds):
+    """Stop the writer `pid` that started at `start_ticks`, while it is that process: SIGTERM, SIGKILL after
+    TERM_SECONDS, waiting for its end at most `stop_seconds` in all."""
+    if pid == os.getpid() or not sourcestore.process_lives(ctx, pid, start_ticks):
+        return
+    begin = ctx.monotonic()
+    for number, limit in ((signal.SIGTERM, min(TERM_SECONDS, stop_seconds)), (signal.SIGKILL, stop_seconds)):
+        try:
+            os.kill(pid, number)
+        except (ProcessLookupError, PermissionError):
+            return
+        while sourcestore.process_lives(ctx, pid, start_ticks) and ctx.monotonic() - begin < limit:
+            ctx.sleep(POLL_SECONDS)
+        if not sourcestore.process_lives(ctx, pid, start_ticks):
+            return
+
+
+def _stagings(ctx, gid):
+    directory = store.uploads_dir(ctx.root, gid)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return []
+    return [directory / entry for entry in names if entry.startswith("source-")]
+
+
+def _remove_staging(ctx, gid, op):
+    staging = store.uploads_dir(ctx.root, gid) / ("source-" + op)
+    if os.path.lexists(staging):
+        tree.remove(staging)
+
+
+def _abandon(ctx, gid, name, op):
+    """Undo an operation `source-ask` began and does not answer with: its pins, record and tree."""
+    try:
+        sourcestore.op_tombstone(ctx, name)
+        _remove_staging(ctx, gid, op)
+        sourcestore.unpin(ctx, name)
+        sourcestore.op_remove(ctx, name)
+    except (OSError, ProgonError):
+        pass  # its tombstone stays: the next end, estimate or gc pass finishes it
+
+
+def _end_quietly(ctx, gid, name, op):
+    """After a publication: the operation's pins, incoming files, record and the rest of its directory go."""
+    try:
+        sourcestore.unpin(ctx, name)
+        sourcestore.incoming_remove(ctx, name)
+        sourcestore.op_remove(ctx, name)
+    except (OSError, ProgonError):
+        pass  # a dead operation's pins hold nothing; gc removes what is left
+    try:
+        _remove_staging(ctx, gid, op)
+    except OSError:
+        pass

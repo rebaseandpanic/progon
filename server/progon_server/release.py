@@ -27,7 +27,7 @@ import stat
 import sys
 from pathlib import Path
 
-from . import diskledger, grants, history, hostimage, imagestage, preparation, store, tree
+from . import diskledger, grants, history, hostimage, imagestage, preparation, sourceops, store, tree
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -270,6 +270,7 @@ def _finish(ctx, grant, state):
 
 
 def _remove_files(ctx, grant):
+    sourceops.finish_op(ctx, grant)  # its operation of the source store: writer stopped, pins and files removed
     workdir = grants.workdir_of(ctx, grant["grant_id"])
     _remove_workdir(ctx, grant, workdir)
     imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record

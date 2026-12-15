@@ -37,11 +37,23 @@ def _network_ipv6(ctx):
     return network_ipv6(ctx)
 
 
-def features(ctx, grant=None):
-    """The optional capabilities `acquire` names: `image_build` for a grant whose acquire passed its check."""
+def features(ctx, grant=None, source_store=False):
+    """The optional capabilities `acquire` names: `image_build` for a grant whose acquire passed its check,
+    `source_store` when this root offers the source store (sourceops.available)."""
     from .imageready import FEATURE as IMAGE_BUILD  # imageready imports buildkit, which imports this module
+    from .sourceops import FEATURE as SOURCE_STORE  # sourceops imports this module
     return (list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
-            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else []))
+            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else []) + ([SOURCE_STORE] if source_store else []))
+
+
+def _source_store(ctx, grant):
+    """Whether this root offers the source store to the grant; an enabled one whose store is unusable is an event of
+    the grant, `source_store_unusable` with the reason."""
+    from .sourceops import available  # sourceops imports this module
+    offered, unusable = available(ctx)
+    if unusable is not None:
+        record(ctx, grant, "source_store_unusable", unusable)
+    return offered
 
 
 # ---- helpers ----------------------------------------------------------------
@@ -293,8 +305,9 @@ def _replay(ctx, gid, fingerprint):
             raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
         fresh["token_hash"] = sha256_hex(token)
         record(ctx, fresh, "acquire_replayed")
+        source = _source_store(ctx, fresh)
         store.write_grant(ctx.root, fresh)
-        result = _acquire_result(ctx, fresh, token)
+        result = _acquire_result(ctx, fresh, token, source)
     result["replayed"] = True
     return result
 
@@ -371,8 +384,9 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
         diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
     else:
         _secure(ctx, gid, requested, *secure)
+    source = _source_store(ctx, grant)
     store.write_grant(ctx.root, grant)
-    result = _acquire_result(ctx, grant, token)
+    result = _acquire_result(ctx, grant, token, source)
     result["replayed"] = False
     return result
 
@@ -445,11 +459,15 @@ def _measured_evictable(ctx, path, fs, now):
     return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)
 
 
-def _acquire_result(ctx, grant, token):
+def _acquire_result(ctx, grant, token, source_store=False):
     # `features` names the optional protocol capabilities of this server (protocol §3), so a client knows before
-    # `start` whether a key it would send is understood; a server without the field has none of them.
-    return {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
-            "activation_deadline": grant["activation_deadline"], "features": features(ctx, grant)}
+    # `start` whether a key it would send is understood; a server without the field has none of them. With the source
+    # store, `activation_seconds`: the span each command that refreshes the activation gives.
+    result = {"grant_id": grant["grant_id"], "token": token, "workdir": grant["workdir"],
+              "activation_deadline": grant["activation_deadline"], "features": features(ctx, grant, source_store)}
+    if source_store:
+        result["activation_seconds"] = ctx.config.activation_seconds
+    return result
 
 
 # ---- authentication, reconcile, deadlines ---------------------------------------
@@ -624,12 +642,15 @@ def diagnostics(ctx, gid, token):
     ordered = sorted(groups.values(), key=lambda g: (-g["count"], g["error_code"]))
     containers = container_states(ctx, grant)
     grant = _count_live_ooms(ctx, grant, containers)
-    return {"grant_id": gid, "state": grant["state"], "events": grant.get("events", []),
-            "refusal_digest": {"groups": ordered, "dropped": bool(grant.get("events_dropped"))},
-            "containers": containers,
-            "containers_dropped": bool(grant.get("container_states_dropped")),
-            "oom_killed_total": store.oom_counters(grant)[1],
-            "last_oom_container": store.oom_counters(grant)[2]}
+    result = {"grant_id": gid, "state": grant["state"], "events": grant.get("events", []),
+              "refusal_digest": {"groups": ordered, "dropped": bool(grant.get("events_dropped"))},
+              "containers": containers,
+              "containers_dropped": bool(grant.get("container_states_dropped")),
+              "oom_killed_total": store.oom_counters(grant)[1],
+              "last_oom_container": store.oom_counters(grant)[2]}
+    if grant.get("source_op") is not None:
+        result["uploaded"] = grant.get("uploaded")  # how the sources were last published: the source store or not
+    return result
 
 
 # ---- the client's outcome of a grant (`report`) ------------------------------------

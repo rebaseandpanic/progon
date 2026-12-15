@@ -106,6 +106,10 @@ class Unusable:
         return "Unusable(%s, %s)" % (self.path, self.reason)
 
 
+class Promised(Exception):
+    """A pin is not made: what it takes from the estimate would leave less than the other grants were promised."""
+
+
 class _Timeout(Exception):
     """The lock was not free within the wait."""
 
@@ -282,6 +286,67 @@ def has(ctx, sha):
         raise _unavailable(found, exc) from None
 
 
+def reader(ctx, name, sha, size):
+    """The content `sha` of `size` bytes for operation `name`, to be read once, forward (Reader). One that is not
+    there is `source_missing`; one that is not a regular file of that size moves to `quarantine/` and is
+    `source_missing` too."""
+    path = _usable(ctx)
+    _require_name(name)
+    try:
+        fd = os.open(object_path(path, sha), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except (FileNotFoundError, NotADirectoryError):
+        raise _missing(sha) from None
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise _missing(sha) from None
+        raise _unavailable(path, exc) from None
+    try:
+        info = os.fstat(fd)
+    except OSError as exc:
+        os.close(fd)
+        raise _unavailable(path, exc) from None
+    if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+        os.close(fd)
+        with _guard(path), _locked(ctx, path):
+            _quarantine(ctx, path, name, sha, info)
+        raise _missing(sha)
+    return Reader(ctx, path, name, sha, fd, info)
+
+
+class Reader:
+    """A content read with its sha256 counted: `read(n)` as a file's; `verify()` once it is read whole moves a content
+    whose bytes did not match to `quarantine/` (`source_missing`). `close()` in any case."""
+
+    def __init__(self, ctx, path, name, sha, fd, info):
+        self.ctx, self.path, self.name, self.sha, self.fd, self.info = ctx, path, name, sha, fd, info
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        try:
+            chunk = os.read(self.fd, size)
+        except OSError as exc:
+            raise _unavailable(self.path, exc) from None
+        self.digest.update(chunk)
+        return chunk
+
+    def verify(self):
+        if self.digest.hexdigest() != self.sha:
+            with _guard(self.path), _locked(self.ctx, self.path):
+                _quarantine(self.ctx, self.path, self.name, self.sha, self.info)
+            raise _missing(self.sha)
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
 def open_verified(ctx, name, sha, sink=None):
     """Read the content `sha`, its sha256 counted as it is read: each chunk goes to `sink` (its own errors are its
     caller's), or without a sink the bytes are returned. A content whose bytes do not match moves to
@@ -401,6 +466,36 @@ def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_
             "start_ticks": None if start_ticks is None else str(start_ticks)})
         _touch_last_use(ctx, path)
     return name
+
+
+def grant_ops(ctx, root, gid):
+    """The names of the operations of grant `gid` of the root that the store holds anything of (a record, a pin
+    directory, an incoming directory), with their records (None when there is none or it cannot be read)."""
+    path = _usable(ctx)
+    prefix = op_name(root, gid, "x")[:-1]
+    names = set()
+    for directory, suffix in (("ops", ".json"), ("incoming", ""), ("pins", "")):
+        for entry in _names(path / directory):
+            if not entry.endswith(suffix):
+                continue
+            entry = entry[:len(entry) - len(suffix)]
+            if entry.startswith(prefix) and NAME_PATTERN.fullmatch(entry):
+                names.add(entry)
+    found = []
+    for name in sorted(names):
+        record = _read_op(path, name)
+        found.append((name, record if isinstance(record, dict) else None))
+    return found
+
+
+def op_writer(ctx, name, op, pid, start_ticks):
+    """Record `pid`, started at `start_ticks`, as the writer of operation `name`, which must be active and `op`."""
+    path = _usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        found = _read_op(path, name)
+        store.write_json(_op_path(path, name),
+                         dict(found, pid=pid, start_ticks=None if start_ticks is None else str(start_ticks)))
 
 
 def op_read(ctx, name):
@@ -635,9 +730,10 @@ def _store_received(ctx, path, name, sha, temporary, target, pin):
 
 # ---- pins ----------------------------------------------------------------------------------------------------------
 
-def pin(ctx, name, op, shas):
+def pin(ctx, name, op, shas, keep=None):
     """Pin the contents `shas` for operation `name` (`op`, active): its pin directory is made and a hard link to each
-    content put there. Returns the shas the store does not hold, which are not pinned."""
+    content put there. Returns the shas the store does not hold, which are not pinned. With `keep` (bytes, inodes),
+    Promised when the pins would leave the estimate below either of them, and nothing is pinned."""
     shas = list(dict.fromkeys(shas))
     for sha in shas:
         _require_sha(sha)
@@ -658,6 +754,11 @@ def pin(ctx, name, op, shas):
             present.append(sha)
             if info.st_nlink == 1 and not _pinned_by(pin_dir, sha, info):
                 taken_bytes, taken = taken_bytes + _size(info), taken + 1
+        if keep is not None and (taken_bytes or taken):
+            value = _current(ctx, path)
+            short_bytes = keep[0] > 0 and value.bytes - taken_bytes < keep[0]
+            if short_bytes or (keep[1] > 0 and value.inodes - taken < keep[1]):
+                raise Promised()
         with _changing(path):
             if taken:
                 _adjust(ctx, path, -taken_bytes, -taken, durable=True)

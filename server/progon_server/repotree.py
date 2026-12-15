@@ -2,8 +2,9 @@
 (protocol §3 `upload`).
 
 `Writer` makes the tree member by member, whatever its source: the paths, types and sizes a member may have, the
-count of members, the disk budget, links that stay inside the tree, the modes the run container needs. `publish`
-puts the finished tree in place of repo/ under the grant lock and records the upload. With a room
+count of members, the disk budget, links that stay inside the tree, the modes the run container needs. `Model` checks
+the same members in memory, with the same errors, and writes nothing (a manifest before its contents are sent).
+`publish` puts the finished tree in place of repo/ under the grant lock and records the upload. With a room
 (sourceroom.Room), every step that needs bytes or inodes evicts and goes on when the disk is full.
 """
 
@@ -59,7 +60,27 @@ class _Hashing:
         return block
 
 
-class Writer:
+class _Members:
+    """The count of members and the sum of the files' sizes, as `upload` limits them."""
+
+    def __init__(self, limit_bytes):
+        self.limit_bytes = limit_bytes
+        self.members = self.files = self.size = 0
+
+    def count(self):
+        """One more member of the source: refused past MAX_ARCHIVE_MEMBERS."""
+        self.members += 1
+        if self.members > MAX_ARCHIVE_MEMBERS:
+            raise ProgonError("unsafe_archive", "archive has too many entries", {"limit": MAX_ARCHIVE_MEMBERS})
+
+    def _add_size(self, size):
+        self.size += size
+        if self.size > self.limit_bytes:
+            raise ProgonError("upload_too_large", "sources exceed the disk budget of the grant",
+                              {"limit_bytes": max(0, self.limit_bytes)})
+
+
+class Writer(_Members):
     """The tree of a grant's sources in `staging` (a new private directory of `uploads`), member by member:
     `count` for each member of the source, then `directory`, `file` or `symlink` with its path below the tree
     (`relative_path`), and `finish` once all are written. At most MAX_ARCHIVE_MEMBERS members; the files' sizes
@@ -68,17 +89,10 @@ class Writer:
     as the write. `room` (sourceroom.Room or None) is the writer's room on a full disk."""
 
     def __init__(self, staging, limit_bytes, directory_mode, file_mode, room=None, on_file=None):
+        super().__init__(limit_bytes)
         self.staging = staging
-        self.limit_bytes = limit_bytes
         self.directory_mode, self.file_mode = directory_mode, file_mode
         self.room, self.on_file = room, on_file
-        self.members = self.files = self.size = 0
-
-    def count(self):
-        """One more member of the source: refused past MAX_ARCHIVE_MEMBERS."""
-        self.members += 1
-        if self.members > MAX_ARCHIVE_MEMBERS:
-            raise ProgonError("unsafe_archive", "archive has too many entries", {"limit": MAX_ARCHIVE_MEMBERS})
 
     def parents(self, relative):
         """The directories above `relative`, made as they would be for any member there; its path in the tree."""
@@ -92,10 +106,7 @@ class Writer:
     def file(self, relative, executable, stream, size):
         """A file of `size` bytes read from `stream`."""
         target = self.parents(relative)
-        self.size += size
-        if self.size > self.limit_bytes:
-            raise ProgonError("upload_too_large", "sources exceed the disk budget of the grant",
-                              {"limit_bytes": max(0, self.limit_bytes)})
+        self._add_size(size)
         mode = self.file_mode | (0o111 if executable else 0)
         source = stream if self.on_file is None else _Hashing(stream)
         _write_file(target, source, size, mode, self.room)
@@ -112,13 +123,68 @@ class Writer:
         return self.files, self.size
 
 
-def publish(ctx, grant, staging, counters, room=None, via=None):
+class Model(_Members):
+    """The tree the members would make, in memory: each member is checked as `Writer` checks it, in the same order,
+    with the same error, and nothing is written. `finish` checks the links of the whole tree; (files, bytes)."""
+
+    def __init__(self, limit_bytes):
+        super().__init__(limit_bytes)
+        self.kinds = {(): "dir"}  # parts -> "dir", "file" or ("link", text)
+
+    def parents(self, relative):
+        parts = relative.parts
+        for end in range(1, len(parts)):
+            self._directory(parts[:end])
+        return parts
+
+    def _directory(self, parts):
+        kind = self.kinds.setdefault(parts, "dir")
+        if kind != "dir":
+            raise ProgonError("unsafe_archive", "entry goes through a non-directory", {"entry": parts[-1][:200]})
+
+    def directory(self, relative):
+        self._directory(self.parents(relative))
+
+    def file(self, relative, size):
+        parts = self.parents(relative)
+        self._add_size(size)
+        if self.kinds.get(parts) == "dir":
+            raise ProgonError("unsafe_archive", "file entry replaces a directory", {"entry": parts[-1][:200]})
+        self.kinds[parts] = "file"
+        self.files += 1
+
+    def symlink(self, relative, linkname):
+        parts = self.parents(relative)
+        _check_link_text(relative, linkname)
+        if self.kinds.get(parts) == "dir":  # the writer's unlink of a directory
+            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), "/".join(parts))
+        self.kinds[parts] = ("link", linkname)
+
+    def _lookup(self, parts):
+        for end in range(1, len(parts)):
+            if self.kinds.get(parts[:end]) != "dir":
+                raise ProgonError("unsafe_archive", "the sources could not be checked",
+                                  {"entry": "/".join(parts)[:200]})
+        kind = self.kinds.get(tuple(parts))
+        return kind if kind is None or isinstance(kind, tuple) or kind == "dir" else "other"
+
+    def finish(self):
+        for parts in sorted(parts for parts, kind in self.kinds.items() if isinstance(kind, tuple)):
+            if _resolve_link(self._lookup, parts, self.kinds[parts][1]) is None:
+                raise ProgonError("unsafe_archive", "symlink points outside the sources",
+                                  {"entry": "/".join(parts)[:200]})
+        return self.files, self.size
+
+
+def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, before=None, after=None):
     """Make `staging` the grant's repo/ and record the upload: under the grant lock, only while the grant is offered,
     open and has no run container (`start` creates it under the same lock and mounts repo/ into it as a mount point
     of its own, which must stay the published tree: a rename from the host's mount namespace would detach that
     mount; protocol §6, binds). `grant` is the caller's snapshot, its workdir checked (runs.workdir_path);
-    `counters` is (files, bytes); `via`, when given, is recorded with the upload. `staging` and the tree it
-    replaced are removed in any case. Returns the answer of `upload`."""
+    `counters` is (files, bytes); `via` and the fields of `extra`, when given, are recorded with the upload.
+    `before(grant)` is called under the lock before the rename, `after(grant)` once the upload is recorded, before
+    the grant is stored. `staging` and the tree it replaced are removed in any case. Returns the answer of
+    `upload`."""
     from . import runs  # runs imports this module
     gid = grant["grant_id"]
     workdir = Path(grant["workdir"])
@@ -131,13 +197,18 @@ def publish(ctx, grant, staging, counters, room=None, via=None):
             if current.get("run_container"):
                 raise ProgonError("grant_started", "the run container exists; the sources can no longer change",
                                   {"grant_id": gid, "state": current["state"]})
+            if before is not None:
+                before(current)
             old = _publish_repo(ctx, gid, workdir, staging, runs._modes(ctx)[0], room)
             with_room(room, lambda: runs.ensure_run_dirs(ctx, workdir))
             grants.refresh_activation(ctx, current)
             uploaded = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
             if via is not None:
                 uploaded["via"] = via
+            uploaded.update(extra or {})
             current["uploaded"] = uploaded
+            if after is not None:
+                after(current)
             grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
     finally:
         tree.remove(staging)  # gone after a publication; the unpublished tree after a refusal
@@ -231,6 +302,16 @@ def _write_file_with_room(target, source, size, mode, room):
 
 
 def _make_symlink(relative, target, linkname, room=None):
+    _check_link_text(relative, linkname)
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    with_room(room, lambda: os.symlink(linkname, target))
+
+
+def _check_link_text(relative, linkname):
+    """A link's own text must stay inside the tree from where the link is."""
     link = PurePosixPath(linkname)
     if not linkname or link.is_absolute():
         raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
@@ -242,11 +323,6 @@ def _make_symlink(relative, target, linkname, room=None):
             depth += 1
         if depth < 0:
             raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
-    try:
-        os.unlink(target)
-    except FileNotFoundError:
-        pass
-    with_room(room, lambda: os.symlink(linkname, target))
 
 
 def check_links(top):
@@ -263,7 +339,7 @@ def check_links(top):
                 subdirectories.append(name)
             elif stat.S_ISLNK(info.st_mode):
                 parts = (relative / name).parts
-                if _resolve_link(top, parts, os.readlink(name, dir_fd=fd)) is None:
+                if _resolve_link(lambda found: _lookup(top, found), parts, os.readlink(name, dir_fd=fd)) is None:
                     raise ProgonError("unsafe_archive", "symlink points outside the sources",
                                       {"entry": "/".join(parts)[:200]})
         return subdirectories
@@ -295,10 +371,11 @@ def _lookup(top, parts):
         os.close(fd)
 
 
-def _resolve_link(top, parts, text):
-    """The parts below `top` the link at `parts` with `text` resolves to; None when it leaves `top` at any step or
-    does not end. Past a component that is no directory the rest is read by its text, until a `..` goes back above
-    it: the tree is looked at again from there."""
+def _resolve_link(lookup, parts, text):
+    """The parts below the top of a tree the link at `parts` with `text` resolves to, `lookup(parts)` saying what
+    the tree has there (as `_lookup`); None when it leaves the top at any step or does not end. Past a component
+    that is no directory the rest is read by its text, until a `..` goes back above it: the tree is looked at again
+    from there."""
     current = list(parts[:-1])
     pending = list(PurePosixPath(text).parts)
     if not text or PurePosixPath(text).is_absolute():
@@ -319,7 +396,7 @@ def _resolve_link(top, parts, text):
         current.append(part)
         if beyond is not None:
             continue
-        kind = _lookup(top, current)
+        kind = lookup(current)
         if isinstance(kind, tuple):
             hops += 1
             if hops > MAX_LINK_HOPS or not kind[1] or PurePosixPath(kind[1]).is_absolute():

@@ -22,7 +22,8 @@ import tarfile
 import zlib
 from pathlib import Path, PurePosixPath
 
-from . import buildkit, export, grants, imagestage, imagestore, nuget, repotree, store, tree
+from . import (buildkit, export, grants, imagestage, imagestore, nuget, repotree, sourceops, sourcestore, store,
+               tree)
 from .admission import MIB, directory_bytes
 from .broker.context import CONTAINER_SOCKET, CONTAINER_TOOLS
 from .errors import ProgonError, from_component
@@ -157,15 +158,28 @@ def upload(ctx, gid, token, stream):
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         _require_open(ctx, grant)
+        # With the source store there, or an operation of the grant's: the previous operation is ended first, so it
+        # neither writes nor publishes any more and what it held is free before the archive is written.
+        source = grant.get("source_op") is not None or isinstance(sourcestore.check(ctx.config, ctx.root), Path)
+        if source:
+            sourceops.recover(ctx, grant)
+            sourceops.finish_op(ctx, grant)
         grants.refresh_activation(ctx, grant)
         snapshot = dict(grant)
     room = _source_room(ctx, snapshot)
-    workdir = workdir_path(ctx, snapshot)
+    limit = upload_limit(ctx, snapshot)
+    staging, files, size = _extract_repo(ctx, gid, stream, limit, room)
+    via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None else None
+    return repotree.publish(ctx, snapshot, staging, (files, size), room, via=via)
+
+
+def upload_limit(ctx, grant):
+    """The bytes the files of the grant's sources may have in all: its disk budget less what its workdir holds
+    besides `repo/`."""
+    workdir = workdir_path(ctx, grant)
     existing_repo = workdir / "repo"
     used = directory_bytes(workdir) - (directory_bytes(existing_repo) if existing_repo.is_dir() else 0)
-    limit = snapshot["disk_mib"] * MIB - used
-    staging, files, size = _extract_repo(ctx, gid, stream, limit, room)
-    return repotree.publish(ctx, snapshot, staging, (files, size), room)
+    return grant["disk_mib"] * MIB - used
 
 
 def _source_room(ctx, grant):
@@ -451,6 +465,7 @@ def start(ctx, gid, token, text):
     # Phase 1 (locked): validate, check budget and image, record the spec, prepare.
     with grants.locked_grant(ctx, gid) as grant:
         _require_open(ctx, grant)
+        sourceops.recover(ctx, grant)  # a publication of the source store begun before: made or not
         spec = parse_spec(grant, text)
         fingerprint = spec_fingerprint(spec)
         if grant.get("spec_fingerprint") not in (None, fingerprint):

@@ -173,6 +173,27 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes):
         diskledger.source_write_end(record)
 
 
+def pin_promised(ctx, gid, name, op, shas):
+    """Pin `shas` for operation `name` (`op`) of grant `gid` only while what stays evictable on the store's filesystem
+    covers what the other grants were promised of the store there (`source-claims/`, bytes and inodes): under
+    `ledger.lock`, so no promise is made meanwhile. sourcestore.Promised otherwise; Refused `ledger` when the ledger
+    cannot be read whole. Returns the shas the store does not hold."""
+    path = _ledger(ctx)
+    if path is None:
+        raise Refused(LEDGER)
+    fs = ctx.device(store_place(ctx))
+    with _ledger_lock(ctx, path):
+        try:
+            entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
+        except diskledger.Unavailable as exc:
+            raise Refused(LEDGER, {"why": exc.reason}) from None
+        others = [document for document in entries.source_claims
+                  if document["fs"] == fs and document["grant_id"] != gid]
+        keep = (sum(max(0, document.get("bytes") or 0) for document in others),
+                sum(max(0, document.get("inodes") or 0) for document in others))
+        return sourcestore.pin(ctx, name, op, shas, keep=keep)
+
+
 # ---- making room for a grant -----------------------------------------------------------------------------------------
 
 def _settle(ctx, gid, fs, pool, freed_bytes, freed_inodes=0):
