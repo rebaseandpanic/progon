@@ -118,8 +118,9 @@ class ConfigTest(unittest.TestCase):
                 document = tomllib.loads(SERVER_TOML)
                 document[key] = value
                 with self.assertRaises(ProgonError) as caught:
-                    config.parse(document)
-                self.assertEqual((caught.exception.code, caught.exception.details["key"]), ("config_invalid", key))
+                    config.parse(document, "/srv/root/server.toml")
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("config_invalid", {"path": "/srv/root/server.toml", "key": key}))
 
     def test_missing_reserve_table_is_refused(self):
         document = tomllib.loads(SERVER_TOML)
