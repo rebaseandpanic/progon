@@ -473,6 +473,38 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.pins(), [])
 
+    def test_a_store_that_could_not_be_made_is_unavailable_with_the_configured_path_and_why(self):
+        entries = [("a.txt", "file", b"a\n")]
+        cases = [("unusable", sourcestore.Unusable(self.site.source_store, "mode", "others may write it"), "mode"),
+                 ("still absent", sourcestore.Absent(self.site.source_store), "absent")]
+        for label, made, reason in cases:
+            with self.subTest(label):
+                with mock.patch.object(sourcestore, "create", return_value=made):
+                    code, document, _ = self.ask(entries)
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                                 (12, "source_store_unavailable", {"path": str(self.site.source_store), "reason": reason}))
+                self.assertFalse(self.site.source_store.exists())
+
+    def test_an_operation_that_fails_after_it_began_is_abandoned(self):
+        entries = [("a.txt", "file", b"a\n"), ("kept.txt", "file", b"kept\n")]
+        self.warm([("kept.txt", "file", b"kept\n")])
+        with mock.patch.object(sourceroom, "pin_promised", side_effect=sourceroom.Refused("ledger")):
+            answer = self.asked(entries)
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+        self.nothing_begun()
+        self.assertEqual(self.pins(), [])
+        real_mkdir = os.mkdir
+
+        def mkdir(path, *arguments, **keywords):
+            if Path(path).name.startswith("source-"):
+                raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
+            return real_mkdir(path, *arguments, **keywords)
+        with mock.patch("os.mkdir", mkdir):
+            code, document, _ = self.ask(entries)
+        self.assertNotEqual(code, 0, document)
+        self.nothing_begun()
+        self.assertEqual(self.pins(), [])
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
