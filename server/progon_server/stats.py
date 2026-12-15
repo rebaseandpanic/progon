@@ -561,17 +561,17 @@ FULL, PARTIAL, NONE = "full", "partial", "none"
 
 
 def _months(since, until):
-    """The months (`YYYY-MM`) the window `[since, until)` touches; none for an empty window."""
+    """The months (`YYYY-MM`) the window `[since, until)` touches; none for an empty window. A month is taken while
+    its start is before `until`, compared as epoch seconds: a window that ends at a month's start does not touch it."""
     if until <= since:
         return []
-    first, last = history.month_of(since), history.month_of(math.nextafter(until, -math.inf))
+    first = history.month_of(since)
     months, year, month = [], int(first[:4]), int(first[5:])
     while True:
-        name = "%04d-%02d" % (year, month)
-        months.append(name)
-        if name >= last:
-            return months
+        months.append("%04d-%02d" % (year, month))
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+        if datetime.datetime(year, month, 1, tzinfo=datetime.timezone.utc).timestamp() >= until:
+            return months
 
 
 def window_coverage(collected, since, until, read_months):
