@@ -51,6 +51,9 @@ VERDICT_BUCKETS = {
 }
 # The projects of your confirmed grants one VM names; the rest is one sum (protocol §3 `stats`).
 PROJECT_LIMIT = 100
+# Fewer repositories than projects in the short document: a repository is twice as long, and the two lists together
+# keep it within 64 KiB of ASCII names (protocol §3).
+REPOSITORY_LIMIT = 20
 # A distribution (protocol §3 `stats`): whole seconds up to EXACT_LIMIT, kept exactly; above, geometric buckets
 # (EXACT_LIMIT * GROWTH^(k-1), EXACT_LIMIT * GROWTH^k], k >= 1. `n` and `max` are exact.
 EXACT_LIMIT = 20
@@ -387,17 +390,17 @@ def _measures(grants):
     return histogram(wait), histogram(prep), histogram(run)
 
 
-def _projects(ended, key="project"):
-    """The `key` (project or repository) of the caller's confirmed grants, the PROJECT_LIMIT with the most grants."""
+def _projects(ended, key="project", limit=PROJECT_LIMIT):
+    """The `key` (project or repository) of the caller's confirmed grants, the `limit` with the most grants."""
     counts = {}
     for grant in ended:
         if grant["mine"] and grant["belonging"] == CONFIRMED and isinstance(grant.get(key), str):
             counts[grant[key]] = counts.get(grant[key], 0) + 1
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
-    named = ranked[:PROJECT_LIMIT]
+    named = ranked[:limit]
     return {"items": [{key: name, "grants": count} for name, count in named],
-            "rest": sum(count for _, count in ranked[PROJECT_LIMIT:]),
-            "truncated": len(ranked) > PROJECT_LIMIT}
+            "rest": sum(count for _, count in ranked[limit:]),
+            "truncated": len(ranked) > limit}
 
 
 def document(collected, capacity, full):
@@ -429,7 +432,7 @@ def document(collected, capacity, full):
                  "inferred": sum(1 for grant in mine if grant["belonging"] == INFERRED),
                  "cpu_hours": round(sum(usage(grant, since, now)[0] for grant in held if grant["mine"]), 6)},
         "projects": _projects(ended),
-        "repositories": _projects(ended, "repository"),
+        "repositories": _projects(ended, "repository", REPOSITORY_LIMIT),
         "wait": wait,
         "preparation": prep,
         "run": run,

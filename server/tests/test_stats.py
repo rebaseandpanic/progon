@@ -703,23 +703,24 @@ class YouTest(unittest.TestCase):
         self.assertNotIn("grants", short)
 
     def test_100_projects_of_128_and_repositories_of_256_ascii_characters_fit_64_kib_and_wide_names_come_whole(self):
-        for wide in (False, True):
-            with self.subTest(wide=wide):
+        for letter in ("a", '"', "\U0001F600"):  # plain, written as two characters each, wide
+            with self.subTest(letter=letter):
                 site = StatsSite(self)
-                letter = "\U0001F600" if wide else "a"
                 names = ["%03d" % n + letter * 125 for n in range(100)]
                 repositories = ["%03d" % n + letter * 253 for n in range(100)]
                 lines = [with_outcome(grant_line(GID % n, project=name, repository=repository), "GREEN")
                          for n, (name, repository) in enumerate(zip(names, repositories))]
                 raw = short_bytes(build(site, lines))
-                if wide:
-                    self.assertGreater(len(raw), 65536)
-                else:
+                if letter.isascii():
                     self.assertLessEqual(len(raw), 65536)
+                else:
+                    self.assertGreater(len(raw), 65536)
                 document = json.loads(raw)
                 self.assertEqual(sorted(item["project"] for item in document["projects"]["items"]), names)
-                self.assertEqual(sorted(item["repository"] for item in document["repositories"]["items"]),
-                                 repositories)
+                self.assertEqual([item["repository"] for item in document["repositories"]["items"]],
+                                 repositories[:stats.REPOSITORY_LIMIT])
+                self.assertEqual((document["repositories"]["rest"], document["repositories"]["truncated"]),
+                                 (100 - stats.REPOSITORY_LIMIT, True))
 
 
 class FullDocumentTest(unittest.TestCase):

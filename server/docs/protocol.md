@@ -372,7 +372,7 @@ root the first such command is the closing `status` of `install.sh`; on an updat
 
 A line is one compact JSON object (UTF-8, non-ASCII characters as they are) ending in `\n`, with `v: 1` and `kind`.
 Within version 1 fields are only added. A line is never cut: with text fields of ASCII within the limits of the
-protocol it is at most 2 KiB, longer with multibyte characters or with the very large numbers `acquire` takes. The
+protocol it is at most 3 KiB, longer with multibyte characters or with the very large numbers `acquire` takes. The
 file of a line is the UTC month of its moment.
 
 Writers append under the history flock with `O_APPEND`: a file that does not end in `\n` (a write cut short by a full
@@ -717,8 +717,8 @@ added. Every part is present in every `ok` answer, an empty window included:
   base and is nobody's;
 - `projects{items[{project, grants}], rest, truncated}`: the projects of the caller's confirmed grants, the 100 with
   the most grants (ties by name), the others one sum in `rest`;
-- `repositories{items[{repository, grants}], rest, truncated}`: the same of their repositories; a grant without one
-  is in neither `items` nor `rest` (absent from an older server);
+- `repositories{items[{repository, grants}], rest, truncated}`: the same of their repositories, the 20 with the most
+  grants; a grant without one is in neither `items` nor `rest` (absent from an older server);
 - `wait`, `preparation`, `run`: distributions of the seconds waited for quota (the client outcomes), of the grant's
   preparation (`started_at` − `acquired_at`: from the grant to its start, a grant without a start has none; the
   image jobs stay apart in `preparation_seconds`) and of its run (`finished_at` − `started_at`), over `ended`: `{n, max, exact[[second, count]],

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import progon_server
-from progon_server import history, store
+from progon_server import grants, history, store
 from tests.support import (HistoryLockGuard, Site, failing_open, fd_path, force_remove, held_history_lock, make_tar)
 
 MOMENT = store.epoch("2026-12-08T10:00:00Z")
@@ -172,10 +172,10 @@ class ParallelWritersTest(unittest.TestCase):
 
 
 class LineSizeTest(unittest.TestCase):
-    def test_ascii_fields_at_the_protocol_limits_fit_2_kib_and_multibyte_ones_are_written_whole(self):
+    def test_ascii_fields_at_the_protocol_limits_fit_3_kib_and_multibyte_ones_are_written_whole(self):
         doubled = '"\\' * 64  # 128 characters JSON writes as two each
         ascii_line = line(1, owner=doubled, project=doubled, base=doubled, verdict=doubled[:64])
-        self.assertLessEqual(len(history.encode(ascii_line)), 2048)
+        self.assertLessEqual(len(history.encode(ascii_line)), 3072)
 
         site = HistoryRoot(self)
         wide = "\U0001F600" * 300  # beyond the protocol's limits: the history writes any line whole
@@ -340,13 +340,17 @@ class GrantLineSizeTest(unittest.TestCase):
         update = dict(facts, v=1, kind="update", grant_id=record["grant_id"], at=moment, fseq=10 ** 9)
         return grant, update
 
-    def test_grant_and_update_lines_fit_2_kib_with_ascii_at_the_limits_and_are_whole_with_wide_characters(self):
+    def test_grant_and_update_lines_fit_3_kib_with_ascii_at_the_limits_and_are_whole_with_wide_characters(self):
         site = HistoryRoot(self)
         doubled = '"\\' * 64  # 128 characters JSON writes as two each
         narrow = self.lines(site.root, doubled, '"' * 64)
-        for line in narrow:
-            with self.subTest(kind=line["kind"], text="ascii"):
-                self.assertLessEqual(len(history.encode(line)), 2048)
+        # the largest: a grant line that carries an outcome reported before it, whose base is not the owner's
+        outcome = dict({name: grants.COUNTER_LIMIT for name in grants.COUNTERS}, verdict=doubled[:64],
+                       waited_seconds=grants.WAITED_LIMIT, base="\\" * 128, at=store.iso(MOMENT), oseq=10 ** 9)
+        embedded = dict(narrow[0], outcome=history.outcome_fields(terminal_record(doubled, '"' * 64), outcome))
+        for line in (*narrow, embedded):
+            with self.subTest(kind=line["kind"], outcome="outcome" in line, text="ascii"):
+                self.assertLessEqual(len(history.encode(line)), 3072)
         wide = "\U0001F600" * 128
         written = self.lines(site.root, wide, "\U0001F600" * 64)
         for line in written:
