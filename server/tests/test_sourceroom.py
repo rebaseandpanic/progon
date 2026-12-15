@@ -530,14 +530,31 @@ class PreparationEvictionTest(unittest.TestCase):
         grant = write_grant(root, disk_mib=1024)
         required = preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(grant).disk_bytes
         blocks = self.blocks(path)
-        # the step's free bytes: 2 MiB short, plus what leaves the store
-        native.disk_free = lambda where: required - 2 * MIB + (blocks - self.blocks(path))
+        # the step's free bytes: 2 MiB short, plus what leaves the store; measured at a path, as the step measures
+
+        def disk_free(where):
+            self.assertIsNotNone(where)
+            return required - 2 * MIB + (blocks - self.blocks(path))
+
+        def inodes_free(where):
+            self.assertIsNotNone(where)
+            return 1234
+        native.disk_free, native.inodes_free = disk_free, inodes_free
         return root, grant, native, docker, path, shas
 
     @staticmethod
     def blocks(path):
         return sum(os.lstat(os.path.join(base, name)).st_blocks * 512
                    for base, _, names in os.walk(path / "objects") for name in names)
+
+    def test_the_step_is_told_what_of_the_store_could_still_be_evicted(self):
+        root, grant, native, docker, path, shas = self.make("absent")
+        required = preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(grant).disk_bytes
+        left = sourceroom.free_for_preparation(root, grant["grant_id"], native, required)
+        kept = [digest for digest in shas if os.path.lexists(path / "objects" / digest[:2] / digest)]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(left, self.blocks(path))  # the one content left, no pin holds it
+        self.assertGreater(left, 0)
 
     def test_an_ordinary_pull_short_of_room_evicts_the_source_store_and_goes_on(self):
         for image_store in ("bound", "absent", "not bound"):
