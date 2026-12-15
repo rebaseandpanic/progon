@@ -209,6 +209,8 @@ class RunningTextTest(unittest.TestCase):
         self.assertIn(" 1.5 GB ", self.rows(reply(grants=[grant(memory=1536)]))[1])
         self.assertIn(" 100 GB ", self.rows(reply(grants=[grant(memory=102400)]))[1])
         self.assertIn(" 1.1 GB ", self.rows(reply(grants=[grant(memory=1100)]))[1])
+        # a folded sum of fractions that lands a hair below a whole number prints as that number
+        self.assertEqual(topview.number(0.9999999999999999), "1")
 
     def test_yellow_past_an_hour_and_the_red_mark(self):
         line = self.rows(reply(grants=[grant(started=3700, timeout=4000)]), color=True)[1]
@@ -241,6 +243,7 @@ class WaitingTextTest(unittest.TestCase):
                                         "01234567", "(claude)"])
         # in the columns of RUNNING NOW: PROJECT at 6, KIND at 26, FOR at 40
         self.assertEqual((line.index("demo"), line.index("unit"), line.index("waits")), (6, 26, 40))
+        self.assertEqual(line.index("needs"), 53)
 
     def test_none_unknown_and_incomplete(self):
         self.assertEqual(self.rows(reply()), ["none"])
