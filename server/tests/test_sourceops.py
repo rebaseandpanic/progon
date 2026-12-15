@@ -1462,11 +1462,15 @@ class WriteRoomTest(SourceOpsCase):
 
     def test_a_put_of_many_contents_reserves_them_a_portion_at_a_time_never_more_than_is_left(self):
         # the ledger is read once a portion, not once a content: a put of thousands of small files reads it a few
-        # times; each content is still received under a reservation, and the last portion claims only what is left
-        files = [b"content %d\n" % n for n in range(10)]
+        # times; each content is still received under a reservation, the directory `objects/<2 hex>/` it makes
+        # counted with it, and the last portion claims only what is left
+        files = [b"content %d\n" % n for n in (0, 2, 3, 4, 5, 6, 7, 8, 9, 10)]  # ten prefixes of the sha256
         entries = [("f%d.txt" % n, "file", data) for n, data in enumerate(files)]
         answer = self.asked(entries)
         self.assertEqual(len(answer["need"]), 10)
+        prefixes = {self.site.source_store / "objects" / digest[:2] for digest in answer["need"]}
+        self.assertEqual(len(prefixes), 10)
+        self.assertFalse(any(prefix.exists() for prefix in prefixes))  # each made by this put
         claims, seen = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
@@ -1478,13 +1482,15 @@ class WriteRoomTest(SourceOpsCase):
         def receive(*arguments, **keywords):
             seen.append(self.during()[0])
             return real_receive(*arguments, **keywords)
-        per_content = sourceroom.file_need(len(files[0]))[0] + sourceroom.pins_need(1)[0]
+        per_content = (sourceroom.file_need(len(files[0]))[0] + sourceroom.pins_need(1)[0]
+                       + sourceroom.directory_need()[0])
         with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", 4), \
                 mock.patch.object(sourceroom, "reserve_write", reserve), \
                 mock.patch.object(sourcestore, "receive", receive):
             self.site.ok(self.put(answer["op"], files))
-        # four contents a portion by inodes; bytes for all that is left, as that is below the 64 MiB of a portion
-        self.assertEqual(claims, [(10 * per_content, 4), (6 * per_content, 4), (2 * per_content, 2)])
+        # two contents a portion by inodes (a file and its directory each); bytes for all that is left, as that is
+        # below the 64 MiB of a portion
+        self.assertEqual(claims, [(left * per_content, 4) for left in (10, 8, 6, 4, 2)])
         self.assertEqual([len(records) for records in seen], [1] * 10)  # each content under a record
         self.assertEqual(self.during()[0], [])  # none left once the put ended
         self.assertEqual(published_tree(self.repo()), published(entries))

@@ -359,14 +359,16 @@ def _receive(ctx, gid, name, op, stream, need):
     `need`, one sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content
     of `need` not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`. The writes
     are reserved a portion at a time (Portions), never more ahead than what is still to come."""
-    received = set()
+    received, counted = set(), set()
     first = stream.read(1)
     portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES))
-    ahead = [sum(_received_need(size)[0] for size in need.values()), len(need)]
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
             sourcestore.incoming_begin(ctx, name, op)
         path = sourcestore.usable(ctx)
+        directories = len({sha[:2] for sha in need if not _has_directory(path, sha)})
+        ahead = [sum(_received_need(size)[0] for size in need.values())
+                 + directories * sourceroom.directory_need()[0], len(need) + directories]
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
             for member in members:
@@ -374,7 +376,7 @@ def _receive(ctx, gid, name, op, stream, need):
                 if sha not in need or sha in received or not member.isfile() or member.size != need[sha]:
                     raise ProgonError(sourcestore.MISMATCH, "the member was not asked for as it is",
                                       {"member": sha[:80]})
-                need_bytes, need_inodes = _received_need(member.size)
+                need_bytes, need_inodes = _plus(_received_need(member.size), _new_directory(path, sha, counted))
                 portions.take(need_bytes, need_inodes, ahead)
                 ahead[0], ahead[1] = ahead[0] - need_bytes, ahead[1] - need_inodes
                 sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True,
@@ -390,6 +392,24 @@ def _receive(ctx, gid, name, op, stream, need):
         raise ProgonError(sourcestore.MISSING, "contents asked for were not sent",
                           {"sha256": absent[0], "missing": len(absent)})
     return len(received), sum(need[sha] for sha in received)
+
+
+def _has_directory(path, sha):
+    return os.path.isdir(sourcestore.object_path(path, sha).parent)
+
+
+def _new_directory(path, sha, counted):
+    """(bytes, inodes) of the directory `objects/<2 hex>/` that the content `sha` goes into in the store `path`: a
+    directory's when the store lacks it and this pass has not counted it yet (`counted`, the prefixes counted, gets
+    it), else nothing."""
+    if sha[:2] in counted or _has_directory(path, sha):
+        return 0, 0
+    counted.add(sha[:2])
+    return sourceroom.directory_need()
+
+
+def _plus(one, other):
+    return one[0] + other[0], one[1] + other[1]
 
 
 def _received_need(size):
@@ -524,6 +544,7 @@ class Fill:
         self.skipped_files = self.skipped_bytes = 0
         self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES))
         self.path = None  # the store, once `begin` found or made it
+        self.counted = set()  # the prefixes whose directory of `objects/` the fill reserved
 
     def begin(self):
         """Make the store when it is absent and record the fill; on a refusal the fill is stopped, nothing raised."""
@@ -598,7 +619,7 @@ class Fill:
     def _copy(self, path, sha, size):
         """Copy the staging file into a temporary file of the fill and link it into `objects/`: the temporary file is
         removed on any failure, its descriptor closed once."""
-        self.portions.take(*sourceroom.file_need(size))
+        self.portions.take(*_plus(sourceroom.file_need(size), _new_directory(self.path, sha, self.counted)))
         fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op, self.path)
         try:
             try:

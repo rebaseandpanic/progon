@@ -258,7 +258,10 @@ class PortionTest(FillCase):
                 with mock.patch.object(sourceops, "FILL_PORTION_BYTES", portion[0]), \
                         mock.patch.object(sourceops, "FILL_PORTION_INODES", portion[1]), patches[0], patches[1]:
                     self.site.ok(self.upload_tree(entries))
-                per_file = sourceroom.file_need(len(files[0]))
+                # the store starts empty: each file makes its directory `objects/<2 hex>/` too (the small files have
+                # a prefix each; two of the large ones sharing one leaves the count of portions as it is)
+                per_file = [one + other for one, other in zip(sourceroom.file_need(len(files[0])),
+                                                              sourceroom.directory_need())]
                 per_portion = min(portion[0] // per_file[0], portion[1] // per_file[1])
                 self.assertEqual(len(portions), -(-len(files) // per_portion))
                 self.assertTrue(all(len(records) == 1 for records in seen))  # each copy under a record
