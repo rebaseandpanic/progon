@@ -46,6 +46,8 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.workdir / "repo" / "src" / "link.py"), "main.py")
         for name in ("results", "home"):
             self.assertTrue((self.workdir / name).is_dir())
+        events = store.read_grant(self.site.root, self.grant["grant_id"])["events"]
+        self.assertEqual([event["kind"] for event in events if event["kind"] == "uploaded"], ["uploaded"])
 
     def test_a_file_is_executable_only_when_its_owner_may_execute_it(self):
         buffer = io.BytesIO()
