@@ -48,15 +48,19 @@ def uploads(ctx, gid):
 
 
 class _Hashing:
-    """A source read once, forward, with the sha256 of what was read."""
+    """A source read once, forward, with the sha256 of what was read; each block also handed to `sink` (`write`), when
+    given, which never fails the read."""
 
-    def __init__(self, source):
+    def __init__(self, source, sink=None):
         self.source = source
+        self.sink = sink
         self.digest = hashlib.sha256()
 
     def read(self, size):
         block = self.source.read(size)
         self.digest.update(block)
+        if self.sink is not None and block:
+            self.sink.write(block)
         return block
 
 
@@ -86,13 +90,15 @@ class Writer(_Members):
     (`relative_path`), and `finish` once all are written. At most MAX_ARCHIVE_MEMBERS members; the files' sizes
     together at most `limit_bytes` (`upload_too_large`); a file is executable for the run when its owner's bit
     was. `on_file(path, sha256, size)`, when given, is called after each file, its sha256 taken in the same pass
-    as the write. `room` (sourceroom.Room or None) is the writer's room on a full disk."""
+    as the write. `copy` (sourceops.Fill or None) is a second receiver of each file's bytes, read in the same pass:
+    `copy.sink(size)` gives one per file or None, whose `write(block)`, `done(sha256)` and `abort()` never fail the
+    file. `room` (sourceroom.Room or None) is the writer's room on a full disk."""
 
-    def __init__(self, staging, limit_bytes, directory_mode, file_mode, room=None, on_file=None):
+    def __init__(self, staging, limit_bytes, directory_mode, file_mode, room=None, on_file=None, copy=None):
         super().__init__(limit_bytes)
         self.staging = staging
         self.directory_mode, self.file_mode = directory_mode, file_mode
-        self.room, self.on_file = room, on_file
+        self.room, self.on_file, self.copy = room, on_file, copy
 
     def parents(self, relative):
         """The directories above `relative`, made as they would be for any member there; its path in the tree."""
@@ -108,9 +114,17 @@ class Writer(_Members):
         target = self.parents(relative)
         self._add_size(size)
         mode = self.file_mode | (0o111 if executable else 0)
-        source = stream if self.on_file is None else _Hashing(stream)
-        _write_file(target, source, size, mode, self.room)
+        sink = None if self.copy is None else self.copy.sink(size)
+        source = stream if self.on_file is None and sink is None else _Hashing(stream, sink)
+        try:
+            _write_file(target, source, size, mode, self.room)
+        except BaseException:
+            if sink is not None:
+                sink.abort()
+            raise
         self.files += 1
+        if sink is not None:
+            sink.done(source.digest.hexdigest())
         if self.on_file is not None:
             self.on_file(relative, source.digest.hexdigest(), size)
 

@@ -154,13 +154,16 @@ def _open_below(dir_fd, relative, flags):
 # ---- upload -----------------------------------------------------------------
 
 def upload(ctx, gid, token, stream):
+    started = ctx.monotonic()
     grants.open_grant(ctx, gid, token)
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         _require_open(ctx, grant)
         # With the source store there, or an operation of the grant's: the previous operation is ended first, so it
         # neither writes nor publishes any more and what it held is free before the archive is written.
-        source = grant.get("source_op") is not None or isinstance(sourcestore.check(ctx.config, ctx.root), Path)
+        # (a root with the store turned off never looks at it: an operation it began is in the grant's record)
+        source = grant.get("source_op") is not None or \
+            (ctx.config.source_store_enabled and isinstance(sourcestore.check(ctx.config, ctx.root), Path))
         if source:
             sourceops.recover(ctx, grant)
             sourceops.finish_op(ctx, grant)
@@ -168,9 +171,22 @@ def upload(ctx, gid, token, stream):
         snapshot = dict(grant)
     room = _source_room(ctx, snapshot)
     limit = upload_limit(ctx, snapshot)
-    staging, files, size = _extract_repo(ctx, gid, stream, limit, room)
-    via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None else None
-    return repotree.publish(ctx, snapshot, staging, (files, size), room, via=via)
+    # With the store enabled, the files are copied into it as they are unpacked (sourceops.Fill); nothing of the
+    # fill outlives the command, and no refusal of the store changes the upload.
+    fill = sourceops.Fill(ctx, gid, started) if ctx.config.source_store_enabled else None
+    try:
+        if fill is not None:
+            fill.begin()
+        staging, files, size = _extract_repo(ctx, gid, stream, limit, room, fill)
+        if fill is not None:
+            fill.end()  # before the publication: the store is filled before repo/ is there
+        via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None \
+            else None
+        return repotree.publish(ctx, snapshot, staging, (files, size), room, via=via,
+                                after=None if fill is None else fill.event)
+    finally:
+        if fill is not None:
+            fill.end()
 
 
 def upload_limit(ctx, grant):
@@ -199,14 +215,14 @@ def _source_room(ctx, grant):
     return sourceroom.Room(ctx, grant)
 
 
-def _extract_repo(ctx, gid, stream, limit, room=None):
+def _extract_repo(ctx, gid, stream, limit, room=None, copy=None):
     """Unpack the archive into a new directory of `repotree.uploads`, outside the workdir: a run container that a
     `start` creates meanwhile mounts the workdir, and must not reach a tree the server is still writing. With `room`
     (sourceroom.Room), what needs bytes or inodes evicts and goes on when the disk is full."""
     directory_mode, file_mode = _modes(ctx)
     staging = with_room(room, lambda: repotree.uploads(ctx, gid)) / (".upload-" + secrets.token_hex(6))
     with_room(room, lambda: staging.mkdir(mode=0o700))
-    writer = repotree.Writer(staging, limit, directory_mode, file_mode, room)
+    writer = repotree.Writer(staging, limit, directory_mode, file_mode, room, copy=copy)
     try:
         try:
             with tarfile.open(fileobj=stream, mode="r|*") as archive:

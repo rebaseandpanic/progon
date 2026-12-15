@@ -434,6 +434,190 @@ def _build(ctx, grant, name, manifest, tree_path, room):
         raise
 
 
+# ---- the fill inside `upload` ----------------------------------------------------------------------------------------
+
+FILL_PORTION_BYTES = 64 * 1024 * 1024  # what one reservation of the fill claims ahead
+FILL_PORTION_INODES = 1024
+FILL_FLOOR_SECONDS = 2.0  # the copy may always take this long beyond the unpacking
+FILL_SHARE = 0.3  # and otherwise this share of the time the unpacking took
+FILL_DEADLINE_SECONDS = 600.0  # no copy this long after the command began
+SKIPPED = "source_store_skipped"
+
+
+class Fill:
+    """The fill of the source store by one `upload` (protocol §3 `upload`): each regular file the archive brings is
+    copied into the store in the same pass as it is written into the staging tree (repotree.Writer `copy`), and
+    linked into `objects/` when the store lacks it. Any refusal of the store, or the copy past its time, stops the
+    fill of this upload only (`code`: `unusable`, `ledger`, `line`, `time`, `io`); the upload goes on as without the
+    store. `end` removes all of it, whatever happened."""
+
+    def __init__(self, ctx, gid, started):
+        self.ctx, self.gid, self.started = ctx, gid, started
+        self.op = "fill-" + secrets.token_hex(8)
+        self.name = sourcestore.op_name(ctx.root, gid, self.op)
+        self.code = None
+        self.begun = False
+        self.extra = 0.0  # seconds the copy took beyond the unpacking
+        self.unpacking = None  # when the unpacking began (Context.monotonic)
+        self.skipped_files = self.skipped_bytes = 0
+        self.portion = None  # the reservation now held (an ExitStack) and what is left of it
+        self.left = (0, 0)
+
+    def begin(self):
+        """Make the store when it is absent and record the fill; on a refusal the fill is stopped, nothing raised."""
+        begun = self.ctx.monotonic()
+        try:
+            found = sourcestore.check(self.ctx.config, self.ctx.root)
+            if isinstance(found, sourcestore.Unusable):
+                return self.stop("unusable")
+            if isinstance(found, sourcestore.Absent):
+                with sourceroom.reserve_write(self.ctx, self.gid, self.op,
+                                              (CREATE_DIRECTORIES + CREATE_FILES) * sourceroom.BLOCK,
+                                              CREATE_DIRECTORIES + CREATE_FILES):
+                    found = sourcestore.create(self.ctx)
+                if not isinstance(found, Path):
+                    return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
+            pid = os.getpid()
+            with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
+                root = self.ctx.root
+                sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
+                                       store.grant_path(root, self.gid), pid, sourceroom._ticks(self.ctx, pid))
+            self.begun = True
+        except sourceroom.Refused as exc:
+            self.stop(exc.reason)
+        except (OSError, ProgonError):
+            self.stop("io")
+        finally:
+            self.extra += self.ctx.monotonic() - begun
+            self.unpacking = self.ctx.monotonic()
+
+    def stop(self, code):
+        if self.code is None:
+            self.code = code
+        self._release()
+
+    def _release(self):
+        if self.portion is not None:
+            portion, self.portion, self.left = self.portion, None, (0, 0)
+            try:
+                portion.close()
+            except (OSError, ProgonError):
+                pass  # its record is a dead write's once this process ends
+
+    def in_time(self):
+        """Whether the copy is still within its time; stopped (`time`) otherwise."""
+        if self.code is None:
+            now = self.ctx.monotonic()
+            unpacked = max(0.0, now - (self.unpacking or now) - self.extra)
+            late = now - self.started > FILL_DEADLINE_SECONDS
+            if self.extra > max(FILL_FLOOR_SECONDS, FILL_SHARE * unpacked) or late:
+                self.stop("time")
+        return self.code is None
+
+    def _reserve(self, size):
+        need_bytes, need_inodes = sourceroom.file_need(size)
+        if self.left[0] >= need_bytes and self.left[1] >= need_inodes:
+            self.left = (self.left[0] - need_bytes, self.left[1] - need_inodes)
+            return
+        self._release()
+        portion = contextlib.ExitStack()
+        claim = (max(FILL_PORTION_BYTES, need_bytes), max(FILL_PORTION_INODES, need_inodes))
+        portion.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim))
+        self.portion = portion
+        self.left = (claim[0] - need_bytes, claim[1] - need_inodes)
+
+    def sink(self, size):
+        """The receiver of the copy of a file of `size` bytes, or None when the fill is over (the file skipped)."""
+        if not self.begun or not self.in_time():
+            return self._skip(size)
+        begun = self.ctx.monotonic()
+        try:
+            self._reserve(size)
+            fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op)
+        except sourceroom.Refused as exc:
+            self.stop(exc.reason)
+            return self._skip(size)
+        except (OSError, ProgonError):
+            self.stop("io")
+            return self._skip(size)
+        finally:
+            self.extra += self.ctx.monotonic() - begun
+        return _Copy(self, fd, temporary, size)
+
+    def _skip(self, size):
+        self.skipped_files += 1
+        self.skipped_bytes += size
+        return None
+
+    def event(self, grant):
+        """Record on `grant` (under its lock) that the fill stopped: one event, `source_store_skipped`."""
+        if self.code is not None:
+            grants.record(self.ctx, grant, SKIPPED, "the source store was not filled by this upload", self.code)
+            grant["events"][-1]["details"] = {"files_skipped": self.skipped_files,
+                                              "bytes_skipped": self.skipped_bytes}
+
+    def end(self):
+        """Remove the fill's reservation, temporary files and record."""
+        self._release()
+        if not self.begun:
+            return
+        self.begun = False
+        try:
+            sourcestore.fill_end(self.ctx, self.name)
+        except (OSError, ProgonError):
+            pass  # a dead operation's: the next estimate or gc pass removes it
+
+
+class _Copy:
+    """The copy of one file into the fill's temporary file; it never fails the write of the file itself."""
+
+    def __init__(self, fill, fd, temporary, size):
+        self.fill, self.fd, self.temporary, self.size = fill, fd, temporary, size
+
+    def write(self, block):
+        if self.fd is None:
+            return
+        fill = self.fill
+        begun = fill.ctx.monotonic()
+        try:
+            view = memoryview(block)
+            while view:
+                view = view[os.write(self.fd, view):]
+        except OSError:
+            fill.stop("io")
+        finally:
+            fill.extra += fill.ctx.monotonic() - begun
+        if not fill.in_time():
+            self.abort()
+
+    def abort(self):
+        """Drop the copy: the file is counted as skipped."""
+        if self.fd is None:
+            return
+        os.close(self.fd)
+        self.fd = None
+        try:
+            os.unlink(self.temporary)
+        except OSError:
+            pass  # removed with the fill's incoming directory
+        self.fill._skip(self.size)
+
+    def done(self, sha):
+        if self.fd is None:
+            return
+        fill = self.fill
+        begun = fill.ctx.monotonic()
+        os.close(self.fd)
+        self.fd = None
+        try:
+            sourcestore.fill_commit(fill.ctx, fill.name, fill.op, sha, self.size, self.temporary)
+        except (OSError, ProgonError):
+            fill.stop("io")
+            fill._skip(self.size)
+        finally:
+            fill.extra += fill.ctx.monotonic() - begun
+
+
 # ---- the operation's end and its publication's recovery --------------------------------------------------------------
 
 def recover(ctx, grant):

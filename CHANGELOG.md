@@ -360,6 +360,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Added: the source store's way of sending sources, offered as the feature `source_store` (with `activation_seconds` in the answer of `acquire`) while a root enables the store, it is usable and the disk ledger reads whole: `source-ask` takes a manifest of the tree (gzip JSON) and answers the contents the store lacks (`need`), `none`, `published`, or `archive` with a reason; `source-put` takes those contents, builds the tree from the store by copy and publishes it as `repo/`; one operation per grant, ended by the next `source-ask`, `upload` or the cleanup; `uploaded.via` in `diagnostics`; the codes `source_store_disabled`, `source_store_unavailable`, `source_missing`, `source_mismatch`, `source_stale`; the event `source_store_unusable` (server/docs/protocol.md §3 "Source store operations") (progon-284)
+- Added: on a root that enables the source store, `upload` copies every regular file into the store as it unpacks the archive, before `repo/` is published, so the next run of the same tree sends only what changed; the copy is bounded in time (`max(2 s, 30 %)` of the unpacking, none after 600 s), and any refusal of the store stops only the fill, recorded as the grant event `source_store_skipped` (server/docs/protocol.md §3 "Source store operations") (progon-284)
 
 ### 0.13.0 - 2026-12-10
 

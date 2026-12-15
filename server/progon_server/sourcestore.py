@@ -498,6 +498,50 @@ def op_writer(ctx, name, op, pid, start_ticks):
                          dict(found, pid=pid, start_ticks=None if start_ticks is None else str(start_ticks)))
 
 
+def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks):
+    """Begin the fill of one `upload` (operation `op`, kind `fill`, written by `pid`): its record and its `incoming/`
+    directory. Returns its name."""
+    name = op_begin(ctx, root, gid, op, "fill", marker_path, grant_path, pid=pid, start_ticks=start_ticks)
+    incoming_begin(ctx, name, op)
+    return name
+
+
+def fill_open(ctx, name, op):
+    """A new temporary file of the fill `name` (`op`, active) in its `incoming/`: (descriptor, path)."""
+    path = _usable(ctx)
+    temporary = path / "incoming" / name / ("fill.%s" % secrets.token_hex(6))
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        try:
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except FileNotFoundError:
+            raise _stale(name) from None
+    return fd, temporary
+
+
+def fill_commit(ctx, name, op, sha, size, temporary):
+    """The temporary file of the fill `name` holds the content `sha` of `size` bytes, its sha256 counted as it was
+    written: linked into `objects/` when the store lacks it, else the existing content is used (touched); the
+    temporary file goes in either case. Returns whether the content is new."""
+    _require_sha(sha)
+    path = _usable(ctx)
+    target = object_path(path, sha)
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        info = _lstat(temporary)
+        if info is None or not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise ProgonError(MISMATCH, "the copy does not have the content's size", {"sha256": sha, "size": size})
+        os.chmod(temporary, 0o400)
+        return _store_received(ctx, path, name, sha, temporary, target, False)
+
+
+def fill_end(ctx, name):
+    """End the fill `name`: its record a tombstone, its `incoming/` removed, then its record."""
+    op_tombstone(ctx, name)
+    incoming_remove(ctx, name)
+    op_remove(ctx, name)
+
+
 def op_read(ctx, name):
     """The record of operation `name`, or None when it is not there or cannot be read."""
     path = _usable(ctx)
