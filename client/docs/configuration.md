@@ -437,7 +437,9 @@ contents sent and their uncompressed bytes), or `{"via": "archive", "reason"}` w
 VM, `ssh_failed`, `call_timeout`, `bad_reply`, `client_changed`, `client_io`,
 `activation_deadline`). When a `source-put` and its check got no answer and `upload`
 then failed, the VM's diagnostics of the grant names how its tree was published,
-`{"via": "source_store"}` or `"archive"`, else `{"via": "unknown"}`.
+`{"via": "source_store"}` or `"archive"`, else `{"via": "unknown"}`. `progon show <run>`
+(a part's id too) ends with it as one line, `upload: ...`, and its `--json` has it as
+the key `upload`; `progon status <run> --json` leaves it out.
 
 ## Where state is kept
 

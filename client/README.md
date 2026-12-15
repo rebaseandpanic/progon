@@ -228,6 +228,13 @@ A run command also says on stderr, once per command, each agent session variable
    `--build-log` (text only) prints the build log of each folder of a kind with `image_build`, as the run kept it
    in `image/<folder>.log`, or why there is none: nothing built (the VM had the image, or another run built it),
    a build that had not started its steps, a log that did not arrive; a group's, part by part.
+   `progon show <run>` of a finished run or of a part ends, after the summary, with the way its sources reached
+   the VM, as its `state.json` recorded it: `upload: source store, <N> files, <k> sent (<size>)` (the files of the
+   manifest, and the contents the successful `source-put` sent, uncompressed), `upload: archive (<reason>[ <code>])`
+   (`no_feature`, `client_off`, the server's reason such as `miss`, or `fallback` with the error code of the way
+   that failed) or `upload: unknown`; `--json` of that form adds the same record as the top-level key `upload`, and
+   `report.json` stays as it is. A run recorded by an earlier client has no such line; no other form of `show`,
+   `status` or `wait` and no summary has it.
 
 **While a run is going** (for an agent that started it with `--background` and
 went on with its work): `progon status <run>` prints `run <id>: running[ on <vm>, grant <id>]`, the summary's

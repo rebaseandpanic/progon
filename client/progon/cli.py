@@ -950,11 +950,36 @@ def cmd_show(config, args):
         return 0
     if selector:
         raise UsageError("show: expected one of <test>, --failed, --infra, --skipped, --survived, --timeouts, --errors")
+    upload = store.read_state(run_dir).get("upload")
+    upload = upload if isinstance(upload, dict) else None  # a run an earlier client recorded has none
     if as_json:
-        _emit(json.dumps(report, indent=1))
+        _emit(json.dumps(report if upload is None else dict(report, upload=upload), indent=1))
     else:
         _emit(_run_summary_text(config, run_dir))
+        if upload is not None:
+            _emit(_upload_line(upload))
     return 0
+
+
+def _upload_line(upload):
+    """The way the run's sources reached its VM, from the `upload` of its state.json (progon.sources):
+    `upload: source store, 120 files, 3 sent (40 KiB)`, `upload: archive (fallback source_store_unavailable)` or
+    `upload: unknown`."""
+    from .retention import size_text
+
+    def count(key):
+        value = upload.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+    via = upload.get("via")
+    if via == "source_store":
+        sent = count("sent_bytes")
+        return "upload: source store, %d files, %d sent (%s)" % (
+            count("manifest_files"), count("sent_files"), "%d B" % sent if sent < 1024 else size_text(sent))
+    if via == "archive":
+        why = " ".join(str(upload[key]) for key in ("reason", "code") if upload.get(key))
+        return "upload: archive (%s)" % why if why else "upload: archive"
+    return "upload: unknown"
 
 
 def _run_summary_text(config, run_dir):
@@ -1313,8 +1338,10 @@ def cmd_status(config, args):
         status = ("unknown: %s" % _unidentified(run_dir) if store.unidentified(state)
                   else "lost (supervisor not running; see %s)" % (run_dir / "progress.log"))
     if as_json:
-        # `owner` always: null for a run an earlier client prepared, which kept none
-        _emit(json.dumps(dict(state, status=status, run_id=run_dir.name, owner=state.get("owner")), indent=1))
+        # `owner` always: null for a run an earlier client prepared, which kept none; the way the sources went up
+        # (`upload`) is `progon show <run>`'s alone
+        shown = {key: value for key, value in state.items() if key != "upload"}
+        _emit(json.dumps(dict(shown, status=status, run_id=run_dir.name, owner=state.get("owner")), indent=1))
         return 0
     _emit("run %s: %s%s" % (run_dir.name, status, _where_text(state)))
     if state.get("status") == "finished":
