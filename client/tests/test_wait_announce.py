@@ -108,8 +108,10 @@ class Pool:
         return sorted(h for h, k, _, _, _ in self.calls if k == "withdraw")
 
 
-def servers(pool, count=2, memory=None):
-    return [Server(pool, "h%d" % n, ROOT, "vm%d" % n, memory=memory) for n in range(1, count + 1)]
+def servers(pool, count=2, memory=None, log=None):
+    """The servers of the pool; `log` a list that takes the lines of their calls log."""
+    return [Server(pool, "h%d" % n, ROOT, "vm%d" % n, memory=memory, log=None if log is None else log.append)
+            for n in range(1, count + 1)]
 
 
 def announcer(clock, started=None, cpu=2):
@@ -209,6 +211,10 @@ class AppearanceTest(unittest.TestCase):
         self.assertEqual(pool.of("h2"), [(1060.0, plain()), (1070.0, plain() + wait_args(77))])
         self.assertEqual([when for when, args in pool.of("h1") if announced(args)],
                          [1010.0, 1020.0, 1030.0, 1040.0, 1050.0, 1060.0, 1070.0])
+        # each status within the round's limit, the probe of h2 and its announcing status too
+        self.assertEqual([timeout for host, _, _, timeout, _ in pool.calls if host == "h2"], [20, 20])
+        self.assertEqual([timeout for host, _, _, timeout, _ in pool.calls if host == "h1"],
+                         [60, 60, 56, 46, 36, 26, 20, 20])
 
 
 class RightTest(unittest.TestCase):
@@ -219,11 +225,23 @@ class RightTest(unittest.TestCase):
         pool = Pool(clock, {("h1", "status"): [busy(), busy(), busy(OLD), busy(), fail("state_corrupt", 12),
                                                busy(), busy()],
                             ("h2", "status"): busy(OLD)})
+        log = []
         with self.assertRaises(Refused):
-            acquire(servers(pool), REQUEST, 65, clock=clock, announcer=announcer(clock))
+            acquire(servers(pool, log=log), REQUEST, 65, clock=clock, announcer=announcer(clock))
         self.assertEqual([bool(announced(args)) for _, args in pool.of("h1")],
                          [False, True, True, False, True, False, True])
         self.assertEqual([bool(announced(args)) for _, args in pool.of("h2")], [False] * 7)
+        self.assertEqual(len(log), 14)  # one line per status of either VM, the failed one included
+
+    def test_only_the_outcome_of_the_latest_poll_gives_the_right(self):
+        clock = Clock()
+        waiting = announcer(clock)
+        [vm1] = servers(Pool(clock, {}), 1)
+        waiting.begin(1)
+        earlier, latest = waiting.poll(vm1), waiting.poll(vm1)
+        waiting.record(vm1, latest, {"features": []})
+        waiting.record(vm1, earlier, {"features": NEW})  # it ends after the latest one: it gives nothing
+        self.assertIsNone(waiting.args(vm1))
 
     def test_a_new_call_starts_without_the_right(self):
         clock = Clock()
@@ -330,10 +348,19 @@ class RetryTest(unittest.TestCase):
         clock = Clock()
         spied = Spied(self, clock)
         pool = Pool(clock, {("h1", "status"): [busy(), INVALID, TIMEOUT]})
+        log = []
         with self.assertRaises(Refused):
-            acquire(servers(pool, 1, spied.memory), REQUEST, 15, clock=clock, announcer=announcer(clock))
+            acquire(servers(pool, 1, spied.memory, log), REQUEST, 15, clock=clock, announcer=announcer(clock))
         self.assertEqual(spied.writes, [(1000.0, "answered", "h1"), (1010.0, "failed", "h1")])
-        self.assertEqual(spied.memory.state("h1")["failures"], 1)
+        self.assertEqual([timeout for _, _, _, timeout, _ in pool.calls], [60, 20, 20])  # the retry: the round's limit
+        state = spied.memory.state("h1")
+        self.assertEqual(state["failures"], 1)
+        self.assertIn("call_timeout", state["error"])  # the code and the limit it had: what `stats` and `top` show
+        self.assertIn("20", state["error"])
+        # the first status, the round that skips the VM backed off and the retry's timeout; the refused call is not
+        # the run's
+        self.assertEqual(len(log), 3, log)
+        self.assertFalse([line for line in log if "invalid_arguments" in line], log)
 
     def test_no_retry_and_no_memory_once_the_wait_has_ended_during_the_refused_call(self):
         clock = Clock()
@@ -489,8 +516,9 @@ class WithdrawTest(unittest.TestCase):
     """Row 37: at the end of the wait the announcement is withdrawn from the VMs that took it and have the right by
     their latest poll, in parallel, bounded by 10 s, out of the host memory and `features`, its errors silent."""
 
-    def search(self, first, withdraws=None, rounds=3, join=5):
-        """vm1 answers `first` from its third status on; vm2 grants in round `rounds`; then the withdrawal."""
+    def search(self, first, withdraws=None, rounds=3, join=5, log=None):
+        """vm1 answers `first` from its third status on; vm2 grants in round `rounds`; then the withdrawal. `log`
+        holds the calls log of the search as the withdrawal begins, and the lines after it."""
         clock = Clock()
         script = {("h1", "status"): [busy(), busy()] + first,
                   ("h2", "status"): [busy()] * (rounds - 1) + [roomy()],
@@ -498,8 +526,9 @@ class WithdrawTest(unittest.TestCase):
         script.update(withdraws or {})
         pool = Pool(clock, script)
         waiting = announcer(clock)
-        chosen, _ = acquire(servers(pool), REQUEST, 600, clock=clock, announcer=waiting)
+        chosen, _ = acquire(servers(pool, log=log), REQUEST, 600, clock=clock, announcer=waiting)
         self.assertEqual(chosen.label, "vm2")
+        self.before_withdrawal = list(log or ())
         waiting.withdraw()
         waiting.join(join)
         return pool, waiting
@@ -515,10 +544,21 @@ class WithdrawTest(unittest.TestCase):
         pool, _ = self.search([INVALID, busy(), busy()], rounds=4)
         self.assertEqual(pool.withdrawn(), ["h1", "h2"])
         self.assertEqual(pool.of("h1")[-1], (1030.0, plain()))  # no announcement after the refusal
-        for name, retry in (("without the feature", busy(OLD)), ("no reply", TIMEOUT)):
+        for name, retry, withdrawn in (("without the feature", busy(OLD), ["h2"]), ("no reply", TIMEOUT, ["h2"]),
+                                       ("with the feature", busy(), ["h1", "h2"])):
             with self.subTest(retry=name):
                 pool, _ = self.search([INVALID, retry])
-                self.assertEqual(pool.withdrawn(), ["h2"])
+                self.assertEqual(pool.withdrawn(), withdrawn)
+
+    def test_a_refusal_that_ends_the_wait_takes_the_right_to_the_withdrawal(self):
+        clock = Clock()
+        pool = Pool(clock, {("h1", "status"): [busy(), busy(), moving(clock, 1026.0, INVALID)]})
+        waiting = announcer(clock)
+        with self.assertRaises(Refused):  # refused past the 25 s: no retry
+            acquire(servers(pool, 1), REQUEST, 25, clock=clock, announcer=waiting)
+        waiting.withdraw()
+        waiting.join(5)
+        self.assertEqual(pool.withdrawn(), [])
 
     def test_a_vm_that_then_did_not_answer_or_dropped_the_feature_gets_none(self):
         for third in (TIMEOUT, busy(OLD)):
@@ -542,8 +582,11 @@ class WithdrawTest(unittest.TestCase):
     def test_a_failed_withdrawal_is_silent(self):
         def broken(argv):
             raise ProgonError("config", "cannot run ssh")
-        pool, _ = self.search([busy()], withdraws={("h1", "withdraw"): broken, ("h2", "withdraw"): TIMEOUT})
+        log = []
+        pool, _ = self.search([busy()], withdraws={("h1", "withdraw"): broken, ("h2", "withdraw"): TIMEOUT}, log=log)
         self.assertEqual(pool.withdrawn(), ["h1", "h2"])
+        self.assertTrue(self.before_withdrawal)
+        self.assertEqual(log, self.before_withdrawal)  # no line of the run's calls log
 
     def test_the_withdrawals_write_nothing_to_the_host_memory_nor_features(self):
         clock = Clock()
@@ -567,6 +610,9 @@ class WithdrawTest(unittest.TestCase):
         _, waiting = self.search([busy()], withdraws={("h1", "withdraw"): blocking(go, ok(), entered)}, join=0.05)
         self.assertTrue(entered.wait(5))
         self.assertEqual([thread.is_alive() for thread in waiting.threads].count(True), 1)  # joined, not waited for
+        threading.Timer(0.2, go.set).start()  # the hung one ends: a join within its limit waits for it
+        waiting.join(5)
+        self.assertEqual([thread.is_alive() for thread in waiting.threads], [False, False])
 
 
 class ContinuityTest(unittest.TestCase):
@@ -697,6 +743,11 @@ class RunTest(OutcomeCase):
             self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
             self.assertEqual({tuple(args) for _, args, _ in fake.withdrawals},
                              {("--owner", "agent", "--wait-withdraw", RUN_HASH)})
+            # the run's request as announced from the second round, 10 s into the wait, to a pool of 2 VMs
+            first = next(argv for argv in fake.argvs if "--wait-key-hash" in argv)
+            self.assertEqual(announced(first), {
+                "--wait-key-hash": RUN_HASH, "--wait-project": "demo", "--wait-kind": "unit", "--wait-cpu": "2",
+                "--wait-memory-mib": "2048", "--wait-disk-mib": "4096", "--wait-seconds": "10", "--wait-ttl": "300"})
             self.assertEqual((code, self.steady(events, run_dir), self.waited(events)),
                              (control_code, self.steady(control, control_dir), self.waited(control)))
             self.assertEqual(self.waited(control), "20")
@@ -769,6 +820,7 @@ class RunTest(OutcomeCase):
                 mock.patch.object(server, "WITHDRAW_SECONDS", 0.5):
             control = outcome(one_vm([busy(OLD)]))
             self.assertTrue(any(line.startswith("  | <time> vm1 status: ok") for line in control[1]), control[1])
+            self.assertEqual(control[2], 25)  # the run lasted its wait
             cases = {"withdrawn": lambda: [busy()], "hung": lambda: [busy()],
                      "refused, asked again": lambda: [busy(), INVALID, busy()]}
             for name, statuses in cases.items():
