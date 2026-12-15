@@ -416,7 +416,7 @@ that knows it cleans it, whether the root enables it or not (`server/docs/protoc
 snapshot is stale, with `status`.
 
 - **An idle VM.** With no `acquire` and no `status` no pass runs. Run one by hand, as the
-  server's SSH user: `progon-server --root <root> gc`.
+  server's SSH user, on any root: `python3 <root>/bin/progon-server.pyz gc --protocol 1 --root <root>`.
 - **Equal values.** Give `source_keep_seconds` and `source_store_max_bytes` the same
   values on every root that names the same `source_store`: each root's pass applies its
   own, so the stricter one acts.
@@ -425,13 +425,17 @@ snapshot is stale, with `status`.
   `gc` pass of any root removes its contents and then the store itself. A store that holds
   anything is never removed whole.
 - **Changing the path.** The server keeps no former paths: once `source_store` changes,
-  nothing cleans the former directory. Set the new path on every root of the server user,
-  wait until no grant acquired before the change is live (`progon-server --root <root>
-  status --owner <owner>` on each root, or drain), then remove the former directory by hand
-  (`rm -rf <former source_store>`).
+  nothing cleans the former directory. Set the new path on every root of the server user.
+  Then note on each root the grants live at that moment: `python3 <root>/bin/progon-server.pyz
+  drain --status --protocol 1 --root <root>` lists them in `grants` (`grant_id`) without
+  draining the root. Run it again until none of the noted ids is listed on any root (each
+  ends by its release or its deadline), or drain the roots until `empty` is true. Then remove
+  the former directory by hand (`rm -rf <former source_store>`).
 - **Before a rollback.** A server older than the source store does not know it, and its
   `gc` leaves it as it is. Before the last root of the server user goes back to such a
-  server, drain the roots until they are empty, then remove the store by hand
+  server, drain the roots until they are empty (`python3 <root>/bin/progon-server.pyz drain
+  --protocol 1 --root <root>`, then `drain --status` the same way until `empty` is true),
+  then remove the store by hand
   (`rm -rf <source_store>`).
 
 ### Rollback
