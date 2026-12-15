@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import errno
+import hashlib
 import io
 import json
 import os
@@ -15,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import docker, export, repotree, runs, sourceops, store
+from progon_server import docker, export, repotree, runs, sourceops, sourcestore, store
 from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
 from tests.support import (IMAGE_PATH, SERVER_TOML, FakeClock, Site, WriteBoundary, failing_open, force_remove,
                            make_tar, option_values)
@@ -341,6 +342,31 @@ class UploadOnAFullDiskTest(SourceRoomCase):
                     self.assertTrue((workdir / "home").is_dir())
                     # the store made the room: the contents it held went (the upload's own copies are new ones)
                     self.assertLess(len(self.present(path, self.preloaded)), 3)
+
+    def test_on_a_clean_root_the_tree_evicts_the_copies_its_own_fill_made(self):
+        early, late = os.urandom(64 * 1024), b"late\n"
+        entries = [("early.bin", "file", early), ("late.txt", "file", late)]
+        plain = self.make_site(enabled=False)
+        grant = plain.grant(key="plain", disk="16")
+        expected = plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar(entries)))
+        site = self.make_site()
+        self.assertFalse(site.source_store.exists())  # a clean root: the fill of this upload makes the store
+        grant = site.grant(key="first", disk="16")
+        fired = []
+
+        def predicate(path):
+            if ".upload-" in path and path.endswith("/late.txt") and not fired:
+                fired.append(path)
+                return True
+            return False
+        copy = sourcestore.object_path(site.source_store, hashlib.sha256(early).hexdigest())
+        with failing_open(predicate, errno.ENOSPC, times=1):
+            document = site.ok(site.call("upload", *site.cred(grant), stdin=make_tar(entries)))
+        self.assertEqual(len(fired), 1)
+        self.assertEqual(document, expected)
+        self.assertEqual(published_tree(site.root / "runs" / grant["grant_id"] / "repo"),
+                         {"early.bin": ("file", early, False), "late.txt": ("file", late, False)})
+        self.assertFalse(copy.exists())  # the early copy made the room
 
     def test_with_nothing_to_evict_the_upload_fails_as_without_the_store(self):
         today = {}
