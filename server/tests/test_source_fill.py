@@ -209,6 +209,14 @@ class PortionTest(FillCase):
                    mock.patch.object(sourcestore, "fill_open", fill_open))
         return portions, seen, patches
 
+    def test_an_empty_file_is_copied_under_a_portion_too(self):  # row 88
+        self.make_store(self.site)
+        portions, _, patches = self.reserving()
+        with patches[0], patches[1]:
+            self.site.ok(self.upload_tree([("empty", "file", b"")]))
+        self.assertEqual(portions, [(sourceops.FILL_PORTION_BYTES, sourceops.FILL_PORTION_INODES)])
+        self.assertEqual(set(self.objects()), {sha(b"")})
+
     def test_a_portion_used_up_takes_the_next_one(self):  # row 88
         for label, portion, files in (("bytes", (3 * MIB, 1024), [os.urandom(MIB) for _ in range(5)]),
                                       ("inodes", (64 * MIB, 4), [b"%d\n" % n for n in range(10)])):
