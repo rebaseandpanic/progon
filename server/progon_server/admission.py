@@ -10,7 +10,6 @@ a grant created after the sample counts with its full budget as startup debt.
 
 import math
 import os
-import shutil
 import time
 from collections import namedtuple
 from dataclasses import dataclass, field
@@ -36,7 +35,8 @@ class HostSample:
     memory_total_mib: float
     memory_available_mib: float
     disk_total_mib: float
-    disk_free_mib: float
+    disk_free_mib: float  # what an unprivileged writer may use (f_bavail): the free space admission counts
+    disk_bfree_mib: float  # free blocks with the filesystem's reserve (f_bfree): what `df` counts as not used
     inodes_free: int
     # gid -> {"cpu": cores, "memory_mib": MiB} measured over the sample, or None if unknown
     own_usage: dict = field(default_factory=dict)
@@ -85,7 +85,7 @@ def sample_host(ctx, grants, seconds=1.0):
     total_delta = max(1, cpu_after[0] - cpu_before[0])
     idle_delta = cpu_after[1] - cpu_before[1]
     meminfo = _meminfo()
-    disk = shutil.disk_usage(ctx.root)
+    disk = os.statvfs(ctx.root)  # one measure: the space and inodes of the sample all come from it
     workdir_mib = {}
     for grant in grants:
         if grant["state"] not in store.TERMINAL_STATES:
@@ -95,12 +95,26 @@ def sample_host(ctx, grants, seconds=1.0):
         cpu_busy=max(0.0, (1 - idle_delta / total_delta) * cpu_count),
         memory_total_mib=meminfo.get("MemTotal", 0) / 1024,
         memory_available_mib=meminfo.get("MemAvailable", 0) / 1024,
-        disk_total_mib=disk.total / MIB,
-        disk_free_mib=disk.free / MIB,
-        inodes_free=os.statvfs(ctx.root).f_favail,
+        disk_total_mib=disk.f_blocks * disk.f_frsize / MIB,
+        disk_free_mib=disk.f_bavail * disk.f_frsize / MIB,
+        disk_bfree_mib=disk.f_bfree * disk.f_frsize / MIB,
+        inodes_free=disk.f_favail,
         own_usage=own_usage,
         workdir_mib=workdir_mib,
     )
+
+
+def host_load(ctx, sample):
+    """The host's load as `status` gives it (protocol §3 `host`): the 1-minute load average read now, everything else
+    from `sample`, the one `room` is counted on, so the two never disagree; MiB as measured, not rounded. None when
+    the load average cannot be read: the rest of the answer does not depend on it."""
+    try:
+        load1 = ctx.loadavg()[0]
+    except OSError:
+        return None
+    return {"load1": load1, "cores": int(sample.cpu_total), "memory_total_mib": sample.memory_total_mib,
+            "memory_available_mib": sample.memory_available_mib, "disk_total_mib": sample.disk_total_mib,
+            "disk_free_mib": sample.disk_bfree_mib, "disk_available_mib": sample.disk_free_mib}
 
 
 def _cpu_times():

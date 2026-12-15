@@ -12,10 +12,17 @@ object (contract: [docs/protocol.md](docs/protocol.md)). The root is the parent 
 the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md](docs/install.md),
 section 3, and [docs/protocol.md](docs/protocol.md) §2). There is no daemon and no cron job: `gc` and
 `drain --status` run the cleanup of expired grants (and move the facts of finished grants into the run history,
-`state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle"; key images go only by eviction, below), `acquire` starts it in the background (`gc --detached`), and so does `status` while the image store's snapshot of evictable space is missing or stale (protocol §4), a command on a grant past its deadline ends that grant, and a
+`state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle"; key images go only by eviction, below), `acquire` starts it in the background (`gc --detached`), and so does `status` while the image store's snapshot of evictable space is missing or stale (protocol §4) or a live grant of the root is past its deadline, a command on a grant past its deadline ends that grant, and a
 grant's broker process lives as long as the grant. On an idle VM a grant whose client died therefore stays until
 the next of these calls, or until the operator releases it by its id: `release --grant ID --force --reason TEXT`
 (no token; the grant's events keep the reason, `operator_release`).
+
+`status` also shows the pool, so a client sees what a VM is busy with: `now` (the moment of the answer, on which the
+room and the deadlines are counted), `host` (the 1-minute load average, the cores, the memory and the root's
+filesystem, from the same sample as `room`) and `grants`, the live grants of the root of every owner (owner,
+project, repository, kind of run, state, whether past a deadline, the request key's hash, the budget, the moments and
+the run's timeout; never the task, a token, the spec or a path). A server that gives them names `pool_status` in
+`features` (protocol §3).
 
 `scripts/build-pyz.sh` builds `dist/progon-server.pyz`. `scripts/install.sh HOST ROOT
 SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]` installs it (default: `progon-server.pyz` next to
@@ -58,7 +65,7 @@ reads the grant records and the run history without a lock, and a server that ha
 (protocol §3).
 
 `acquire --repository R` names where the run's sources come from; the grant's record keeps it, `status` shows it
-with the caller's grants and `stats` groups by it. `status` and `hello` name `repository` in `features`, and a
+with the caller's grants and with every live grant of the root, and `stats` groups by it. `status` and `hello` name `repository` in `features`, and a
 client sends the key only to a server that does (protocol §3).
 
 A grant acquired with `--image-build` builds its project images before `start` with `image-build`: `--begin` records

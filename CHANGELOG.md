@@ -390,6 +390,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - `acquire` takes `--repository R` (1..256 characters, no control character, line or paragraph separator): kept in the grant's record, shown with the caller's grants in `status`, a fact of the run history (only of a grant that has one), and no part of what a replay compares; `status` names the capabilities that need no config in `features`, as `hello` does, which now include `repository`. (progon-310)
 - `stats` groups by repository: `repositories` of your confirmed grants in the short document (the 20 with the most grants), `verdicts_by_repository`, `expired_by_repository` and `usage.by_repository` in the full one, where each grant carries its `repository`. (progon-310)
 - The run history's line limit for text fields within the protocol's limits is 3 KiB, as a grant line that carries the repository and an early outcome needs. (progon-310)
+- `status` shows the pool and names `pool_status` in `features`: `now` (the one moment the answer is counted on), `host` (load average, cores, memory and the root's filesystem from the sample of `room`, which now reads the filesystem with one `statvfs`) and `grants`, the live grants of every owner of the root (owner, project, repository, kind, state, `overdue`, request key hash, budget, moments, the run's timeout; never the task, token, spec or a path); a live grant past its deadline makes `status` start the detached gc pass, so an idle root is swept. (progon-311)
 
 ### 0.14.0 - 2026-12-15
 

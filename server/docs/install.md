@@ -10,7 +10,7 @@ progon-server is a one-shot command, not a daemon: every call is `ssh <host> pyt
 cron job and no service unit: expired grants are cleaned up by the gc pass that
 `gc` and `drain --status` run and that `acquire` starts in the background (`gc --detached`,
 one at a time; `status` starts it too while the image store's snapshot of evictable space is
-missing or stale), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
+missing or stale, or when a live grant of the root is past its deadline), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
 `broker = true` starts a per-grant broker process, which ends with the grant.
 
 ## 1. Host requirements
@@ -273,7 +273,10 @@ The end of `install.sh` prints two JSON lines:
   missing or unreadable. `hello` does not read `server.toml`;
 - `status`: `"ok": true`, `capacity` (static capacity: total minus `reserve`), `room`
   (free now), `active_grants`, `own` (`[]` for the install's owner) and `draining`:
-  `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7).
+  `null` on a fresh root, `{reason, since}` on a root drained for an upgrade (§7); `now`,
+  `host` (load average, cores, memory and the root's filesystem; `null` when the load
+  average cannot be read) and `grants` (`[]` on a fresh root: the live grants of every
+  owner, which anyone who can run `status` as the SSH user sees, as with `stats --full`).
   A `config_invalid` error names the file and, when one is at fault, the key.
 
 `status`, the first command of the root that reads `server.toml`, also tries to enable the
@@ -306,7 +309,8 @@ python3 <root>/bin/progon-server.pyz release --protocol 1 --grant <grant_id> --f
 ```
 
 The answer is the grant's state (`released`, or `expired` when it had expired); the grant's `diagnostics` events keep
-the reason (`operator_release`). `status --owner <owner>` lists the owner's live grants and their ids.
+the reason (`operator_release`). `status --owner <owner>` lists the owner's live grants and their ids in `own`, and
+the live grants of every owner, with their ids and owners, in `grants`.
 
 ## 6. A second VM
 
@@ -413,7 +417,7 @@ host's capacity and Docker daemon, so for maintenance of the whole VM drain ever
 The source store needs no service and no cron: every `gc` pass of every root of a server
 that knows it cleans it, whether the root enables it or not (`server/docs/protocol.md`
 §3 `gc`, key `source_store`). A pass runs after each `acquire` and, while the image store's
-snapshot is stale, with `status`.
+snapshot is stale or a live grant is past its deadline, with `status`.
 
 - **An idle VM.** With no `acquire` and no `status` no pass runs. Run one by hand, as the
   server's SSH user, on any root: `python3 <root>/bin/progon-server.pyz gc --protocol 1 --root <root>`.

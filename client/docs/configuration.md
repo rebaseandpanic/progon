@@ -184,8 +184,10 @@ a VM, next to the repository the run's sources come from, which the grant names
 on its own (server/docs/protocol.md §3 `acquire`): both are in the grant's record
 under the server's root, which the VM's operator reads for a live grant, and in
 the run history, from which `progon stats --full` prints a line per ended grant
-with its owner and repository. `status --owner O` on the VM lists the live grants
-of an owner you already know, with their repositories.
+with its owner and repository. `status` on the VM names the owner, project,
+repository, kind of run and requested resources of every live grant of its root
+(`grants`, from a server that names `pool_status` in `features`), to anyone who
+can run it there, for as long as the grant lives.
 The default base `<user>@<hostname>` names the machine only where the host name
 means something: inside a container it is often a generated id that maps to no
 one. To name the agent and the machine, give them to the owner:
@@ -217,6 +219,7 @@ session ids, not credentials:
 | Place | For how long |
 |---|---|
 | every VM of `vm.hosts` asked `status --owner` while a run chooses its VM (not one skipped for backoff) | the call |
+| the answer of `status` on the VM, to anyone who can run it there (`grants`, a server that names `pool_status`) | while the grant lives: until its release, or its expiry once a gc pass has ended it |
 | the local ssh command line and the one-shot command on the VM (`/proc` on the VM); the Engine API request on the Docker socket that creates the run's container; the arguments of the Docker CLI process that creates the grant's network and the BuildKit container and volume, and that filters images in the cleanup (`/proc` on the VM) | the call |
 | the grant record on the VM | until the release or the expiry and the server's `retention_days` after it, then until gc removes it; gc keeps the record while the Docker inventory and the cleanup of the grant's objects have not succeeded (`cleanup_pending`, objects left) |
 | the image preparation job record on the VM | until the preparation's upkeep removes it, after the grant record is gone |

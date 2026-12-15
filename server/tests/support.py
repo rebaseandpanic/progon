@@ -428,10 +428,12 @@ class FakePreparation:
 
 
 def host_sample(cpu_total=16.0, cpu_busy=0.0, memory_total_mib=65536.0, memory_available_mib=60000.0,
-                disk_total_mib=500000.0, disk_free_mib=400000.0, inodes_free=1_000_000):
+                disk_total_mib=500000.0, disk_free_mib=400000.0, inodes_free=1_000_000, disk_bfree_mib=None):
+    """A HostSample; `disk_bfree_mib` (free with the filesystem's reserve) is `disk_free_mib` unless given."""
     return HostSample(cpu_total=cpu_total, cpu_busy=cpu_busy, memory_total_mib=memory_total_mib,
                       memory_available_mib=memory_available_mib, disk_total_mib=disk_total_mib,
-                      disk_free_mib=disk_free_mib, inodes_free=inodes_free)
+                      disk_free_mib=disk_free_mib, inodes_free=inodes_free,
+                      disk_bfree_mib=disk_free_mib if disk_bfree_mib is None else disk_bfree_mib)
 
 
 def make_tar(entries):
@@ -667,13 +669,15 @@ class FakeFilesystem:
     (`places`, hard links counted once), plus `added_bytes`/`added_inodes` (what a double frees outside them: Docker
     removing an image), minus the bytes writer processes still hold (`hold`, until `finish` of that pid). `statvfs`
     gives the measure with `diverge`'s shift (the second measure under the ledger lock); `sample` the HostSample of
-    admission without it."""
+    admission without it. `reserved_bytes`: the filesystem's reserve, free (`f_bfree`) but not available (`f_bavail`)
+    to an unprivileged writer."""
 
-    def __init__(self, capacity_bytes, capacity_inodes, places=(), frsize=4096):
+    def __init__(self, capacity_bytes, capacity_inodes, places=(), frsize=4096, reserved_bytes=0):
         self.capacity_bytes = capacity_bytes
         self.capacity_inodes = capacity_inodes
         self.places = [Path(place) for place in places]
         self.frsize = frsize
+        self.reserved_bytes = reserved_bytes
         self.added_bytes = 0
         self.added_inodes = 0
         self.held = {}  # pid -> bytes its writer holds until it ends
@@ -723,7 +727,8 @@ class FakeFilesystem:
         free_bytes = max(0, free_bytes + self.shift[0])
         free_inodes = max(0, free_inodes + self.shift[1])
         blocks = self.capacity_bytes // self.frsize
-        return SimpleNamespace(f_bavail=free_bytes // self.frsize, f_bfree=free_bytes // self.frsize,
+        return SimpleNamespace(f_bavail=free_bytes // self.frsize,
+                               f_bfree=(free_bytes + self.reserved_bytes) // self.frsize,
                                f_frsize=self.frsize, f_bsize=self.frsize, f_blocks=blocks,
                                f_favail=free_inodes, f_ffree=free_inodes, f_files=self.capacity_inodes)
 
@@ -731,7 +736,7 @@ class FakeFilesystem:
         """`base` (a HostSample) with this filesystem's free bytes and inodes."""
         free_bytes, free_inodes = self.free()
         return dataclasses.replace(base, disk_total_mib=self.capacity_bytes / MIB, disk_free_mib=free_bytes / MIB,
-                                   inodes_free=free_inodes)
+                                   disk_bfree_mib=(free_bytes + self.reserved_bytes) / MIB, inodes_free=free_inodes)
 
 
 def live_process(testcase, ignore_term=False):
@@ -788,6 +793,7 @@ class Site:
         # detachment sets `spawned` to a list and the pass is only recorded there
         self.spawned = None
         self.ipv6_route = True  # whether the host has an IPv6 default route (`run_network_ipv6`)
+        self.loadavg = lambda: (1.5, 1.0, 0.5)  # Context.loadavg: the host's load averages; a test may make it fail
         # The free space of the root's filesystem: None keeps today's (host_sample, the real statvfs); a FakeFilesystem
         # (`use_filesystem`) gives Context.statvfs and the sampler's disk and inodes from one source
         self.filesystem = None
@@ -835,7 +841,8 @@ class Site:
     def sampled_statvfs(self, path=None):
         """Context.statvfs without a FakeFilesystem: the free bytes and inodes of the site's HostSample."""
         free_bytes, total_bytes = int(self.sample.disk_free_mib * MIB), int(self.sample.disk_total_mib * MIB)
-        return SimpleNamespace(f_bavail=free_bytes, f_bfree=free_bytes, f_frsize=1, f_bsize=1, f_blocks=total_bytes,
+        return SimpleNamespace(f_bavail=free_bytes, f_bfree=int(self.sample.disk_bfree_mib * MIB), f_frsize=1,
+                               f_bsize=1, f_blocks=total_bytes,
                                f_favail=self.sample.inodes_free, f_ffree=self.sample.inodes_free,
                                f_files=self.sample.inodes_free)
 
@@ -863,7 +870,7 @@ class Site:
         ctx = Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
                       monotonic=lambda: self.elapsed(), sampler=lambda ctx, grants: self.sample, broker=self.broker,
                       preparation=self.preparation, spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route,
-                      process_ticks=self.process_ticks)
+                      loadavg=lambda: self.loadavg(), process_ticks=self.process_ticks)
         filesystem = self.filesystem
         if filesystem is not None:
             ctx.statvfs = filesystem.statvfs

@@ -29,8 +29,9 @@ WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
-# learns from `status` (or `hello`) before it asks.
-FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository")
+# learns from `status` (or `hello`) before it asks; `pool_status`, the reply of `status` carries `now`, `host` and
+# `grants`.
+FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status")
 MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -561,9 +562,10 @@ def mark_exited(ctx, grant, state):
     record(ctx, grant, "exited", "exit code %s" % grant["exit_code"])
 
 
-def deadline_passed(ctx, grant):
-    """'activation' or 'lease' when the grant is past its deadline, else None."""
-    now = ctx.now()
+def deadline_passed(ctx, grant, now=None):
+    """'activation' or 'lease' when the grant is past its deadline at `now` (default: the clock now), else None."""
+    if now is None:
+        now = ctx.now()
     if grant["state"] in WAITING_STATES and now > store.epoch(grant["activation_deadline"]):
         return "activation"
     if grant["state"] in STARTED_STATES and grant.get("lease_deadline") and now > store.epoch(grant["lease_deadline"]):
@@ -614,16 +616,23 @@ def require_state(grant, *states):
 
 def status(ctx, owner):
     validate_text("owner", owner)
-    if _snapshot_stale(ctx, ctx.now()):
+    from . import release  # release depends on this module
+    spawned = _snapshot_stale(ctx, ctx.now())
+    if spawned:
         # Nothing else refreshes the snapshot on an idle VM, and a room that counts nothing evictable keeps clients
         # from its acquire: the detached gc pass of `acquire` (one at a time) measures it, and a later `status` counts
         # it. This answer is not held up and asks Docker nothing.
-        from . import release  # release depends on this module
         (ctx.spawn_gc or release.spawn_gc)(ctx)
     grants = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, grants)
     grants = store.list_grants(ctx.root)
+    now = ctx.now()  # one moment for the answer: `now`, the room and the deadlines of `grants` are counted on it
     live = [g for g in grants if not is_terminal(g)]
+    pool = pool_grants(ctx, live, now)
+    if not spawned and any(entry["overdue"] for entry in pool):
+        # A grant past its deadline is expired by a gc pass only; on a root nobody acquires on, nothing else starts
+        # one. Started here, not waited for: this answer shows the grant as overdue, a later one no more.
+        (ctx.spawn_gc or release.spawn_gc)(ctx)
     own = [{
         "grant_id": g["grant_id"], "project": g["project"], "repository": g.get("repository"), "task": g["task"],
         "state": g["state"],
@@ -632,13 +641,33 @@ def status(ctx, owner):
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
     fs, source = _source_estimate(ctx)
-    return {"room": admission.room(sample, grants, ctx.config.reserve, ctx.now(), ctx.config.cpu_floor,
-                                   _evictable_mib(ctx, ctx.now(), fs, source)),
+    return {"room": admission.room(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
+                                   _evictable_mib(ctx, now, fs, source)),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx),
             # the capabilities that need no config, as `hello` names them: what the client may send to `acquire`
-            "features": list(FEATURES)}
+            "features": list(FEATURES),
+            "now": store.iso(now), "host": admission.host_load(ctx, sample), "grants": pool}
+
+
+def pool_grants(ctx, live, now):
+    """The live grants of the root, of every owner, as `status` gives them (protocol §3 `grants`): what a grant holds
+    and where it is, counted at `now`; never its task (it holds the run id), token, spec, workdir or events."""
+    return [{
+        "grant_id": g["grant_id"], "owner": g["owner"], "project": g["project"], "repository": g.get("repository"),
+        "kind": history.run_kind(g["task"]), "state": g["state"], "overdue": deadline_passed(ctx, g, now),
+        "request_key_hash": g["request_key_hash"], "cpu": g["cpu"], "memory_mib": g["memory_mib"],
+        "disk_mib": g["disk_mib"], "created_at": g["created_at"], "started_at": g.get("started_at"),
+        "finished_at": g.get("finished_at"), "activation_deadline": g["activation_deadline"],
+        "lease_deadline": g.get("lease_deadline"), "timeout_seconds": _timeout_seconds(g.get("spec")),
+    } for g in live]
+
+
+def _timeout_seconds(spec):
+    """The run's timeout from the grant's spec; None without a spec or a whole number there (an older grant)."""
+    value = spec.get("timeout_seconds") if isinstance(spec, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _image_build(ctx):

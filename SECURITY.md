@@ -224,7 +224,10 @@ trusted users, not a determined attacker with a shell on the VM.
   takes no lock. Its short answer names no other owner, project or repository,
   but that filter is about noise, not protection: whoever can reach the server's
   user can ask for `--full`, which names every owner, project and repository of
-  the window.
+  the window. `status` is behind the same boundary: whoever can run it on the
+  VM sees the owner, project, repository, kind of run and requested resources
+  of every live grant of the root, never its task, token, spec, environment or
+  paths.
 
 ## Reporting a vulnerability
 

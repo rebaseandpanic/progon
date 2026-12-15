@@ -7,6 +7,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import admission, config, store
@@ -101,6 +102,15 @@ class RoomTest(unittest.TestCase):
         sample = host_sample(cpu_total=16, cpu_busy=0, memory_available_mib=30000, disk_free_mib=100000)
         room = admission.room(sample, [grant("g1", state="released")], RESERVE, NOW, FLOOR)
         self.assertEqual(room, {"cpu": 14.0, "memory_mib": 25904, "disk_mib": 94880})
+
+    def test_the_filesystems_reserve_changes_neither_the_room_nor_the_static_capacity(self):
+        # free 100000 MiB available to the server, more free with the filesystem's reserve: admission counts the
+        # available space only, the static capacity the total, whatever the reserve is
+        for bfree in (130000.0, 400000.0):
+            with self.subTest(disk_bfree_mib=bfree):
+                sample = host_sample(disk_total_mib=500000, disk_free_mib=100000, disk_bfree_mib=bfree)
+                self.assertEqual(admission.room(sample, [], RESERVE, NOW, FLOOR)["disk_mib"], 94880)
+                self.assertEqual(admission.static_capacity(sample, RESERVE)["disk_mib"], 494880)
 
 
 class AdmitTest(unittest.TestCase):
@@ -394,6 +404,30 @@ class SampleHostTest(unittest.TestCase):
         (group / "cpu.stat").write_text("usage_usec %d\nuser_usec 0\nsystem_usec 0\n" % usage_usec)
         (group / "memory.current").write_text("1048576\n")
         return group
+
+    def test_the_disk_and_inodes_come_from_one_statvfs_of_the_root_in_mib_and_the_memory_from_meminfo(self):
+        measures = iter([
+            # 1000 MiB in all, 600 free with the filesystem's reserve, 500 available to the server
+            SimpleNamespace(f_frsize=4096, f_blocks=1000 * 256, f_bfree=600 * 256, f_bavail=500 * 256, f_favail=7777),
+            SimpleNamespace(f_frsize=4096, f_blocks=9000 * 256, f_bfree=8000 * 256, f_bavail=7000 * 256, f_favail=1),
+        ])
+        paths = []
+
+        def statvfs(path):
+            paths.append(Path(path))
+            return next(measures)
+
+        def disk_usage(path):
+            raise AssertionError("shutil.disk_usage is not the sampler's measure")
+
+        meminfo = {"MemTotal": 8 * 1024 * 1024, "MemAvailable": 3 * 1024 * 1024}  # kB
+        with mock.patch.object(admission.os, "statvfs", statvfs), mock.patch("shutil.disk_usage", disk_usage), \
+                mock.patch.object(admission, "_meminfo", lambda: meminfo):
+            sample = self.sample(self.context(0.5, docker=None), [], FakeTime(), {})
+        self.assertEqual(paths, [self.root])
+        self.assertEqual((sample.disk_total_mib, sample.disk_free_mib, sample.disk_bfree_mib, sample.inodes_free),
+                         (1000.0, 500.0, 600.0, 7777))
+        self.assertEqual((sample.memory_total_mib, sample.memory_available_mib), (8192.0, 3072.0))
 
     def test_a_running_grant_past_its_window_is_measured_and_counts_with_its_floor(self):
         # the grant's container uses 1.5 cores over the sampled second: it owes 4 × 0.5 - 1.5 = 0.5 more
