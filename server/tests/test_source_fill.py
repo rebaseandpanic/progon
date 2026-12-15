@@ -32,10 +32,10 @@ class FillCase(SourceOpsCase):
                 found[path.name] = (os.lstat(path).st_ino, data)
         return found
 
-    def leftovers(self):
+    def leftovers(self, grant=None):
         """What of a fill would outlive its upload: (records in ops/, files in incoming/, the grant's write records)."""
         store_path = self.site.source_store
-        gid = self.grant["grant_id"]  # the store's own priming operation (make_store) is another grant's
+        gid = (grant or self.grant)["grant_id"]  # the store's priming operation (make_store) is another grant's
         ops = sorted(name for name in os.listdir(store_path / "ops") if gid in name) \
             if (store_path / "ops").is_dir() else []
         incoming = [path for path in (store_path / "incoming").rglob("*") if gid in str(path)] \
@@ -83,36 +83,41 @@ class FillTest(FillCase):
         self.assertFalse([name for name in names if self.grant["grant_id"] in name])
 
     def failures(self):
-        """(label, code, a context manager that makes the step fail)."""
+        """(label, code, a context manager that makes the step fail, whether big.bin, the first file, is stored
+        before it): a failure of the fill's beginning stores nothing, one of a copy comes after the first file's."""
         refusing = lambda name: mock.patch.object(sourcestore, name, side_effect=OSError(errno.EIO, "injected"))
-        real_link = os.link
+        real_link, links = os.link, []
 
         def link(source, target, *arguments, **keywords):
             if "/objects/" in os.fspath(target):
-                raise OSError(errno.EIO, "injected", os.fspath(target))
+                links.append(target)
+                if len(links) == 2:  # the second file's
+                    raise OSError(errno.EIO, "injected", os.fspath(target))
             return real_link(source, target, *arguments, **keywords)
         copying = lambda path: "/incoming/" in path and "/fill." in path
+        first = [None, None]  # the two chunks of big.bin's copy
         return [
-            ("the store's creation", "io", lambda: refusing("create")),
-            ("the record in ops/", "io", lambda: refusing("op_begin")),
-            ("incoming/", "io", lambda: refusing("incoming_begin")),
-            ("the link into objects/", "io", lambda: mock.patch("os.link", link)),
+            ("the store's creation", "io", lambda: refusing("create"), False),
+            ("the record in ops/", "io", lambda: refusing("op_begin"), False),
+            ("incoming/", "io", lambda: refusing("incoming_begin"), False),
+            ("the link into objects/", "io", lambda: mock.patch("os.link", link), True),
             ("ENOSPC in the copy", "io",
-             lambda: WriteBoundary(copying, writes=[("error", errno.ENOSPC)]).active()),
-            ("EIO in the copy", "io", lambda: WriteBoundary(copying, writes=[("error", errno.EIO)]).active()),
+             lambda: WriteBoundary(copying, writes=first + [("error", errno.ENOSPC)]).active(), True),
+            ("EIO in the copy", "io", lambda: WriteBoundary(copying, writes=first + [("error", errno.EIO)]).active(),
+             True),
             ("the copy failing midway", "io",
-             lambda: WriteBoundary(copying, writes=[None, ("error", errno.EIO)]).active()),
+             lambda: WriteBoundary(copying, writes=[None, ("error", errno.EIO)]).active(), False),
         ]
 
     def test_a_refusal_of_the_store_at_any_step_stops_only_the_fill(self):  # row 53
-        big = bytes(range(256)) * 8192  # two chunks of the writer: a copy that fails midway
+        big = bytes(range(256)) * 8192  # two chunks of the copy: a copy that fails midway
         entries = [("big.bin", "file", big)] + ENTRIES
         sizes = [len(payload) for _, kind, payload in entries if kind in ("file", "exec")]
         expected = {"ok": True, "files": len(sizes), "bytes": sum(sizes)}
-        cases = [(label, code, make) for label, code, make in self.failures()]
-        cases += [("an unusable store", "unusable", None), ("a ledger not whole", "ledger", None),
-                  ("the line in bytes", "line", None), ("the line in inodes", "line", None)]
-        for label, code, make in cases:
+        cases = list(self.failures())
+        cases += [("an unusable store", "unusable", None, False), ("a ledger not whole", "ledger", None, False),
+                  ("the line in bytes", "line", None, False), ("the line in inodes", "line", None, False)]
+        for label, code, make, first_stored in cases:
             with self.subTest(label):
                 self.setUp()
                 if label == "an unusable store":
@@ -134,19 +139,17 @@ class FillTest(FillCase):
                 uploaded = self.record()["uploaded"]
                 self.assertEqual((uploaded["files"], uploaded["bytes"], uploaded["via"]),
                                  (expected["files"], expected["bytes"], "archive"))
-                events = self.skipped()
-                self.assertEqual(len(events), 1)
-                self.assertEqual(events[0]["code"], code)
-                self.assertEqual(set(events[0]["details"]), {"files_skipped", "bytes_skipped"})
-                self.assertGreater(events[0]["details"]["files_skipped"], 0)
-                if os.path.isdir(self.site.source_store / "ops"):
-                    self.assertEqual(self.leftovers(), ([], [], []))
-                if code != "unusable":
-                    self.objects()  # whatever was stored is whole and checked
+                skipped = sizes[1:] if first_stored else sizes
+                self.assertEqual([(event["code"], event["details"]) for event in self.skipped()],
+                                 [(code, {"files_skipped": len(skipped), "bytes_skipped": sum(skipped)})])
+                self.assertEqual(self.leftovers(), ([], [], []))
+                if code != "unusable":  # whatever was stored is whole and checked, and only the known prefix
+                    self.assertEqual(set(self.objects()), {sha(big)} if first_stored else set())
 
     def test_a_content_the_store_holds_is_used_not_written_again(self):  # row 54
         self.site.ok(self.upload_tree(ENTRIES))
         before = self.objects()
+        self.assertEqual(set(before), set(payloads(ENTRIES)))  # not empty: every content is there to be used
         self.site.clock.advance(3600)
         self.site.ok(self.upload_tree(ENTRIES, self.site.grant(key="later", disk="64")))  # the first one expired
         now = self.site.clock()
@@ -161,17 +164,21 @@ class FillTest(FillCase):
         cut = whole[:len(whole) * 3 // 4]  # the stream ends inside big.bin
         code, _, _ = self.site.call("upload", *self.site.cred(self.grant), stdin=cut)
         self.assertNotEqual(code, 0)
-        self.assertNotIn(sha(big), self.objects())
+        self.assertEqual(set(self.objects()), {sha(b"a\n")})  # the whole file before the cut, nothing of big.bin
         self.assertEqual(self.leftovers(), ([], [], []))
         small = self.site.grant(key="small", disk="1")
-        for label, archive, expected in (
-                ("too large", make_tar([("b.txt", "file", b"b\n"), ("big.bin", "file", big)]), "upload_too_large"),
-                ("unsafe", make_tar([("c.txt", "file", b"c\n"), ("../out.txt", "file", b"o\n")]), "unsafe_archive")):
+        stored = {sha(b"a\n")}
+        for label, archive, expected, whole in (
+                ("too large", make_tar([("b.txt", "file", b"b\n"), ("big.bin", "file", big)]), "upload_too_large",
+                 b"b\n"),
+                ("unsafe", make_tar([("c.txt", "file", b"c\n"), ("../out.txt", "file", b"o\n")]), "unsafe_archive",
+                 b"c\n")):
             with self.subTest(label):
                 code, document, _ = self.site.call("upload", *self.site.cred(small), stdin=archive)
                 self.assertEqual(document["error"]["code"], expected)
-                self.assertNotIn(sha(big), self.objects())
-                self.assertEqual(self.leftovers(), ([], [], []))
+                stored.add(sha(whole))  # the file written whole before the refusal, and only it
+                self.assertEqual(set(self.objects()), stored)
+                self.assertEqual(self.leftovers(small), ([], [], []))
         self.site.ok(self.upload_tree([("a.txt", "file", b"a\n"), ("big.bin", "file", big)]))  # the rest now
         self.assertIn(sha(big), self.objects())
         self.assertEqual(self.leftovers(), ([], [], []))
@@ -230,19 +237,32 @@ class PortionTest(FillCase):
                 entries = [("f%d" % n, "file", data) for n, data in enumerate(files)]
                 portion = (2 * MIB + 2 * sourceroom.BLOCK, 1024) if label == "bytes" else (64 * MIB, 2)
                 calls, real_open = [], sourcestore.fill_open
+                commits, before_refusal, real_commit = [], [], sourcestore.fill_commit
 
                 def fill_open(*arguments):
                     calls.append(True)
                     if len(calls) == 2:  # the next portion finds no room
                         self.leave(self.site, *((FLOOR // 2, 1 << 20) if label == "bytes" else (1 << 40, 0)))
                     return real_open(*arguments)
+
+                def commit(*arguments):
+                    done = real_commit(*arguments)
+                    commits.append(True)
+                    if len(commits) == 2:  # the first portion used up: the store before anything else happens
+                        before_refusal.append(self.objects())
+                    return done
                 with mock.patch.object(sourceops, "FILL_PORTION_BYTES", portion[0]), \
                         mock.patch.object(sourceops, "FILL_PORTION_INODES", portion[1]), \
-                        mock.patch.object(sourcestore, "fill_open", fill_open):
+                        mock.patch.object(sourcestore, "fill_open", fill_open), \
+                        mock.patch.object(sourcestore, "fill_commit", commit):
                     self.site.ok(self.upload_tree(entries))
-                stored = set(self.objects())
-                # the first two were stored; the refused portion's one eviction step may take them again
-                self.assertLessEqual(stored, {sha(files[0]), sha(files[1])})
+                first_two = {sha(files[0]): files[0], sha(files[1]): files[1]}
+                self.assertEqual(len(before_refusal), 1)
+                self.assertEqual({digest: data for digest, (_, data) in before_refusal[0].items()}, first_two)
+                stored = self.objects()  # each whole and checked against its name
+                # the refused portion's eviction step, or the tree's own writer short of room, may take them again;
+                # nothing else is there
+                self.assertLessEqual(set(stored), set(first_two))
                 events = self.skipped()
                 self.assertEqual([(event["code"], event["details"]["files_skipped"]) for event in events],
                                  [("line", len(files) - 2)])
