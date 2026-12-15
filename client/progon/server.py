@@ -383,6 +383,9 @@ class Server:
         self.label = label
         self.log = log
         self.memory = memory
+        # request key -> the first sending of `acquire` with it here: a repeated acquire may be the replay of a grant
+        # the first one made, which the replay does not refresh
+        self.acquire_sent = {}
 
     @property
     def client_path(self):
@@ -468,7 +471,7 @@ class Server:
         return self.call("stats", args, timeout=timeout, interrupt=interrupt)
 
     def acquire(self, request):
-        sent = self.clock()
+        sent = self.acquire_sent.setdefault(request["request_key"], self.clock())
         reply = self.call("acquire", ["--owner", request["owner"], "--request-key", request["request_key"],
                                       "--project", request["project"], "--task", request["task"],
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
@@ -481,6 +484,15 @@ class Server:
         grant = Grant(self, reply["grant_id"], reply["token"], reply)
         grant.refreshed = sent
         return grant
+
+
+def _heartbeat(args, reply):
+    """Whether an `image-build` call is a heartbeat of its stage, which moves the activation deadline (protocol §3):
+    `--begin`, `--context`, and a `--poll` that found the stage running. `--log`, `--cancel` and a poll of a stage that
+    had ended may move nothing."""
+    if "--begin" in args or "--context" in args:
+        return True
+    return "--poll" in args and isinstance(reply, dict) and reply.get("state") == "running"
 
 
 def _activation_seconds(reply):
@@ -539,7 +551,7 @@ class Grant:
             credential = ["--grant", self.grant_id, "--token", self.token]
         sent = self.sent = self.clock()
         reply = self.server.call(command, [*credential, *args], **kwargs)
-        if command in REFRESHING:
+        if command in REFRESHING and (command != "image-build" or _heartbeat(args, reply)):
             self.refreshed = sent
             span = _activation_seconds(reply if isinstance(reply, dict) else {})
             if span is not None:

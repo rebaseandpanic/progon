@@ -110,6 +110,7 @@ TREE = [
     (b"lib/copy.py", "f", 0o644, b"x = 1\n"),  # the same content as util.py, from another source
     (b"lib/util.py", "f", 0o640, b"x = 1\n"),
     (b"link", "l", None, b"a.txt"),
+    (b"link-to-cafe", "l", None, b"caf\xe9.txt"),  # a link whose text is not UTF-8
 ]
 
 
@@ -136,8 +137,8 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
 
 
-class PrepareTest(Case):  # row 66
-    """The manifest and the archive of one pass over src/ (US-4, ИНВ-1, ИНВ-9, D8)."""
+class PrepareTest(Case):
+    """The manifest and the archive of one pass over src/."""
 
     def prepared(self):
         make_tree(str(self.tmp / "src"))
@@ -169,6 +170,7 @@ class PrepareTest(Case):  # row 66
             f("lib/copy.py", b"x = 1\n"),
             f("lib/util.py", b"x = 1\n"),
             {"p": "link", "t": "l", "l": "a.txt"},
+            {"p": "link-to-cafe", "t": "l", "lb": "Y2Fm6S50eHQ="},
         ])
         self.assertEqual(prepared.files, 9)
 
@@ -196,9 +198,13 @@ class PrepareTest(Case):  # row 66
             ("lib/copy.py", f, 0o644, 0, 0, "", "", MTIME, "", b"x = 1\n"),
             ("lib/util.py", f, 0o640, 0, 0, "", "", MTIME, "", b"x = 1\n"),
             ("link", l, 0o777, 0, 0, "", "", MTIME, "a.txt", None),
+            ("link-to-cafe", l, 0o777, 0, 0, "", "", MTIME, os.fsdecode(b"caf\xe9.txt"), None),
         ])
 
     def test_the_archive_is_byte_for_byte_the_one_pack_writes(self):
+        # Agreement with archive.pack as it is now, nothing more: both walk archive.entries, so a change there moves
+        # both. What an older server takes is held by the literal members above and the literal upload body of the
+        # run tests.
         _, data = self.prepared()
         packed = io.BytesIO()
         with mock.patch.object(gzip, "time", types.SimpleNamespace(time=lambda: GZIP_MTIME)):
@@ -206,8 +212,8 @@ class PrepareTest(Case):  # row 66
         self.assertEqual(data, packed.getvalue())
 
 
-class ChooseTest(unittest.TestCase):  # row 67
-    """The way the sources take (US-5, ИНВ-9)."""
+class ChooseTest(unittest.TestCase):
+    """The way the sources take."""
 
     def test_the_source_store_only_with_the_feature_and_without_the_switch(self):
         offered = {"features": ["token_stdin", "source_store"]}
@@ -272,8 +278,8 @@ class ExchangeCase(Case):
         self.assertEqual(self.transport.data("upload"), b"tok\n" + data)
 
 
-class ExchangeTest(ExchangeCase):  # row 68
-    """The new way: `source-ask`, then `source-put` with exactly what `need` names (US-1, US-2, SC-001, SC-002)."""
+class ExchangeTest(ExchangeCase):
+    """The new way: `source-ask`, then `source-put` with exactly what `need` names."""
 
     def test_the_put_sends_each_content_asked_for_once_in_its_order(self):
         need = [sha(b"echo\n"), sha(b"alpha\n"), sha(b"echo\n")]  # a repeat in need is sent once
@@ -313,7 +319,7 @@ class ExchangeTest(ExchangeCase):  # row 68
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 5})
 
-    def test_without_the_feature_or_with_the_switch_only_upload_goes(self):  # US-5
+    def test_without_the_feature_or_with_the_switch_only_upload_goes(self):
         for label, features, env, reason in (("no feature", ["token_stdin"], {}, "no_feature"),
                                              ("switch", FEATURES, {"PROGON_NO_SOURCE_STORE": "1"}, "client_off")):
             with self.subTest(label):
@@ -329,9 +335,8 @@ NEED_ALPHA = activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\
 PUT_DONE = activation(files=4, bytes=21, sent_files=1, sent_bytes=6)
 
 
-class FallbackTest(ExchangeCase):  # row 69
-    """What `upload` survives ends the new way in `upload` of the same archive on the same grant (US-6, SC-006,
-    ИНВ-4)."""
+class FallbackTest(ExchangeCase):
+    """What `upload` survives ends the new way in `upload` of the same archive on the same grant."""
 
     def test_each_survivable_failure_ends_in_upload_with_its_reason(self):
         cases = [
@@ -389,8 +394,8 @@ FATAL = ["grant_expired", "grant_released", "grant_started", "cleanup_pending", 
          "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large", "client_outdated"]
 
 
-class FatalTest(ExchangeCase):  # row 70
-    """What `upload` would not survive either is raised, without `upload` (US-6, ИНВ-10)."""
+class FatalTest(ExchangeCase):
+    """What `upload` would not survive either is raised, without `upload`."""
 
     def test_a_fatal_code_of_either_command_raises_it_without_upload(self):
         for code in FATAL:
@@ -418,9 +423,8 @@ class FatalTest(ExchangeCase):  # row 70
         self.assertIsNone(self.recorded())
 
 
-class LostAnswerTest(ExchangeCase):  # row 71
-    """A `source-put` whose outcome is unknown is followed by exactly one `source-ask` with the same manifest (US-6,
-    SC-006)."""
+class LostAnswerTest(ExchangeCase):
+    """A `source-put` whose outcome is unknown is followed by exactly one `source-ask` with the same manifest."""
 
     def test_a_published_tree_goes_on_with_its_counts(self):
         for label, lost in (("ssh", SSH_DOWN), ("timeout", TIMEOUT), ("unreadable", UNREADABLE)):
@@ -447,8 +451,8 @@ class LostAnswerTest(ExchangeCase):  # row 71
                 self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "call_timeout"})
 
 
-class BudgetTest(ExchangeCase):  # row 72
-    """The calls of the new way stay within 780 s (US-6, ОСТ-2-3)."""
+class BudgetTest(ExchangeCase):
+    """The calls of the new way stay within 780 s."""
 
     def test_the_longest_way_takes_five_calls_within_the_budget(self):
         grant = self.grant({"source-ask": [NEED_ALPHA, NEED_ALPHA, activation(action="none", op="0123456789abcdef")],
@@ -462,9 +466,9 @@ class BudgetTest(ExchangeCase):  # row 72
         self.assertEqual((server.TIMEOUTS["source-ask"], server.TIMEOUTS["source-put"]), (60, 300))
 
 
-class DeadlineTest(ExchangeCase):  # row 73
+class DeadlineTest(ExchangeCase):
     """A call begins only while the deadline, counted from the sending of the last call that renewed it, leaves its
-    timeout and 60 s for `upload` (US-6 "Срок активации", ОСТ-2-3)."""
+    timeout and 60 s for `upload`."""
 
     def slow(self, seconds, reply):
         def answer():
@@ -515,9 +519,9 @@ class DeadlineTest(ExchangeCase):  # row 73
                     self.assertEqual(record["code"], "activation_deadline")
 
 
-class RecordAfterLostAnswersTest(ExchangeCase):  # row 74
+class RecordAfterLostAnswersTest(ExchangeCase):
     """When the put's and the check's answers are lost and `upload` fails, the grant's diagnostics names the way its
-    tree was published; without it, `unknown` (ОСТ-2-6, US-8)."""
+    tree was published; without it, `unknown`."""
 
     def test_the_record_takes_the_way_from_diagnostics(self):
         cases = [
@@ -535,6 +539,192 @@ class RecordAfterLostAnswersTest(ExchangeCase):  # row 74
                 self.assertEqual(self.transport.commands(),
                                  ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
                 self.assertEqual(self.recorded(), {"via": via})
+
+
+
+class LocalFile:
+    """A temporary file for the contents of a `source-put` whose `failing` method (flush, seek, close) fails as a
+    full disk does; the rest is the real file's."""
+
+    def __init__(self, real, failing):
+        self.real, self.failing = real, failing
+
+    def __getattr__(self, name):
+        if name == self.failing:
+            def fail(*args, **kwargs):
+                if name == "close":
+                    self.real.close()
+                raise OSError(28, "No space left on device")
+            return fail
+        return getattr(self.real, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class LocalFailureTest(ExchangeCase):
+    """A local failure while the contents of a `source-put` are put together: the archive is ready, so one `upload`
+    of it on the same grant, recorded `client_io`; closing the file loses no answer."""
+
+    def patched(self, factory):
+        def between():
+            patcher = mock.patch.object(sources.tempfile, "TemporaryFile", factory)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return between
+
+    def test_a_temporary_file_that_cannot_be_made_or_written_ends_in_upload(self):
+        real = tempfile.TemporaryFile
+        cases = [("made", mock.Mock(side_effect=OSError(28, "No space left on device"))),
+                 ("flushed", lambda **kwargs: LocalFile(real(**kwargs), "flush")),
+                 ("read back", lambda **kwargs: LocalFile(real(**kwargs), "seek"))]
+        for label, factory in cases:
+            with self.subTest(label):
+                grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+                record, data = self.send(grant, between=self.patched(factory))
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_io"})
+                self.assertEqual(self.recorded(), record)
+
+    def test_a_file_that_cannot_be_closed_keeps_the_answer(self):
+        real = tempfile.TemporaryFile
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+        record, _ = self.send(grant, between=self.patched(lambda **kwargs: LocalFile(real(**kwargs), "close")))
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
+
+
+class DeadlineWhileReadingTest(ExchangeCase):
+    """The deadline is kept while the contents of a `source-put` are read: time that reading takes counts, and
+    `upload` still enters with its 60 s left."""
+
+    def test_reading_that_takes_the_time_left_ends_in_upload_before_the_line(self):
+        real = sources._Hashing.read
+
+        def slow(reader, size=-1):
+            self.clock.now += 600  # a read of the contents takes 600 s of the clock: 300 s are left after it
+            return real(reader, size)
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+        with mock.patch.object(sources._Hashing, "read", slow):
+            record, data = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+        self.assert_uploaded(data)
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
+        # the ask was sent at 10000: its deadline is 10900, and upload entered at least 60 s before it
+        self.assertEqual(grant.sent, 10600)
+        self.assertGreaterEqual(10900 - grant.sent, sources.UPLOAD_ENTRY_SECONDS)
+
+    def test_no_contents_are_read_when_the_put_cannot_begin(self):
+        def ask():
+            self.clock.now += 541  # the ask answers with less than 300 + 60 s left
+            return NEED_ALPHA
+        grant = self.grant({"source-ask": ask, "source-put": PUT_DONE})
+        with mock.patch.object(sources._Exchange, "_contents") as contents:
+            record, _ = self.send(grant)
+        contents.assert_not_called()
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+        self.assertEqual(record["code"], "activation_deadline")
+
+
+class ReplyFieldsTest(ExchangeCase):
+    """A reply the client cannot act on, though it is JSON with `ok`: the fields of its action (protocol §3)."""
+
+    def test_an_ask_without_the_fields_of_its_action_is_a_bad_reply(self):
+        cases = [
+            ("no action", activation()),
+            ("an action not known", activation(action="later", op="0123456789abcdef")),
+            ("none without op", activation(action="none")),
+            ("need without its list", activation(action="need", op="0123456789abcdef", need_bytes=6)),
+            ("need with a list of numbers", activation(action="need", op="0123456789abcdef", need=[1], need_bytes=6)),
+            ("need without need_bytes", activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\n")])),
+            ("need_bytes that is a text", activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\n")],
+                                                     need_bytes="6")),
+            ("archive without a reason", activation(action="archive")),
+            ("published without its counts", activation(action="published", op="0123456789abcdef")),
+            ("published with a count that is a text", activation(action="published", files=4, bytes=21,
+                                                                 sent_files="1", sent_bytes=6)),
+            ("published with a count that is true", activation(action="published", files=4, bytes=21,
+                                                               sent_files=True, sent_bytes=6)),
+        ]
+        for label, reply in cases:
+            with self.subTest(label):
+                grant = self.grant({"source-ask": reply})
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "bad_reply"})
+
+    def test_a_put_without_the_published_counts_is_checked_as_an_unknown_outcome(self):
+        published = activation(action="published", files=4, bytes=21, sent_files=1, sent_bytes=6)
+        for label, reply in (("ok alone", activation()), ("a count missing", activation(files=4, bytes=21,
+                                                                                       sent_files=1)),
+                             ("a count that is a text", activation(files=4, bytes="21", sent_files=1, sent_bytes=6))):
+            with self.subTest(label, check="published"):
+                grant = self.grant({"source-ask": [NEED_ALPHA, published], "source-put": reply})
+                record, _ = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask"])
+                self.assertEqual(self.transport.data("source-ask", 0), self.transport.data("source-ask", 1))
+                self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1,
+                                          "sent_bytes": 6})
+            with self.subTest(label, check="not published"):
+                grant = self.grant({"source-ask": [NEED_ALPHA, NEED_ALPHA], "source-put": reply})
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask",
+                                                             "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "bad_reply"})
+
+
+class RefreshTest(unittest.TestCase):
+    """What the grant's deadline counts from: only calls the server refreshes activation with (protocol §2, §3)."""
+
+    def setUp(self):
+        self.clock = Clock()
+
+    def server(self, script):
+        self.transport = Transport(script)
+        return Server(self.transport, "h1", ROOT, "vm1", clock=self.clock.time)
+
+    def acquired(self):
+        return ok(grant_id="g-1", token="tok", workdir=ROOT + "/runs/g-1", activation_deadline="d",
+                  features=FEATURES, activation_seconds=900)
+
+    def test_an_acquire_repeated_after_a_lost_answer_counts_from_the_first_sending(self):
+        srv = self.server({"acquire": [TIMEOUT, self.acquired()]})
+        with self.assertRaises(ServerError):
+            srv.acquire(REQUEST)
+        self.clock.now += 120  # the same request again: it may be the replay of the grant the first call made
+        grant = srv.acquire(REQUEST)
+        self.assertEqual((grant.refreshed, grant.activation_deadline), (10000, 10900))
+        # another request key on the same server counts from its own sending
+        self.clock.now += 30
+        other = srv.acquire(dict(REQUEST, request_key="run-2"))
+        self.assertEqual(other.refreshed, 10150)
+
+    def test_only_the_heartbeats_of_an_image_stage_move_the_deadline(self):
+        script = {"acquire": self.acquired()}
+        srv = self.server(script)
+        grant = srv.acquire(REQUEST)
+        steps = [
+            # (the call, its reply, whether it moves the deadline)
+            (lambda: grant.image_build_begin({}), ok(stage_id="s-1", state="running", need=[]), True),
+            (lambda: grant.image_build_context("sha256:" + "1" * 64, b"tree"), ok(tree="t", stored=True), True),
+            (lambda: grant.image_build_poll(5, 0), ok(state="running"), True),
+            (lambda: grant.image_build_poll(5, 0), ok(state="succeeded", outcome={}), False),
+            (lambda: grant.image_build_log("base", 0), ok(folder="base", offset=0, data="", complete=True), False),
+            (lambda: grant.image_build_cancel(), ok(state="cancelled"), False),
+        ]
+        for index, (call, reply, moves) in enumerate(steps):
+            with self.subTest(index, reply=reply[1]):
+                self.clock.now += 100
+                before = grant.refreshed
+                self.transport.script["image-build"] = [reply]
+                call()
+                self.assertEqual(grant.refreshed, self.clock.now if moves else before)
 
 
 if __name__ == "__main__":

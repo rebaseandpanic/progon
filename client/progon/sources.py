@@ -43,7 +43,7 @@ CLIENT_IO = "client_io"  # the contents to send could not be read from src/ or w
 MANIFEST_FORMAT = 1
 UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for `upload` to begin
 BUDGET_SECONDS = 780  # the most the calls of the new way take in all: 60 + 300 + 60 + 300 + 60
-# The codes `upload` would not survive either: raised as they are, never followed by `upload` (US-6).
+# The codes `upload` would not survive either: raised as they are, never followed by `upload`.
 FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant",
                    "invalid_credential", "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large",
                    server.CLIENT_OUTDATED))
@@ -64,13 +64,16 @@ class Prepared:
 
 
 class _Hashing:
-    """A reader of a member's bytes for the archive that takes their sha256 as they pass."""
+    """A reader of a member's bytes for the archive that takes their sha256 as they pass; `tick()` runs before each
+    read."""
 
-    def __init__(self, source):
+    def __init__(self, source, tick=lambda: None):
         self.source = source
         self.digest = hashlib.sha256()
+        self.tick = tick
 
     def read(self, size=-1):
+        self.tick()
         data = self.source.read(size)
         self.digest.update(data)
         return data
@@ -142,6 +145,34 @@ class _Fallback(Exception):
         self.code = code
 
 
+COUNTS = ("files", "bytes", "sent_files", "sent_bytes")  # of a published tree, in `source-put` and `source-ask`
+
+
+def _is_count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _valid_ask(reply):
+    """Whether a reply of `source-ask` has what its `action` comes with (protocol §3): `op` but with `archive`, `need`
+    (texts) and `need_bytes` with `need`, `reason` with `archive`, the published tree's counts with `published`."""
+    if not isinstance(reply, dict):
+        return False
+    action = reply.get("action")
+    if action == "archive":
+        return isinstance(reply.get("reason"), str) and bool(reply["reason"])
+    if action == "published":
+        return all(_is_count(reply.get(key)) for key in COUNTS)
+    if action not in ("none", "need") or not (isinstance(reply.get("op"), str) and reply["op"]):
+        return False
+    return action == "none" or (isinstance(reply.get("need"), list) and _is_count(reply.get("need_bytes"))
+                                and all(isinstance(digest, str) for digest in reply["need"]))
+
+
+def _valid_put(reply):
+    """Whether a reply of `source-put` has the published tree's counts (protocol §3)."""
+    return isinstance(reply, dict) and all(_is_count(reply.get(key)) for key in COUNTS)
+
+
 def _count(reply, key):
     value = reply.get(key)
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
@@ -162,6 +193,11 @@ def send(grant, prepared, run_dir, interrupt=None, env=None):
         if fallback.code is not None:
             record["code"] = fallback.code
         return _upload(grant, prepared, run_dir, interrupt, record, unsure=exchange.unsure)
+    except server.ServerError as exc:
+        # what `upload` would not survive either ends the stage as `upload` would: its reason names `upload`, as a
+        # run by the archive says it (the call log keeps the call it came from)
+        exc.command = "upload"
+        raise
     store.update_state(run_dir, upload=record)
     return record
 
@@ -220,8 +256,12 @@ class _Exchange:
                     again = False
                     continue
                 raise _Fallback(FALLBACK, exc.code) from None
+            if not _valid_put(answer):  # an answer that does not say what was published: as if none came
+                self.unsure = True
+                return self._check(server.ServerError(getattr(self.grant, "label", ""), "source-put",
+                                                      server.BAD_REPLY, "the answer lacks the published tree's counts"))
             self.unsure = False
-            return self._record(_count(answer, "sent_files"), _count(answer, "sent_bytes"))
+            return self._record(answer["sent_files"], answer["sent_bytes"])
 
     def _record(self, sent_files, sent_bytes):
         return {"via": SOURCE_STORE, "manifest_files": self.prepared.files, "sent_files": sent_files,
@@ -246,24 +286,31 @@ class _Exchange:
             raise _Fallback(FALLBACK, server.BAD_REPLY)
         return op, list(dict.fromkeys(need))
 
-    def _begin(self, command):
-        """Whether a call of `command` may begin: within the budget, and leaving its timeout and the entry of
-        `upload` before the activation deadline."""
+    def _usable(self, command):
+        """Raises _Fallback (`activation_deadline`) unless a call of `command` may still begin now: within the budget,
+        and leaving its timeout and the entry of `upload` before the activation deadline."""
         timeout = server.TIMEOUTS[command]
         deadline = self.grant.activation_deadline
         if self.spent + timeout > BUDGET_SECONDS or deadline is None \
                 or deadline - self.grant.clock() < timeout + UPLOAD_ENTRY_SECONDS:
             raise _Fallback(FALLBACK, NO_TIME)
-        self.spent += timeout
+
+    def _begin(self, command):
+        """A call of `command` begins (`_usable`): its timeout is spent of the budget."""
+        self._usable(command)
+        self.spent += server.TIMEOUTS[command]
 
     def _ask(self):
         self._begin("source-ask")
         try:
-            return self.grant.source_ask(self.prepared.manifest, interrupt=self.interrupt)
+            reply = self.grant.source_ask(self.prepared.manifest, interrupt=self.interrupt)
         except server.ServerError as exc:
             if exc.code in FATAL:
                 raise
             raise _Fallback(FALLBACK, exc.code) from None
+        if not _valid_ask(reply):
+            raise _Fallback(FALLBACK, server.BAD_REPLY)
+        return reply
 
     def _check(self, lost):
         """After a `source-put` without an answer: one `source-ask` with the same manifest; `published` goes on with
@@ -277,14 +324,29 @@ class _Exchange:
         return self._published(reply)
 
     def _put(self, op, need):
-        with tempfile.TemporaryFile(dir=self.run_dir) as contents:
+        """`source-put` of the contents `need` names. Whether it may still begin is asked before the contents are
+        read, between their reads and before it is sent: reading them never takes the time `upload` needs. A local
+        failure on the way (the temporary file made, written, read back; src/ read) is `client_io`: the archive is
+        ready. An error of the call itself, an interrupt and an answer are kept whatever closing the file does."""
+        self._usable("source-put")
+        try:
+            contents = tempfile.TemporaryFile(dir=self.run_dir)
+        except OSError:
+            raise _Fallback(FALLBACK, CLIENT_IO) from None
+        try:
             try:
                 self._contents(need, contents)
+                contents.flush()
+                contents.seek(0)
             except OSError:  # src/ could not be read, or its copy not written (a full disk): the archive is ready
                 raise _Fallback(FALLBACK, CLIENT_IO) from None
-            contents.seek(0)
             self._begin("source-put")
             return self.grant.source_put(op, contents, interrupt=self.interrupt)
+        finally:
+            try:
+                contents.close()
+            except OSError:
+                pass  # a temporary file: nothing of the exchange is in it any more
 
     def _contents(self, need, output):
         """The gzip tar of the contents `need` names, read from src/ and checked against their sha256 as they are
@@ -301,7 +363,7 @@ class _Exchange:
                         raise _Fallback(FALLBACK, CLIENT_CHANGED)
                     member = tarfile.TarInfo(digest)
                     member.size, member.mode, member.mtime = size, 0o600, 0
-                    reader = _Hashing(source)
+                    reader = _Hashing(source, lambda: self._usable("source-put"))
                     tar.addfile(member, reader)
                     if reader.digest.hexdigest() != digest:
                         raise _Fallback(FALLBACK, CLIENT_CHANGED)
