@@ -7,7 +7,7 @@ import json
 import os
 from unittest import mock
 
-from progon_server import diskledger, repotree, sourceops, sourceroom, sourcestore
+from progon_server import diskledger, repotree, sourceops, sourceroom, sourcestore, store
 from tests.support import MIB, FakeClock, WriteBoundary, make_tar
 from tests.test_runs import published_tree
 from tests.test_sourceops import SourceOpsCase, payloads, published
@@ -53,17 +53,26 @@ class FillTest(FillCase):
     def test_a_cold_upload_fills_the_store_with_copies_before_it_answers(self):  # row 52
         self.assertFalse(self.site.source_store.exists())
         during, real = [], sourcestore.fill_commit
+        gid = self.grant["grant_id"]
 
         def commit(ctx, name, op, *arguments):
             if not during:
                 record = json.loads((self.site.source_store / "ops" / (name + ".json")).read_text())
-                during.append((record["kind"], record["pid"], self.repo().exists()))
+                during.append((record["kind"], record["pid"], record["start_ticks"], record["marker_path"],
+                               record["grant_path"], self.repo().exists()))
             return real(ctx, name, op, *arguments)
         with mock.patch.object(sourcestore, "fill_commit", commit), \
-                mock.patch.object(sourcestore, "fill_end", wraps=sourcestore.fill_end) as ends:
+                mock.patch.object(sourcestore, "fill_end", wraps=sourcestore.fill_end) as ends, \
+                mock.patch.object(sourceroom, "reserve_write", wraps=sourceroom.reserve_write) as reserves:
             document = self.site.ok(self.upload_tree(ENTRIES))
-        self.assertEqual(during, [("fill", os.getpid(), False)])  # during the unpacking, before repo/ is there
+        # during the unpacking, before repo/ is there, with its writer and its grant's files
+        self.assertEqual(during, [("fill", os.getpid(), str(self.site.process_ticks(os.getpid())),
+                                   str(store.open_path(self.site.root, gid)), str(store.grant_path(self.site.root, gid)),
+                                   False)])
         self.assertEqual(ends.call_count, 1)  # ended before the publication, not again after it
+        made = sourceops.CREATE_DIRECTORIES + sourceops.CREATE_FILES
+        self.assertEqual([call.args[3:] for call in reserves.call_args_list[:2]],
+                         [(made * sourceroom.BLOCK, made), (sourceops.RECORD_BYTES + sourceroom.BLOCK, 2)])
         plain = self.make_site(enabled=False)
         grant = plain.grant(key="plain", disk="64")
         self.assertEqual(document, plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar(ENTRIES))))
@@ -110,6 +119,15 @@ class FillTest(FillCase):
             ("the copy failing midway", "io",
              lambda: WriteBoundary(copying, writes=[None, ("error", errno.EIO)]).active(), False),
         ]
+
+    def test_a_store_that_cannot_be_made_stops_the_fill_as_unusable_or_as_io(self):  # row 53
+        for found, code in ((sourcestore.Unusable(self.site.source_store, "mark", "injected"), "unusable"),
+                            (sourcestore.Absent(self.site.source_store), "io")):
+            with self.subTest(code=code):
+                self.setUp()
+                with mock.patch.object(sourcestore, "create", return_value=found):
+                    self.site.ok(self.upload_tree(ENTRIES))
+                self.assertEqual([event["code"] for event in self.skipped()], [code])
 
     def test_a_refusal_of_the_store_at_any_step_stops_only_the_fill(self):  # row 53
         big = bytes(range(256)) * 8192  # two chunks of the copy: a copy that fails midway
