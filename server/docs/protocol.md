@@ -761,8 +761,10 @@ view of the pool, with no grant listed. `D` is the first of 8 UTC days, `YYYY-MM
 (`details.field: week`). The answer is `{format: 1, week}` alone, read in one pass over the sources above (the window
 of the pass starts at the earlier of `D` and `now` − 7 × 24 h), without any lock:
 
-- `now`: the moment of the answer by the VM's clock; `capacity_cpu`: the static CPU capacity (total minus reserve,
-  as `capacity.cpu`);
+- `now`: the moment of the answer by the VM's clock, cut to its whole second: the one moment every window, holding
+  and end of a grant of the answer is counted on, so a live grant holds to the `now` written and a grant that ended
+  at it is not in the window it ends; `capacity_cpu`: the static CPU capacity (total minus reserve, as
+  `capacity.cpu`);
 - `days`: exactly 8 entries, `D` to `D`+7 in order, each `{day, since, until, cpu_hours, wait, coverage}`: the
   window of the day is `[start of the day, min(end of the day, now))`; `cpu_hours` the CPU·h requested by the grants
   of every owner, with or without a client outcome, over their holding cut by the window (a grant holds from its

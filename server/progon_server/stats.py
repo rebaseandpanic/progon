@@ -207,10 +207,12 @@ def coverage(now, since, meta, retention_days, history_months, missing, unreadab
 
 # ---- one pass over the sources --------------------------------------------------
 
-def collect(ctx, since, caller_base):
+def collect(ctx, since, caller_base, now=None):
     """The merged grants, the refusals and the coverage of the window `[since, now)`, read in the order above.
-    Raises `state_corrupt` for an unreadable grant record (as `status` and `acquire` do)."""
-    now = ctx.now()
+    Raises `state_corrupt` for an unreadable grant record (as `status` and `acquire` do). `now`: the moment to count
+    on, by default the VM's clock read here."""
+    if now is None:
+        now = ctx.now()
     records = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, records)
     try:
@@ -602,9 +604,12 @@ def _cpu_hours(grants, since, until):
 
 def week(ctx, first_day):
     """The week of this VM (protocol §3 `stats --week`): the 8 UTC days from `first_day` and the last 7 × 24 h before
-    `now`, of every owner's grants, from one pass over the sources; no grant is listed."""
-    since = min(first_day, ctx.now() - TOP_SECONDS)
-    collected = collect(ctx, since, None)
+    `now`, of every owner's grants, from one pass over the sources; no grant is listed. Everything is counted on one
+    whole second, the `now` the answer gives (the VM's clock cut to its second, as `store.iso` writes every moment):
+    the windows, the holdings and the grants that ended in a window are those of the moments the answer names."""
+    now = math.floor(ctx.now())
+    since = min(first_day, now - TOP_SECONDS)
+    collected = collect(ctx, since, None, now)
     now, grants = collected["now"], collected["grants"]
     read_months = []
     if collected["coverage"]["history"]["enabled_at"] is not None:

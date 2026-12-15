@@ -987,6 +987,36 @@ class WeekHoldingTest(unittest.TestCase):
         self.assertEqual((before, after, gone), (4.0, 4.0, 4.0))
 
 
+EMPTY_WAIT = {"n": 0, "max": None, "exact": [], "geometric": [], "exact_limit": 20, "alpha": 0.05}
+
+
+class WeekWholeSecondTest(unittest.TestCase):
+    def test_a_fractional_clock_counts_on_the_whole_second_it_writes_before_and_after_the_cleanup(self):
+        """Clock 12:00:00.5: the answer's `now` and the day's end are 12:00:00, a live grant from 11:00 (1 CPU) holds
+        1 CPU·h to it before its cleanup and after it, and a grant that ended at 12:00:00 (0.5 CPU·h from 11:30) has
+        its outcome outside the day, whose window ends there."""
+        site = StatsSite(self)
+        site.spawned = []
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [
+            with_outcome(grant_line(GID % 1, project="other", cpu=1, acquired_at="2027-01-10T11:30:00Z",
+                                    ended_at="2027-01-10T12:00:00Z"), "GREEN", waited=7,
+                         at_text="2027-01-10T12:00:00Z")])
+        site.clock.now = at("2027-01-10T11:00:00Z")
+        grant = site.grant(cpu="1")
+        site.clock.now = at("2027-01-10T12:00:00Z") + 0.5  # past the activation deadline, not yet cleaned
+        expected = {"day": "2027-01-10", "since": "2027-01-10T00:00:00Z", "until": "2027-01-10T12:00:00Z",
+                    "cpu_hours": 1.5, "wait": EMPTY_WAIT, "coverage": FULL_COVERAGE}
+        before = week(site, "2027-01-04")
+        self.assertEqual((before["now"], day_of(before, "2027-01-10")), ("2027-01-10T12:00:00Z", expected))
+        site.ok(site.call("gc"))  # the cleanup at the same clock
+        self.assertEqual(site.stored(grant)["state"], "expired")
+        after = week(site, "2027-01-04")
+        self.assertEqual((after["now"], day_of(after, "2027-01-10")), ("2027-01-10T12:00:00Z", expected))
+        self.assertEqual(before["top"], after["top"])
+        self.assertEqual(after["top"]["until"], "2027-01-10T12:00:00Z")
+
+
 class WeekWaitTest(unittest.TestCase):
     def test_the_wait_of_a_day_its_empty_day_and_its_unknown_day(self):
         site = StatsSite(self)  # now 2027-01-15T08:00Z
