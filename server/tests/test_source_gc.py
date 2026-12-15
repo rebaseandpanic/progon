@@ -7,6 +7,7 @@ import errno
 import io
 import json
 import os
+import shutil
 from unittest import mock
 
 from progon_server import config, diskledger, sourceroom, sourcestore, store
@@ -242,13 +243,22 @@ class LeftoversTest(GcCase):
 
     def test_leftovers_with_no_record_go_and_those_of_an_unreadable_record_stay(self):
         self.make_store(self.site)
-        lost, _ = self.operation(op="lost1")
+        path = self.site.source_store
+        lost, shas = self.operation(op="lost1", count=1, pin=True)
+        only_incoming, _ = self.operation(op="lost2")
+        recorded, _ = self.operation(op="done1")
         kept, _ = self.operation(op="kept1")
-        os.unlink(self.site.source_store / "ops" / (lost + ".json"))  # nothing names its files any more
-        (self.site.source_store / "ops" / (kept + ".json")).write_text("{")  # unreadable: kept
+        for name in (lost, only_incoming):
+            os.unlink(path / "ops" / (name + ".json"))  # nothing names its files any more
+        (path / "ops" / (kept + ".json")).write_text("{")  # unreadable: kept
+        shutil.rmtree(path / "incoming" / recorded)  # known by its record alone
+        os.unlink(store.open_path(self.site.root, OTHER))  # the grant closed: its operations are dead
         self.quarantine(lost)
         self.gc()
         self.assertEqual(self.leftovers_of(lost), (False, False, False, []))
+        self.assertEqual(os.lstat(self.obj(shas[0])).st_nlink, 1)  # its pin went
+        self.assertEqual(self.leftovers_of(only_incoming), (False, False, False, []))
+        self.assertEqual(self.leftovers_of(recorded), (False, False, False, []))
         self.assertEqual(self.leftovers_of(kept)[0::2], (True, True))
 
     def test_a_live_operation_keeps_everything_past_the_keep_time(self):  # row 60
