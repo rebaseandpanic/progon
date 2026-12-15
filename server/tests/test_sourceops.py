@@ -362,6 +362,7 @@ class AskAndPutTest(SourceOpsCase):
         self.site.source_store.mkdir()  # a directory without the store's mark: unusable
         code, document, _ = self.ask(entries)
         self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"))
+        self.assertEqual(document["error"]["details"], {"path": str(self.site.source_store), "reason": "no_marker"})
         self.assertEqual(os.listdir(self.site.source_store), [])
         os.rmdir(self.site.source_store)
         diskledger.ensure_directories(self.site.image_store)
@@ -398,6 +399,7 @@ class AskAndPutTest(SourceOpsCase):
         inode = os.lstat(self.repo()).st_ino
         code, document, _ = self.put(answer["op"], [])
         self.assertEqual((code, document["error"]["code"]), (4, "source_missing"), document)
+        self.assertEqual(document["error"]["details"]["sha256"], sha(first))
         self.assertEqual(os.lstat(self.repo()).st_ino, inode)
         self.assertFalse(damaged.exists())
         self.assertEqual(len(list((self.site.source_store / "quarantine").iterdir())), 1)
@@ -426,7 +428,16 @@ class AskAndPutTest(SourceOpsCase):
         os.unlink(self.obj(sha(b"a" * 5000)))  # gone anyway
         code, document, _ = self.put(answer["op"], [])
         self.assertEqual((code, document["error"]["code"]), (4, "source_missing"))
+        self.assertEqual(document["error"]["details"]["sha256"], sha(b"a" * 5000))
         self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+
+    def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
+        first, second = b"sent\n", b"not sent\n"
+        answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
+        self.assertEqual(sorted(answer["need"]), sorted([sha(first), sha(second)]))
+        code, document, _ = self.put(answer["op"], [first])
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["sha256"]),
+                         (4, "source_missing", sha(second)), document)
 
     def test_a_pin_that_would_eat_another_grants_promise_is_answered_with_the_archive(self):  # row 39
         entries = [("a.bin", "file", os.urandom(MIB)), ("b.bin", "file", os.urandom(MIB))]
