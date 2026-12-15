@@ -634,6 +634,10 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             ("more bytes, fewer inodes the store covers", floor + 100, 4, (3, -104), (0, 4)),
             ("fewer bytes than the store covers, more inodes", floor - 3, 1, (-7, 3), ["disk_mib"]),
             ("fewer bytes the store covers, more inodes", floor - 3, 1, (-2, 3), (2 * MIB, 0)),  # room −1 MiB
+            # admission refuses on its sample (10 MiB or 10 inodes short, the store holds 6); the measure under the
+            # lock holds all but what the store covers: admitted only because it is measured again
+            ("refused for bytes, the second measure holds them", floor + 100, 1 + 10, (9, 0), (MIB, 0)),
+            ("refused for inodes, the second measure holds them", floor - 10, 1, (0, 8), (0, 2)),
             ("both fewer than the store covers", floor + 100, 1, (-7, -107), ["disk_mib", "inodes"]),
         ]
         for label, inodes, disk, (mib, inodes_delta), outcome in cases:
@@ -653,6 +657,40 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 code, document = result
                 self.assertEqual(code, 0, document)
                 self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: outcome})
+
+    def live_write(self, site, gid, size, inodes):
+        """A write into the source store reserved for grant `gid` of `site`'s root by a writer that still runs, live
+        until its record is ended: the record."""
+        from progon_server import diskledger
+        return diskledger.source_write_begin(Path(os.path.realpath(site.image_store)), site.root, gid, "op1",
+                                             os.stat(site.root).st_dev, size, inodes, self.LIVE_PID, self.LIVE_TICKS)
+
+    def test_a_live_write_counts_when_the_request_fits_the_free_space(self):
+        from progon_server import diskledger
+        site = self.make_site(5120 + 1 + 3)  # the writer's 1 MiB and 3 MiB beyond the reserve
+        self.make_store(site)  # empty: nothing of the write is covered by the store's net
+        writer = site.grant(key="writer", disk="1")
+        record = self.live_write(site, writer["grant_id"], 2 * MIB, 0)
+        self.refusal(site.acquire(key="second", disk="2"), ["disk_mib"])  # 3 MiB free less the write's 2
+        diskledger.source_write_end(record)  # the write is made: its room is the disk's own again
+        code, document = site.acquire(key="after", disk="2")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(site, "source-claims"), {})
+
+    def test_a_live_writes_inodes_are_not_counted_on_by_another_roots_admission(self):
+        from progon_server import admission, diskledger
+        first = self.make_site(5120 + 1 + 1)
+        self.make_store(first)
+        self.unpinned(first, 6)
+        writer = first.grant(key="writer", disk="1")
+        second = self.make_site(5120 + 1, other=first)
+        self.inodes(admission.MIN_FREE_INODES - 3, first, second)  # 3 inodes short; the store holds 6
+        record = self.live_write(first, writer["grant_id"], 4096, 5)
+        self.refusal(second.acquire(key="second", disk="1"), ["inodes"])  # 6 less the write's 5: 1
+        diskledger.source_write_end(record)
+        code, document = second.acquire(key="after", disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(second, "source-claims")[document["grant_id"]], (0, 3))
 
     def test_two_roots_counting_on_the_same_contents_the_second_is_refused(self):
         from progon_server import admission
