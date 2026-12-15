@@ -326,4 +326,4 @@ by hand is recorded as such, with why.
    timed as in 2 with the archive (`PROGON_NO_SOURCE_STORE=1`) on the same VM. Expected: the cold run's upload phase,
    `source-ask` with `source-put` of every file, is at most a few seconds longer than the archive's; the warm run's,
    the same tree again, is not longer than the archive's. Write down the three times and the root's number of grant
-   records (`ls <root>/grants | wc -l`).
+   records (`find <root>/state/grants -maxdepth 1 -type f -name '*.json' | wc -l`).
