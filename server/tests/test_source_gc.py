@@ -240,6 +240,17 @@ class LeftoversTest(GcCase):
         self.assertEqual(answer["removed"]["leftovers"], {"files": 3, "bytes": held})  # two incoming, one quarantined
         self.assertEqual(self.present(shas), shas)  # unpinned now, used within the keep time
 
+    def test_leftovers_with_no_record_go_and_those_of_an_unreadable_record_stay(self):
+        self.make_store(self.site)
+        lost, _ = self.operation(op="lost1")
+        kept, _ = self.operation(op="kept1")
+        os.unlink(self.site.source_store / "ops" / (lost + ".json"))  # nothing names its files any more
+        (self.site.source_store / "ops" / (kept + ".json")).write_text("{")  # unreadable: kept
+        self.quarantine(lost)
+        self.gc()
+        self.assertEqual(self.leftovers_of(lost), (False, False, False, []))
+        self.assertEqual(self.leftovers_of(kept)[0::2], (True, True))
+
     def test_a_live_operation_keeps_everything_past_the_keep_time(self):  # row 60
         self.make_store(self.site)
         name, _ = self.operation(count=1, pin=True)
