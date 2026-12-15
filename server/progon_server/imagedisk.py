@@ -270,14 +270,17 @@ class Room:
     `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch.
     `evicting()` is a context manager held while an eviction runs (a stage reports it as its mode). `source`, when
     given, is called as source(fs, path, required_bytes) before the image store's data is evicted: what the source
-    store keeps there that no pin holds goes first (sourceroom.free_for_image_step). `lives(pid, start_ticks)` says
-    whether the writer of a write into the source store, which the line counts, still lives."""
+    store keeps there that no pin holds goes first (sourceroom.free_for_image_step). `promise`, when given, is called
+    as promise(fs, path, line_bytes) before a step that names no size of its own (`extra` 0: a build, a pull, an
+    import, which then write under the watch): what the grant was promised from the source store there is made free
+    (sourceroom.promise_for_image_step). `lives(pid, start_ticks)` says whether the writer of a write into the source
+    store, which the line counts, still lives."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext, source=None, lives=None):
+                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
-        self.lives = lives
+        self.lives, self.promise = lives, promise
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicting, self.source = evicting, source
@@ -296,6 +299,8 @@ class Room:
         fs = self.device(path)
         required = self.line(path) + extra
         free = lambda: available(self.statvfs, path)  # noqa: E731
+        if self.promise is not None and not extra and not self.stop():
+            self.promise(fs, path, required)
         if self.source is not None and free() < required and not self.stop():
             self.source(fs, path, required)
         evicted = free() < required

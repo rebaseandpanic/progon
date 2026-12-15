@@ -275,6 +275,31 @@ def free_for_image_step(ctx, gid):
     return free
 
 
+def promise_for_image_step(ctx, gid):
+    """What the grant was promised from the source store, made free before an image step that names no size of its
+    own and then writes under the watch, which never evicts (imagedisk.Room `promise`): called as (fs, path,
+    line_bytes), when the grant has a live claim of bytes on the source store on `fs` and the store is there, its
+    contents no pin holds are evicted until the line plus the unused part of the grant's own budget there is free on
+    the filesystem of `path`, or nothing is left; the claim settled by what each eviction freed as measured, as
+    `ensure` does for `upload`. Not under `ledger.lock` nor the image store's `evict.lock`."""
+    def realize(fs, path, line_bytes):
+        ledger = _ledger(ctx)
+        if ledger is None or not store_on(ctx, fs):
+            return
+        if not any(document["grant_id"] == gid and document["fs"] == fs and (document.get("bytes") or 0) > 0
+                   for document in diskledger.source_claims(ledger)):
+            return
+        unused = sum(max(0, (document.get("budget_bytes") or 0) - (document.get("used_bytes") or 0))
+                     for document in diskledger.reserves(ledger)
+                     if document["grant_id"] == gid and document["fs"] == fs)
+        target = line_bytes + unused
+        while True:
+            have = measure(ctx, path)[0]
+            if have >= target or not _evict_source(ctx, gid, fs, target - have, 0, path):
+                return
+    return realize
+
+
 def evict_step(ctx, gid, fs, want_bytes, want_inodes, project=None):
     """One step of eviction for a writer short of room: the source store's contents no pin holds, else the image
     store's data. Whether it removed anything."""
