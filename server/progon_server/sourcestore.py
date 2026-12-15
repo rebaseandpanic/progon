@@ -19,7 +19,10 @@ server's user (protocol §2 "Source store").
   lock                   flock of every change of the store; checked to be the file at `lock` once held (a store
                          removed and made again meanwhile is locked anew)
   busy                   written before a change and removed after it: one found by the next holder of the lock means
-                         the previous holder died, and the estimate is counted again from `objects/`
+                         the previous holder died, and the estimate is counted again from `objects/`; eviction and
+                         the removal of pins never write it (a full disk is what calls for them): they remove
+                         `evictable.json` before they remove anything, and a missing estimate is counted again by its
+                         next reader
 
 The estimate is kept in the conservative order: a decrease (a pin, a content removed) is written before the change on
 the disk, an increase (a pin removed, a new unpinned content) after it, so it is never more than the fact and after a
