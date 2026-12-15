@@ -535,7 +535,7 @@ class ReleaseDebtTest(DebtCase):
         hold.observe("diagnostics", {})  # after the release: nothing is written back
         self.assertEqual(self.record("g-e")["expires"], 3600)
 
-    def test_a_source_store_call_renews_the_expiry_from_its_sending(self):  # row 75
+    def test_a_source_store_call_renews_the_expiry_from_its_sending(self):
         now = [1000]
 
         def call(command, args, **keywords):  # an answer 50 s after the sending
