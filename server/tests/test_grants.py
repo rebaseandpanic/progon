@@ -524,6 +524,15 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         from progon_server import config
         return site.context(site.root, config.load(site.root))
 
+    def test_a_grants_reserve_names_the_filesystem_the_context_measures(self):
+        from progon_server import diskledger
+        site = self.make_site(5120 + 64)
+        site.use_devices({site.root: 4242, site.image_store: 4242})
+        code, document = site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual([(entry["grant_id"], entry["fs"]) for entry in diskledger.reserves(site.image_store)],
+                         [(document["grant_id"], 4242)])
+
     def make_store(self, site):
         from progon_server import sourcestore
         path = sourcestore.create(self.ctx(site))
