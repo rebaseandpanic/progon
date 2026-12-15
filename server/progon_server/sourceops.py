@@ -328,8 +328,9 @@ def source_put(ctx, gid, token, stream):
         current = locked.get("source_op") or {}
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
-        current.update(state=PUBLISHING, staging_ino=os.lstat(tree_path).st_ino)
-        store.write_grant(ctx.root, locked)  # the intent, before the rename (recover)
+        # the intent, before the rename, with what recover needs to record the upload as this put would
+        current.update(state=PUBLISHING, staging_ino=os.lstat(tree_path).st_ino, **extra)
+        store.write_grant(ctx.root, locked)
 
     def after(locked):
         locked["source_op"].update(state=PUBLISHED, **extra)
@@ -636,6 +637,9 @@ def recover(ctx, grant):
                              "via": VIA_STORE, "sent_files": current.get("sent_files", 0),
                              "sent_bytes": current.get("sent_bytes", 0)}
         grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (current["files"], current["bytes"]))
+        if isinstance(current.get("id"), str):  # what the cut put did not end: as after its publication
+            _end_quietly(ctx, grant["grant_id"], sourcestore.op_name(ctx.root, grant["grant_id"], current["id"]),
+                         current["id"])
     else:
         current["state"] = CANCELLED
     # written at once: the command that recovered it may refuse next (a stale `source-put`) and write nothing
