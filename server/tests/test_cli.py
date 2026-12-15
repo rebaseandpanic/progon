@@ -211,7 +211,8 @@ class CliTest(unittest.TestCase):
         self.assertTrue(document["ok"])
         self.assertEqual(document["protocol"], 1)
         # none needs the config
-        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report", "stats", "repository"])
+        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report", "stats", "repository",
+                                                "pool_status", "wait_announce", "stats_week"])
         self.assertEqual(document["client_path"], str(self.site.root / "dist" / "progon.pyz"))
         self.assertIsNone(document["client_version"])
 
