@@ -606,6 +606,26 @@ class PreparationEvictionTest(unittest.TestCase):
         self.assertEqual(left, self.blocks(path))  # the one content left, no pin holds it
         self.assertGreater(left, 0)
 
+    def test_a_store_on_another_filesystem_than_the_root_is_left_and_counts_nothing_for_a_step(self):
+        root, grant, native, docker, path, shas = self.make("absent")
+        real, store_path = imagedisk.device, str(path.resolve())
+
+        def device(where):
+            return -1 if str(Path(where).resolve()).startswith(store_path) else real(where)
+        with mock.patch.object(imagedisk, "device", device):
+            left = sourceroom.free_for_preparation(root, grant["grant_id"], native, 1 << 60)
+        self.assertEqual(left, 0)
+        self.assertEqual([digest for digest in shas if os.path.lexists(path / "objects" / digest[:2] / digest)], shas)
+
+    def test_a_step_still_short_after_the_whole_store_keeps_the_image_stores_data(self):
+        root, grant, native, docker, path, shas = self.make("bound")
+        native.disk_free = lambda where: 0
+        left = sourceroom.free_for_preparation(root, grant["grant_id"], native, 1 << 40)
+        self.assertEqual((left, [digest for digest in shas
+                                 if os.path.lexists(path / "objects" / digest[:2] / digest)]), (0, []))
+        self.assertEqual([tag for tag in docker.images if tag.startswith("progon-image:")],
+                         [imagestore.image_reference("1" * 64)])
+
     def test_an_ordinary_pull_short_of_room_evicts_the_source_store_and_goes_on(self):
         for image_store in ("bound", "absent", "not bound"):
             with self.subTest(image_store=image_store):
@@ -903,6 +923,22 @@ class ImageStepSourceTest(SourceRoomCase):
         with self.assertRaises(ProgonError) as caught:
             repotree._write_file_with_room(base / name, io.BytesIO(b"ab"), 5, 0o644, room)
         self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_archive", {"entry": name[:200]}))
+
+    def test_a_pin_without_a_ledger_or_on_one_it_cannot_read_whole_is_refused_as_ledger_with_why(self):
+        site = self.make_site()
+        self.make_store(site)
+        ctx = self.ctx(site)
+        gid = site.grant(key="pinner", disk="1")["grant_id"]
+        with mock.patch.object(diskledger, "store_path", return_value=site.root / "no-ledger"):
+            with self.assertRaises(sourceroom.Refused) as caught:
+                sourceroom.pin_promised(ctx, gid, "name", "op1", [])
+        self.assertEqual((caught.exception.reason, caught.exception.details), (sourceroom.LEDGER, {}))
+        (site.image_store / "reserves" / "x-broken.json").write_text("{not json")
+        with self.assertRaises(sourceroom.Refused) as caught:
+            sourceroom.pin_promised(ctx, gid, "name", "op1", [])
+        self.assertEqual((caught.exception.reason, sorted(caught.exception.details)), (sourceroom.LEDGER, ["why"]))
+        self.assertIsInstance(caught.exception.details["why"], str)
+        self.assertTrue(caught.exception.details["why"])
 
     def test_settling_takes_an_inode_freed_without_a_byte_off_the_claim(self):
         site = self.make_site()
