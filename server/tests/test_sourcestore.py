@@ -617,6 +617,10 @@ class PinTest(StoreTest):
         self.assertEqual(os.lstat(stored(self.path, sha(first))).st_nlink, 2)
         self.assertEqual(fact(self.path).inodes, 1)
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        value = fact(self.path)
+        self.assertEqual(json.loads((self.path / "evictable.json").read_text()),  # the file the protocol names
+                         {"format": 1, "fs": self.fs(), "bytes": value.bytes, "inodes": value.inodes,
+                          "updated_at": store.iso(self.ctx.now())})
         self.assertEqual(sourcestore.pin(self.ctx, b, "opb", [sha(first)]), [])
         self.assertEqual(os.lstat(stored(self.path, sha(first))).st_nlink, 3)
         sourcestore.unpin(self.ctx, a)
