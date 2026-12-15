@@ -253,8 +253,9 @@ class WeekTextTest(unittest.TestCase):
                           Vm("vm4", reply(features=[name for name in ALL if name != "stats_week"])),
                           Vm("vm5", week={"ok": True, "format": 1, "week": {}}), Vm("vm6", week=error("state_corrupt")))
         header = line_of(lines, "WEEK")
-        self.assertTrue(header.endswith("(1 of 6 VMs; vm2 not asked, vm3 no answer, vm4 server too old, "
-                                        "vm5 bad reply, vm6 error: state_corrupt)"), header)
+        # US-5: not every VM, so the header names how many and the age of the oldest data shown (all of now)
+        self.assertTrue(header.endswith("(1 of 6 VMs, oldest data 0 s old; vm2 not asked, vm3 no answer, "
+                                        "vm4 server too old, vm5 bad reply, vm6 error: state_corrupt)"), header)
         self.assertEqual(len(self.days(lines)), 8)
 
     def test_the_header_tells_old_data_and_is_silent_when_all_are_fresh(self):
@@ -329,7 +330,9 @@ class SameDataTest(unittest.TestCase):
         for entry in document["vms"]:
             self.assertTrue(load_line(lines, entry["vm"]).endswith(" %d" % entry["active_grants"]))
         shown = [entry["vm"] for entry in document["week"]["vms"]]
-        self.assertTrue(line_of(lines, "WEEK").endswith("(%d of %d VMs; vm3 no answer)" % (len(shown), 3)))
+        oldest = max(entry["age_seconds"] for entry in document["week"]["vms"])
+        self.assertTrue(line_of(lines, "WEEK").endswith("(%d of %d VMs, oldest data %s old; vm3 no answer)"
+                                                        % (len(shown), 3, topview.duration(oldest))))
 
     @staticmethod
     def days_today(lines):

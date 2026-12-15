@@ -346,7 +346,9 @@ up; `!` when the root's admission room for disk is 0 or less), RUNS (its live gr
 CPU and memory asked for, REPO (the repository's last part) and WHOSE (the agent of the owner: an agent CLI's session
 as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITING FOR QUOTA, one line per wait for
 quota a client announced, however many VMs hold it, hidden once the pair has a grant; WEEK, a line per UTC day of
-the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait; TOP 7 DAYS,
+the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait, its header
+saying `(N of M VMs, oldest data <age> old; <vm> <why>, ...)` when not every VM is counted or the data are 5 minutes
+old or more; TOP 7 DAYS,
 the five projects of the most CPU·h. Colours: green below 70 %, yellow below 90 %, else red; `!`, `OVERLOAD` and
 `overdue` red; a run longer than an hour yellow. Every mark is also in the text: `~` an incomplete day or window, `?`
 an unknown day, `unknown` a block no VM gave, `incomplete: <vm>, ...` the VMs a block may lack. A VM without an

@@ -241,7 +241,7 @@ def week_note(model):
     if shown and len(shown) == of and oldest < FRESH_SECONDS:
         return ""
     note = "%d of %d VMs" % (len(shown), of)
-    if shown and oldest >= FRESH_SECONDS:
+    if shown:  # not every VM, or not fresh: the age of the oldest data shown, whichever it is
         note += ", oldest data %s old" % duration(oldest)
     left = ["%s %s" % (vm.label, week_source_text(model.week_sources.get(vm.label, top.source(top.NOT_ASKED))))
             for vm in model.statuses if vm.label not in shown]
