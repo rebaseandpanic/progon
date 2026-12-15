@@ -679,6 +679,38 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertGreaterEqual(site.filesystem.free()[0], line)  # A's promise is still free beyond it
                 self.assertEqual(self.records(site, "source-claims"), {promised: (2 * MIB, 0)})
 
+    def test_a_build_makes_its_promise_from_the_store_free_before_it_writes_under_the_watch(self):
+        cases = [
+            # (label, contents no pin holds, bytes taken by others after the admission, the watch's answer)
+            ("the store holds the promise", 4, 0, None),
+            ("the store holds less than the promise", 2, MIB, "disk_full"),
+        ]
+        for label, count, taken, answer in cases:
+            with self.subTest(label):
+                site = self.make_site()
+                bound = self.bind(site)
+                path = self.make_store(site)
+                site.grant(key="other", disk="1")  # 1 MiB unused: the build's line is FLOOR + 1 MiB
+                contents = self.contents(site, count)
+                self.leave(site, FLOOR + MIB + MIB)
+                code, grant = site.acquire(key="building", disk="3")  # 1 MiB free for it: 2 MiB from the store
+                self.assertEqual(code, 0, grant)
+                gid = grant["grant_id"]
+                self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
+                site.filesystem.added_bytes -= taken
+                room = imagestage._room(self.ctx(site), bound, gid, "demo", imagestore.never)
+                room.require("docker", site.root)  # the build's check: no size of its own
+                if answer is None:
+                    self.assertEqual(len(self.present(path, contents)), count - 2)  # the promise and no more
+                    self.assertEqual(self.records(site, "source-claims"), {})
+                else:
+                    self.assertEqual(self.present(path, contents), [])
+                watched = room.watch(imagestore.never, [("docker", site.root)])
+                site.filesystem.added_bytes -= 3 * MIB  # the build writes the grant's whole budget
+                self.assertEqual(watched(), answer)
+                if answer is not None:
+                    self.assertEqual(room.disk_full("app").code, "image_disk_full")
+
     def test_a_live_write_into_the_store_stays_in_the_line_of_an_image_step(self):
         live_pid, live_ticks = 4242, "7"
         site = self.make_site()
