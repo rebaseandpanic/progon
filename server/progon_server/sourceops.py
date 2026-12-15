@@ -317,8 +317,8 @@ def source_put(ctx, gid, token, stream):
     sizes = None if manifest is None else _contents(manifest.entries)
     if sizes is None or not isinstance(need, list) or any(sha not in sizes for sha in need):
         raise sourcestore._stale(name)
+    room = runs._source_room(ctx, snapshot)  # the grant's promise made free before its first member, as `upload`
     sent_files, sent_bytes = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need})
-    room = runs._source_room(ctx, snapshot)
     tree_path = staging / "repo"
     counters = _build(ctx, snapshot, name, manifest, tree_path, room)
     sourcestore.touch(ctx, list(sizes))

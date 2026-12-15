@@ -567,7 +567,8 @@ empty). A member not asked for, one sent twice, one of another type or size, or 
 `source_mismatch` (exit 4); a content of `need` not sent, or one of the tree no longer in the store (§2) →
 `source_missing` (exit 4, `details.sha256`); an `op` that is not the grant's current operation as `source-ask`
 answered it (an operation ended by a later `source-ask`, `upload` or the release, or one published already) →
-`source_stale` (exit 4); no room on the store's filesystem → `source_store_unavailable`. The tree is built from the
+`source_stale` (exit 4); no room on the store's filesystem → `source_store_unavailable`. Before its first member,
+what the grant was promised of the evictable space is made free as at the entry of `upload` (§4). The tree is built from the
 store (every file copied, never linked, its bytes checked) and published as `repo/` as `upload` publishes, with its
 errors; a later `start` runs on it. `uploaded` of the grant (`diagnostics`) is then `{files, bytes, at, via:
 "source_store", sent_files, sent_bytes}`; an `upload` on a root that enables the store, or of a grant that had an
