@@ -924,6 +924,49 @@ class ImageStepSourceTest(SourceRoomCase):
             repotree._write_file_with_room(base / name, io.BytesIO(b"ab"), 5, 0o644, room)
         self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_archive", {"entry": name[:200]}))
 
+    def test_a_file_written_without_a_room_that_is_cut_short_names_its_entry(self):
+        base = Path(tempfile.mkdtemp(prefix="progon-file-")).resolve()
+        self.addCleanup(shutil.rmtree, base, True)
+        name = "c" * 250
+        with self.assertRaises(ProgonError) as caught:
+            repotree._write_file(base / name, io.BytesIO(b"ab"), 5, 0o644)
+        self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_archive", {"entry": name[:200]}))
+
+    def test_a_link_resolves_through_at_most_the_hop_limit_and_never_through_an_empty_or_absolute_text(self):
+        def chain(length, last="file"):
+            """l0 -> l1 -> ... -> l<length-1> -> target, beside a regular `file` and `odd` links."""
+            kinds = {("l%d" % index,): ("link", "l%d" % (index + 1)) for index in range(length - 1)}
+            kinds[("l%d" % (length - 1),)] = ("link", "target")
+            kinds.update({("target",): "dir", ("file",): "file", ("empty",): ("link", ""),
+                          ("absolute",): ("link", "/etc")})
+            return lambda parts: kinds.get(tuple(parts))
+        limit = repotree.MAX_LINK_HOPS
+        self.assertEqual(repotree._resolve_link(chain(limit), ("me",), "l0"), ("target",))  # `limit` hops
+        self.assertIsNone(repotree._resolve_link(chain(limit + 1), ("me",), "l0"))
+        lookup = chain(1)
+        for text in ("", "/etc", "empty", "absolute", "../.."):
+            with self.subTest(text=text):
+                self.assertIsNone(repotree._resolve_link(lookup, ("me",), text))
+        self.assertEqual(repotree._resolve_link(lookup, ("me",), "file/x/y"), ("file", "x", "y"))
+        self.assertEqual(repotree._resolve_link(lookup, ("me",), "file/x/../../target"), ("target",))
+
+    def test_the_upload_directory_is_private_to_the_server_or_refused_with_its_path(self):
+        site = self.make_site()
+        ctx = self.ctx(site)
+        gid = site.grant(key="uploader", disk="1")["grant_id"]
+        directory = repotree.uploads(ctx, gid)
+        self.assertEqual((os.stat(directory).st_mode & 0o777, os.stat(directory.parent).st_mode & 0o777),
+                         (0o700, 0o700))
+        for label, arrange in (("readable by others", lambda: os.chmod(directory, 0o750)),
+                               ("a link", lambda: (os.rmdir(directory), os.symlink(site.root, directory))),
+                               ("a file", lambda: (os.unlink(directory), directory.write_text("x")))):
+            with self.subTest(label):
+                arrange()
+                with self.assertRaises(ProgonError) as caught:
+                    repotree.uploads(ctx, gid)
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("unsafe_path", {"path": str(directory)}))
+
     def test_a_pin_without_a_ledger_or_on_one_it_cannot_read_whole_is_refused_as_ledger_with_why(self):
         site = self.make_site()
         self.make_store(site)
