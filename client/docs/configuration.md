@@ -282,6 +282,25 @@ silent VM may have the capacity the others lack). A drained VM keeps the wait
 going like a busy one. The progress line, `server/calls.log` and the quota stage
 of a refused run name it as `vm1: draining (<reason>)`.
 
+While it waits, progon announces the wait, so `status` on a VM shows who waits
+for what (`waiting`, progon-server protocol §3): from the second round on, the
+same `status` of each round carries the run's owner, project, kind, the hash of
+its request key, its budget, the whole seconds it has waited since the search
+began and the announcement's TTL (enough for the longest round and the next
+`status`, at most 300 s). It goes only to a VM whose last `status` in this
+search named `wait_announce`; a VM that did not answer, failed or no longer
+names it gets none until it does again. A VM that refuses the announcement
+(`invalid_arguments`) is asked the same `status` without it at once in that
+round, unless the wait has ended, and is not announced to again; only that
+second call counts for the VM's choice and its backoff. When the wait ends
+(a grant, its end, a refusal, an interrupt) progon withdraws the announcement in
+parallel from the VMs that took it and still name `wait_announce`, each call
+bounded by 10 s and kept out of the backoff memory; the run does not wait for it, and its
+summary waits at most 10 s more. An announcement not withdrawn (a VM that did
+not answer, a client that died) expires by its TTL. None of it changes the VM
+chosen, the seconds waited, the outcome or the exit code. A client before this
+version announces nothing.
+
 Then `image` (unless `prepare_image = false`), `upload`, `secret` (with
 `netrc = true`), `start`, a loop of short `wait` and `live` calls, `results`,
 `diagnostics`, and `release`, which runs whatever happened before it.

@@ -508,25 +508,33 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     if spec.get("repository"):
         request["repository"] = spec["repository"]  # only to a VM whose status names the feature (server.acquire)
     asked = clock.monotonic()
+    # One wait for quota per run, announced to the VMs that take it (server.WaitAnnouncer): its kind is the second word
+    # of the task, which this module writes as `progon <kind> <run id>`.
+    announcer = server.WaitAnnouncer(spec["owner"], spec["project"], spec["task"].split()[1], spec["request_key"],
+                                     budget["cpu"], budget["memory_mib"], budget["disk_mib"], asked, clock)
 
     def attempt(pool, wait):
         """Acquire on `pool`, run and release: ((outcome, activity, broker digest, delivery), the VM or None when
         no grant was made)."""
         choice = server.Choice()
         outcome = new_outcome()
+        # The wait ends with the acquire's return: the announcement is withdrawn at once, in parallel with the rest.
         try:
-            chosen, grant = server.acquire(pool, request, wait, on_wait, interrupted, clock, choice)
+            chosen, grant = server.acquire(pool, request, wait, on_wait, interrupted, clock, choice, announcer)
         except server.Refused as exc:
+            announcer.withdraw()
             if exc.capacity_line:
                 log("refused: " + exc.capacity_line)
             outcome["refusal"] = exc.refusal
             outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
             return (outcome, printer.activity, None, None), None
         except server.Interrupted:
+            announcer.withdraw()
             outcome["run_state"] = "interrupted"
             outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
             return (outcome, printer.activity, None, None), None
         except server.ServerError as exc:
+            announcer.withdraw()
             outcome["error"] = _server_error("quota", exc)
             outcome["notes"] = _reclaimed_notes(choice, request, None, log, hold)
             return (outcome, printer.activity, None, None), None
@@ -537,6 +545,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         if grant.takes_report and spec.get("owner_base"):
             delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
                         "base": spec["owner_base"], "log": log}
+        announcer.withdraw()
         # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
         debt = hold(chosen, grant)
         reclaims = {}
@@ -576,33 +585,36 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     # grant there is released and the same call acquires on the others; `last` is what that VM's grant came to.
     left_out = {}
     last = None
-    while True:
-        pool = [srv for srv in servers if srv.label not in left_out]
-        if last is not None and not pool:
-            return _left_out(last, left_out, None)
-        wait = quota_wait if last is None else max(0, quota_wait - int(clock.monotonic() - asked))
-        result, chosen = attempt(pool, wait)
-        outcome = result[0]
-        if last is not None and chosen is None:
-            if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
-                outcome["notes"] = list(left_out.values()) + outcome["notes"]
-                return result
-            other = _refusal_stage(outcome["refusal"], None)["reason"] if outcome["refusal"] else \
-                outcome["error"]["reason"]
-            return _left_out(last, left_out, other, outcome["notes"])
-        failure = outcome.get("image_failure")
-        if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
-                and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
-            line = server.resource_text(chosen.label, failure)
-            left_out[chosen.label] = line
-            log("%s; its grant is released, the run goes to the next VM" % line)
-            emit("run %s: %s; trying the next VM" % (plan["run_id"], line))
-            last = result
-            continue
-        if left_out:
-            outcome["notes"] = ["%s; ran on %s" % (line, chosen.label) for line in left_out.values()] + \
-                outcome["notes"]
-        return result
+    try:
+        while True:
+            pool = [srv for srv in servers if srv.label not in left_out]
+            if last is not None and not pool:
+                return _left_out(last, left_out, None)
+            wait = quota_wait if last is None else max(0, quota_wait - int(clock.monotonic() - asked))
+            result, chosen = attempt(pool, wait)
+            outcome = result[0]
+            if last is not None and chosen is None:
+                if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
+                    outcome["notes"] = list(left_out.values()) + outcome["notes"]
+                    return result
+                other = _refusal_stage(outcome["refusal"], None)["reason"] if outcome["refusal"] else \
+                    outcome["error"]["reason"]
+                return _left_out(last, left_out, other, outcome["notes"])
+            failure = outcome.get("image_failure")
+            if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
+                    and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
+                line = server.resource_text(chosen.label, failure)
+                left_out[chosen.label] = line
+                log("%s; its grant is released, the run goes to the next VM" % line)
+                emit("run %s: %s; trying the next VM" % (plan["run_id"], line))
+                last = result
+                continue
+            if left_out:
+                outcome["notes"] = ["%s; ran on %s" % (line, chosen.label) for line in left_out.values()] + \
+                    outcome["notes"]
+            return result
+    finally:
+        announcer.join(server.WITHDRAW_SECONDS)  # the withdrawals ran beside the run; the summary waits no longer
 
 
 def _left_out(last, left_out, other, notes=()):

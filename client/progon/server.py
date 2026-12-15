@@ -17,6 +17,7 @@ credentialed handle of an acquired grant.
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -219,6 +220,11 @@ SOURCE_STORE = "source_store"
 # counts from the moment the last of them that answered was sent.
 REFRESHING = ("image", "image-build", "upload", "secret", "source-ask", "source-put")
 STATS = "stats"  # the feature of a server that answers `stats` (protocol §3)
+# The feature of a server whose `status` takes the announcement of a wait for quota and its withdrawal (protocol §3).
+WAIT_ANNOUNCE = "wait_announce"
+ANNOUNCE_TTL_MAX = 300  # the longest `--wait-ttl` a server takes
+WITHDRAW_SECONDS = 10  # the call limit of a withdrawal, and how long the end of a run waits for them all
+INVALID_ARGUMENTS = "invalid_arguments"
 COUNTERS = ("passed", "failed", "skipped", "other")  # the test counters `report` takes, each optional
 
 
@@ -396,8 +402,11 @@ class Server:
     def client_path(self):
         return "%s/%s" % (self.root, CLIENT_PYZ)
 
-    def call(self, command, args=(), stdin=None, stdout=None, interrupt=None, timeout=None):
-        """The `ok` payload of a command; raises ServerError (ClientOutdated) or Interrupted."""
+    def call(self, command, args=(), stdin=None, stdout=None, interrupt=None, timeout=None, remember=True):
+        """The `ok` payload of a command; raises ServerError (ClientOutdated) or Interrupted.
+
+        `remember` false keeps the outcome out of the host memory; a function of the outcome's error (None for a
+        reply) keeps only the outcomes it returns true for."""
         argv = ["python3", "%s/%s" % (self.root, SERVER_PYZ), command, "--protocol", str(PROTOCOL), *args]
         timeout = timeout or TIMEOUTS[command]
         started = self.memory.now() if self.memory is not None else None
@@ -406,7 +415,7 @@ class Server:
                                                 interrupt=interrupt)
         except subprocess.TimeoutExpired:
             raise self._failed(command, ServerError(self.label, command, CALL_TIMEOUT,
-                                                    "no reply within %d s" % timeout), started) from None
+                                                    "no reply within %d s" % timeout), started, remember) from None
         except Interrupted:
             self._log(command, "interrupted")
             raise
@@ -415,10 +424,11 @@ class Server:
             # A stream command's error, and a control command's argument error, may come on stderr.
             reply = _json_object(err) if reply is None else reply
         if code == EXIT_OK and (stdout is not None or (reply is not None and reply.get("ok") is True)):
-            self._remember(command, None, started)
+            if remember is True or (remember and remember(None)):
+                self._remember(command, None, started)
             self._log(command, "ok")
             return reply if reply is not None and reply.get("ok") is True else {"ok": True}
-        raise self._failed(command, self._error(command, code, reply, err), started)
+        raise self._failed(command, self._error(command, code, reply, err), started, remember)
 
     def _error(self, command, code, reply, err):
         error = reply.get("error") if isinstance(reply, dict) else None
@@ -432,8 +442,9 @@ class Server:
         return ServerError(self.label, command, BAD_REPLY, "exit %d: %s" % (code, message),
                            exit_code=EXIT_INFRASTRUCTURE)
 
-    def _failed(self, command, error, started=None):
-        self._remember(command, error, started)
+    def _failed(self, command, error, started=None, remember=True):
+        if remember is True or (remember and remember(error)):
+            self._remember(command, error, started)
         self._log(command, "exit %d %s: %s" % (error.exit_code, error.code, _one_line(error.message)))
         return error
 
@@ -461,12 +472,56 @@ class Server:
     def hello(self, timeout=None, interrupt=None):
         return self.call("hello", timeout=timeout, interrupt=interrupt)
 
-    def status(self, owner, timeout=None):
+    def status(self, owner, timeout=None, announce=None, again=None):
+        """The `status` reply; raises ServerError.
+
+        With `announce` (a WaitAnnouncer) the outcome of the call is the VM's latest poll in the wait, which gives or
+        takes its right to the arguments of the wait. With `again` too, a VM that has that right gets the
+        announcement's arguments (none in the first round of an acquire, which passes no `again`). A VM that refuses
+        them as `invalid_arguments` is not announced to again in this wait; while `again()` allows a call it is asked
+        the same `status` without them at once, whose outcome is the poll; else the result is AnnounceRejected, not
+        raised: the VM was not polled in this round. The refused call is kept out of the host memory and `features`.
+        """
+        if announce is None:
+            return self._status(owner, timeout)
+        extra = announce.args(self) if again is not None else None
+        ticket = announce.poll(self)
+        if extra is None:
+            return self._polled(owner, timeout, announce, ticket)
+        try:
+            reply = self.call("status", ["--owner", owner, *extra], timeout=timeout,
+                              remember=lambda error: error is None or error.code != INVALID_ARGUMENTS)
+        except ServerError as exc:
+            if exc.code != INVALID_ARGUMENTS:
+                announce.record(self, ticket, exc)
+                raise
+            announce.reject(self, ticket)
+            if not again():
+                return AnnounceRejected(exc)
+            return self._polled(owner, timeout, announce, announce.poll(self))
+        self._learn(reply)
+        announce.record(self, ticket, reply)
+        announce.accepted(self)
+        return reply
+
+    def _status(self, owner, timeout):
         reply = self.call("status", ["--owner", owner], timeout=timeout)
+        self._learn(reply)
+        return reply
+
+    def _polled(self, owner, timeout, announce, ticket):
+        try:
+            reply = self._status(owner, timeout)
+        except ServerError as exc:
+            announce.record(self, ticket, exc)
+            raise
+        announce.record(self, ticket, reply)
+        return reply
+
+    def _learn(self, reply):
         features = reply.get("features") if isinstance(reply, dict) else None
         self.features = tuple(name for name in features if isinstance(name, str)) \
             if isinstance(features, list) else ()
-        return reply
 
     def stats(self, since, base=None, full=False, timeout=None, interrupt=None):
         """The `stats` document of this VM for the window from `since` (epoch seconds, sent as a moment in UTC) to its
@@ -681,6 +736,126 @@ class Grant:
                 args += ["--" + name, str(int(value))]
         limit = min(timeout or REPORT_MAX_SECONDS, REPORT_MAX_SECONDS)
         return self._call("report", args, observe=False, timeout=limit, interrupt=interrupt)
+
+
+def announce_ttl(pool_size):
+    """The `--wait-ttl` of an announcement: it covers the span between two writes on one VM, the longest round by the
+    call limits (its `status`, two `acquire` per VM as `_acquire_on` makes them, the pause) plus the `status` of the
+    next round that carries the next write; at most ANNOUNCE_TTL_MAX."""
+    return min(ANNOUNCE_TTL_MAX, 2 * TIMEOUTS["status"] + QUOTA_POLL_SECONDS + 2 * TIMEOUTS["acquire"] * pool_size)
+
+
+class AnnounceRejected:
+    """The result of a `status` whose announcement the VM refused as `invalid_arguments` when no call was allowed after
+    it: no poll of that VM in the round. It is no ServerError: neither a reason of the VM nor a failure of its host."""
+
+    def __init__(self, error):
+        self.error = error
+
+
+class WaitAnnouncer:
+    """The announcement of one run's wait for quota (protocol §3 `status --wait-*`): what is announced, to which VM,
+    and its withdrawal at the end of the wait.
+
+    A VM gets the announcement's arguments, and its withdrawal, only while its latest poll in the current attempt
+    (`begin`) answered `ok` and named WAIT_ANNOUNCE: a poll that failed, did not answer, no longer names the feature,
+    is still going on or refused the announcement takes that right, and a poll of an earlier attempt that ends late
+    neither gives nor takes it. A VM that refused the announcement is not announced to again in this wait. The right
+    is kept apart from `Server.features`, whose readers do not change."""
+
+    def __init__(self, owner, project, kind, request_key, cpu, memory_mib, disk_mib, started, clock=time):
+        self.owner = owner
+        self.project = project
+        self.kind = kind
+        self.key_hash = hashlib.sha256((owner + "\0" + request_key).encode()).hexdigest()  # as `request_key_hash`
+        self.cpu = cpu
+        self.memory_mib = memory_mib
+        self.disk_mib = disk_mib
+        self.started = started  # the start of the run's search, on `clock.monotonic()`
+        self.clock = clock
+        self.ttl = announce_ttl(1)
+        self.announced = {}  # label: server, the VMs that took the announcement in this wait
+        self.refused = set()  # labels of the VMs that refused it as invalid_arguments
+        self.threads = []
+        self._lock = threading.Lock()
+        self._epoch = 0
+        self._serial = 0
+        self._latest = {}  # label: the ticket of the latest poll started in the current attempt
+        self._right = {}  # label: whether the outcome of that poll gives the right to the arguments
+
+    def waited(self):
+        """Whole seconds since the start of the search."""
+        return max(0, int(self.clock.monotonic() - self.started))
+
+    def begin(self, pool_size):
+        """A new attempt (`acquire`) on a pool of `pool_size` VMs: no VM has the right until it is polled again."""
+        with self._lock:
+            self._epoch += 1
+            self._latest = {}
+            self._right = {}
+            self.ttl = announce_ttl(pool_size)
+
+    def poll(self, srv):
+        """A poll of `srv` starts: its ticket. Until its outcome is recorded the VM has no right."""
+        with self._lock:
+            self._serial += 1
+            ticket = (self._epoch, self._serial)
+            self._latest[srv.label] = ticket
+            self._right[srv.label] = False
+            return ticket
+
+    def record(self, srv, ticket, outcome):
+        """The outcome of a poll: a reply or a ServerError; only that of the VM's latest poll in this attempt counts."""
+        features = outcome.get("features") if isinstance(outcome, dict) else None
+        with self._lock:
+            if self._latest.get(srv.label) == ticket:
+                self._right[srv.label] = isinstance(features, list) and WAIT_ANNOUNCE in features
+
+    def reject(self, srv, ticket):
+        """`srv` refused the announcement as invalid_arguments: no right from this poll, no announcement again."""
+        with self._lock:
+            self.refused.add(srv.label)
+            if self._latest.get(srv.label) == ticket:
+                self._right[srv.label] = False
+
+    def accepted(self, srv):
+        with self._lock:
+            self.announced[srv.label] = srv
+
+    def args(self, srv):
+        """The arguments of the announcement for `srv`, or None when it has no right or refused one."""
+        with self._lock:
+            if not self._right.get(srv.label) or srv.label in self.refused:
+                return None
+        return ["--wait-key-hash", self.key_hash, "--wait-project", self.project, "--wait-kind", self.kind,
+                "--wait-cpu", _number(self.cpu), "--wait-memory-mib", str(self.memory_mib),
+                "--wait-disk-mib", str(self.disk_mib), "--wait-seconds", str(self.waited()),
+                "--wait-ttl", str(self.ttl)]
+
+    def withdraw(self):
+        """Withdraw the announcement, at once and in parallel, on every VM that took it and has the right by its latest
+        poll now; the rest let it expire. Each call is bounded by WITHDRAW_SECONDS, stays out of the host memory and
+        `features`, and its failure is silent."""
+        with self._lock:
+            targets = [srv for label, srv in self.announced.items() if self._right.get(label)]
+            self.announced = {}
+        for srv in targets:
+            thread = threading.Thread(target=self._withdraw_on, args=(srv,), daemon=True)
+            thread.start()
+            self.threads.append(thread)
+
+    def _withdraw_on(self, srv):
+        try:
+            srv.call("status", ["--owner", self.owner, "--wait-withdraw", self.key_hash], timeout=WITHDRAW_SECONDS,
+                     remember=False)
+        except Exception:  # noqa: BLE001 - an announcement not withdrawn expires by its TTL; the run goes on
+            pass
+
+    def join(self, limit):
+        """Wait for the withdrawals at most `limit` seconds in all."""
+        end = time.monotonic() + limit
+        for thread in self.threads:
+            thread.join(max(0.0, end - time.monotonic()))
 
 
 def reach_plan(servers):
@@ -901,7 +1076,8 @@ def _capacity_reason(details):
     return {"reason": INSUFFICIENT_CAPACITY, "kind": kind, "capacity": {r: capacity.get(r) for r in resources}}
 
 
-def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=None, clock=time, choice=None):
+def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=None, clock=time, choice=None,
+            announcer=None):
     """Acquire a grant on the VM with the most room: (server, Grant).
 
     `request` has owner, request_key, project, task, cpu, memory_mib, disk_mib.
@@ -936,10 +1112,20 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
     silent VM may have made a grant, so it goes to `choice.silent` for the
     caller to reclaim (`reclaim`).
 
+    With `announcer` (a WaitAnnouncer) every `status` of the wait is a poll of
+    its VM, and from the second round of this call on it carries the
+    announcement to the VMs whose latest poll gives the right
+    (`Server.status`). A VM that refused the announcement after the deadline
+    (AnnounceRejected) was not polled in that round: it keeps the reason it had
+    in the round before, and a round where no VM was polled ends the search as
+    the deadline does.
+
     Raises Refused (no VM granted; also when none was reachable), ClientOutdated,
     Interrupted, or ServerError for a reply that ends the request, or the last
     acquire without reply when no VM granted and none refused for capacity or a drain.
     """
+    if announcer is not None:
+        announcer.begin(len(servers))
     choice = choice if choice is not None else Choice()
     deadline = clock.monotonic() + max(0, quota_wait_seconds or 0)
     failed = {}  # label: reason of a failure not of the network; that VM is not asked again in this wait
@@ -955,16 +1141,22 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
 
         left = deadline - clock.monotonic()
         limit = None if first else max(PROBE_SECONDS, min(TIMEOUTS["status"], int(left) + 1))
+        again = None if first else before_deadline  # no announcement in the first round of a call
         first = False
         reasons = {label: dict(reason) for label, reason in failed.items()}
         lines = []
         unknown = bool(failed)
         unreached = []  # VMs the network kept from answering this round: worth asking again while the wait lasts
         silent_error = None
+        polled = rejected = 0
         live = [srv for srv in servers if srv.label not in failed]
-        asked, probed, skipped = call_all(
-            live, lambda srv, timeout: srv.status(request["owner"], timeout if limit is None else
-                                                  min(limit, timeout or limit)))
+
+        def ask_status(srv, timeout, again=again, limit=limit):
+            timeout = timeout if limit is None else min(limit, timeout or limit)
+            if announcer is None:
+                return srv.status(request["owner"], timeout)
+            return srv.status(request["owner"], timeout, announce=announcer, again=again)
+        asked, probed, skipped = call_all(live, ask_status)
         choice.skipped = {}
         for srv, record in skipped.items():
             if srv.label not in choice.skipped and srv.log:
@@ -981,6 +1173,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
             replays = []  # VMs whose acquire got no reply: asked again with its key whatever their room says
             for srv, future in batch:
                 status = future.result()
+                if isinstance(status, AnnounceRejected):
+                    # not polled in this round: the reason of the round before stays, nothing else is said of it
+                    inherited = last[0]["vm_reasons"].get(srv.label) if last is not None else None
+                    if inherited is not None:
+                        reasons[srv.label] = dict(inherited)
+                    rejected += 1
+                    continue
+                polled += 1
                 if isinstance(status, ClientOutdated):
                     raise status
                 if isinstance(status, ServerError):
@@ -1057,6 +1257,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     continue
                 choice.silent.pop(srv.label, None)
                 return srv, grant
+        if rejected and not polled and last is not None:
+            raise Refused(*last)  # no VM polled in a round after the deadline: as a round the deadline stops
         refused = [r for r in reasons.values() if r["reason"] == INSUFFICIENT_CAPACITY]
         drained = [r for r in reasons.values() if r["reason"] == DRAINING]
         builders = [r for r in reasons.values() if r["reason"] == IMAGE_BUILDER_UNAVAILABLE]
