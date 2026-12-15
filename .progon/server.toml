@@ -18,3 +18,21 @@ test_timeout_seconds = 840
 mode = "unittest-discover"
 start = "tests"
 pattern = "test_*.py"
+
+# Mutation testing with mutmut, once at the end of a body of work:
+# `progon server mutation` (targets: mutant name patterns, `progon_server.<module>.<function>*`).
+[kind.mutation]
+adapter = "mutmut"
+network = "grant"
+cpu = 4
+# mutmut generates the mutants of all of progon_server/ in a pool of 4 processes (one per CPU) before any test,
+# whatever the targets: the runner's memory peaks there, at about 3 GiB (3045 MiB measured). A pool process the
+# kernel kills for memory loses its file, and mutmut then waits for it forever.
+memory_mib = 4096
+# the whole suite runs once clean and once for the coverage before the first mutant (about 5 minutes each on an idle
+# VM), then the tests that cover each mutant
+timeout_seconds = 7200
+test_timeout_seconds = 3600
+progress_interval_seconds = 30
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check mutmut==3.8.1 pytest==8.3.4"

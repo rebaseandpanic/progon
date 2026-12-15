@@ -135,7 +135,7 @@ where `.progon/` is found:
 | integration | not provided | — | — | — | — |
 | e2e | enabled | the acceptance set: a real project per adapter and mutation tool, the latest tool versions, run through progon on the VMs and compared with expectations; run by hand: before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM (`RELEASING.md` step 2), and when an adapter, the runner script or the protocol client changes; not per commit (`e2e/README.md`) | `PROGON_SOURCE_ROOT=<root with the source store> e2e/run.sh` (the source store rows run on that root, refused without it; `PROGON_VM_ROOT=<root>` for another root; `--each-vm` for each VM alone; `--also-root <root2> 'image-build-roots roots'` for one image key asked from two roots of one VM) | `e2e/run.sh <name>...` | `e2e/` |
 | smoke (image contract) | not provided | no image is shipped | — | — | — |
-| mutation | enabled for the client | mutmut 3.8.1, once at the end of a body of work | `progon client mutation "progon.<module>.<function>*"` | — | `.progon/client.toml` (`kind.mutation`), `client/setup.cfg` |
+| mutation | enabled for the client and the server | mutmut 3.8.1, once at the end of a body of work | `progon client mutation "progon.<module>.x_<function>*"`, `progon server mutation "progon_server.<module>.x_<function>*"` | — | `.progon/client.toml`, `.progon/server.toml` (`kind.mutation`), `client/setup.cfg`, `server/setup.cfg` |
 | checks that read code | not provided | — | — | — | — |
 | artifact contract | not provided | the build scripts run the built pyz (`progon version`) | — | — | — |
 
