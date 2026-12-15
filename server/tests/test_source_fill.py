@@ -292,12 +292,73 @@ class WorkTest(FillCase):
             self.site.ok(self.upload_tree([("f%d" % n, "file", data) for n, data in enumerate(files)]))
         return [data for data in files if sha(data) in self.objects()]
 
+    def test_a_single_slow_copy_stops_the_fill_after_it(self):  # row 91
+        stored = self.timed(0.0, 5.0, count=1)
+        self.assertEqual(len(stored), 1)  # the copy made stays
+        self.assertEqual([(event["code"], event["details"]) for event in self.skipped()],
+                         [("time", {"files_skipped": 0, "bytes_skipped": 0})])
+        self.assertEqual(published_tree(self.repo()), published([("f0", "file", b"file 0\n")]))
+
+    def test_a_content_the_store_holds_is_not_copied_again(self):  # row 91
+        self.assertEqual(len(self.timed(0.0, 0.15)), 10)  # 1.5 s of copies: all stored
+        opened, real_open = [], sourcestore.fill_open
+
+        def fill_open(*arguments):
+            opened.append(arguments)
+            return real_open(*arguments)
+        self.grant = self.site.grant(key="second", disk="64")
+        with mock.patch.object(sourcestore, "fill_open", fill_open):
+            self.timed(0.0, 0.3)  # 3 s of copies were they made again: within its time only when none is
+        self.assertEqual(opened, [])
+        self.assertEqual(self.skipped(), [])
+
+    def test_a_copy_whose_descriptor_fails_to_close_is_skipped_and_removed(self):  # row 53
+        fds, real_open, real_close = set(), sourcestore.fill_open, os.close
+
+        def fill_open(*arguments):
+            fd, temporary = real_open(*arguments)
+            fds.add(fd)
+            return fd, temporary
+
+        def close(fd):
+            real_close(fd)
+            if fd in fds:
+                fds.discard(fd)
+                raise OSError(errno.EIO, "injected")
+        plain = self.make_site(enabled=False)
+        grant = plain.grant(key="plain", disk="64")
+        expected = plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar(ENTRIES)))
+        with mock.patch.object(sourcestore, "fill_open", fill_open), mock.patch("os.close", close):
+            document = self.site.ok(self.upload_tree(ENTRIES))
+        self.assertEqual(document, expected)
+        files = [payload for _, kind, payload in ENTRIES if kind in ("file", "exec")]
+        self.assertEqual([(event["code"], event["details"]) for event in self.skipped()],
+                         [("io", {"files_skipped": len(files), "bytes_skipped": sum(map(len, files))})])
+        self.assertEqual(self.objects(), {})
+        self.assertEqual(self.leftovers(), ([], [], []))
+        self.assertEqual(published_tree(self.repo()), published(ENTRIES))
+
+    def test_an_archive_cut_inside_a_file_opens_no_copy_of_it(self):  # row 55
+        big = os.urandom(2 * MIB)
+        whole = make_tar([("a.txt", "file", b"a\n"), ("big.bin", "file", big)])
+        opened, real_open = [], sourcestore.fill_open
+
+        def fill_open(*arguments):
+            opened.append(arguments)
+            return real_open(*arguments)
+        with mock.patch.object(sourcestore, "fill_open", fill_open):
+            code, _, _ = self.site.call("upload", *self.site.cred(self.grant), stdin=whole[:len(whole) * 3 // 4])
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(opened), 1)  # a.txt only: big.bin was never written whole
+        self.assertEqual(set(self.objects()), {sha(b"a\n")})
+        self.assertEqual(self.leftovers(), ([], [], []))
+
     def test_the_copy_stays_within_its_time(self):  # row 91
         cases = [
             # (label, seconds of unpacking per file, of copying per file, files stored of 10)
-            # each file is checked before its copy: after 4 × 0.5 = 2 s the 5th is still within, the 6th is not
+            # checked before and after each copy: 4 × 0.5 = 2 s is within, the 5th copy goes past and stops the fill
             ("a short unpacking, 2 s exactly", 0.0, 0.5, 5),
-            ("a short unpacking, past 2 s", 0.0, 0.7, 3),  # 2 × 0.7 within, 3 × 0.7 past
+            ("a short unpacking, past 2 s", 0.0, 0.7, 3),  # the 3rd copy, 2.1 s, goes past
             ("a long unpacking, below 30 %", 10.0, 2.9, 10),
             ("a long unpacking, past 30 %", 10.0, 3.1, 1),  # 3.1 s of copy past 30 % of 10 s
             ("past 600 s from the entry", 601.0, 0.0, 0),
