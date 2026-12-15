@@ -1510,5 +1510,32 @@ class FailureTest(StoreTest):
                                  ("source_store_unavailable", str(self.path), "unavailable"))
 
 
+class ObjectsTest(StoreTest):
+    def test_only_regular_contents_named_by_their_hash_under_their_own_prefix_are_listed(self):
+        self.make()
+        data = b"listed"
+        digest = sha(data)
+        objects = self.path / "objects"
+        prefix = objects / digest[:2]
+        prefix.mkdir(mode=0o700, exist_ok=True)
+        (prefix / digest).write_bytes(data)
+        (objects / "0").write_bytes(b"")  # no prefix, before every prefix
+        (prefix / (digest[:2] + "!")).write_bytes(b"")  # its prefix, no hash, before the content
+        (prefix / (digest[:2] + "0" * 62)).mkdir()  # a hash, its prefix, a directory
+        other = "f" if digest[0] != "f" else "e"
+        (objects / (other * 2)).mkdir(mode=0o700, exist_ok=True)
+        (objects / (other * 2) / (digest[:2] + "1" * 62)).write_bytes(b"")  # a hash under another prefix
+        self.assertEqual([found for found, _ in sourcestore._objects(self.path)], [digest])
+
+
+class FillOpenTest(StoreTest):
+    def test_a_fill_without_its_incoming_directory_is_stale_with_its_operation(self):
+        self.make()
+        name = self.op(GID_A, "op1", kind="fill")
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.fill_open(self.ctx, name, "op1")
+        self.assertEqual((caught.exception.code, caught.exception.details), ("source_stale", {"operation": name}))
+
+
 if __name__ == "__main__":
     unittest.main()
