@@ -309,6 +309,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         terminate["requested"] = True
 
     previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    ended = {}  # the moment the remote part of the run ended, before its announcement's withdrawals are awaited
     try:
         try:
             # grants earlier runs here could not release, freed before this run asks for one (progon.debts); a cancel
@@ -319,7 +320,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
             if transport is None and not cancelled:
                 transport = server.SshTransport(server.load_environment(config.env_script))
             outcome, activity, live_broker, delivery = _run_remote(config, transport, run_dir, plan, emit, terminate,
-                                                                   started, clock)
+                                                                   started, clock, ended)
         except ProgonError as exc:
             report["stages"].append(model.new_stage(exc.stage, "fail", exc.reason, exc.log))
         except Exception as exc:  # noqa: BLE001 - a defect of progon still ends the run with a report and a state
@@ -327,7 +328,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
             report["stages"].append(model.new_stage("collection", "fail", "during the run: %s"
                                                     % retention.no_space_text(run_dir)) if retention.no_space(exc)
                                     else model.new_stage("server", "fail", _internal_text("during the run", exc)))
-        report["meta"]["seconds"] = int(clock.monotonic() - started)
+        report["meta"]["seconds"] = int(ended.get("at", clock.monotonic()) - started)
         try:
             _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
             _keep_state(report, run_dir, plan, adapter, bool(outcome and outcome.get("results_whole")))
@@ -453,7 +454,7 @@ def _server_error(stage, exc):
     return _error(stage, exc.line() + ("; " + advice if advice else ""))
 
 
-def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time):
+def _run_remote(config, transport, run_dir, plan, emit, terminate, started, clock=time, ended=None):
     """Acquire, run and release one grant. Returns (outcome, last activity line, last live broker digest, delivery):
     delivery the grant, the seconds waited for quota and the owner's base for its outcome after the summary, or
     None.
@@ -614,6 +615,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
                     outcome["notes"]
             return result
     finally:
+        if ended is not None:  # the run's duration ends here: the wait for the withdrawals below is not the run's
+            ended["at"] = clock.monotonic()
         announcer.join(server.WITHDRAW_SECONDS)  # the withdrawals ran beside the run; the summary waits no longer
 
 

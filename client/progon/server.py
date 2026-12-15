@@ -406,11 +406,13 @@ class Server:
     def client_path(self):
         return "%s/%s" % (self.root, CLIENT_PYZ)
 
-    def call(self, command, args=(), stdin=None, stdout=None, interrupt=None, timeout=None, remember=True):
+    def call(self, command, args=(), stdin=None, stdout=None, interrupt=None, timeout=None, remember=True,
+             journal=True):
         """The `ok` payload of a command; raises ServerError (ClientOutdated) or Interrupted.
 
         `remember` false keeps the outcome out of the host memory; a function of the outcome's error (None for a
-        reply) keeps only the outcomes it returns true for."""
+        reply) keeps only the outcomes it returns true for. `journal` is the same for the run's call log: a call
+        that is not the run's own (a wait's announcement refused, its withdrawal) leaves no line there."""
         argv = ["python3", "%s/%s" % (self.root, SERVER_PYZ), command, "--protocol", str(PROTOCOL), *args]
         timeout = timeout or TIMEOUTS[command]
         started = self.memory.now() if self.memory is not None else None
@@ -419,9 +421,11 @@ class Server:
                                                 interrupt=interrupt)
         except subprocess.TimeoutExpired:
             raise self._failed(command, ServerError(self.label, command, CALL_TIMEOUT,
-                                                    "no reply within %d s" % timeout), started, remember) from None
+                                                    "no reply within %d s" % timeout), started, remember,
+                               journal) from None
         except Interrupted:
-            self._log(command, "interrupted")
+            if journal:
+                self._log(command, "interrupted")
             raise
         reply = _json_object(out) if stdout is None else None
         if reply is None or reply.get("ok") is not True:
@@ -430,9 +434,10 @@ class Server:
         if code == EXIT_OK and (stdout is not None or (reply is not None and reply.get("ok") is True)):
             if remember is True or (remember and remember(None)):
                 self._remember(command, None, started)
-            self._log(command, "ok")
+            if journal is True or (journal and journal(None)):
+                self._log(command, "ok")
             return reply if reply is not None and reply.get("ok") is True else {"ok": True}
-        raise self._failed(command, self._error(command, code, reply, err), started, remember)
+        raise self._failed(command, self._error(command, code, reply, err), started, remember, journal)
 
     def _error(self, command, code, reply, err):
         error = reply.get("error") if isinstance(reply, dict) else None
@@ -446,10 +451,11 @@ class Server:
         return ServerError(self.label, command, BAD_REPLY, "exit %d: %s" % (code, message),
                            exit_code=EXIT_INFRASTRUCTURE)
 
-    def _failed(self, command, error, started=None, remember=True):
+    def _failed(self, command, error, started=None, remember=True, journal=True):
         if remember is True or (remember and remember(error)):
             self._remember(command, error, started)
-        self._log(command, "exit %d %s: %s" % (error.exit_code, error.code, _one_line(error.message)))
+        if journal is True or (journal and journal(error)):
+            self._log(command, "exit %d %s: %s" % (error.exit_code, error.code, _one_line(error.message)))
         return error
 
     def _remember(self, command, error, started):
@@ -493,8 +499,10 @@ class Server:
         if extra is None:
             return self._polled(owner, timeout, announce, ticket)
         try:
-            reply = self.call("status", ["--owner", owner, *extra], timeout=timeout,
-                              remember=lambda error: error is None or error.code != INVALID_ARGUMENTS)
+            # A refusal of the announcement is not the run's: no host memory, no line in its call log; the same
+            # `status` without it, asked at once, is the poll the log shows
+            own = lambda error: error is None or error.code != INVALID_ARGUMENTS  # noqa: E731
+            reply = self.call("status", ["--owner", owner, *extra], timeout=timeout, remember=own, journal=own)
         except ServerError as exc:
             if exc.code != INVALID_ARGUMENTS:
                 announce.record(self, ticket, exc)
@@ -856,7 +864,7 @@ class WaitAnnouncer:
     def _withdraw_on(self, srv):
         try:
             srv.call("status", ["--owner", self.owner, "--wait-withdraw", self.key_hash], timeout=WITHDRAW_SECONDS,
-                     remember=False)
+                     remember=False, journal=False)
         except Exception:  # noqa: BLE001 - an announcement not withdrawn expires by its TTL; the run goes on
             pass
 

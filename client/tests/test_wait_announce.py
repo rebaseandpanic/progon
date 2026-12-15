@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
-from progon import reach, server
+from progon import reach, server, store
 from progon.errors import ProgonError
 from progon.server import Refused, Server, WaitAnnouncer, acquire
 from tests.test_run_flow import BASE_SPEC, REPORT_FEATURES, FakeServer, OutcomeCase, fail, ok
@@ -640,6 +640,7 @@ class HostFake(FakeServer):
 
 WAITING_SPEC = dict(BASE_SPEC, quota_wait_seconds=600)
 EXCERPT_LINE = re.compile(r"^\s*\| ")  # a line of the calls log a summary quotes
+CALLS_LOG = "server/calls.log"
 
 
 class RunTest(OutcomeCase):
@@ -652,12 +653,17 @@ class RunTest(OutcomeCase):
                                         "h2": vm2 or [busy(features), busy(features), roomy(features)]},
                         images=images, on_withdraw=on_withdraw)
 
-    def steady(self, events):
-        """The run's lines without the excerpt of its calls log (`  | <time> vm1 status: ok`, a run of equal lines
-        folded to `<line>  ×N` and the lines kept within a budget): the VMs are polled at once, so the order in
-        which their answers are logged, and with it what the excerpt shows, is not the run's. A run's own lines
-        are compared whole."""
-        return [line for line in self.lines(events) if not EXCERPT_LINE.match(line)]
+    def steady(self, events, run_dir):
+        """What a run shows and logs, with no assumption on the order in which VMs polled at once answer: its lines
+        but the excerpt of its calls log (`  | <time> vm1 status: ok`, a run of equal lines folded to `<line>  ×N`
+        and cut to a budget, so it depends on that order), and its whole calls log as each VM's own lines in order.
+        A pool of one VM, where the order is the run's, is compared with its excerpt
+        (test_a_refusal_on_one_vm_reads_and_lasts_as_without_the_announcement)."""
+        by_vm = {}
+        for line in (run_dir / CALLS_LOG).read_text().splitlines():
+            label, _, text = line.partition(" ")[2].partition(" ")  # after the time: the VM's label, then the call
+            by_vm.setdefault(label, []).append(text)
+        return [line for line in self.lines(events) if not EXCERPT_LINE.match(line)], by_vm
 
     def waited(self, events):
         [report] = self.reports(events)
@@ -674,22 +680,22 @@ class RunTest(OutcomeCase):
         self.addCleanup(go.set)
         hung = False
         with mock.patch.object(server.WaitAnnouncer, "join", recorded):
-            control_code, control, _, _ = self.run_case(None, spec=WAITING_SPEC, fake=self.fake(OLD))
+            control_code, control, control_dir, _ = self.run_case(None, spec=WAITING_SPEC, fake=self.fake(OLD))
             fake = self.fake(NEW)
-            code, events, _, _ = self.run_case(None, spec=WAITING_SPEC, fake=fake)
+            code, events, run_dir, _ = self.run_case(None, spec=WAITING_SPEC, fake=fake)
             self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
             self.assertEqual({tuple(args) for _, args, _ in fake.withdrawals},
                              {("--owner", "agent", "--wait-withdraw", RUN_HASH)})
-            self.assertEqual((code, self.steady(events), self.waited(events)),
-                             (control_code, self.steady(control), self.waited(control)))
+            self.assertEqual((code, self.steady(events, run_dir), self.waited(events)),
+                             (control_code, self.steady(control, control_dir), self.waited(control)))
             self.assertEqual(self.waited(control), "20")
             hung = True
             fake = self.fake(NEW, on_withdraw=lambda name: (go.wait(30), ok())[1])
-            code, events, _, _ = self.run_case(None, spec=WAITING_SPEC, fake=fake)
+            code, events, run_dir, _ = self.run_case(None, spec=WAITING_SPEC, fake=fake)
             self.assertIn("start", fake.order)
             self.assertFalse(any(step.startswith("withdrawn") for step in fake.order))  # still held after the run
-            self.assertEqual((code, self.steady(events), self.waited(events)),
-                             (control_code, self.steady(control), self.waited(control)))
+            self.assertEqual((code, self.steady(events, run_dir), self.waited(events)),
+                             (control_code, self.steady(control, control_dir), self.waited(control)))
         self.assertEqual(joins, [10, 10, 10])
 
     def test_the_time_of_a_retry_is_part_of_the_wait_and_of_what_is_left_of_it(self):
@@ -709,16 +715,63 @@ class RunTest(OutcomeCase):
         self.assertEqual(ends[0], ends[1])  # the next attempt waits what is left of the same 600 s
 
     def test_a_refused_run_withdraws_at_once_and_ends_as_before(self):
-        control_code, control, _, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25),
-                                                    fake=self.fake(OLD, vm2=[busy(OLD)]))
+        control_code, control, control_dir, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25),
+                                                              fake=self.fake(OLD, vm2=[busy(OLD)]))
         fake = self.fake(NEW, vm2=[busy()])
-        code, events, _, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25), fake=fake)
-        self.assertEqual((code, self.steady(events), self.reports(events)),
-                         (control_code, self.steady(control), []))
-        for lines in (self.lines(events), self.lines(control)):  # the refusal quotes the calls log in both
-            self.assertTrue(any(EXCERPT_LINE.match(line) for line in lines), lines)
+        code, events, run_dir, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25), fake=fake)
+        self.assertEqual((code, self.steady(events, run_dir), self.reports(events)),
+                         (control_code, self.steady(control, control_dir), []))
         self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
         self.assertEqual([kind for _, kind in fake.calls][-2:], ["withdraw", "withdraw"])
+
+    def test_a_refusal_on_one_vm_reads_and_lasts_as_without_the_announcement(self):
+        # One VM, refused at the end of a 25 s wait: the summary quotes its calls log. With the announcement
+        # withdrawn, its withdrawal hung, or refused as invalid_arguments and asked again without it, the summary
+        # is the control's whole, excerpt and duration included: the withdrawal takes 7 s of the run's clock while
+        # the run waits for it, after the run has ended.
+        spec = dict(WAITING_SPEC, quota_wait_seconds=25)
+        go = threading.Event()
+        self.addCleanup(go.set)
+        real_join = server.WaitAnnouncer.join
+
+        def join(announcer_, limit):
+            go.set()  # the withdrawals go on only now that the run is waiting for them
+            return real_join(announcer_, limit)
+
+        def one_vm(statuses):
+            return HostFake(None, self.replies(REPORT_FEATURES), {"h1": statuses})
+
+        def withdrawn(fake):
+            def answer(name):
+                go.wait(5)
+                fake.clock.now += 7
+                return ok()
+            return answer
+        stuck = threading.Event()
+        self.addCleanup(stuck.set)
+
+        def outcome(fake):
+            code, events, run_dir, _ = self.run_case(None, spec=spec, fake=fake, hosts=("u@h1",))
+            report = store.read_json(run_dir / "report.json")
+            return code, self.lines(events), report["meta"]["seconds"]
+        with mock.patch.object(server.WaitAnnouncer, "join", join), \
+                mock.patch.object(server, "WITHDRAW_SECONDS", 0.5):
+            control = outcome(one_vm([busy(OLD)]))
+            self.assertTrue(any(line.startswith("  | <time> vm1 status: ok") for line in control[1]), control[1])
+            cases = {"withdrawn": lambda: [busy()], "hung": lambda: [busy()],
+                     "refused, asked again": lambda: [busy(), INVALID, busy()]}
+            for name, statuses in cases.items():
+                with self.subTest(case=name):
+                    go.clear()  # set by the run before; this one's withdrawal waits for its own join
+                    fake = one_vm(statuses())
+                    fake.on_withdraw = (lambda _: (stuck.wait(30), ok())[1]) if name == "hung" else withdrawn(fake)
+                    self.assertEqual(outcome(fake), control)
+                    announced = [argv for argv in fake.argvs if "--wait-key-hash" in argv]
+                    if name == "refused, asked again":
+                        # refused once, never announced again; a VM that never took it has nothing to withdraw
+                        self.assertEqual((len(announced), fake.withdrawals), (1, []))
+                    else:
+                        self.assertEqual([who for who, _, _ in fake.withdrawals], ["h1"])
 
     def test_a_failed_withdrawal_leaves_the_host_memory_as_a_run_without_it(self):
         _, _, control_dir, _ = self.run_case(None, spec=WAITING_SPEC, fake=self.fake(OLD))
