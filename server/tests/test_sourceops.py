@@ -1053,6 +1053,14 @@ class IdleRootTest(SourceRoomCase):
                 grant, expired, live = self.chain()
                 site = self.site
                 seen, real = [], sourcestore.receive if how == "source-put" else repotree._write_file_with_room
+                around, real_ensure = [], sourceroom.ensure
+
+                def ensure(ctx, record):  # the promise and the free space measured on both sides of it
+                    claim = self.records(site, diskledger.SOURCE_CLAIMS).get(grant["grant_id"], (0, 0))[0]
+                    free = site.filesystem.free()[0]
+                    done = real_ensure(ctx, record)
+                    around.append((claim, site.filesystem.free()[0] - free))
+                    return done
 
                 def first(*arguments, **keywords):
                     if not seen:  # the promise made free before the first member
@@ -1060,17 +1068,22 @@ class IdleRootTest(SourceRoomCase):
                     return real(*arguments, **keywords)
                 entries = [("main.py", "file", b"print(1)\n")]
                 if how == "upload":
-                    with mock.patch.object(repotree, "_write_file_with_room", first):
+                    with mock.patch.object(repotree, "_write_file_with_room", first), \
+                            mock.patch.object(sourceroom, "ensure", ensure):
                         site.ok(site.call("upload", *site.cred(grant), stdin=make_tar(entries)))
                 else:
                     with self.headroom(site):
                         answer = site.ok(site.call("source-ask", *site.cred(grant), stdin=manifest(entries)))
-                    with mock.patch.object(sourcestore, "receive", first):
+                    with mock.patch.object(sourcestore, "receive", first), \
+                            mock.patch.object(sourceroom, "ensure", ensure):
                         site.ok(site.call("source-put", *site.cred(grant),
                                           stdin=answer["op"].encode() + b"\n" + contents_tar([b"print(1)\n"])))
-                self.assertEqual(len(seen), 1)
-                # settled by what was freed: at most what its workdir held already is left of the promise
-                self.assertLessEqual(seen[0].get(grant["grant_id"], (0, 0))[0], sourceroom.BLOCK)
+                self.assertEqual((len(seen), len(around)), (1, 1))
+                claim, freed = around[0]
+                self.assertGreater(freed, 0)  # the expired pins were room
+                # the promise settled by what was measured as freed: what is left of it, and nothing more
+                left = seen[0].get(grant["grant_id"], (0, 0))[0]
+                self.assertEqual(left, max(0, claim - freed))
                 self.assertLess(len([d for d in payloads(expired) if self.obj(d).exists()]), 3)
                 digest = sha(live[0][2])
                 self.assertEqual(os.lstat(self.obj(digest)).st_nlink, 2)  # the live pin holds it
@@ -1127,6 +1140,19 @@ class WriteRoomTest(SourceOpsCase):
                 self.assertGreater(writes, 0)  # what another root's admission reads
         self.assertFalse(seen["create"][2])  # not there yet while its creation is reserved
         self.assertEqual(self.during()[0], [])
+        self.warm([("b.txt", "file", b"b\n")])
+        pinned = {}
+        real_pin = sourcestore.pin
+
+        def pin(*arguments, **keywords):
+            pinned.setdefault("pin", self.during())
+            return real_pin(*arguments, **keywords)
+        with mock.patch.object(sourcestore, "pin", pin):
+            answer = self.asked([("a.txt", "file", b"a\n"), ("b.txt", "file", b"b\n")])
+        self.assertEqual(answer["action"], "none")
+        names, free = pinned["pin"]
+        self.assertEqual(len(names), 1, names)  # the pins' room reserved
+        self.assertFalse(free)  # and ledger.lock held through the pin: no promise is made meanwhile
 
     def snapshot(self):
         found = []
@@ -1154,14 +1180,30 @@ class WriteRoomTest(SourceOpsCase):
                 self.assertEqual((answer["action"], answer["reason"]), ("archive", "line"))
                 self.assertEqual(self.snapshot(), before)
                 self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
-        answer = self.asked(entries)
-        self.leave(self.site, FLOOR // 2)
-        code, document, _ = self.put(answer["op"], [b"a\n"])
-        self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
-        self.assertFalse(self.repo().exists())
-        self.assertFalse(self.obj(sha(b"a\n")).exists())
-        self.site.filesystem.added_bytes = 0
-        self.site.ok(self.ask(raw=b"not gzip"))  # the operation of the refused put ends here, not below
+        broken = self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json"
+        for label, reason in (("bytes", "line"), ("inodes", "line"), ("ledger", "ledger")):
+            with self.subTest("put, " + label):
+                answer = self.asked(entries)
+                self.assertEqual(answer["action"], "need")
+                before = self.snapshot()  # objects/, incoming/, pins and the operation's record as the ask left them
+                if label == "bytes":
+                    self.leave(self.site, FLOOR // 2)
+                elif label == "inodes":
+                    self.leave(self.site, 1 << 40, 0)
+                else:
+                    diskledger.ensure_directories(self.site.image_store)
+                    broken.write_text("{")
+                code, document, _ = self.put(answer["op"], [b"a\n"])
+                error = document.get("error") or {}
+                self.assertEqual((code, error.get("code"), (error.get("details") or {}).get("reason")),
+                                 (12, "source_store_unavailable", reason), document)
+                self.assertEqual(self.snapshot(), before)
+                self.assertFalse(self.repo().exists())
+                self.assertFalse(self.obj(sha(b"a\n")).exists())
+                self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
+                if broken.exists():
+                    broken.unlink()
+                self.site.ok(self.ask(raw=b"not gzip"))  # the operation of the refused put ends here
         diskledger.ensure_directories(self.site.image_store)
         (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
         before = self.snapshot()
