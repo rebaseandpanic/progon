@@ -1,0 +1,14 @@
+# e2e: a tree of many small contents sent through the source store (`source-put`), e2e/projects/source-store-many
+# as a scenario tree (e2e/expect/source-store-many.toml, `workspace`) with 600 files new each time the set runs.
+schema = 1
+root = "../.work/source-store-many"
+
+[defaults]
+adapter = "shell"
+image = "python:latest"
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+
+[kind.unit.selection]
+default = ["scripts/*.sh"]

@@ -1326,6 +1326,42 @@ class SetTest(unittest.TestCase):
                                                              'nonce = "base"\n' + self.ROWS), "a")
         self.assertEqual(found[0][3], {"copy": "p", "nonce": "base"})
 
+    def test_a_workspace_of_unique_files_names_a_folder_of_the_tree_and_a_count(self):
+        for case, value in (("no count", '{ dir = "many" }'),
+                            ("a count of none", '{ dir = "many", count = 0 }'),
+                            ("too many", '{ dir = "many", count = 10001 }'),
+                            ("not a count", '{ dir = "many", count = "9" }'),
+                            ("outside the tree", '{ dir = "../many", count = 9 }'),
+                            ("another key", '{ dir = "m", count = 9, size = 1 }')):
+            with self.subTest(case):
+                with self.assertRaises(check.SetError) as raised:
+                    check.parse_expectations(check.tomllib.loads(
+                        'project = "a"\n[workspace]\ncopy = "p"\nunique_files = %s\n' % value + self.ROWS), "a")
+                self.assertIn("unique_files", str(raised.exception))
+        found = check.parse_expectations(check.tomllib.loads(
+            'project = "a"\n[workspace]\ncopy = "p"\nunique_files = { dir = "many", count = 600 }\n' + self.ROWS), "a")
+        self.assertEqual(found[0][3], {"copy": "p", "unique_files": {"dir": "many", "count": 600}})
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_unique_files_are_that_many_new_contents_of_256_bytes_committed_and_new_each_time(self):
+        (self.root / "proj").mkdir()
+        (self.root / "proj" / "a.sh").write_text("exit 0\n")
+        trees = []
+        with mock.patch.object(check, "E2E", self.root / "e2e"), mock.patch.object(check, "REPO", self.root):
+            for _ in range(2):
+                check.prepare_workspace("many", {"copy": "proj", "unique_files": {"dir": "data/many", "count": 300}})
+                tree = self.root / "e2e" / ".work" / "many"
+                files = sorted((tree / "data" / "many").iterdir())
+                self.assertEqual([path.name for path in files], ["f%05d.bin" % n for n in range(300)])
+                contents = [path.read_bytes() for path in files]
+                self.assertEqual({len(data) for data in contents}, {256})
+                self.assertEqual(len(set(contents)), 300)  # each its own content
+                status = check.subprocess.run(["git", "-C", str(tree), "status", "--porcelain"], capture_output=True,
+                                              text=True, check=True).stdout
+                self.assertEqual(status, "")
+                trees.append(set(contents))
+        self.assertEqual(trees[0] & trees[1], set())  # no content of one set's tree in the next
+
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_a_nonce_workspace_is_the_scenario_tree_with_a_new_key_each_time(self):
         (self.root / "proj" / "checks").mkdir(parents=True)

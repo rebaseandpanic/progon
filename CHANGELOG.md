@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- The acceptance set has a `source-store-many` project: 600 small files new each set (`[workspace] unique_files`) sent through `source-put` on the source store's root, then the same tree warm, so a put whose cost grows with its files shows as a mismatch (e2e/README.md). (progon-321)
+
 ### 0.27.0 - 2026-12-15
 
 - A run's grant names the repository its sources come from: the URL git fetches the remote `origin` of the project's repository from, without its userinfo (user, password, token), query or fragment, also inside `<transport>::<address>`, else (a local origin, one whose host cannot be told for sure, or none) the name of its top-level directory, never a path; it goes with `acquire --repository` only to a VM whose `status` names `repository` in `features`, so an older server is asked as before. (progon-310)

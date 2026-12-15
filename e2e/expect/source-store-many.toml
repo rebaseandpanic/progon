@@ -1,0 +1,42 @@
+# A tree of many small contents through the source store (client/docs/configuration.md, "The source store"), over
+# e2e/projects/source-store-many: scripts/count.sh passes when the run's tree has the 600 files of data/many (one
+# point, GREEN). The tree has 601 files (scripts/count.sh and data/many/f00000.bin ... f00599.bin, 256 bytes each, each
+# made from a new nonce each set, so no VM's store has them: 153600 bytes, below the line of 262144); a snapshot adds
+# .progon-run/run.sh, whose text names the run: the manifest lists 602 files.
+# On root = "source" (the root PROGON_SOURCE_ROOT names, whose server.toml enables the store with
+# source_fallback_bytes = 262144), one VM, step by step:
+# cold: the store lacks the 600 new contents and run.sh (and scripts/count.sh when no earlier set left it there), within
+#   the line: `source-ask` answers `need` and `source-put` sends them, each its own file. A put that takes the client's
+#   bound for a call (300 s, client/progon/sources.py) is cut and the archive goes up instead: `via = "archive"`, a
+#   mismatch, so the cost of a put that grows with its files shows here.
+# warm: the same tree: only run.sh is sent.
+project = "source-store-many"
+
+[workspace]
+copy = "e2e/projects/source-store-many"
+unique_files = { dir = "data/many", count = 600 }
+
+[[row]]
+kind = "unit"
+step = "cold"
+root = "source"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "source_store", manifest_files = 602, sent_files = { min = 601, max = 602 }, sent_bytes = { min = 153601, max = 262144 } }
+
+[[row]]
+kind = "unit"
+step = "warm"
+root = "source"
+same_vm_as = "source-store-many unit #cold"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "source_store", manifest_files = 602, sent_files = 1, sent_bytes = { min = 1, max = 262144 } }

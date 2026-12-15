@@ -202,6 +202,8 @@ rows = [
     "source-store unit #edit",
     "source-store unit #off",
     "source-store unit #plain",
+    "source-store-many unit #cold",
+    "source-store-many unit #warm",
     "stryker-js mutation src/numbers.js",
     "stryker-js mutation src/numbers.js:11-19",
     "stryker-js mutation --full",

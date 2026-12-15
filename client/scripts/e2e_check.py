@@ -135,7 +135,7 @@ STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", 
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
 SOURCE_KEYS = {"url", "commit"}
-WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce", "modes", "unique"}
+WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce", "modes", "unique", "unique_files"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
@@ -164,6 +164,8 @@ ROOTS = ("source",)
 UPLOAD_KEYS = {"via", "reason", "code", "manifest_files", "sent_files", "sent_bytes"}
 UPLOAD_WAYS = ("source_store", "archive", "unknown")
 UNIQUE_BYTES = 1 << 20  # the size of a workspace's `unique` file
+UNIQUE_FILE_BYTES = 256  # the size of each of a workspace's `unique_files`
+UNIQUE_FILES_LIMIT = 10000  # the most `unique_files` a workspace may ask for
 # In an edit's `text`, the nonce of this run of the set (32 hex digits): contents new each time, of a known length.
 NONCE_MARK = "{nonce}"
 SET_NONCE = uuid.uuid4().hex
@@ -234,6 +236,14 @@ def _check_fingerprinted(wanted, here):
         path, _, line = place.rpartition(":")
         if not path or not (line.isascii() and line.isdigit()) or int(line) < 1:
             raise SetError("%s.killed_lines: %r is not `file:line` (a file, a line of 1 or more)" % (here, place))
+
+
+def _check_unique_files(value, where):
+    """`unique_files` is { dir, count }: `dir` a path in the tree, `count` 1..UNIQUE_FILES_LIMIT."""
+    if not isinstance(value, dict) or set(value) != {"dir", "count"} or not _tree_path(value["dir"]) \
+            or type(value["count"]) is not int or not 1 <= value["count"] <= UNIQUE_FILES_LIMIT:
+        raise SetError("%s: workspace.unique_files is { dir = <a folder of the tree>, count = 1..%d }"
+                       % (where, UNIQUE_FILES_LIMIT))
 
 
 def _tree_path(value):
@@ -399,11 +409,14 @@ def parse_expectations(document, where):
         _check_keys(workspace, WORKSPACE_KEYS, where + ": workspace")
         if "nonce" in workspace and not (isinstance(workspace["nonce"], str) and workspace["nonce"]):
             raise SetError("%s: workspace.nonce is the image folder that gets a new file each set" % where)
-        if "nonce" not in workspace and "unique" not in workspace and not {"file", "line", "text"} <= set(workspace):
-            raise SetError("%s: a workspace needs `file`, `line` and `text`, `nonce` or `unique`" % where)
+        if not {"nonce", "unique", "unique_files"} & set(workspace) and not {"file", "line", "text"} <= set(workspace):
+            raise SetError("%s: a workspace needs `file`, `line` and `text`, `nonce`, `unique` or `unique_files`"
+                           % where)
         if "unique" in workspace and not _tree_path(workspace["unique"]):
             raise SetError("%s: workspace.unique is the path in the tree of a file new each time the set runs"
                            % where)
+        if "unique_files" in workspace:
+            _check_unique_files(workspace["unique_files"], where)
         if "modes" in workspace:
             _check_modes(workspace["modes"], where)
     if source is not None and workspace is not None:
@@ -2173,7 +2186,9 @@ def prepare_workspace(project, workspace, profile=None):
     executable, and the client takes a folder's modes from the working tree.
 
     `unique` is a file of UNIQUE_BYTES the tree gets, made from a new nonce each time: contents no VM has seen, so a
-    run of the set starts cold on a VM's source store whatever earlier sets left there."""
+    run of the set starts cold on a VM's source store whatever earlier sets left there. `unique_files` ({dir, count})
+    is `count` files of UNIQUE_FILE_BYTES each in `dir` (`f00000.bin`, ...), each its own new content the same way:
+    a tree of many contents no VM's store holds."""
     target = E2E / ".work" / project
     if target.exists():
         shutil.rmtree(target)
@@ -2196,6 +2211,14 @@ def prepare_workspace(project, workspace, profile=None):
         while len(blocks) * 32 < UNIQUE_BYTES:
             blocks.append(hashlib.sha256(seed + b"%d" % len(blocks)).digest())
         unique.write_bytes(b"".join(blocks)[:UNIQUE_BYTES])
+    if "unique_files" in workspace:
+        folder = target / workspace["unique_files"]["dir"]
+        folder.mkdir(parents=True, exist_ok=True)
+        seed = uuid.uuid4().hex.encode()
+        for number in range(workspace["unique_files"]["count"]):
+            blocks = [hashlib.sha256(seed + b"%d.%d" % (number, block)).digest()
+                      for block in range(-(-UNIQUE_FILE_BYTES // 32))]
+            (folder / ("f%05d.bin" % number)).write_bytes(b"".join(blocks)[:UNIQUE_FILE_BYTES])
     for path, mode in sorted((workspace.get("modes") or {}).items()):
         if not (target / path).is_file() or (target / path).is_symlink():
             raise SetError("%s: workspace.modes names no file %s of the tree" % (project, path))
