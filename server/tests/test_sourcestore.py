@@ -301,6 +301,21 @@ class CreateTest(StoreTest):
         self.assertEqual(os.listdir(self.site.source_store.parent), ["store"])
         self.assertEqual((outer / "format").read_bytes(), MARK)
 
+    def test_a_store_that_cannot_be_made_is_unavailable_with_its_path_and_cause(self):
+        real_mkdir = os.mkdir
+
+        def mkdir(path, *arguments, **keywords):
+            if ".tmp-" in os.fspath(path):
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
+            return real_mkdir(path, *arguments, **keywords)
+        with mock.patch("os.mkdir", mkdir):
+            with self.assertRaises(ProgonError) as caught:
+                sourcestore.create(self.ctx)
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_store_unavailable", {"path": str(self.site.source_store), "reason": "unavailable",
+                                                       "cause": "EACCES"}))
+        self.assertFalse(os.path.lexists(self.site.source_store))
+
     def test_an_existing_unusable_path_is_not_made_again(self):
         self.site.source_store.mkdir(mode=0o700)
         inode = os.lstat(self.site.source_store).st_ino
@@ -670,6 +685,100 @@ class PinTest(StoreTest):
                 record = json.loads((self.path / "ops" / (name + ".json")).read_text())
                 self.assertEqual((record["pid"], record["start_ticks"]), (4321, recorded))
 
+    def test_a_fills_record_names_its_marker_grant_and_writer_and_its_incoming_directory_is_made(self):
+        self.make()
+        marker, record = self.grant(GID_A)
+        name = sourcestore.fill_begin(self.ctx, self.site.root, GID_A, "fill-1", marker, record, 4321, 77)
+        found = json.loads((self.path / "ops" / (name + ".json")).read_text())
+        self.assertEqual((found["kind"], found["marker_path"], found["grant_path"], found["pid"], found["start_ticks"]),
+                         ("fill", str(marker), str(record), 4321, "77"))
+        self.assertTrue((self.path / "incoming" / name).is_dir())
+
+    def test_the_operations_of_a_grant_are_found_past_other_entries_of_ops(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        self.op(GID_B, "opb")
+        (self.path / "ops" / "0-not-a-record").write_bytes(b"x")  # first in order
+        found = sourcestore.grant_ops(self.ctx, self.site.root, GID_A)
+        self.assertEqual([entry for entry, _ in found], [name])
+        self.assertEqual(found[0][1]["op"], "opa")
+
+    def test_a_record_is_read_whole_up_to_its_limit_and_one_that_is_no_file_is_stale(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        record = self.path / "ops" / (name + ".json")
+        text = record.read_text().strip()
+        record.write_text(text + " " * (sourcestore.RECORD_LIMIT - len(text)))
+        self.assertEqual(os.lstat(record).st_size, sourcestore.RECORD_LIMIT)
+        sourcestore.op_check(self.ctx, name, "opa")  # exactly the limit: read
+        record.write_text(text + " " * (sourcestore.RECORD_LIMIT + 1 - len(text)))
+        self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
+        os.unlink(record)
+        record.mkdir()
+        self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
+
+    def test_unpinning_passes_over_a_directory_and_a_pin_that_went_and_frees_the_rest(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        first, second = b"f" * 5000, b"s" * 7000
+        for data in (first, second):
+            self.put(a, "opa", data)
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(first), sha(second)]), [])
+        pins = self.path / "pins" / a
+        (pins / "0-directory").mkdir()  # first in order
+        (pins / "0-directory" / "file").write_bytes(b"x")
+        (pins / "0-went").write_bytes(b"x")  # removed by another holder once listed
+        real_unlink = os.unlink
+
+        def unlink(target, *arguments, **keywords):
+            real_unlink(target, *arguments, **keywords)
+            if os.fspath(target) == str(pins / "0-went"):
+                raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), os.fspath(target))
+        with mock.patch("os.unlink", unlink):
+            sourcestore.unpin(self.ctx, a)
+        self.assertFalse(os.path.lexists(pins))
+        for data in (first, second):
+            self.assertEqual(os.lstat(stored(self.path, sha(data))).st_nlink, 1)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_a_content_another_operation_stores_first_is_pinned_and_counted_once(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        b = self.op(GID_B, "opb")
+        sourcestore.incoming_begin(self.ctx, b, "opb")
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", []), [])
+        data = b"raced" * 1000
+        target = str(stored(self.path, sha(data)))
+        real_link = os.link
+        raced = []
+
+        def link(source, destination, *arguments, **keywords):
+            if os.fspath(destination) == target and not raced:
+                raced.append(True)  # the other operation links the same content first
+                sourcestore.receive(self.ctx, b, "opb", sha(data), len(data), io.BytesIO(data))
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), target)
+            return real_link(source, destination, *arguments, **keywords)
+        with mock.patch("os.link", link):
+            self.assertFalse(self.put(a, "opa", data, pin=True))
+        self.assertEqual(os.lstat(target).st_nlink, 2)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_an_estimate_counted_again_takes_only_the_contents_in_their_own_prefix(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        data = b"counted" * 1000
+        self.put(a, "opa", data)
+        digest = sha(data)
+        prefix = self.path / "objects" / digest[:2]
+        other = "0" if digest[0] != "0" else "1"
+        (self.path / "objects" / "-").mkdir()  # no prefix, first in order
+        (prefix / "0").write_bytes(b"not a content")  # first in its prefix
+        os.symlink(stored(self.path, digest), prefix / (digest[:2] + "f" * 62))
+        (prefix / (other * 64)).write_bytes(b"x" * 9000)  # a name of another prefix
+        expected = sourcestore.Estimate(os.lstat(stored(self.path, digest)).st_blocks * 512, 1)
+        os.unlink(self.path / "evictable.json")
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), expected)
+
     def test_a_content_the_store_lacks_is_not_pinned(self):
         self.make()
         a = self.op(GID_A, "opa")
@@ -720,11 +829,15 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(os.lstat(stored(self.path, sha(self.other))).st_nlink, 2)
 
     def test_an_unreadable_grant_record_keeps_the_pins(self):
-        self.arrange()
-        store.grant_path(self.site.root, GID_A).write_text("{not json")
-        self.site.clock.advance(901)
-        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
-        self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
+        for label, text in (("not json", "{not json"),
+                            ("no deadline", json.dumps({"grant_id": GID_A, "state": "offered"}))):
+            with self.subTest(record=label):
+                self.setUp()
+                self.arrange()
+                store.grant_path(self.site.root, GID_A).write_text(text)
+                self.site.clock.advance(901)
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
 
 
 class ConservativeOrderTest(StoreTest):
@@ -1061,6 +1174,76 @@ class FailureTest(StoreTest):
                         call()
                     self.assertEqual((caught.exception.code, caught.exception.details),
                                      ("source_store_unavailable", {"path": str(self.path), "reason": "absent"}))
+
+    def test_a_store_that_goes_or_fails_midway_is_unavailable_with_its_path(self):
+        ctx, path, data = self.ctx, self.path, self.data
+
+        def away():
+            os.rename(path, path.with_name("store.gone"))
+
+        def back():
+            if os.path.lexists(path.with_name("store.gone")):
+                os.rename(path.with_name("store.gone"), path)
+
+        def changed():
+            os.chmod(stored(path, sha(data)), 0o600)
+            stored(path, sha(data)).write_bytes(data.upper())
+
+        class Leaving(io.BytesIO):
+            def read(self, *arguments):
+                if os.path.lexists(path):
+                    away()  # the lock is not held while the bytes are copied
+                return super().read(*arguments)
+
+        def reader_verify():
+            changed()
+            reader = sourcestore.reader(ctx, self.name, sha(data), len(data))
+            self.addCleanup(reader.close)
+            reader.read(len(data))
+            away()
+            reader.verify()
+
+        def verified_read():
+            changed()
+            sourcestore.open_verified(ctx, self.name, sha(data), sink=lambda chunk: away())
+
+        def checked(call):
+            def run():
+                away()
+                with mock.patch.object(sourcestore, "check", return_value=path):  # it was there when checked
+                    call()
+            return run
+        real_write = os.write
+
+        def write(fd, chunk):
+            if os.readlink("/proc/self/fd/%d" % fd).startswith(str(path / "incoming")):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_write(fd, chunk)
+
+        def failing_write():
+            with mock.patch("os.write", write):
+                self.receive()
+        cases = [
+            ("a reader's check", lambda: self.put(self.name, "op1", data), reader_verify, None),
+            ("a verified read", lambda: self.put(self.name, "op1", data), verified_read, None),
+            ("a fill's file", lambda: None, checked(lambda: sourcestore.fill_open(ctx, self.name, "op1")), None),
+            ("a receive whose bytes outlast the store", lambda: None,
+             lambda: sourcestore.receive(ctx, self.name, "op1", sha(data), len(data), Leaving(data)), None),
+            ("a touch", lambda: None, checked(lambda: sourcestore.touch(ctx, [sha(data)])), "ENOENT"),
+            ("a write of the received bytes", lambda: None, failing_write, "EIO"),
+        ]
+        for label, arrange, call, cause in cases:
+            with self.subTest(call=label):
+                self.setUp()
+                ctx, path = self.ctx, self.path
+                arrange()
+                with self.assertRaises(ProgonError) as caught:
+                    call()
+                details = {"path": str(path), "reason": "absent"} if cause is None \
+                    else {"path": str(path), "reason": "unavailable", "cause": cause}
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("source_store_unavailable", details))
+                back()
 
     def test_a_failure_of_the_store_is_source_store_unavailable(self):
         objects = str(self.path / "objects")
