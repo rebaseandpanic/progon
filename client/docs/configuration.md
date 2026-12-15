@@ -402,6 +402,43 @@ when the client is as new as the VMs' or newer. `progon check` (it reads only th
 profile and the local sources), `status`, `wait`, `show`, `list` and `cancel` never
 update.
 
+## The source store
+
+A VM whose operator enables the source store (server/docs/install.md) names it in its
+answer to `acquire`. A run there sends its sources in two calls instead of the whole
+archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
+owner execute bit and sha256), then `source-put` with only the contents the store
+does not hold; the VM builds the run's tree from the store, the same tree `upload`
+would make. Both the archive and the manifest are made from the finished snapshot in
+one pass before the first call.
+
+`PROGON_NO_SOURCE_STORE=1` (only the value `1`) sends the archive with `upload`, as
+to a VM without the store; nothing else changes, and the VM still fills its store
+from that archive.
+
+The archive goes up with `upload` on the same grant, and the run goes on as it would
+have, when the store's way fails in a way `upload` survives: no answer or one the
+client cannot read, the store refused or unusable, a content still missing after one
+more `source-ask` and `source-put`, a file of the snapshot changed since the manifest,
+or too little time left before the grant's activation deadline for the next call
+and the start of `upload` (the client counts that deadline from the sending of its
+calls, not from their answers). A `source-put` without an answer is followed by one
+`source-ask` with the same manifest: a tree it published is used as it is. What
+`upload` would not survive either (the grant expired, released or started, the
+snapshot refused or over the grant's disk budget, an outdated client, an interrupt)
+ends the run as `upload` would. The calls of the store's way take at most 780 s in
+all (`source-ask` 60 s, `source-put` 300 s each).
+
+The run's `state.json` records the way as `upload`: `{"via": "source_store",
+"manifest_files", "sent_files", "sent_bytes"}` (the snapshot's files, and the
+contents sent and their uncompressed bytes), or `{"via": "archive", "reason"}` with
+`reason` `no_feature`, `client_off`, the VM's own (`miss`, `manifest`, `ledger`,
+`line`, `promised`) or `fallback` with its `code` (the failure: an error code of the
+VM, `ssh_failed`, `call_timeout`, `bad_reply`, `client_changed`, `client_io`,
+`activation_deadline`). When a `source-put` and its check got no answer and `upload`
+then failed, the VM's diagnostics of the grant names how its tree was published,
+`{"via": "source_store"}` or `"archive"`, else `{"via": "unknown"}`.
+
 ## Where state is kept
 
 - `<home>/hosts/` — the record of each VM that did not answer (see "Unreachable VMs").

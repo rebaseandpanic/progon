@@ -1,0 +1,307 @@
+"""How a run's sources go up to its grant: through the VM's source store, or as the archive of `upload`.
+
+`prepare` reads the finished `src/` once: it writes the archive `upload` takes, byte for byte as `archive.pack` writes
+it, and the manifest of the same members (protocol §3 "Source store operations"). `send` then takes the source store
+when the grant's server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the
+manifest, `source-put` with the contents the store lacks. Whatever ends that way short of a published tree and that
+`upload` survives ends in `upload` of the archive on the same grant; what `upload` would not survive either (the
+grant ended or started, the tree refused, the client outdated, an interrupt) is raised as `upload` would raise it.
+
+The attempts are bounded: a `source-ask` takes at most 60 s and a `source-put` 300 s, one more pair only after
+`source_missing` or `source_mismatch`, one more `source-ask` after a `source-put` whose outcome is unknown: at most
+780 s in all, less than one `upload` may take. A call begins only while the grant's activation deadline, as the client
+estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for `upload`;
+otherwise `upload` goes at once, its archive already written.
+
+The run records the way in `state.json` as `upload`: {via: source_store | archive | unknown, reason, code,
+manifest_files, sent_files, sent_bytes} (client/README.md).
+"""
+
+import base64
+import gzip
+import hashlib
+import json
+import os
+import tarfile
+import tempfile
+
+from . import archive, links, server, store
+
+OFF = "PROGON_NO_SOURCE_STORE"  # `1` sends the archive with `upload`, whatever the server offers
+SOURCE_STORE = "source_store"
+ARCHIVE = "archive"
+UNKNOWN = "unknown"
+# The reasons of `via: archive` the client gives itself; the server's own (`miss`, `manifest`, `ledger`, `line`,
+# `promised`) are recorded as it answers them.
+NO_FEATURE = "no_feature"
+CLIENT_OFF = "client_off"
+FALLBACK = "fallback"  # the new way failed: `code` says how
+# The codes of a fallback the client gives itself.
+CLIENT_CHANGED = "client_changed"  # a file of src/ is no longer what the manifest says
+NO_TIME = "activation_deadline"  # too little left before the grant's activation deadline for the next call
+CLIENT_IO = "client_io"  # the contents to send could not be read from src/ or written into the run's directory
+MANIFEST_FORMAT = 1
+UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for `upload` to begin
+BUDGET_SECONDS = 780  # the most the calls of the new way take in all: 60 + 300 + 60 + 300 + 60
+# The codes `upload` would not survive either: raised as they are, never followed by `upload` (US-6).
+FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant",
+                   "invalid_credential", "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large",
+                   server.CLIENT_OUTDATED))
+AGAIN = ("source_missing", "source_mismatch")  # one more `source-ask` and `source-put` after these
+READ_CHUNK = 1 << 16
+
+
+class Prepared:
+    """The snapshot of `src/` as both ways send it: `archive` (the binary file holding the tar.gz of `upload`),
+    `manifest` (the gzip of its manifest), `files` (its regular files) and `contents` {sha256: (path parts, size)}."""
+
+    def __init__(self, src, archive_file, manifest, files, contents):
+        self.src = src
+        self.archive = archive_file
+        self.manifest = manifest
+        self.files = files
+        self.contents = contents
+
+
+class _Hashing:
+    """A reader of a member's bytes for the archive that takes their sha256 as they pass."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.source.read(size)
+        self.digest.update(data)
+        return data
+
+
+def _name(entry, key, text):
+    """`text` (a path or a link's text) in the manifest: `key` when it is UTF-8, else `key` + `b`, base64 of its
+    bytes."""
+    raw = os.fsencode(text)
+    try:
+        entry[key] = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        entry[key + "b"] = base64.b64encode(raw).decode("ascii")
+
+
+def prepare(src, output):
+    """Write the archive of the tree `src` to the binary file `output` as archive.pack writes it, and make its
+    manifest in the same pass: each member read once. Raises archive.ArchiveError as pack does."""
+    entries, contents, pending = [], {}, []
+
+    def member(info, source):
+        entry = {}
+        _name(entry, "p", info.name)
+        if info.type == tarfile.DIRTYPE:
+            entry["t"] = "d"
+        elif info.type == tarfile.SYMTYPE:
+            entry["t"] = "l"
+            _name(entry, "l", info.linkname)
+        else:
+            entry.update(t="f", s=info.size, x=bool(info.mode & 0o100))
+            source = _Hashing(source)
+            pending.append((entry, source, tuple(info.name.split("/"))))
+        entries.append(entry)
+        return source
+
+    def settle():
+        """The sha256 of the files the archive has read whole."""
+        for entry, source, parts in pending:
+            entry["h"] = source.digest.hexdigest()
+            contents.setdefault(entry["h"], (parts, entry["s"]))
+        pending.clear()
+
+    with tarfile.open(fileobj=output, mode="w:gz") as tar:
+        for info, source in archive.entries(src):
+            tar.addfile(info, member(info, source))
+            settle()
+    output.seek(0)
+    document = json.dumps({"format": MANIFEST_FORMAT, "entries": entries}, separators=(",", ":"), ensure_ascii=False)
+    manifest = gzip.compress(document.encode("utf-8"), mtime=0)
+    return Prepared(src, output, manifest, sum(1 for e in entries if e["t"] == "f"), contents)
+
+
+def choose(reply, env):
+    """(via, reason): `source_store` (reason None) when the grant's acquire named the feature and `env` does not turn
+    it off with `PROGON_NO_SOURCE_STORE=1`; else `archive` with `no_feature` or `client_off`."""
+    if SOURCE_STORE not in ((reply or {}).get("features") or ()):
+        return ARCHIVE, NO_FEATURE
+    if env.get(OFF) == "1":
+        return ARCHIVE, CLIENT_OFF
+    return SOURCE_STORE, None
+
+
+class _Fallback(Exception):
+    """The new way ended short of a published tree in a way `upload` survives: `reason` and `code` for the record."""
+
+    def __init__(self, reason, code=None):
+        super().__init__(code or reason)
+        self.reason = reason
+        self.code = code
+
+
+def _count(reply, key):
+    value = reply.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def send(grant, prepared, run_dir, interrupt=None, env=None):
+    """Send the sources to `grant` by the way `choose` takes, falling back to `upload` as the module says, and record
+    the way in the run's state. Returns the record; raises the ServerError of a step `upload` would not survive
+    either, or of `upload` itself, and Interrupted."""
+    via, reason = choose(getattr(grant, "reply", None), os.environ if env is None else env)
+    if via == ARCHIVE:
+        return _upload(grant, prepared, run_dir, interrupt, {"via": ARCHIVE, "reason": reason})
+    exchange = _Exchange(grant, prepared, run_dir, interrupt)
+    try:
+        record = exchange.run()
+    except _Fallback as fallback:
+        record = {"via": ARCHIVE, "reason": fallback.reason}
+        if fallback.code is not None:
+            record["code"] = fallback.code
+        return _upload(grant, prepared, run_dir, interrupt, record, unsure=exchange.unsure)
+    store.update_state(run_dir, upload=record)
+    return record
+
+
+def _upload(grant, prepared, run_dir, interrupt, record, unsure=False):
+    """`upload` of the archive. When it fails after a `source-put` whose outcome stayed unknown, the grant's
+    `diagnostics` says how its tree was published, if it was (`uploaded.via`), else the record says `unknown`."""
+    prepared.archive.seek(0)
+    try:
+        grant.upload(prepared.archive, interrupt=interrupt)
+    except server.ServerError:
+        if unsure:
+            store.update_state(run_dir, upload={"via": _published_via(grant)})
+        raise
+    store.update_state(run_dir, upload=record)
+    return record
+
+
+def _published_via(grant):
+    try:
+        reply = grant.diagnostics()
+    except server.ServerError:
+        return UNKNOWN
+    uploaded = reply.get("uploaded") if isinstance(reply, dict) else None
+    via = uploaded.get("via") if isinstance(uploaded, dict) else None
+    return via if via in (SOURCE_STORE, ARCHIVE) else UNKNOWN
+
+
+class _Exchange:
+    """One sending of the sources through the source store."""
+
+    def __init__(self, grant, prepared, run_dir, interrupt):
+        self.grant = grant
+        self.prepared = prepared
+        self.run_dir = run_dir
+        self.interrupt = interrupt
+        self.spent = 0  # the timeouts of the calls begun, in seconds
+        self.unsure = False  # a `source-put` ended without an answer: the tree may be published
+
+    def run(self):
+        again = True
+        while True:
+            reply = self._ask()
+            if reply.get("action") == "published":
+                return self._published(reply)
+            op, need = self._next(reply)
+            try:
+                answer = self._put(op, need)
+            except server.ServerError as exc:
+                if exc.code in FATAL:
+                    raise
+                if exc.transport:
+                    self.unsure = True
+                    return self._check(exc)
+                if exc.code in AGAIN and again:
+                    again = False
+                    continue
+                raise _Fallback(FALLBACK, exc.code) from None
+            self.unsure = False
+            return self._record(_count(answer, "sent_files"), _count(answer, "sent_bytes"))
+
+    def _record(self, sent_files, sent_bytes):
+        return {"via": SOURCE_STORE, "manifest_files": self.prepared.files, "sent_files": sent_files,
+                "sent_bytes": sent_bytes}
+
+    def _published(self, reply):
+        """The record of a tree `source-ask` answers as published: the counts of the operation that published it."""
+        self.unsure = False
+        return self._record(_count(reply, "sent_files"), _count(reply, "sent_bytes"))
+
+    def _next(self, reply):
+        """(op, need) of a reply to send for; raises _Fallback for `archive` or a reply the client cannot read."""
+        action = reply.get("action")
+        if action == "archive":
+            reason = reply.get("reason")
+            raise _Fallback(reason if isinstance(reason, str) and reason else FALLBACK,
+                            None if isinstance(reason, str) and reason else server.BAD_REPLY)
+        op = reply.get("op")
+        need = reply.get("need", []) if action == "need" else [] if action == "none" else None
+        if not isinstance(op, str) or not op or "\n" in op or not isinstance(need, list) \
+                or not all(isinstance(digest, str) and digest in self.prepared.contents for digest in need):
+            raise _Fallback(FALLBACK, server.BAD_REPLY)
+        return op, list(dict.fromkeys(need))
+
+    def _begin(self, command):
+        """Whether a call of `command` may begin: within the budget, and leaving its timeout and the entry of
+        `upload` before the activation deadline."""
+        timeout = server.TIMEOUTS[command]
+        deadline = self.grant.activation_deadline
+        if self.spent + timeout > BUDGET_SECONDS or deadline is None \
+                or deadline - self.grant.clock() < timeout + UPLOAD_ENTRY_SECONDS:
+            raise _Fallback(FALLBACK, NO_TIME)
+        self.spent += timeout
+
+    def _ask(self):
+        self._begin("source-ask")
+        try:
+            return self.grant.source_ask(self.prepared.manifest, interrupt=self.interrupt)
+        except server.ServerError as exc:
+            if exc.code in FATAL:
+                raise
+            raise _Fallback(FALLBACK, exc.code) from None
+
+    def _check(self, lost):
+        """After a `source-put` without an answer: one `source-ask` with the same manifest; `published` goes on with
+        its counts, anything else (or no answer) ends in `upload`."""
+        try:
+            reply = self._ask()
+        except _Fallback:
+            raise _Fallback(FALLBACK, lost.code) from None
+        if reply.get("action") != "published":
+            raise _Fallback(FALLBACK, lost.code)
+        return self._published(reply)
+
+    def _put(self, op, need):
+        with tempfile.TemporaryFile(dir=self.run_dir) as contents:
+            try:
+                self._contents(need, contents)
+            except OSError:  # src/ could not be read, or its copy not written (a full disk): the archive is ready
+                raise _Fallback(FALLBACK, CLIENT_IO) from None
+            contents.seek(0)
+            self._begin("source-put")
+            return self.grant.source_put(op, contents, interrupt=self.interrupt)
+
+    def _contents(self, need, output):
+        """The gzip tar of the contents `need` names, read from src/ and checked against their sha256 as they are
+        read; a file that changed since the manifest ends the new way (`client_changed`)."""
+        with tarfile.open(fileobj=output, mode="w:gz") as tar, links.Tree(self.prepared.src) as tree:
+            for digest in need:
+                parts, size = self.prepared.contents[digest]
+                try:
+                    fd = tree.open(parts)
+                except links.Changed:
+                    raise _Fallback(FALLBACK, CLIENT_CHANGED) from None
+                with os.fdopen(fd, "rb") as source:
+                    if os.fstat(source.fileno()).st_size != size:
+                        raise _Fallback(FALLBACK, CLIENT_CHANGED)
+                    member = tarfile.TarInfo(digest)
+                    member.size, member.mode, member.mtime = size, 0o600, 0
+                    reader = _Hashing(source)
+                    tar.addfile(member, reader)
+                    if reader.digest.hexdigest() != digest:
+                        raise _Fallback(FALLBACK, CLIENT_CHANGED)

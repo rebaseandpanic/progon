@@ -15,21 +15,19 @@ class ArchiveError(Exception):
     pass
 
 
-def pack(src, output):
-    """Write the tree `src` (directories, regular files and symlinks inside it) as tar.gz to the binary file
-    `output`.
+def entries(src):
+    """The members of the snapshot of the tree `src`, in the order `pack` writes them: (TarInfo, source), `source`
+    the open binary file of a regular member (read at most its `size` before the next member; closed then), else None.
 
     Each entry is read once, from its directory opened without following a link (links.Tree): a link's member holds
     the text that was read and checked, a file's member the type, size and bytes of one descriptor opened without
     following one. A link must stay inside `src` by its text and through every link on the way (links.resolve): the
-    tree as a whole is what the server gets.
+    tree as a whole is what the server gets. No tree: no members.
     """
     from . import links
     if not os.path.isdir(src):
-        # no tree: an archive of nothing, as before links were walked this way (os.walk of a missing directory)
-        tarfile.open(fileobj=output, mode="w:gz").close()
-        return
-    with tarfile.open(fileobj=output, mode="w:gz") as tar, links.Tree(src) as tree:
+        return  # no tree: an archive of nothing, as before links were walked this way (os.walk of a missing directory)
+    with links.Tree(src) as tree:
 
         def member(relative, info, kind):
             entry = tarfile.TarInfo(relative)
@@ -49,8 +47,8 @@ def pack(src, output):
                 relative = "/".join(path)
                 info = os.stat(name, dir_fd=tree.directory(parts), follow_symlinks=False)
                 if stat.S_ISDIR(info.st_mode):
-                    tar.addfile(member(relative, info, tarfile.DIRTYPE))
-                    walk(path)
+                    yield member(relative, info, tarfile.DIRTYPE), None
+                    yield from walk(path)
                 elif stat.S_ISLNK(info.st_mode):
                     try:
                         text = tree.readlink(path)
@@ -61,7 +59,7 @@ def pack(src, output):
                         raise ArchiveError("%s: a symlink can only point inside the tree" % relative)
                     entry = member(relative, info, tarfile.SYMTYPE)
                     entry.linkname = text
-                    tar.addfile(entry)
+                    yield entry, None
                 elif stat.S_ISREG(info.st_mode):
                     try:
                         handle = tree.open(path)
@@ -71,11 +69,19 @@ def pack(src, output):
                         opened = os.fstat(source.fileno())
                         entry = member(relative, opened, tarfile.REGTYPE)
                         entry.size = opened.st_size
-                        tar.addfile(entry, source)
+                        yield entry, source
                 else:
                     raise ArchiveError("%s: only directories, regular files and inner symlinks can be sent" % relative)
 
-        walk(())
+        yield from walk(())
+
+
+def pack(src, output):
+    """Write the tree `src` (directories, regular files and symlinks inside it) as tar.gz to the binary file
+    `output`, its members as `entries` gives them."""
+    with tarfile.open(fileobj=output, mode="w:gz") as tar:
+        for entry, source in entries(src):
+            tar.addfile(entry, source)
 
 
 def _member_path(name):

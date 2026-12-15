@@ -35,6 +35,8 @@ SWEEP_BUDGET_SECONDS = 60
 RELEASE_MIN_SECONDS = 15
 SETTLED_CODES = ("grant_released", "grant_expired", "unknown_grant")
 GRANT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+# The commands whose renewed deadline counts from their sending (Hold.observe).
+SENT_COUNTED = ("source-ask", "source-put")
 
 
 def _epoch(text):
@@ -154,7 +156,8 @@ class Hold:
 
     def observe(self, command, reply):
         """After a command of the grant answered: the VM's deadline moves (a start sets the lease; any other call
-        before it renews the activation deadline)."""
+        before it renews the activation deadline). The deadline a command of the source store renews counts from when
+        it was sent, not from its answer: the server may have renewed it at its entry."""
         if self.closed:
             return  # settled or owed: a later call of the grant (its diagnostics after the release) writes nothing
         lease = _epoch(reply.get("lease_deadline")) if command == "start" else None
@@ -163,7 +166,8 @@ class Hold:
         if self.record.get("lease"):
             expires = self.record["lease"]
         elif self.record.get("activation_span") is not None:
-            expires = int(self.now()) + self.record["activation_span"]
+            sent = getattr(self.grant, "sent", None) if command in SENT_COUNTED else None
+            expires = int(self.now() if sent is None else sent) + self.record["activation_span"]
         else:
             return
         if expires != self.record.get("expires"):

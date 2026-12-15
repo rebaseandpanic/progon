@@ -1,0 +1,541 @@
+"""How the sources go up (progon.sources): the archive and the manifest of one pass over src/, the choice of the way,
+the exchange of `source-ask` and `source-put` with its fallbacks to `upload`, the activation deadline the client
+keeps, and the run's record of the way (protocol §3 "Source store operations")."""
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from progon import archive, debts, server, sources, store
+from progon.server import ClientOutdated, Server, ServerError
+
+ROOT = "/srv/progon"
+REQUEST = {"owner": "agent", "request_key": "run-1", "project": "demo", "task": "progon unit run-1",
+           "cpu": 2, "memory_mib": 2048, "disk_mib": 4096}
+MTIME = 1700000000
+GZIP_MTIME = 1700000500
+SSH_DOWN = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out")
+UNREADABLE = (0, b"not a reply", b"")
+TIMEOUT = "timeout"
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def ok(**payload):
+    return (0, json.dumps(dict(payload, ok=True)).encode(), b"")
+
+
+def fail(code, exit_code=4, stream=False):
+    body = json.dumps({"ok": False, "error": {"code": code, "message": "m", "details": {}}}).encode()
+    return (exit_code, b"", body) if stream else (exit_code, body, b"")
+
+
+def activation(**payload):
+    """A reply of a command of the source store: every successful one carries the activation fields."""
+    return ok(activation_seconds=payload.pop("activation_seconds", 900),
+              activation_deadline="2026-12-15T10:00:00Z", **payload)
+
+
+class Clock:
+    def __init__(self, now=10000.0):
+        self.now = now
+
+    def time(self):
+        return self.now
+
+
+class Transport:
+    """Answers each command with its scripted steps in turn (the last one repeats): a reply, TIMEOUT, or a callable
+    of no arguments returning one. Records (command, stdin bytes, timeout)."""
+
+    def __init__(self, script):
+        self.script = {key: list(value) if isinstance(value, list) else [value] for key, value in script.items()}
+        self.calls = []
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        command = argv[2]
+        data = stdin if isinstance(stdin, bytes) else stdin.read() if stdin is not None else None
+        self.calls.append((command, data, timeout))
+        queue = self.script[command]
+        step = queue.pop(0) if len(queue) > 1 else queue[0]
+        if callable(step):
+            step = step()
+        if step == TIMEOUT:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return step
+
+    def commands(self):
+        return [command for command, _, _ in self.calls]
+
+    def data(self, command, index=-1):
+        return [data for name, data, _ in self.calls if name == command][index]
+
+
+def put_members(data):
+    """(token, op, [(name, bytes)]) of the stdin of a `source-put`."""
+    token, op, body = data.split(b"\n", 2)
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as tar:
+        members = [(member.name, tar.extractfile(member).read()) for member in tar]
+    return token, op, members
+
+
+# The reference src/: overlaid sources, the runner's folder with its history bundle, a baseline patch and mutation
+# state, a name that is not UTF-8, a link, an empty directory, owner execute bits.
+TREE = [
+    # (path bytes, kind, mode, content or link text)
+    (b".progon-run", "d", 0o755, None),
+    (b".progon-run/history.bundle", "f", 0o644, b"# v2 git bundle\n"),
+    (b".progon-run/runner.sh", "f", 0o700, b"#!/bin/sh\n# runner\n"),
+    (b".progon-run/since.patch", "f", 0o644, b"--- a/a.txt\n+++ b/a.txt\n"),
+    (b".progon-run/state", "d", 0o700, None),
+    (b".progon-run/state/mutants.json", "f", 0o600, b"{}\n"),
+    (b"a.txt", "f", 0o644, b"alpha\n"),
+    (b"bin", "d", 0o755, None),
+    (b"bin/run.sh", "f", 0o755, b"#!/bin/sh\necho run\n"),
+    (b"caf\xe9.txt", "f", 0o600, b"cafe\n"),
+    (b"empty", "d", 0o700, None),
+    (b"lib", "d", 0o755, None),
+    (b"lib/copy.py", "f", 0o644, b"x = 1\n"),  # the same content as util.py, from another source
+    (b"lib/util.py", "f", 0o640, b"x = 1\n"),
+    (b"link", "l", None, b"a.txt"),
+]
+
+
+def make_tree(src):
+    os.mkdir(src)
+    for path, kind, mode, content in TREE:
+        target = os.path.join(os.fsencode(src), path)
+        if kind == "d":
+            os.mkdir(target)
+        elif kind == "f":
+            with open(target, "wb") as handle:
+                handle.write(content)
+        else:
+            os.symlink(content, target)
+        if kind != "l":
+            os.chmod(target, mode)
+    for path, _, _, _ in reversed(TREE):  # children first: a directory's time is set after its entries are made
+        os.utime(os.path.join(os.fsencode(src), path), (MTIME, MTIME), follow_symlinks=False)
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+
+class PrepareTest(Case):  # row 66
+    """The manifest and the archive of one pass over src/ (US-4, ИНВ-1, ИНВ-9, D8)."""
+
+    def prepared(self):
+        make_tree(str(self.tmp / "src"))
+        output = io.BytesIO()
+        with mock.patch.object(gzip, "time", types.SimpleNamespace(time=lambda: GZIP_MTIME)):
+            prepared = sources.prepare(self.tmp / "src", output)
+        return prepared, output.getvalue()
+
+    def test_the_manifest_lists_each_member_as_the_archive_holds_it(self):
+        prepared, _ = self.prepared()
+        document = json.loads(gzip.decompress(prepared.manifest))
+        self.assertEqual(document["format"], 1)
+
+        def f(path, data, x=False):
+            return {"p": path, "t": "f", "h": sha(data), "s": len(data), "x": x}
+        self.assertEqual(document["entries"], [
+            {"p": ".progon-run", "t": "d"},
+            f(".progon-run/history.bundle", b"# v2 git bundle\n"),
+            f(".progon-run/runner.sh", b"#!/bin/sh\n# runner\n", x=True),
+            f(".progon-run/since.patch", b"--- a/a.txt\n+++ b/a.txt\n"),
+            {"p": ".progon-run/state", "t": "d"},
+            f(".progon-run/state/mutants.json", b"{}\n"),
+            f("a.txt", b"alpha\n"),
+            {"p": "bin", "t": "d"},
+            f("bin/run.sh", b"#!/bin/sh\necho run\n", x=True),
+            {"pb": "Y2Fm6S50eHQ=", "t": "f", "h": sha(b"cafe\n"), "s": 5, "x": False},
+            {"p": "empty", "t": "d"},
+            {"p": "lib", "t": "d"},
+            f("lib/copy.py", b"x = 1\n"),
+            f("lib/util.py", b"x = 1\n"),
+            {"p": "link", "t": "l", "l": "a.txt"},
+        ])
+        self.assertEqual(prepared.files, 9)
+
+    def test_the_archive_holds_the_members_pack_wrote_with_their_metadata(self):
+        _, data = self.prepared()
+        self.assertEqual(data[:4], b"\x1f\x8b\x08\x00")  # gzip, deflate, no file name
+        self.assertEqual(int.from_bytes(data[4:8], "little"), GZIP_MTIME)
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            members = [(m.name, m.type, m.mode, m.uid, m.gid, m.uname, m.gname, m.mtime, m.linkname,
+                        tar.extractfile(m).read() if m.isfile() else None) for m in tar]
+        d, f, l = tarfile.DIRTYPE, tarfile.REGTYPE, tarfile.SYMTYPE
+        self.assertEqual(members, [
+            (".progon-run", d, 0o755, 0, 0, "", "", MTIME, "", None),
+            (".progon-run/history.bundle", f, 0o644, 0, 0, "", "", MTIME, "", b"# v2 git bundle\n"),
+            (".progon-run/runner.sh", f, 0o700, 0, 0, "", "", MTIME, "", b"#!/bin/sh\n# runner\n"),
+            (".progon-run/since.patch", f, 0o644, 0, 0, "", "", MTIME, "", b"--- a/a.txt\n+++ b/a.txt\n"),
+            (".progon-run/state", d, 0o700, 0, 0, "", "", MTIME, "", None),
+            (".progon-run/state/mutants.json", f, 0o600, 0, 0, "", "", MTIME, "", b"{}\n"),
+            ("a.txt", f, 0o644, 0, 0, "", "", MTIME, "", b"alpha\n"),
+            ("bin", d, 0o755, 0, 0, "", "", MTIME, "", None),
+            ("bin/run.sh", f, 0o755, 0, 0, "", "", MTIME, "", b"#!/bin/sh\necho run\n"),
+            (os.fsdecode(b"caf\xe9.txt"), f, 0o600, 0, 0, "", "", MTIME, "", b"cafe\n"),
+            ("empty", d, 0o700, 0, 0, "", "", MTIME, "", None),
+            ("lib", d, 0o755, 0, 0, "", "", MTIME, "", None),
+            ("lib/copy.py", f, 0o644, 0, 0, "", "", MTIME, "", b"x = 1\n"),
+            ("lib/util.py", f, 0o640, 0, 0, "", "", MTIME, "", b"x = 1\n"),
+            ("link", l, 0o777, 0, 0, "", "", MTIME, "a.txt", None),
+        ])
+
+    def test_the_archive_is_byte_for_byte_the_one_pack_writes(self):
+        _, data = self.prepared()
+        packed = io.BytesIO()
+        with mock.patch.object(gzip, "time", types.SimpleNamespace(time=lambda: GZIP_MTIME)):
+            archive.pack(self.tmp / "src", packed)
+        self.assertEqual(data, packed.getvalue())
+
+
+class ChooseTest(unittest.TestCase):  # row 67
+    """The way the sources take (US-5, ИНВ-9)."""
+
+    def test_the_source_store_only_with_the_feature_and_without_the_switch(self):
+        offered = {"features": ["token_stdin", "source_store"]}
+        cases = [
+            ("no feature", {"features": ["token_stdin"]}, {}, ("archive", "no_feature")),
+            ("no features at all", {}, {}, ("archive", "no_feature")),
+            ("switched off", offered, {"PROGON_NO_SOURCE_STORE": "1"}, ("archive", "client_off")),
+            ("0", offered, {"PROGON_NO_SOURCE_STORE": "0"}, ("source_store", None)),
+            ("true", offered, {"PROGON_NO_SOURCE_STORE": "true"}, ("source_store", None)),
+            ("empty", offered, {"PROGON_NO_SOURCE_STORE": ""}, ("source_store", None)),
+            ("unset", offered, {}, ("source_store", None)),
+        ]
+        for label, reply, env, expected in cases:
+            with self.subTest(label):
+                self.assertEqual(sources.choose(reply, env), expected)
+
+
+FILES = {"a.txt": b"alpha\n", "b.txt": b"beta\n", "c.txt": b"alpha\n", "d/e.txt": b"echo\n"}
+FEATURES = ["token_stdin", "source_store"]
+
+
+class ExchangeCase(Case):
+    """A grant of a fake server on a clock the test moves, and src/ of four files (two with one content)."""
+
+    def setUp(self):
+        super().setUp()
+        self.src = self.tmp / "src"
+        for name, data in FILES.items():
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.run_dir = self.tmp / "run"
+        self.run_dir.mkdir()
+        self.clock = Clock()
+
+    def grant(self, script, features=FEATURES, activation_seconds=900, acquire=None):
+        acquired = ok(grant_id="g-1", token="tok", workdir=ROOT + "/runs/g-1",
+                      activation_deadline="2026-12-15T10:00:00Z", features=features,
+                      **({"activation_seconds": activation_seconds} if activation_seconds is not None else {}))
+        script = dict({"upload": ok(files=4, bytes=21), "diagnostics": ok(grant_id="g-1", events=[])}, **script)
+        self.transport = Transport(dict(script, acquire=acquire or acquired))
+        srv = Server(self.transport, "h1", ROOT, "vm1", clock=self.clock.time)
+        return srv.acquire(REQUEST)
+
+    def send(self, grant, env=None, between=None):
+        """(record, the archive's bytes) of one sending."""
+        tar = tempfile.TemporaryFile(dir=self.run_dir)
+        self.addCleanup(tar.close)
+        prepared = sources.prepare(self.src, tar)
+        data = prepared.archive.read()
+        prepared.archive.seek(0)
+        if between is not None:
+            between()
+        return sources.send(grant, prepared, self.run_dir, env={} if env is None else env), data
+
+    def recorded(self):
+        return store.read_state(self.run_dir).get("upload")
+
+    def assert_uploaded(self, data):
+        """`upload` went once, with the archive prepare wrote."""
+        self.assertEqual(self.transport.commands().count("upload"), 1)
+        self.assertEqual(self.transport.data("upload"), b"tok\n" + data)
+
+
+class ExchangeTest(ExchangeCase):  # row 68
+    """The new way: `source-ask`, then `source-put` with exactly what `need` names (US-1, US-2, SC-001, SC-002)."""
+
+    def test_the_put_sends_each_content_asked_for_once_in_its_order(self):
+        need = [sha(b"echo\n"), sha(b"alpha\n"), sha(b"echo\n")]  # a repeat in need is sent once
+        grant = self.grant({"source-ask": activation(action="need", op="0123456789abcdef", need=need,
+                                                     need_bytes=11),
+                            "source-put": activation(files=4, bytes=21, sent_files=2, sent_bytes=11)})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+        token, op, members = put_members(self.transport.data("source-put"))
+        self.assertEqual((token, op), (b"tok", b"0123456789abcdef"))
+        self.assertEqual(members, [(sha(b"echo\n"), b"echo\n"), (sha(b"alpha\n"), b"alpha\n")])
+        expected = {"via": "source_store", "manifest_files": 4, "sent_files": 2, "sent_bytes": 11}
+        self.assertEqual(record, expected)
+        self.assertEqual(self.recorded(), expected)
+
+    def test_the_manifest_goes_on_stdin_after_the_token(self):
+        grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
+                            "source-put": activation(files=4, bytes=21, sent_files=0, sent_bytes=0)})
+        tar = tempfile.TemporaryFile(dir=self.run_dir)
+        self.addCleanup(tar.close)
+        prepared = sources.prepare(self.src, tar)
+        sources.send(grant, prepared, self.run_dir, env={})
+        self.assertEqual(self.transport.data("source-ask"), b"tok\n" + prepared.manifest)
+
+    def test_nothing_needed_sends_an_empty_put(self):
+        grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
+                            "source-put": activation(files=4, bytes=21, sent_files=0, sent_bytes=0)})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+        self.assertEqual(put_members(self.transport.data("source-put"))[2], [])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 0, "sent_bytes": 0})
+
+    def test_a_tree_published_already_needs_no_put(self):
+        grant = self.grant({"source-ask": activation(action="published", files=4, bytes=21, sent_files=1,
+                                                     sent_bytes=5)})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 5})
+
+    def test_without_the_feature_or_with_the_switch_only_upload_goes(self):  # US-5
+        for label, features, env, reason in (("no feature", ["token_stdin"], {}, "no_feature"),
+                                             ("switch", FEATURES, {"PROGON_NO_SOURCE_STORE": "1"}, "client_off")):
+            with self.subTest(label):
+                grant = self.grant({}, features=features, activation_seconds=None)
+                record, data = self.send(grant, env=env)
+                self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": reason})
+                self.assertEqual(self.recorded(), record)
+
+
+NEED_ALPHA = activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\n")], need_bytes=6)
+PUT_DONE = activation(files=4, bytes=21, sent_files=1, sent_bytes=6)
+
+
+class FallbackTest(ExchangeCase):  # row 69
+    """What `upload` survives ends the new way in `upload` of the same archive on the same grant (US-6, SC-006,
+    ИНВ-4)."""
+
+    def test_each_survivable_failure_ends_in_upload_with_its_reason(self):
+        cases = [
+            # (label, script, the calls before upload, the record)
+            ("ask: ssh", {"source-ask": SSH_DOWN}, ["source-ask"], ("fallback", "ssh_failed")),
+            ("ask: timeout", {"source-ask": TIMEOUT}, ["source-ask"], ("fallback", "call_timeout")),
+            ("ask: unreadable", {"source-ask": UNREADABLE}, ["source-ask"], ("fallback", "bad_reply")),
+            ("ask: store unusable", {"source-ask": fail("source_store_unavailable", 12)}, ["source-ask"],
+             ("fallback", "source_store_unavailable")),
+            ("ask: store disabled", {"source-ask": fail("source_store_disabled")}, ["source-ask"],
+             ("fallback", "source_store_disabled")),
+            ("put: stale", {"source-ask": NEED_ALPHA, "source-put": fail("source_stale", stream=True)},
+             ["source-ask", "source-put"], ("fallback", "source_stale")),
+            ("put: store unusable", {"source-ask": NEED_ALPHA,
+                                     "source-put": fail("source_store_unavailable", 12, stream=True)},
+             ["source-ask", "source-put"], ("fallback", "source_store_unavailable")),
+        ]
+        cases += [("archive: " + reason, {"source-ask": activation(action="archive", reason=reason)}, ["source-ask"],
+                   (reason, None)) for reason in ("miss", "manifest", "ledger", "promised")]
+        cases += [("put: %s twice" % code, {"source-ask": NEED_ALPHA, "source-put": fail(code, stream=True)},
+                   ["source-ask", "source-put", "source-ask", "source-put"], ("fallback", code))
+                  for code in ("source_missing", "source_mismatch")]
+        for label, script, calls, (reason, code) in cases:
+            with self.subTest(label):
+                grant = self.grant(script)
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire"] + calls + ["upload"])
+                self.assert_uploaded(data)
+                expected = {"via": "archive", "reason": reason}
+                if code is not None:
+                    expected["code"] = code
+                self.assertEqual(record, expected)  # no counts of the attempt that failed
+                self.assertEqual(self.recorded(), expected)
+
+    def test_a_missing_content_once_is_sent_again_with_a_new_ask(self):
+        grant = self.grant({"source-ask": NEED_ALPHA,
+                            "source-put": [fail("source_missing", stream=True), PUT_DONE]})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask",
+                                                     "source-put"])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
+
+    def test_a_file_changed_after_the_manifest_ends_in_upload(self):
+        for label, data in (("same size", b"ALPHA\n"), ("another size", b"alpha!\n")):
+            with self.subTest(label):
+                grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+                record, archived = self.send(grant, between=lambda: (self.src / "a.txt").write_bytes(data))
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+                self.assert_uploaded(archived)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
+                (self.src / "a.txt").write_bytes(b"alpha\n")
+
+
+FATAL = ["grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant", "invalid_credential",
+         "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large", "client_outdated"]
+
+
+class FatalTest(ExchangeCase):  # row 70
+    """What `upload` would not survive either is raised, without `upload` (US-6, ИНВ-10)."""
+
+    def test_a_fatal_code_of_either_command_raises_it_without_upload(self):
+        for code in FATAL:
+            for where, script, calls in (
+                    ("ask", {"source-ask": fail(code, 3)}, ["source-ask"]),
+                    ("put", {"source-ask": NEED_ALPHA, "source-put": fail(code, 3, stream=True)},
+                     ["source-ask", "source-put"])):
+                with self.subTest(code=code, where=where):
+                    grant = self.grant(script)
+                    with self.assertRaises(ServerError) as caught:
+                        self.send(grant)
+                    self.assertEqual(caught.exception.code, code)
+                    if code == "client_outdated":
+                        self.assertIsInstance(caught.exception, ClientOutdated)
+                    self.assertEqual(self.transport.commands(), ["acquire"] + calls)
+                    self.assertIsNone(self.recorded())
+
+    def test_an_interrupt_stops_the_sending_without_upload(self):
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+
+        def interrupted(*arguments, **keywords):
+            raise server.Interrupted()
+        with mock.patch.object(self.transport, "run", interrupted), self.assertRaises(server.Interrupted):
+            self.send(grant)
+        self.assertIsNone(self.recorded())
+
+
+class LostAnswerTest(ExchangeCase):  # row 71
+    """A `source-put` whose outcome is unknown is followed by exactly one `source-ask` with the same manifest (US-6,
+    SC-006)."""
+
+    def test_a_published_tree_goes_on_with_its_counts(self):
+        for label, lost in (("ssh", SSH_DOWN), ("timeout", TIMEOUT), ("unreadable", UNREADABLE)):
+            with self.subTest(label):
+                published = activation(action="published", files=4, bytes=21, sent_files=1, sent_bytes=6)
+                grant = self.grant({"source-ask": [NEED_ALPHA, published], "source-put": lost})
+                record, _ = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask"])
+                asks = [data for name, data, _ in self.transport.calls if name == "source-ask"]
+                self.assertEqual(asks[0], asks[1])  # the same manifest
+                self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1,
+                                          "sent_bytes": 6})
+
+    def test_any_other_answer_of_the_check_ends_in_upload(self):
+        for label, check in (("need", NEED_ALPHA), ("none", activation(action="none", op="fedcba9876543210")),
+                             ("archive", activation(action="archive", reason="miss")),
+                             ("an error", fail("source_store_unavailable", 12)), ("no answer", SSH_DOWN)):
+            with self.subTest(label):
+                grant = self.grant({"source-ask": [NEED_ALPHA, check], "source-put": TIMEOUT})
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(),
+                                 ["acquire", "source-ask", "source-put", "source-ask", "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "call_timeout"})
+
+
+class BudgetTest(ExchangeCase):  # row 72
+    """The calls of the new way stay within 780 s (US-6, ОСТ-2-3)."""
+
+    def test_the_longest_way_takes_five_calls_within_the_budget(self):
+        grant = self.grant({"source-ask": [NEED_ALPHA, NEED_ALPHA, activation(action="none", op="0123456789abcdef")],
+                            "source-put": [fail("source_missing", stream=True), TIMEOUT]})
+        self.send(grant)
+        calls = [(name, timeout) for name, _, timeout in self.transport.calls if name.startswith("source-")]
+        self.assertEqual(calls, [("source-ask", 60), ("source-put", 300), ("source-ask", 60), ("source-put", 300),
+                                 ("source-ask", 60)])
+        self.assertLessEqual(sum(timeout for _, timeout in calls), 780)
+        self.assertEqual(self.transport.commands()[-1], "upload")
+        self.assertEqual((server.TIMEOUTS["source-ask"], server.TIMEOUTS["source-put"]), (60, 300))
+
+
+class DeadlineTest(ExchangeCase):  # row 73
+    """A call begins only while the deadline, counted from the sending of the last call that renewed it, leaves its
+    timeout and 60 s for `upload` (US-6 "Срок активации", ОСТ-2-3)."""
+
+    def slow(self, seconds, reply):
+        def answer():
+            self.clock.now += seconds
+            return reply
+        return answer
+
+    def test_the_deadline_counts_from_the_sending_of_the_acquire(self):
+        grant = self.grant({}, activation_seconds=400, acquire=self.slow(10, ok(
+            grant_id="g-1", token="tok", workdir=ROOT, activation_deadline="x", features=FEATURES,
+            activation_seconds=400)))
+        self.assertEqual(grant.activation_deadline, 10400)
+
+    def test_a_slow_answer_leaves_no_time_for_the_put(self):
+        replies = {"need": NEED_ALPHA, "none": activation(action="none", op="0123456789abcdef")}
+        for action, reply in replies.items():
+            for hold in (False, True):
+                for seconds, put in ((50, False), (30, True)):  # 400 - 50 < 300 + 60 <= 400 - 30
+                    with self.subTest(action=action, hold=hold, seconds=seconds):
+                        self.clock.now = 10000.0
+                        answered = list(reply)
+                        answered[1] = json.dumps(dict(json.loads(reply[1]), activation_seconds=400)).encode()
+                        grant = self.grant({"source-ask": self.slow(seconds, tuple(answered)),
+                                            "source-put": PUT_DONE}, activation_seconds=400)
+                        if hold:
+                            srv = types.SimpleNamespace(label="vm1", host="u@h1", root=ROOT)
+                            held = debts.Hold.open(self.tmp / ("home-%s-%d" % (action, seconds)), srv, grant,
+                                                   "r", "agent", now=self.clock.time)
+                            self.addCleanup(held.owe)
+                        record, _ = self.send(grant)
+                        if put:
+                            self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+                        else:
+                            self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+                            self.assertEqual(record, {"via": "archive", "reason": "fallback",
+                                                      "code": "activation_deadline"})
+
+    def test_no_ask_begins_without_its_time_and_the_entry_of_upload(self):
+        for seconds, asked in ((119, False), (120, True)):
+            with self.subTest(seconds=seconds):
+                grant = self.grant({"source-ask": activation(action="published", files=4, bytes=21, sent_files=0,
+                                                             sent_bytes=0)}, activation_seconds=seconds)
+                record, _ = self.send(grant)
+                if asked:
+                    self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+                else:
+                    self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+                    self.assertEqual(record["code"], "activation_deadline")
+
+
+class RecordAfterLostAnswersTest(ExchangeCase):  # row 74
+    """When the put's and the check's answers are lost and `upload` fails, the grant's diagnostics names the way its
+    tree was published; without it, `unknown` (ОСТ-2-6, US-8)."""
+
+    def test_the_record_takes_the_way_from_diagnostics(self):
+        cases = [
+            ("published by the put", ok(grant_id="g-1", uploaded={"via": "source_store", "files": 4}), "source_store"),
+            ("no field", ok(grant_id="g-1", events=[]), "unknown"),
+            ("no answer", SSH_DOWN, "unknown"),
+        ]
+        for label, diagnostics, via in cases:
+            with self.subTest(label):
+                grant = self.grant({"source-ask": [NEED_ALPHA, SSH_DOWN], "source-put": SSH_DOWN,
+                                    "upload": fail("upload_refused", 12, stream=True), "diagnostics": diagnostics})
+                with self.assertRaises(ServerError) as caught:
+                    self.send(grant)
+                self.assertEqual(caught.exception.code, "upload_refused")
+                self.assertEqual(self.transport.commands(),
+                                 ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
+                self.assertEqual(self.recorded(), {"via": via})
+
+
+if __name__ == "__main__":
+    unittest.main()

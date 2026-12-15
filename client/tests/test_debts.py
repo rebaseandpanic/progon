@@ -535,6 +535,26 @@ class ReleaseDebtTest(DebtCase):
         hold.observe("diagnostics", {})  # after the release: nothing is written back
         self.assertEqual(self.record("g-e")["expires"], 3600)
 
+    def test_a_source_store_call_renews_the_expiry_from_its_sending(self):  # row 75
+        now = [1000]
+
+        def call(command, args, **keywords):  # an answer 50 s after the sending
+            now[0] += 50
+            return {"ok": True, "action": "none", "op": "0123456789abcdef"}
+        srv = types.SimpleNamespace(label="vm1", host="u@h1", root=ROOT, call=call, clock=lambda: now[0])
+        grant = server.Grant(srv, "g-s", "tok-s", {"activation_deadline": "1970-01-01T00:21:40Z"})  # 1300: span 300
+        hold = debts.Hold.open(self.home, srv, grant, "r", "agent", now=lambda: now[0])
+        self.addCleanup(hold.owe)
+        for command, send in (("source-ask", lambda: grant.source_ask(b"m")),
+                              ("source-put", lambda: grant.source_put("0123456789abcdef", io.BytesIO(b"")))):
+            with self.subTest(command):
+                sent = now[0]
+                send()
+                self.assertEqual(self.record("g-s")["expires"], sent + 300)  # not the answer's moment + 300
+        now[0] = 2000
+        hold.observe("upload", {})  # upload as before: from the answer
+        self.assertEqual(self.record("g-s")["expires"], 2300)
+
     def test_an_owed_record_is_not_rewritten_by_the_calls_after_the_release(self):
         # start got no answer: no lease, so a later call would move the activation-based expiry
         ticks = iter(range(1_800_000_000, 1_800_000_000 + 10_000, 7))

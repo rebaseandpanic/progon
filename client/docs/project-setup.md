@@ -487,7 +487,7 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   same key (whatever room the VM shows: the grant it made is the one it gives back); a grant the silent VM may
   hold is released or expires;
 - snapshots the sources when the run starts, before it asks for a grant: an edit made while the run waits is not in
-  it;
+  it; a VM with the source store gets only the files it lacks (`PROGON_NO_SOURCE_STORE=1` sends the whole archive);
 - one short summary: verdict, counters, failed tests with place and cause, and what was tested,
   `source: <commit>[ + uncommitted changes]` (also in `progon show <run>` and `progon status <run>`);
 - `progon status <run>` — live progress, with `no progress for Nm` once nothing has changed for 5 minutes (in a

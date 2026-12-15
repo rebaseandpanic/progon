@@ -80,7 +80,7 @@ CONNECT_TIMEOUT = 10
 # Local limits of one call, in seconds: the server bounds its own work, these only end a hung connection.
 TIMEOUTS = {"hello": 60, "status": 60, "acquire": 120, "image": 1800, "upload": 900, "secret": 60, "start": 180,
             "live": 60, "stop": 90, "results": 900, "diagnostics": 60, "release": 600, "report": 10, "stats": 15,
-            "image-build": 900}
+            "image-build": 900, "source-ask": 60, "source-put": 300}
 # An `image-build --poll --seconds S` waits up to S on the server: its call may take that long and this much more.
 IMAGE_BUILD_POLL_SLACK = 20
 IMAGE_BUILD_POLL_MAX = 25  # the longest S the server takes
@@ -209,6 +209,12 @@ def scp_host(host):
 
 TOKEN_STDIN = "token_stdin"  # the feature of a server that reads the grant token from stdin (protocol §3)
 REPORT = "report"  # the feature of a server that takes the client's outcome of a grant (protocol §3 `report`)
+# The feature of a server that takes the sources through its source store: `source-ask` and `source-put` (protocol §3
+# "Source store operations"); its acquire then also answers `activation_seconds`.
+SOURCE_STORE = "source_store"
+# The grant's calls that move its activation deadline before `start` (protocol §2): a deadline the client keeps itself
+# counts from the moment the last of them that answered was sent.
+REFRESHING = ("image", "image-build", "upload", "secret", "source-ask", "source-put")
 STATS = "stats"  # the feature of a server that answers `stats` (protocol §3)
 COUNTERS = ("passed", "failed", "skipped", "other")  # the test counters `report` takes, each optional
 
@@ -369,8 +375,9 @@ def _json_object(raw):
 class Server:
     """One VM's progon-server."""
 
-    def __init__(self, transport, host, root, label, log=None, memory=None):
+    def __init__(self, transport, host, root, label, log=None, memory=None, clock=time.time):
         self.transport = transport
+        self.clock = clock  # the wall clock of the moments calls are sent, which a grant's deadline counts from
         self.host = host
         self.root = root.rstrip("/")
         self.label = label
@@ -461,6 +468,7 @@ class Server:
         return self.call("stats", args, timeout=timeout, interrupt=interrupt)
 
     def acquire(self, request):
+        sent = self.clock()
         reply = self.call("acquire", ["--owner", request["owner"], "--request-key", request["request_key"],
                                       "--project", request["project"], "--task", request["task"],
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
@@ -470,7 +478,17 @@ class Server:
             # No usable grant in the reply: as for no reply, the VM may hold one, which the choice reclaims.
             raise self._failed("acquire", ServerError(self.label, "acquire", BAD_REPLY,
                                                       "the reply names no grant_id and token"))
-        return Grant(self, reply["grant_id"], reply["token"], reply)
+        grant = Grant(self, reply["grant_id"], reply["token"], reply)
+        grant.refreshed = sent
+        return grant
+
+
+def _activation_seconds(reply):
+    """The `activation_seconds` of a reply, a positive whole number; None when it has none."""
+    value = reply.get("activation_seconds")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return None
+    return value
 
 
 def utc_moment(epoch):
@@ -494,6 +512,20 @@ class Grant:
         self.reply = reply or {}
         self.observer = None  # observer(command, reply) after each command that answered: the release debt
         self.debt = None  # its release debt (progon.debts), while it has one
+        self.clock = getattr(server, "clock", time.time)
+        self.sent = None  # when the last call of the grant was sent (self.clock)
+        # When the last call that moves the activation deadline and answered was sent: from the acquire's sending on
+        # (Server.acquire); None when unknown (a grant made from a stored record).
+        self.refreshed = None
+        self.activation_seconds = _activation_seconds(self.reply)  # the span each refreshing call gives, when known
+
+    @property
+    def activation_deadline(self):
+        """The client's own, conservative estimate of the grant's activation deadline (its clock): the sending of the
+        last refreshing call that answered plus the span; None when either is unknown."""
+        if self.refreshed is None or self.activation_seconds is None:
+            return None
+        return self.refreshed + self.activation_seconds
 
     def _call(self, command, args=(), observe=True, **kwargs):
         if TOKEN_STDIN in (self.reply.get("features") or ()):
@@ -505,7 +537,13 @@ class Grant:
             credential = ["--grant", self.grant_id, "--token-stdin"]
         else:
             credential = ["--grant", self.grant_id, "--token", self.token]
+        sent = self.sent = self.clock()
         reply = self.server.call(command, [*credential, *args], **kwargs)
+        if command in REFRESHING:
+            self.refreshed = sent
+            span = _activation_seconds(reply if isinstance(reply, dict) else {})
+            if span is not None:
+                self.activation_seconds = span
         if observe and self.observer is not None:
             try:
                 self.observer(command, reply if isinstance(reply, dict) else {})
@@ -554,6 +592,16 @@ class Grant:
     def upload(self, archive, interrupt=None):
         """`archive` is a binary file holding the tar.gz of the sources."""
         return self._call("upload", stdin=archive, interrupt=interrupt)
+
+    def source_ask(self, manifest, interrupt=None):
+        """`source-ask`: `manifest` (bytes) is the gzip of the tree's manifest (protocol §3 "Source store operations").
+        The reply's `action` says what is next."""
+        return self._call("source-ask", stdin=manifest, interrupt=interrupt)
+
+    def source_put(self, op, contents, interrupt=None):
+        """`source-put`: the line `op` of the last `source-ask`, then `contents`, a binary file holding the gzip tar of
+        the contents its `need` asked for, each named by its sha256."""
+        return self._call("source-put", stdin=Prefixed(op.encode() + b"\n", contents), interrupt=interrupt)
 
     def secret(self, kind, data):
         """Store a secret (`kind` netrc) for the run; `data` (bytes) goes on stdin, never on the command line."""

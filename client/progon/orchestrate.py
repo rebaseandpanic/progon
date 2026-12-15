@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, images, memory, model, policy,
-               reach, retention, script, server, state, store)
+               reach, retention, script, server, sources, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -1079,9 +1079,9 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         if interrupted():
             raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
         with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
-            archive.pack(run_dir / "src", tar)
-            tar.seek(0)
-            grant.upload(tar, interrupt=interrupted)
+            # the archive and the manifest of the finished src/, before the first call: a fallback to upload waits for
+            # nothing (progon.sources)
+            sources.send(grant, sources.prepare(run_dir / "src", tar), run_dir, interrupt=interrupted)
         if netrc is not None:
             grant.secret("netrc", netrc)
         if interrupted():
