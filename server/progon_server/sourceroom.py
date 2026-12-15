@@ -105,6 +105,21 @@ def store_on(ctx, fs=None):
         return False
 
 
+def store_place(ctx):
+    """Where the source store's filesystem is measured: the store, or the nearest directory above its configured
+    path that is there (a store not made yet is made on that filesystem); the root when no path is configured."""
+    found = sourcestore.check(ctx.config, ctx.root)
+    if isinstance(found, Path):
+        return found
+    configured = sourcestore.configured_path(ctx.config)
+    if configured is None:
+        return Path(ctx.root)
+    place = Path(os.path.abspath(configured))
+    while not os.path.isdir(place) and place.parent != place:
+        place = place.parent
+    return place
+
+
 def entry_applies(ctx, grant):
     """Whether `upload` of the grant makes its room first and writes its sources evicting when short (`ensure`,
     `Room`): only with the source store on the root's filesystem, or a claim of the grant on it. Otherwise the upload
@@ -122,27 +137,29 @@ def entry_applies(ctx, grant):
 @contextlib.contextmanager
 def reserve_write(ctx, gid, op, need_bytes, need_inodes):
     """Reserve a write of `need_bytes` and `need_inodes` into the source store for operation `op` of grant `gid`,
-    for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space must
-    stay at the line after the write (diskledger.line_strict, the root's reserve in it); short, one eviction of what
-    no pin holds, then Refused `line` if still short. The record of the write (`source-writes/`) holds its room for
-    the other writers and admissions until the block ends."""
+    for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space of
+    the store's own filesystem (which need not be the root's) must stay at the line there after the write
+    (diskledger.line_strict, the root's reserve in it); short, one eviction of what no pin holds, then Refused
+    `line` if still short. The record of the write (`source-writes/`, on that filesystem) holds its room for the
+    other writers and admissions until the block ends. `ledger.lock` is held through that one eviction."""
     path = _ledger(ctx)
     if path is None:
         raise Refused(LEDGER)
-    fs = ctx.device(ctx.root)
+    place = store_place(ctx)
+    fs = ctx.device(place)
     with _ledger_lock(ctx, path):
         try:
-            entries = diskledger.strict_entries(ctx.config, ctx.root, fs, lives(ctx))
+            entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
             raise Refused(LEDGER, {"why": exc.reason}) from None
         line_bytes, line_inodes = diskledger.line_strict(entries, fs, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
-        free_bytes, free_inodes = measure(ctx)
+        free_bytes, free_inodes = measure(ctx, place)
         short_bytes = line_bytes + need_bytes - free_bytes
         short_inodes = line_inodes + need_inodes - free_inodes
         if short_bytes > 0 or short_inodes > 0:
             with contextlib.suppress(ProgonError):
                 sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes))
-            free_bytes, free_inodes = measure(ctx)
+            free_bytes, free_inodes = measure(ctx, place)
             if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
                 raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
                                      "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})

@@ -111,11 +111,11 @@ class StrictEntriesTest(unittest.TestCase):
 
     def unavailable(self, config=None):
         with self.assertRaises(diskledger.Unavailable) as caught:
-            diskledger.strict_entries(config or self.config, self.root, self.fs)
+            diskledger.strict_entries(config or self.config, self.root)
         return caught.exception.reason
 
     def test_a_complete_ledger_gives_every_live_record(self):
-        entries = diskledger.strict_entries(self.config, self.root, self.fs)
+        entries = diskledger.strict_entries(self.config, self.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [self.gid])
         self.assertEqual((entries.claims, entries.source_claims, entries.writes), ([], [], []))
 
@@ -128,7 +128,7 @@ class StrictEntriesTest(unittest.TestCase):
             mark.unlink()
         else:
             mark.write_bytes(kept)
-        diskledger.strict_entries(self.config, self.root, self.fs)
+        diskledger.strict_entries(self.config, self.root)
         self.assertEqual(self.unavailable(SimpleNamespace(image_store=str(self.store.parent / "absent"))), "missing")
         shutil.rmtree(self.store / "reserves")
         self.assertEqual(self.unavailable(), "missing")
@@ -174,7 +174,7 @@ class StrictEntriesTest(unittest.TestCase):
         diskledger.reserve_path(self.store, self.root, self.gid).unlink()
         self.assertEqual(self.unavailable(), "separate")
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
-        self.assertEqual(diskledger.strict_entries(self.config, self.root, self.fs).reserves, [])
+        self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
 
 
 class StrictLineTest(LedgerCase):
@@ -185,7 +185,7 @@ class StrictLineTest(LedgerCase):
         diskledger.ensure_directories(self.store)
 
     def entries(self, lives=None):
-        return diskledger.strict_entries(self.config, self.roots[0], self.fs, lives)
+        return diskledger.strict_entries(self.config, self.roots[0], lives)
 
     def records(self, gid, fs, claimed, source, source_inodes, write, write_inodes, op="op1", pid=None, marker=True):
         root = self.roots[1]

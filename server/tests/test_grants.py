@@ -729,13 +729,12 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         force_remove(site.image_store)  # no ledger and no image store bound
         grant = site.grant()
         conf = config.load(site.root)
-        fs = os.stat(site.root).st_dev
-        entries = diskledger.strict_entries(conf, site.root, fs)
+        entries = diskledger.strict_entries(conf, site.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
         for directory in diskledger.DIRECTORIES:
             self.assertTrue((site.image_store / directory).is_dir(), directory)
         site.ok(site.call("release", *site.cred(grant)))
-        self.assertEqual(diskledger.strict_entries(conf, site.root, fs).reserves, [])
+        self.assertEqual(diskledger.strict_entries(conf, site.root).reserves, [])
 
 
 class DeadlineTest(unittest.TestCase):

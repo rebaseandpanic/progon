@@ -950,9 +950,11 @@ smaller by what it freed as measured.
 Every write into the source store (making it, an operation's record, its `incoming/` directory, its pins, each file
 received or copied into it) is reserved first, under `ledger.lock`: the ledger must be complete (the image store
 usable; its directory and `reserves/` there; every directory and record readable, each record with its fields; every
-live grant of the root with its reserve: otherwise the root keeps a separate ledger), else nothing is written. The
-free space after the write must stay at `max(L, P)` bytes, `L` the larger of the preparation floor (5 GiB) and the
-root's `reserve.disk_mib`, plus the unused part of every live reserve on `fs`, every live claim of either pool there
+live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger), else
+nothing is written. The free space of the store's own filesystem (which need not be the root's; for a store not made
+yet, that of the nearest directory above its path) after the write must stay at `max(L, P)` bytes, `L` the larger of
+the preparation floor (5 GiB) and the root's `reserve.disk_mib`, plus the unused part of every live reserve on that
+filesystem, every live claim of either pool there
 and every live write there, and `P` the largest threshold of the ordinary preparation steps of a live grant there
 (the floor plus its whole budget, a grant of the previous version's root too); and the free inodes at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked

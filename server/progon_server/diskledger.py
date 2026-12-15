@@ -382,11 +382,12 @@ def _strict(directory, kind, required):
     return found
 
 
-def strict_entries(config, root, fs, lives=None):
+def strict_entries(config, root, lives=None):
     """Every live record, for a write into the source store: Unavailable unless the ledger is complete (protocol §4
     "Source store room"): the image store is usable, the ledger and its `reserves/` are there, every directory reads,
-    every record reads and has its fields, and every live grant of `root` on `fs` has its reserve (a root that
-    publishes elsewhere keeps a separate ledger)."""
+    every record reads and has its fields, and every live grant of `root` has its reserve, whatever filesystem the
+    reserve is on (a root that publishes elsewhere keeps a separate ledger). Which filesystem a record counts on is
+    the line's business (line_strict), not the ledger's completeness."""
     path = store_path(config)
     if path is None:
         raise Unavailable("no_store")
@@ -396,13 +397,12 @@ def strict_entries(config, root, fs, lives=None):
                       _strict(path / SOURCE_CLAIMS, SOURCE_CLAIMS, False),
                       [document for document in _strict(path / SOURCE_WRITES, SOURCE_WRITES, False)
                        if _writer_lives(document, lives)])
-    published = {document["grant_id"] for document in entries.reserves if document["fs"] == fs}
     try:
         grants = store.list_grants(root)
     except (OSError, ProgonError):  # a grant record that cannot be read: what it holds cannot be known
         raise Unavailable("grants", store.grants_dir(root)) from None
     for grant in grants:
-        if grant.get("state") in store.TERMINAL_STATES or grant.get("grant_id") in published:
+        if grant.get("state") in store.TERMINAL_STATES or reserve_path(path, root, grant["grant_id"]).exists():
             continue
         if store.open_path(root, grant["grant_id"]).exists():
             raise Unavailable("separate", reserve_path(path, root, grant["grant_id"]))
