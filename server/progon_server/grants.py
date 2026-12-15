@@ -16,7 +16,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from . import admission, diskledger, drain, history, imagestore, store, tree
+from . import admission, diskledger, drain, history, imagestore, store, tree, waits
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -30,8 +30,8 @@ STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
 # learns from `status` (or `hello`) before it asks; `pool_status`, the reply of `status` carries `now`, `host` and
-# `grants`.
-FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status")
+# `grants`; `wait_announce`, `status` takes the `--wait-*` arguments and carries `waiting` and `waiting_incomplete`.
+FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce")
 MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -129,7 +129,15 @@ def _budget(cpu, memory_mib, disk_mib):
 
 def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build=False, repository=None):
     """`repository`: where the run's sources come from, as the client names it; kept in the record, never part of
-    the request's fingerprint, so a replay with or without it answers as its grant does."""
+    the request's fingerprint, so a replay with or without it answers as its grant does. Once the grant is given (a
+    new one or a replay), the wait announcement of its request key on this root is withdrawn, outside every lock of
+    admission; a withdrawal that fails changes nothing of the answer (the announcement expires)."""
+    result = _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build, repository)
+    waits.withdraw(ctx, owner, request_key_hash(owner, request_key))
+    return result
+
+
+def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build, repository):
     validate_text("owner", owner)
     validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
     validate_text("project", project)
@@ -614,8 +622,16 @@ def require_state(grant, *states):
 
 # ---- status and diagnostics ---------------------------------------------------
 
-def status(ctx, owner):
+def status(ctx, owner, wait=None):
+    """`wait`: the `--wait-*` arguments of the call ({name: text or None}, waits.ARGUMENTS), an announcement of the
+    caller's wait for quota or its withdrawal, done before the snapshot; checked before anything is written."""
     validate_text("owner", owner)
+    request = waits.validate(wait or {})
+    forced_incomplete = False
+    if request is not None and request[0] == "announce":
+        forced_incomplete = waits.announce(ctx, owner, request[1])
+    elif request is not None:
+        waits.withdraw(ctx, owner, request[1])
     from . import release  # release depends on this module
     spawned = _snapshot_stale(ctx, ctx.now())
     if spawned:
@@ -629,9 +645,11 @@ def status(ctx, owner):
     now = ctx.now()  # one moment for the answer: `now`, the room and the deadlines of `grants` are counted on it
     live = [g for g in grants if not is_terminal(g)]
     pool = pool_grants(ctx, live, now)
-    if not spawned and any(entry["overdue"] for entry in pool):
-        # A grant past its deadline is expired by a gc pass only; on a root nobody acquires on, nothing else starts
-        # one. Started here, not waited for: this answer shows the grant as overdue, a later one no more.
+    waiting, waiting_incomplete, waits_at_limit = waits.listing(ctx, now)
+    if not spawned and (waits_at_limit or any(entry["overdue"] for entry in pool)):
+        # A grant past its deadline is expired, and expired announcements are swept, by a gc pass only; on a root
+        # nobody acquires on, nothing else starts one. Started here, not waited for: this answer shows the grant as
+        # overdue and the announcements as they are, a later one no more.
         (ctx.spawn_gc or release.spawn_gc)(ctx)
     own = [{
         "grant_id": g["grant_id"], "project": g["project"], "repository": g.get("repository"), "task": g["task"],
@@ -648,7 +666,8 @@ def status(ctx, owner):
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx),
             # the capabilities that need no config, as `hello` names them: what the client may send to `acquire`
             "features": list(FEATURES),
-            "now": store.iso(now), "host": admission.host_load(ctx, sample), "grants": pool}
+            "now": store.iso(now), "host": admission.host_load(ctx, sample), "grants": pool,
+            "waiting": waiting, "waiting_incomplete": waiting_incomplete or forced_incomplete}
 
 
 def pool_grants(ctx, live, now):

@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 from . import (PROTOCOL, config, drain, grants, history, imagestage, release, runs, server_version, sourceops, stats,
-               store)
+               store, waits)
 from .errors import EXIT_CREDENTIAL, ProgonError, from_component
 
 CLIENT_PATH = Path("dist") / "progon.pyz"
@@ -65,6 +65,8 @@ def build_parser():
     clear.add_argument("--job", required=True)
     status = commands.add_parser("status", parents=[common])
     status.add_argument("--owner", required=True)
+    for name in waits.ARGUMENTS:  # an announcement of the caller's wait for quota, or its withdrawal (protocol §3)
+        status.add_argument("--wait-" + name.replace("_", "-"), dest="wait_" + name)
     acquire = commands.add_parser("acquire", parents=[common])
     for name in ("--owner", "--request-key", "--project", "--task"):
         acquire.add_argument(name, required=True)
@@ -232,7 +234,7 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "preparation-clear":
         return ctx.preparation.clear(ctx.root, args.job)
     if command == "status":
-        return grants.status(ctx, args.owner)
+        return grants.status(ctx, args.owner, {name: getattr(args, "wait_" + name) for name in waits.ARGUMENTS})
     if command == "stats":
         return stats.command(ctx, args.since, args.base, args.full)
     if command == "acquire":

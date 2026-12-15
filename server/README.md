@@ -24,6 +24,14 @@ project, repository, kind of run, state, whether past a deadline, the request ke
 the run's timeout; never the task, a token, the spec or a path). A server that gives them names `pool_status` in
 `features` (protocol §3).
 
+A client waiting for quota announces its wait through `status` (`--wait-*`, protocol §3), and `status` shows every
+announcement of the root that has not expired as `waiting` (owner, project, kind of run, the request key's hash, the
+budget, when the wait began and how long it has lasted), with `waiting_incomplete` when some may be missing. They
+live in `state/waits/` (protocol §2), one per owner and request key, at most 1024 on a root and each for at most
+300 s; the client withdraws its own, `acquire` withdraws the one of the grant it returns, and `gc` sweeps the expired
+ones. They reserve nothing and never change admission. A server that takes them names `wait_announce` in
+`features`.
+
 `scripts/build-pyz.sh` builds `dist/progon-server.pyz`. `scripts/install.sh HOST ROOT
 SERVER_TOML [CLIENT_PYZ [SERVER_PYZ]]` installs it (default: `progon-server.pyz` next to
 the script, else `dist/`) with the client pyz (default: `../client/dist/progon.pyz`) and a local `server.toml` into a root on a VM,

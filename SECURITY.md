@@ -227,7 +227,12 @@ trusted users, not a determined attacker with a shell on the VM.
   the window. `status` is behind the same boundary: whoever can run it on the
   VM sees the owner, project, repository, kind of run and requested resources
   of every live grant of the root, never its task, token, spec, environment or
-  paths.
+  paths, and the wait announcements of clients waiting for quota there
+  (`state/waits/`, mode 0700, its files 0600): owner, project, kind of run,
+  requested resources and how long each has waited, of the request only its
+  key's hash, never the key or the task. Any owner can announce a wait through
+  `status`; a root holds at most 1024 announcements, each for at most 300 s,
+  and they reserve nothing and never change admission.
 
 ## Reporting a vulnerability
 

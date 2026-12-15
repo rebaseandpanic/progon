@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 from . import (diskledger, grants, history, hostimage, imagestage, preparation, sourceops, sourceroom, sourcestore,
-               store, tree)
+               store, tree, waits)
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -567,6 +567,10 @@ def gc(ctx):
         except Exception as exc:
             pending.append({"grant_id": gid, "code": _as_error(exc).code})
     _sweep_stages(ctx)
+    try:
+        waits.sweep(ctx, now)  # the expired wait announcements (protocol §2 `state/waits/`)
+    except Exception:  # left to the next pass: the pass's answer does not change
+        pass
     removed_months = []
     try:
         history.require_enabled(ctx.root)
