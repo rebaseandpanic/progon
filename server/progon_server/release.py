@@ -27,7 +27,8 @@ import stat
 import sys
 from pathlib import Path
 
-from . import diskledger, grants, history, hostimage, imagestage, preparation, sourceops, store, tree
+from . import (diskledger, grants, history, hostimage, imagestage, preparation, sourceops, sourceroom, sourcestore,
+               store, tree)
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -580,7 +581,7 @@ def gc(ctx):
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
-            "image_store": _gc_image_store(ctx, now)}
+            "image_store": _gc_image_store(ctx, now), "source_store": _gc_source_store(ctx)}
 
 
 def _sweep_stages(ctx):
@@ -617,6 +618,17 @@ def _gc_image_store(ctx, now):
         return {"error": exc.reason}
     except (OSError, ValueError, ProgonError):
         return {"error": "image_store_unavailable"}
+
+
+def _gc_source_store(ctx):
+    """The pass over the source store the roots of this user share (sourcestore.gc), by this root's keep time and
+    ceiling, whether it enables the store or not: None without one, {unusable} for a path that is not one."""
+    with contextlib.suppress(OSError, ValueError, ProgonError):
+        sourceroom.sweep_writes(ctx)  # before the store's lock: ledger.lock is never taken under it
+    try:
+        return sourcestore.gc(ctx, ctx.config.source_keep_seconds, ctx.config.source_store_max_bytes)
+    except (OSError, ProgonError):
+        return {"unusable": "unavailable"}
 
 
 def _sync_history(ctx, gid, errors):

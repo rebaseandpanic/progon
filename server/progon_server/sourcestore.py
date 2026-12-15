@@ -923,6 +923,134 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted):
     return Evicted(freed_bytes, len(chosen))
 
 
+def gc(ctx, keep_seconds, max_bytes):
+    """The store's pass of `gc` (protocol §3 `gc`), by this root's `keep_seconds` and `max_bytes` (0: no ceiling),
+    whether the root enables the store or not: None when the path is absent, {"unusable": reason} when it is not a
+    store (nothing in it touched), else what it removed. Under the lock, in order: the pins of dead operations; the
+    leftovers of operations that are over (dead, and their writer is not alive): `incoming/`, `quarantine/` and the
+    record; unpinned contents unused for longer than `keep_seconds`; then, while the blocks of the whole store exceed
+    `max_bytes`, the least recently used unpinned contents; what pressure evicted since the last pass
+    (`evicted.json`, read and set to 0); the estimate counted again. A store left with nothing and unused for longer
+    than `keep_seconds` (`last_use`) is removed."""
+    found = check(ctx.config, ctx.root)
+    if isinstance(found, Absent):
+        return None
+    if isinstance(found, Unusable):
+        return {"unusable": found.reason}
+    path = found
+    now = ctx.now()
+    removed = {"expired": _tally(), "cap": _tally(), "pressure": _tally(), "leftovers": _tally()}
+    with _guard(path), _locked(ctx, path):
+        _drop_dead_pins(ctx, path)
+        # A full disk is when the pass is needed most: nothing is made before the removals. The estimate is put aside
+        # instead of `busy` (a pass that dies meanwhile leaves none, and the next reader counts it again) and counted
+        # again at the end.
+        _forget_estimate(ctx, path)
+        _remove_leftovers(ctx, path, removed["leftovers"])
+        unpinned = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
+        kept = []
+        for used, sha, info in unpinned:
+            if now - used > keep_seconds:
+                _remove_content(path, sha, info, removed["expired"])
+            else:
+                kept.append((used, sha, info))
+        held = _blocks(path)
+        for _, sha, info in kept:
+            if not max_bytes or held <= max_bytes:
+                break
+            _remove_content(path, sha, info, removed["cap"])
+            held -= _size(info)
+        evicted = imagestore.read_json(path / "evicted.json")
+        removed["pressure"].update(files=_count(evicted, "files"), bytes=_count(evicted, "bytes"))
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path / "evicted.json")  # read once: no file counts 0, and its removal takes no room
+        with _room_allowing():
+            _recount(ctx, path)
+        held = _blocks(path)
+        gone = _empty_and_unused(path, now, keep_seconds)
+        if gone:
+            target = path.with_name("%s.gone-%s" % (path.name, secrets.token_hex(6)))
+            os.rename(path, target)
+    if gone:
+        tree.remove(target)
+    return {"removed": removed, "bytes_held": 0 if gone else held, "removed_empty_store": gone}
+
+
+def _tally():
+    return {"files": 0, "bytes": 0}
+
+
+def _remove_content(path, sha, info, tally):
+    os.unlink(object_path(path, sha))
+    tally["files"] += 1
+    tally["bytes"] += _size(info)
+
+
+def _blocks(path):
+    """The blocks of everything in the store, each inode once."""
+    seen, total = set(), 0
+    for base, directories, files in os.walk(path):
+        for entry in directories + files:
+            info = _lstat(Path(base) / entry)
+            if info is None or (info.st_dev, info.st_ino) in seen:
+                continue
+            seen.add((info.st_dev, info.st_ino))
+            total += _size(info)
+    return total
+
+
+def _over(ctx, record):
+    """Whether an operation is over for good: dead, and its writer not alive."""
+    if not isinstance(record, dict):
+        return record is None  # no record: nothing names its files; an unreadable one is kept
+    return _dead(ctx, record) and not _lives(ctx, record.get("pid"), record.get("start_ticks"))
+
+
+def _remove_leftovers(ctx, path, tally):
+    """Under the lock: `incoming/`, `quarantine/`, pins and the record of every operation that is over."""
+    names = set(_names(path / "incoming"))
+    names.update(entry[:-len(".json")] for entry in _names(path / "ops") if entry.endswith(".json"))
+    quarantined = {}
+    for entry in _names(path / "quarantine"):
+        quarantined.setdefault(entry.rsplit("-", 1)[0], []).append(entry)
+    names.update(quarantined)
+    for name in sorted(names):
+        if NAME_PATTERN.fullmatch(name) is None or not _over(ctx, _read_op(path, name)):
+            continue
+        for directory in (path / "incoming" / name,):
+            if os.path.lexists(directory):
+                _count_tree(directory, tally)
+                tree.remove(directory)
+        for entry in quarantined.get(name, []):
+            _count_tree(path / "quarantine" / entry, tally)
+            os.unlink(path / "quarantine" / entry)
+        _unpin(ctx, path, name)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(_op_path(path, name))
+
+
+def _count_tree(top, tally):
+    if not os.path.isdir(top) or os.path.islink(top):
+        info = _lstat(top)
+        if info is not None:
+            tally["files"] += 1
+            tally["bytes"] += _size(info)
+        return
+    for base, _, files in os.walk(top):
+        for entry in files:
+            info = _lstat(Path(base) / entry)
+            if info is not None:
+                tally["files"] += 1
+                tally["bytes"] += _size(info)
+
+
+def _empty_and_unused(path, now, keep_seconds):
+    if _objects(path) or any(_names(path / directory) for directory in ("pins", "ops", "incoming", "quarantine")):
+        return False
+    info = _lstat(path / "last_use")
+    return info is None or now - info.st_mtime > keep_seconds
+
+
 def recount(ctx):
     """Count the estimate again from `objects/` and write it; returns it."""
     path = _usable(ctx)

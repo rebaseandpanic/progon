@@ -408,6 +408,32 @@ Drain, admission bookkeeping and the preparation lock belong to
 one root: a second root on the same VM (a staging one) has its own, but shares the
 host's capacity and Docker daemon, so for maintenance of the whole VM drain every root.
 
+### The source store
+
+The source store needs no service and no cron: every `gc` pass of every root of a server
+that knows it cleans it, whether the root enables it or not (`server/docs/protocol.md`
+§3 `gc`, key `source_store`). A pass runs after each `acquire` and, while the image store's
+snapshot is stale, with `status`.
+
+- **An idle VM.** With no `acquire` and no `status` no pass runs. Run one by hand, as the
+  server's SSH user: `progon-server --root <root> gc`.
+- **Equal values.** Give `source_keep_seconds` and `source_store_max_bytes` the same
+  values on every root that names the same `source_store`: each root's pass applies its
+  own, so the stricter one acts.
+- **Turning it off.** Set `source_store_enabled = false` on every root. No root adds to the
+  store any more; one `source_keep_seconds` after its last use (default a day) the first
+  `gc` pass of any root removes its contents and then the store itself. A store that holds
+  anything is never removed whole.
+- **Changing the path.** The server keeps no former paths: once `source_store` changes,
+  nothing cleans the former directory. Set the new path on every root of the server user,
+  wait until no grant acquired before the change is live (`progon-server --root <root>
+  status --owner <owner>` on each root, or drain), then remove the former directory by hand
+  (`rm -rf <former source_store>`).
+- **Before a rollback.** A server older than the source store does not know it, and its
+  `gc` leaves it as it is. Before the last root of the server user goes back to such a
+  server, drain the roots until they are empty, then remove the store by hand
+  (`rm -rf <source_store>`).
+
 ### Rollback
 
 A server older than project images (its `acquire` names no `image_build` feature) builds none:

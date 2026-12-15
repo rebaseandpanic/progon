@@ -18,6 +18,7 @@ store's data.
 
 import contextlib
 import errno
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -93,6 +94,29 @@ def _ledger(ctx):
 
 def _ledger_lock(ctx, path):
     return imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep)
+
+
+def sweep_writes(ctx):
+    """Remove the write records (`source-writes/`) whose write is over for good: its grant's open marker gone, or its
+    writer not alive. Under `ledger.lock`; a record that cannot be read or removed is left to the next pass."""
+    path = _ledger(ctx)
+    if path is None or not (path / diskledger.SOURCE_WRITES).is_dir():
+        return
+    with _ledger_lock(ctx, path):
+        for name in os.listdir(path / diskledger.SOURCE_WRITES):
+            target = path / diskledger.SOURCE_WRITES / name
+            try:
+                document = json.loads(target.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(document, dict):
+                continue
+            marker, pid = document.get("marker_path"), document.get("pid")
+            if (isinstance(marker, str) and os.path.lexists(marker)
+                    and (pid is None or sourcestore.process_lives(ctx, pid, document.get("start_ticks")))):
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(target)
 
 
 def store_on(ctx, fs=None):
