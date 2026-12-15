@@ -8,11 +8,14 @@ import fcntl
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon_server import history, store, waits
@@ -174,6 +177,8 @@ class ArgumentsTest(unittest.TestCase):
         code, document, _ = self.site.call("status", "--owner", owner, *arguments)
         self.assertEqual((code, document["error"]["code"], document["error"]["details"].get("field")),
                          (2, "invalid_arguments", field))
+        self.assertIsInstance(document["error"]["message"], str)
+        self.assertTrue(document["error"]["message"])
         self.assertEqual(contents(self.site), self.before)
 
     def test_an_incomplete_mixed_or_out_of_bounds_announcement_is_refused_and_writes_or_removes_nothing(self):
@@ -185,7 +190,8 @@ class ArgumentsTest(unittest.TestCase):
         cases.append(("wait_withdraw", wait_arguments(dict(ANNOUNCEMENT, key_hash=h("kept"), withdraw=h("kept")))))
         for name, value in (("key_hash", "A" * 64), ("key_hash", "a" * 63), ("kind", ""), ("kind", "k" * 65),
                             ("kind", "u\x01nit"), ("cpu", "0"), ("cpu", "-1"), ("cpu", "nan"), ("cpu", "inf"),
-                            ("memory_mib", "5"), ("disk_mib", "0"), ("seconds", "-1"), ("seconds", str(2 ** 31)),
+                            ("cpu", "abc"), ("memory_mib", "5"), ("disk_mib", "0"), ("disk_mib", "+1"),
+                            ("seconds", "-1"), ("seconds", str(2 ** 31)),
                             ("ttl", "0"), ("ttl", "301"), ("seconds", "1e3"), ("memory_mib", "+512"), ("ttl", "+5"),
                             ("project", "p" * 129), ("project", "")):
             cases.append(("wait_" + name, wait_arguments(dict(ANNOUNCEMENT, **{name: value}))))
@@ -206,6 +212,7 @@ class ArgumentsTest(unittest.TestCase):
                 code, document = announce(self.site, key_hash=key, **{name: value})
                 self.assertEqual(code, 0, document)
                 self.assertTrue(pair(self.site, key_hash=key).exists())
+                self.assertIn(("alice", key), entries(document))  # valid as written: listed too
 
 
 class StoreTest(unittest.TestCase):
@@ -217,6 +224,9 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(announce(site, owner="bob", key_hash=h("one"))[0], 0)
         self.assertEqual(announce(site, key_hash=h("two"))[0], 0)
         self.assertEqual(len(pair_files(site)), 3)
+        # protocol §2: named by the sha256 of `owner \0 request key hash`, in a directory of mode 0700
+        self.assertIn(hashlib.sha256(b"alice\0" + h("one").encode()).hexdigest() + ".json", pair_files(site))
+        self.assertEqual(stat.S_IMODE(os.lstat(directory(site)).st_mode), 0o700)
         stored = json.loads(pair(site, key_hash=h("one")).read_text())
         self.assertEqual(set(stored), STORED_KEYS)
         self.assertEqual((stored["started_at"], stored["expires_at"]), (store.iso(START - 20), store.iso(START + 310)))
@@ -227,6 +237,7 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((mine["project"], mine["kind"], mine["cpu"], mine["memory_mib"], mine["disk_mib"],
                           mine["started_at"], mine["expires_at"], mine["waited_seconds"]),
                          ("demo", "unit", 2.0, 2048, 1024, store.iso(START - 20), store.iso(START + 310), 30))
+        self.assertEqual(found[("alice", h("two"))]["waited_seconds"], 0)  # announced at 0 s, seen at that moment
 
 
 class WriteMomentTest(unittest.TestCase):
@@ -289,6 +300,7 @@ class LimitTest(unittest.TestCase):
         site = Site(self)
         site.spawned = []  # the pass a root at the limit starts is only recorded
         lay(site, 1023)
+        self.assertFalse(observe(site)["waiting_incomplete"])  # one place left: not at the limit
         code, document = announce(site, key_hash=h("last"))  # the 1024th file: taken, and the root is at the limit
         self.assertEqual((code, document["waiting_incomplete"]), (0, True))
         self.assertTrue(pair(site, key_hash=h("last")).exists())
@@ -326,6 +338,7 @@ class IncompleteTest(unittest.TestCase):
         lay(site, 1024)
         code, document = announce(site, key_hash=h("refused"))
         self.assertEqual((code, document["waiting_incomplete"]), (0, True))
+        self.assertEqual(stat.S_IMODE(os.lstat(waits.refused_path(site.root)).st_mode), 0o600)  # protocol §2
         site.ok(site.call("gc"))  # below the limit again
         self.assertEqual(pair_files(site), [])
         marked = os.stat(waits.refused_path(site.root)).st_mtime
@@ -335,6 +348,15 @@ class IncompleteTest(unittest.TestCase):
             with self.subTest(seconds=seconds):
                 site.clock.now = marked + seconds
                 self.assertIs(observe(site)["waiting_incomplete"], expected)
+
+    def test_a_directory_that_cannot_be_listed_is_incomplete_and_starts_no_pass(self):
+        site = Site(self)
+        site.spawned = []
+        directory(site).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory(site).write_text("")  # `state/waits` a file: nothing can be listed
+        document = observe(site)
+        self.assertEqual((document["waiting"], document["waiting_incomplete"]), ([], True))
+        self.assertEqual(site.spawned, [])  # not known to be at the limit: no gc pass
 
     def test_a_mark_that_cannot_be_read_is_incomplete(self):
         site = Site(self)
@@ -555,11 +577,27 @@ class SweepTest(unittest.TestCase):
         (folder / "expired.json").write_text(json.dumps(record("a", h("a"), START - 1)))
         (folder / "invalid.json").write_text("{")
         (folder / "live.json").write_text(json.dumps(record("b", h("b"), START + 60)))
+        (folder / "due.json").write_text(json.dumps(record("c", h("c"), START)))  # expires at the pass's start
+        (folder / "0-dir.json").mkdir()  # cannot be read or removed: the pass goes on past it
+        for number in range(20):
+            (folder / ("expired-%02d.json" % number)).write_text(json.dumps(record("d", h("d-%d" % number),
+                                                                                   START - 1)))
         for name, age in (("old.json.tmp-aaaa", 301), ("young.json.tmp-bbbb", 10)):
             (folder / name).write_text("{")
             os.utime(folder / name, (START - age, START - age))
         site.ok(site.call("gc"))
-        self.assertEqual(sorted(os.listdir(folder)), ["live.json", "lock", "young.json.tmp-bbbb"])
+        self.assertEqual(sorted(os.listdir(folder)), ["0-dir.json", "live.json", "lock", "young.json.tmp-bbbb"])
+
+    def test_a_link_in_place_of_the_directory_is_neither_read_nor_swept(self):
+        site = Site(self)
+        target = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (target / "live.json").write_text(json.dumps(record("b", h("b"), START + 60)))
+        (target / "expired.json").write_text(json.dumps(record("a", h("a"), START - 1)))
+        directory(site).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory(site).symlink_to(target, target_is_directory=True)
+        self.assertEqual(observe(site)["waiting"], [])
+        site.ok(site.call("gc"))
+        self.assertEqual(sorted(os.listdir(target)), ["expired.json", "live.json"])
 
     def test_a_pair_replaced_while_the_pass_waits_for_the_lock_stays(self):
         for pads in (0, 1023):
@@ -634,9 +672,21 @@ class OldClientTest(unittest.TestCase):
         announce(site, owner="bob")
         folder = directory(site)
         (folder / "broken.json").write_text("{")
-        (folder / "folder.json").mkdir()
+        (folder / "0-folder.json").mkdir()  # before every hex name: what follows it is still read
         (folder / "partial.json").write_text(json.dumps({"v": 1, "owner": "x"}))
-        self.assertEqual(set(entries(observe(site))), {("bob", ANNOUNCEMENT["key_hash"])})
+        (folder / "bytes.json").write_bytes(b"\xff\xfe")  # not UTF-8
+        os.mkfifo(folder / "fifo.json")  # opened without blocking: no writer ever comes
+        outside = Path(self.enterContext(tempfile.TemporaryDirectory())) / "outside.json"  # a valid live record
+        outside.write_text(json.dumps(record("mallory", h("mallory"), START + 600)))
+        (folder / "link.json").symlink_to(outside)  # not a regular file of `state/waits/`
+        for number, (field, value) in enumerate((("cpu", 0), ("memory_mib", 5), ("memory_mib", True),
+                                                 ("disk_mib", 0), ("started_at", None))):
+            owner = "eve-%d" % number  # live, with one field out of its bounds
+            (folder / ("%s.json" % owner)).write_text(json.dumps(dict(record(owner, h(owner), START + 600),
+                                                                      **{field: value})))
+        code, document, _ = site.call_in_thread("status", "--owner", "observer").result(30)
+        self.assertEqual(code, 0, document)
+        self.assertEqual(set(entries(document)), {("bob", ANNOUNCEMENT["key_hash"])})
 
 
 class ContinuityTest(unittest.TestCase):
