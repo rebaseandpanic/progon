@@ -886,6 +886,35 @@ class ImageStepSourceTest(SourceRoomCase):
             free(fs, "/step/path", 5 * MIB, evicting)
         self.assertEqual(calls, [(ctx, "g" * 32, fs, "/step/path", 5 * MIB, evicting)])
 
+    def test_a_file_written_through_the_room_asks_its_blocks_and_takes_even_one_byte(self):
+        base = Path(tempfile.mkdtemp(prefix="progon-room-file-")).resolve()
+        self.addCleanup(shutil.rmtree, base, True)
+        asked = []
+
+        def write(fd, block):
+            view = memoryview(block)
+            while view:
+                view = view[os.write(fd, view):]
+        room = SimpleNamespace(prepare=lambda size, inodes: asked.append((size, inodes)), run=lambda call: call(),
+                               write=write)
+        repotree._write_file_with_room(base / "one", io.BytesIO(b"x"), 1, 0o644, room)
+        self.assertEqual(((base / "one").read_bytes(), asked), (b"x", [(repotree.blocks(1) + repotree.BLOCK, 1)]))
+        name = "t" * 250
+        with self.assertRaises(ProgonError) as caught:
+            repotree._write_file_with_room(base / name, io.BytesIO(b"ab"), 5, 0o644, room)
+        self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_archive", {"entry": name[:200]}))
+
+    def test_settling_takes_an_inode_freed_without_a_byte_off_the_claim(self):
+        site = self.make_site()
+        self.make_store(site)
+        ctx = self.ctx(site)
+        fs = ctx.device(ctx.root)
+        gid = site.grant(key="claimer", disk="1")["grant_id"]
+        diskledger.source_claim(site.image_store, site.root, gid, fs, MIB, 3)
+        sourceroom._settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, 0, 1)
+        document = json.loads(diskledger.source_claim_path(site.image_store, site.root, gid).read_text())
+        self.assertEqual((document["bytes"], document["inodes"]), (MIB, 2))
+
     def test_without_an_image_store_bound_to_a_daemon_no_image_is_evicted(self):
         site = self.make_site()
         ctx = self.ctx(site)
