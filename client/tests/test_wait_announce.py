@@ -639,7 +639,7 @@ class HostFake(FakeServer):
 
 
 WAITING_SPEC = dict(BASE_SPEC, quota_wait_seconds=600)
-POLLED_LINE = re.compile(r"^\s*\| <time> vm\d+ status: ")
+EXCERPT_LINE = re.compile(r"^\s*\| ")  # a line of the calls log a summary quotes
 
 
 class RunTest(OutcomeCase):
@@ -653,18 +653,11 @@ class RunTest(OutcomeCase):
                         images=images, on_withdraw=on_withdraw)
 
     def steady(self, events):
-        """The run's lines with each round's `status` lines in VM order: the VMs are polled at once, so the order in
-        which their answers are logged is not the run's."""
-        lines, polled = [], []
-        for line in self.lines(events) + [None]:
-            if line is not None and POLLED_LINE.match(line):
-                polled.append(line)
-                continue
-            lines += sorted(polled)
-            polled = []
-            if line is not None:
-                lines.append(line)
-        return lines
+        """The run's lines without the excerpt of its calls log (`  | <time> vm1 status: ok`, a run of equal lines
+        folded to `<line>  ×N` and the lines kept within a budget): the VMs are polled at once, so the order in
+        which their answers are logged, and with it what the excerpt shows, is not the run's. A run's own lines
+        are compared whole."""
+        return [line for line in self.lines(events) if not EXCERPT_LINE.match(line)]
 
     def waited(self, events):
         [report] = self.reports(events)
@@ -722,6 +715,8 @@ class RunTest(OutcomeCase):
         code, events, _, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25), fake=fake)
         self.assertEqual((code, self.steady(events), self.reports(events)),
                          (control_code, self.steady(control), []))
+        for lines in (self.lines(events), self.lines(control)):  # the refusal quotes the calls log in both
+            self.assertTrue(any(EXCERPT_LINE.match(line) for line in lines), lines)
         self.assertEqual(sorted(name for name, _, _ in fake.withdrawals), ["h1", "h2"])
         self.assertEqual([kind for _, kind in fake.calls][-2:], ["withdraw", "withdraw"])
 
