@@ -702,6 +702,16 @@ class YouTest(unittest.TestCase):
             self.assertNotIn(name, raw)
         self.assertNotIn("grants", short)
 
+    def test_the_short_document_names_the_20_repositories_with_the_most_grants_and_sums_the_rest(self):
+        site = StatsSite(self)
+        names = ["r%02d" % n for n in range(21)]  # "r20" sorts last but has the most grants
+        lines = [with_outcome(grant_line(GID % n, repository=name), "GREEN") for n, name in enumerate(names)]
+        lines += [with_outcome(grant_line(GID % (100 + n), repository="r20"), "GREEN") for n in range(2)]
+        document = json.loads(short_bytes(build(site, lines)))
+        self.assertEqual([(item["repository"], item["grants"]) for item in document["repositories"]["items"]],
+                         [("r20", 3)] + [("r%02d" % n, 1) for n in range(19)])
+        self.assertEqual((document["repositories"]["rest"], document["repositories"]["truncated"]), (1, True))
+
     def test_100_projects_of_128_and_repositories_of_256_ascii_characters_fit_64_kib_and_wide_names_come_whole(self):
         for letter in ("a", '"', "\U0001F600"):  # plain, written as two characters each, wide
             with self.subTest(letter=letter):
