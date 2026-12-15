@@ -29,6 +29,15 @@ RECORDS = [  # (the record, the line it shows as)
     ({"via": "source_store", "manifest_files": 9, "sent_files": 0, "sent_bytes": 0},
      "upload: source store, 9 files, 0 sent (0 B)"),
     ({"via": "archive"}, "upload: archive"),
+    # what is no count is left out as one the record lacks: true is not 1, a text or a negative number no count
+    ({"via": "source_store", "manifest_files": True, "sent_files": -1, "sent_bytes": 5}, "upload: source store"),
+    ({"via": "source_store", "manifest_files": "9", "sent_files": 2, "sent_bytes": False},
+     "upload: source store, 2 sent"),
+    # bytes below 1 KiB as bytes, from 1 KiB on as the run cache writes sizes
+    ({"via": "source_store", "manifest_files": 9, "sent_files": 1, "sent_bytes": 1023},
+     "upload: source store, 9 files, 1 sent (1023 B)"),
+    ({"via": "source_store", "manifest_files": 9, "sent_files": 1, "sent_bytes": 1024},
+     "upload: source store, 9 files, 1 sent (1 KiB)"),
 ]
 # The summary a run without a context shows as written (tests.test_acceptance.Runs, `with_context=False`).
 SUMMARY = "progon demo mutation: GREEN\nsurvived 0\n"
@@ -98,6 +107,17 @@ class ShowUploadLineTest(ShowUploadCase):
                     self.assertEqual((code, err), (0, ""))
                     self.assertEqual(json.loads(out), dict(json.loads(report), upload=upload))
                     self.assertEqual((run_dir / "report.json").read_bytes(), report)
+
+
+    def test_a_field_that_is_no_record_shows_as_none(self):
+        # a state.json whose `upload` is not an object (edited, or written by no client): show as without the field
+        for upload in ("archive", ["source_store"], 3):
+            with self.subTest(upload=upload):
+                self.record(self.plain, upload)
+                self.assertEqual(self.output("show", "demo-p"), (0, SUMMARY, ""))
+                code, out, err = self.output("show", "demo-p", "--json")
+                self.assertEqual((code, err), (0, ""))
+                self.assertEqual(json.loads(out), json.loads((self.plain / "report.json").read_text()))
 
 
 class ShowWithoutUploadTest(ShowUploadCase):
