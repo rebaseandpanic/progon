@@ -280,6 +280,9 @@ class AskAndPutTest(SourceOpsCase):
             "absolute link": [("out", "symlink", "/etc/passwd")],
             "hard link": [("a.txt", "file", b"a"), ("b.txt", "hardlink", "a.txt")],
             "through a link": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
+            "a file named as the tree": [(".", "file", b"x")],
+            "the tree, then a parent": [(".", "dir", None), ("../escape.txt", "file", b"x")],
+            "the tree as a link": [("./", "symlink", "elsewhere")],
         }
         type_codes = {"hardlink": "h"}
         for label, entries in cases.items():
@@ -290,6 +293,14 @@ class AskAndPutTest(SourceOpsCase):
                 self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
                 self.assertIn(document["error"]["code"], ("unsafe_archive", "unsafe_path"))
                 self.nothing_begun()
+        # a link in place of a directory fails as the writer's unlink of the directory does in upload
+        in_place = [("dir", "dir", None), ("dir", "symlink", "x")]
+        code, document, _ = self.ask(in_place)
+        expected, expected_document, _ = self.upload_tree(in_place)
+        self.assertNotEqual(code, 0)
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                         (expected, expected_document["error"]["code"], expected_document["error"]["details"]))
+        self.nothing_begun()
         with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
             many = [("f%d.txt" % n, "file", b"%d" % n) for n in range(6)]
             code, document, _ = self.ask(many)
@@ -313,6 +324,10 @@ class AskAndPutTest(SourceOpsCase):
         self.assertEqual((answer["action"], answer["need_bytes"]), ("need", limit))
         with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
             self.assertIn(self.asked(many[:5])["action"], ("need", "none"))  # as many members as the limit: taken
+        # the tree's own entry, `.` or `./`, is passed over before and among the others
+        itself = [(".", "dir", None), ("a.txt", "file", b"a\n"), ("./", "dir", None), ("sub", "dir", None)]
+        answer = self.asked(itself)
+        self.assertEqual((answer["action"], answer["need"]), ("need", [sha(b"a\n")]))
 
     def test_each_field_of_a_manifest_entry_is_checked_and_a_name_or_link_may_come_in_base64(self):
         good = {"p": "a.txt", "t": "f", "h": "1" * 64, "s": 1, "x": False}
@@ -341,6 +356,7 @@ class AskAndPutTest(SourceOpsCase):
         self.assertEqual(sourceops.MANIFEST_LIMIT, 64 * MIB)
         for label, raw in (("not gzip", b"plain bytes"), ("not json", gzip.compress(b"{nope")),
                            ("other format", manifest(None, {"format": 2, "entries": []})),
+                           ("bytes after the gzip", manifest([("a.txt", "file", b"a\n")]) + b"x"),
                            ("no fields", manifest(None, {"format": 1, "entries": [{"p": "a", "t": "f"}]})),
                            ("two sizes", manifest(None, {"format": 1, "entries": [
                                {"p": "a", "t": "f", "h": "1" * 64, "s": 1, "x": False},
@@ -374,11 +390,86 @@ class AskAndPutTest(SourceOpsCase):
             self.assertLess(max(consumed), len(raw) // 2)  # the reading stopped at the limit
             entries = [("a.txt", "file", b"a\n")]
             fits = {"format": 1, "entries": json.loads(gzip.decompress(manifest(entries)))["entries"]}
-            fits["pad"] = "p" * (limit - len(json.dumps(fits)) - len(', "pad": ""') - 8)
-            self.assertLess(len(json.dumps(fits)), limit)
-            self.assertGreater(len(json.dumps(fits)), limit - 64)
+            fits["pad"] = ""
+            fits["pad"] = "p" * (limit - len(json.dumps(fits)))
+            self.assertEqual(len(json.dumps(fits)), limit)  # exactly the limit: taken
             answer = self.site.ok(self.ask(raw=manifest(None, fits)))
-        self.assertEqual(answer["action"], "need")
+            self.assertEqual(answer["action"], "need")
+            fits["pad"] += "p"  # one byte past it: the archive
+            answer = self.site.ok(self.ask(raw=manifest(None, fits)))
+            self.assertEqual((answer["action"], answer["reason"]), ("archive", "manifest"))
+
+    def test_a_manifest_read_in_small_pieces_is_taken_whole_and_kept_as_sent(self):
+        entries = [("a.txt", "file", b"a\n"), ("sub", "dir", None), ("sub/b.txt", "file", b"b\n")]
+        with mock.patch.object(sourceops, "READ_CHUNK", 16):
+            _, put = self.send(entries)  # the put reads the manifest kept by the ask
+            self.assertEqual(put["files"], 2)
+            self.assertEqual(self.asked(entries)["action"], "published")  # the same manifest by its hash
+        self.assertEqual((self.repo() / "sub" / "b.txt").read_bytes(), b"b\n")
+
+    def test_each_write_of_an_ask_and_a_put_reserves_what_it_makes(self):
+        calls, real = [], sourceroom.reserve_write
+
+        def reserve(ctx, gid, op, need_bytes, need_inodes):
+            calls.append((need_bytes, need_inodes))
+            return real(ctx, gid, op, need_bytes, need_inodes)
+        old, new = b"old\n", b"n" * 5000
+        with mock.patch.object(sourceroom, "reserve_write", reserve):
+            self.send([("old.txt", "file", old)])  # the store made by the first ask
+            first = list(calls)
+            calls.clear()
+            answer = self.asked([("old.txt", "file", old), ("new.bin", "file", new)])
+            asking = list(calls)
+            calls.clear()
+            self.site.ok(self.put(answer["op"], [new]))
+        made = sourceops.CREATE_DIRECTORIES + sourceops.CREATE_FILES
+        record = sourceops.RECORD_BYTES + sourceroom.BLOCK
+        self.assertEqual(first[:2], [(made * sourceroom.BLOCK, made), (record, 2)])
+        self.assertEqual(asking, [(record + sourceroom.pins_need(1)[0], 2)])  # the pin of old.txt
+        self.assertEqual(calls, [sourceroom.directory_need(),
+                                 (sourceroom.blocks(len(new)) + sourceroom.pins_need(1)[0], 1)])
+
+    def test_a_put_whose_kept_manifest_or_need_is_damaged_is_stale(self):
+        entries = [("a.txt", "file", b"a\n")]
+        for label, name, data in (("manifest not gzip", "manifest.gz", b"junk"),
+                                  ("need not a list", "need.json", b"{}"),
+                                  ("need beyond the manifest", "need.json", json.dumps(["1" * 64]).encode())):
+            with self.subTest(label):
+                answer = self.asked(entries)
+                staging = store.uploads_dir(self.site.root, self.grant["grant_id"]) / ("source-" + answer["op"])
+                (staging / name).write_bytes(data)
+                code, document, _ = self.put(answer["op"], [b"a\n"])
+                self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+                self.assertFalse(self.repo().exists())
+
+    def test_a_put_overtaken_by_another_ask_while_it_builds_publishes_nothing(self):
+        answer = self.asked([("a.txt", "file", b"a\n")])
+        real = sourceops._build
+
+        def build(*arguments):
+            counters = real(*arguments)
+            self.asked([("b.txt", "file", b"b\n")])  # the grant's next operation, asked meanwhile
+            return counters
+        with mock.patch.object(sourceops, "_build", build):
+            code, document, _ = self.put(answer["op"], [b"a\n"])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+        self.assertFalse(self.repo().exists())
+
+    def test_contents_that_are_no_tar_or_a_member_that_is_no_file_are_a_mismatch(self):
+        entries = [("empty.txt", "file", b"")]
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            member = tarfile.TarInfo(sha(b""))
+            member.type = tarfile.DIRTYPE  # of the size asked for, 0, but no file
+            archive.addfile(member)
+        for label, stdin in (("not gzip", b"\x1f\x8b\x08 not really"), ("a directory", buffer.getvalue())):
+            with self.subTest(label):
+                answer = self.asked(entries)
+                self.assertEqual(answer["need"], [sha(b"")])
+                code, document, _ = self.site.call("source-put", *self.site.cred(self.grant),
+                                                   stdin=answer["op"].encode() + b"\n" + stdin)
+                self.assertEqual((code, document["error"]["code"]), (4, "source_mismatch"), document)
+                self.assertFalse(self.repo().exists())
 
     def test_a_store_turned_off_unusable_or_a_ledger_not_whole(self):  # row 36
         entries = [("a.txt", "file", b"a\n")]
