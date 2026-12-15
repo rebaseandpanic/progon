@@ -410,16 +410,16 @@ def strict_entries(config, root, lives=None):
     # the live reserves read and checked above (a reserve whose marker is gone is not among them), whatever filesystem
     published = {(document["root"], document["grant_id"]) for document in entries.reserves}
     # Only a grant with its open marker can be live: the records of the others (every grant the root keeps until its
-    # retention ends) are not read, so the cost follows the open grants, not the root's history.
+    # retention ends) are not read, only listed with the directory, so the reads follow the open grants, not the
+    # root's history.
     try:
         names = os.listdir(store.grants_dir(root))
     except FileNotFoundError:
         names = []
     except OSError:
         raise Unavailable("grants", store.grants_dir(root)) from None
-    for name in sorted(names):
-        gid = name[:-len(".open")]
-        if not name.endswith(".open") or not store.valid_grant_id(gid):
+    for gid in sorted(name[:-len(".open")] for name in names if name.endswith(".open")):
+        if not store.valid_grant_id(gid):
             continue
         try:
             grant = store.read_grant(root, gid)
