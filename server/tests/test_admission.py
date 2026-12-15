@@ -259,6 +259,18 @@ class SourceStoreRoomTest(unittest.TestCase):
         self.assertEqual(admission.evictable_mib(self.config, self.root, NOW, source=self.source(0), fs=self.fs),
                          admission.evictable_mib(self.config, self.root, NOW))
 
+    def test_no_store_no_snapshot_time_or_a_failed_read_counts_nothing_and_one_mib_counts(self):
+        from progon_server import diskledger, imageready
+        self.snapshot(10, [(self.fs, 1024 * 1024)])
+        self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 1)
+        self.assertEqual(admission.evictable_mib(self.config, self.root, None, source=self.source(0), fs=self.fs), 0)
+        with mock.patch.object(diskledger, "store_path", return_value=None):
+            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 0)
+            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW, source=self.source(0), fs=self.fs),
+                             0)
+        with mock.patch.object(imageready, "evictable", side_effect=OSError("injected")):
+            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 0)
+
     def test_the_source_store_estimate_is_added_less_its_claims_and_live_writes(self):
         self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 6144)
         self.live(self.root, "a" * 32)
