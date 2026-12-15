@@ -59,9 +59,11 @@ class FillTest(FillCase):
                 record = json.loads((self.site.source_store / "ops" / (name + ".json")).read_text())
                 during.append((record["kind"], record["pid"], self.repo().exists()))
             return real(ctx, name, op, *arguments)
-        with mock.patch.object(sourcestore, "fill_commit", commit):
+        with mock.patch.object(sourcestore, "fill_commit", commit), \
+                mock.patch.object(sourcestore, "fill_end", wraps=sourcestore.fill_end) as ends:
             document = self.site.ok(self.upload_tree(ENTRIES))
         self.assertEqual(during, [("fill", os.getpid(), False)])  # during the unpacking, before repo/ is there
+        self.assertEqual(ends.call_count, 1)  # ended before the publication, not again after it
         plain = self.make_site(enabled=False)
         grant = plain.grant(key="plain", disk="64")
         self.assertEqual(document, plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar(ENTRIES))))
