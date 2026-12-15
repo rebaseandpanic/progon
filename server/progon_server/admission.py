@@ -211,10 +211,11 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
     """What eviction could free for this root's admission (protocol §4), in MiB: the evictable space on the root's
     filesystem in the image store's snapshot (`inventory.json`, at most 300 s old; other filesystems never count),
     less every live claim there and the unused reserves of the other roots' grants there. 0 without a usable store,
-    a fresh snapshot or a readable ledger; never below 0.
+    a fresh snapshot or a readable ledger; never below 0 without `source`.
 
     With `source` (sourcestore.estimate of the root's filesystem `fs`, a root of this version) the net of the source
-    store is added (`nets`); `lives(pid, start_ticks)` says whether the writer of a write into it still lives."""
+    store is added (`nets`), less the live writes into it that net does not cover: below 0 by those writes when the
+    nets are 0. `lives(pid, start_ticks)` says whether the writer of a write into it still lives."""
     from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
     if source is None:
         try:

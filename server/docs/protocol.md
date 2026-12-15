@@ -878,7 +878,8 @@ quota wait polls again) counts it. A fresh snapshot, or a store not bound or not
 on fresh measures: under `ledger.lock`, as for a grant that claims, the root's free space is measured and, when it
 does not hold the budget, the evictable space too (with Docker, writing a new snapshot); a grant that fits then
 gets its claim, and otherwise the refusal stands with the room of those measures. Only that refusal asks Docker;
-a fresh snapshot is never measured again. So a VM left idle with its disk full of evictable images admits again.
+without the source store on the root's filesystem a fresh snapshot is never measured again. So a VM left idle with
+its disk full of evictable images admits again.
 With the source store on the root's filesystem, a refusal for disk, inodes or both is decided again so whatever the
 snapshot (its estimate moves as the store is used and evicted; below, "Source store room").
 
