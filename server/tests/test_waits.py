@@ -253,6 +253,37 @@ class WriteMomentTest(unittest.TestCase):
         self.assertIn(("alice", KEY), entries(observe(site)))
 
 
+class LockDeadlineTest(unittest.TestCase):
+    def test_a_sleep_that_overruns_ends_the_wait_at_2_s_with_no_try_after_it(self):
+        """Each sleep of 0.1 s takes 1.5 s of the monotonic clock: after the first the wait goes on (1.5 s), after the
+        second (3 s) it is over; the lock let go then is not tried for, so the announcement is refused."""
+        site = Site(self)
+        site.control_time()
+        with_context(site, lambda ctx: setattr(ctx, "sleep", lambda seconds: site._sleep(seconds * 15)))
+        with held_lock(site) as fd:
+            def let_go(now):
+                if now >= START + 3:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            site.on_sleep = let_go
+            code, document = announce(site, key_hash=KEY)
+        site.on_sleep = None
+        self.assertEqual((code, document["waiting_incomplete"]), (0, True))
+        self.assertEqual([round(seconds, 6) for seconds in site.sleeps], [1.5, 1.5])
+        self.assertFalse(pair(site, key_hash=KEY).exists())
+
+    def test_no_sleep_is_longer_than_what_is_left_of_the_2_s(self):
+        """A lock held throughout, the clock moving exactly as the sleeps ask: no sleep asks for more than 0.1 s, and
+        the waits add up to 2 s of the monotonic clock, not more."""
+        site = Site(self)
+        site.control_time()
+        with held_lock(site):
+            code, document = announce(site, key_hash=KEY)
+        self.assertEqual((code, document["waiting_incomplete"]), (0, True))
+        self.assertTrue(all(seconds <= 0.1 + 1e-9 for seconds in site.sleeps))
+        self.assertAlmostEqual(sum(site.sleeps), 2.0, delta=1e-4)
+        self.assertAlmostEqual(site.clock.now - START, 2.0, delta=1e-4)  # the clock near 1.8e9 s: steps of ~2.4e-7
+
+
 class LimitTest(unittest.TestCase):
     def test_1024_files_expired_ones_included_refuse_a_new_pair_but_not_a_replacement(self):
         site = Site(self)

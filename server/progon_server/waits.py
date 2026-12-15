@@ -30,6 +30,7 @@ KIND_LIMIT = 64
 FILE_LIMIT = 4096  # bytes of an announcement file read; a larger one is not one
 LOCK_WAIT_SECONDS = 2.0
 LOCK_STEP_SECONDS = 0.1
+LOCK_TRIES = round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)
 HASH = re.compile(r"[0-9a-f]{64}")
 # The arguments of an announcement in `status` (`--wait-<name>`, protocol §3), all of them together.
 ANNOUNCEMENT = ("key_hash", "project", "kind", "cpu", "memory_mib", "disk_mib", "seconds", "ttl")
@@ -130,15 +131,21 @@ def _directory(root):
 
 @contextlib.contextmanager
 def _locked(ctx):
-    """Hold `state/waits/lock`: yields True when held, False when another holds it past `LOCK_WAIT_SECONDS` of
-    retries (counted as the sleeps asked for, so a clock that does not move with them never waits forever)."""
+    """Hold `state/waits/lock`: yields True when held, False when another holds it `LOCK_WAIT_SECONDS` after the
+    first try, by the monotonic clock: each sleep is at most what is left, and no try is made past that moment, so a
+    sleep that overruns ends the wait. At most `LOCK_TRIES` retries, so a clock that does not move (a test's) never
+    waits forever."""
     fd = os.open(lock_path(ctx.root), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
+        deadline = ctx.monotonic() + LOCK_WAIT_SECONDS
         held = store.try_flock(fd)
-        for _ in range(round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)):
-            if held:
+        for _ in range(LOCK_TRIES):
+            left = deadline - ctx.monotonic()
+            if held or left <= 0:
                 break
-            ctx.sleep(LOCK_STEP_SECONDS)
+            ctx.sleep(min(LOCK_STEP_SECONDS, left))
+            if ctx.monotonic() > deadline:
+                break
             held = store.try_flock(fd)
         yield held
     finally:

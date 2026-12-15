@@ -76,7 +76,8 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
                              the caller's `status --wait-withdraw`, by an `acquire` with that request key once it
                              returns a grant, and by `gc` once expired or not valid
     lock                     0600, flock of every write of an announcement and of `gc`'s sweep, taken without waiting
-                             longer than 2 s; no other lock is taken under it, and it is none of admission's, a
+                             longer than 2 s by the monotonic clock from the first try (retried every 0.1 s, no try
+                             after the 2 s); no other lock is taken under it, and it is none of admission's, a
                              grant's or the history's: reading and withdrawing take no lock at all
     refused                  0600, empty, made by a refused announcement only; its modification time, set by the
                              kernel at each refusal, marks the announcements of the root incomplete for 300 s
