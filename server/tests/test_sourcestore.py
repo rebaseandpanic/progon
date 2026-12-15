@@ -278,6 +278,7 @@ class CreateTest(StoreTest):
         for directory in (path, path.parent, path.parent.parent):
             self.assertEqual(stat.S_IMODE(os.lstat(directory).st_mode), 0o700, directory)
         self.assertEqual((path / "format").read_bytes(), MARK)
+        self.assertAlmostEqual(os.lstat(path / "last_use").st_mtime, self.site.clock.now, delta=1e-3)
         self.assertEqual(os.listdir(path.parent), ["store"])
         self.assertEqual(sourcestore.check(self.ctx.config, self.site.root), path)
 
@@ -848,6 +849,13 @@ class LastUseTest(StoreTest):
     def test_touch_sets_the_content_and_last_use_to_now(self):
         self.site.clock.advance(3600)
         sourcestore.touch(self.ctx, [sha(self.data)])
+        self.assertAlmostEqual(self.mtime(stored(self.path, sha(self.data))), self.site.clock.now, delta=1e-3)
+        self.assertAlmostEqual(self.mtime(self.path / "last_use"), self.site.clock.now, delta=1e-3)
+
+    def test_touch_passes_over_a_content_that_is_gone_and_makes_last_use_again(self):
+        self.site.clock.advance(3600)
+        os.unlink(self.path / "last_use")
+        sourcestore.touch(self.ctx, [sha(b"never stored"), sha(self.data)])
         self.assertAlmostEqual(self.mtime(stored(self.path, sha(self.data))), self.site.clock.now, delta=1e-3)
         self.assertAlmostEqual(self.mtime(self.path / "last_use"), self.site.clock.now, delta=1e-3)
 
