@@ -1195,6 +1195,35 @@ class EvictTest(StoreTest):
                 self.assertEqual(json.loads((self.path / "evicted.json").read_text()),
                                  {"files": len(removed), "bytes": expected_bytes})
 
+    def test_an_inode_alone_is_evicted_and_nothing_when_all_is_pinned(self):
+        self.arrange()
+        size = self.blocks("a")
+        self.assertEqual(sourcestore.evict_lru(self.ctx, 0, 1), sourcestore.Evicted(size, 1))
+        self.assertEqual(self.left(), {"pinned", "b", "c", "d"})
+        sourcestore.pin(self.ctx, self.name, "op1", [self.shas[key] for key in ("b", "c", "d")])
+        self.assertEqual(sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6), sourcestore.Evicted(0, 0))
+
+    def test_eviction_takes_what_it_freed_off_the_estimate_on_file_or_counts_it_again_without_one(self):
+        self.arrange()
+        estimate = self.path / "evictable.json"
+        document = json.loads(estimate.read_text())
+        document.update(bytes=document["bytes"] + 7 * 4096, inodes=document["inodes"] + 7)  # above the fact
+        estimate.write_text(json.dumps(document))
+        sourcestore.evict_lru(self.ctx, 1, 1)  # a
+        self.assertEqual(recorded_estimate(self.path), sourcestore.Estimate(fact(self.path).bytes + 7 * 4096,
+                                                                            fact(self.path).inodes + 7))
+        os.unlink(estimate)
+        sourcestore.evict_lru(self.ctx, 1, 1)  # b
+        self.assertEqual(self.left(), {"pinned", "c", "d"})
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_an_operation_begun_twice_is_stale_by_its_name(self):
+        self.make()
+        name = self.op(GID_A, "op1")
+        with self.assertRaises(ProgonError) as caught:
+            self.op(GID_A, "op1")
+        self.assertEqual((caught.exception.code, caught.exception.details), ("source_stale", {"operation": name}))
+
     def test_a_pinned_content_is_never_evicted_and_evicted_json_adds_up(self):
         self.arrange()
         first = sourcestore.evict_lru(self.ctx, 1, 1)
@@ -1441,7 +1470,9 @@ class FailureTest(StoreTest):
                 with patch:
                     with self.assertRaises(ProgonError) as caught:
                         call()
-                self.assertEqual(caught.exception.code, "source_store_unavailable")
+                details = caught.exception.details
+                self.assertEqual((caught.exception.code, details["path"], details["reason"]),
+                                 ("source_store_unavailable", str(self.path), "unavailable"))
 
 
 if __name__ == "__main__":
