@@ -415,7 +415,10 @@ class LocksTest(unittest.TestCase):
             room = observe(site)["room"]
             refused = site.acquire(key="large", cpu="5")
             taken = site.acquire(key="small", cpu="3")
-            results.append((room, refused[0], refused[1]["error"]["details"], taken[0]))
+            details = dict(refused[1]["error"]["details"])  # the holders by what they hold: their ids differ by site
+            details["holders"] = [{key: value for key, value in holder.items() if key != "grant_id"}
+                                  for holder in details.get("holders", [])]
+            results.append((room, refused[0], details, taken[0]))
         self.assertEqual(results[0], results[1])
         self.assertEqual((results[0][1], results[0][3]), (10, 0))
 
