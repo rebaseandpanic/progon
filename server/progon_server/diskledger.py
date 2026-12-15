@@ -397,12 +397,16 @@ def strict_entries(config, root, lives=None):
                       _strict(path / SOURCE_CLAIMS, SOURCE_CLAIMS, False),
                       [document for document in _strict(path / SOURCE_WRITES, SOURCE_WRITES, False)
                        if _writer_lives(document, lives)])
+    own = str(Path(root).resolve())
+    # the live reserves read and checked above (a reserve whose marker is gone is not among them), whatever filesystem
+    published = {(document["root"], document["grant_id"]) for document in entries.reserves}
     try:
         grants = store.list_grants(root)
     except (OSError, ProgonError):  # a grant record that cannot be read: what it holds cannot be known
         raise Unavailable("grants", store.grants_dir(root)) from None
     for grant in grants:
-        if grant.get("state") in store.TERMINAL_STATES or reserve_path(path, root, grant["grant_id"]).exists():
+        if grant.get("state") in store.TERMINAL_STATES or \
+                (own, grant["grant_id"]) in published:
             continue
         if store.open_path(root, grant["grant_id"]).exists():
             raise Unavailable("separate", reserve_path(path, root, grant["grant_id"]))
