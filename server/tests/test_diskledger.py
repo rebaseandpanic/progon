@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from progon_server import diskledger, preparation, store
 from progon_server.broker.context import Grant
@@ -92,6 +93,199 @@ class LineTest(LedgerCase):
         self.write("reserves", "broken.json", {"grant_id": "z" * 32})
         (self.store / "reserves" / "garbage.json").write_text("{not json")
         self.assertEqual(diskledger.line(self.store, self.fs, "b" * 32), FLOOR)
+
+
+class StrictEntriesTest(unittest.TestCase):
+    """The strict read of the ledger for a write into the source store (protocol §4 "Source store room"): complete,
+    or unavailable for each kind of gap; the silent reads of admission keep their numbers on the same inputs."""
+
+    def setUp(self):
+        from progon_server import config
+        from tests.support import Site
+        self.site = Site(self)
+        self.gid = self.site.grant()["grant_id"]
+        self.root = self.site.root
+        self.config = config.load(self.root)
+        self.store = Path(os.path.realpath(self.site.image_store))
+        self.fs = os.stat(self.root).st_dev
+
+    def unavailable(self, config=None):
+        with self.assertRaises(diskledger.Unavailable) as caught:
+            diskledger.strict_entries(config or self.config, self.root, self.fs)
+        return caught.exception.reason
+
+    def test_a_complete_ledger_gives_every_live_record(self):
+        entries = diskledger.strict_entries(self.config, self.root, self.fs)
+        self.assertEqual([document["grant_id"] for document in entries.reserves], [self.gid])
+        self.assertEqual((entries.claims, entries.source_claims, entries.writes), ([], [], []))
+
+    def test_no_usable_image_store_or_no_ledger_directory_is_unavailable(self):
+        mark = self.store / "format"
+        kept = mark.read_bytes() if mark.exists() else None
+        mark.write_text("999\n")  # an image store of another format cannot be used
+        self.assertEqual(self.unavailable(), "no_store")
+        if kept is None:
+            mark.unlink()
+        else:
+            mark.write_bytes(kept)
+        diskledger.strict_entries(self.config, self.root, self.fs)
+        self.assertEqual(self.unavailable(SimpleNamespace(image_store=str(self.store.parent / "absent"))), "missing")
+        shutil.rmtree(self.store / "reserves")
+        self.assertEqual(self.unavailable(), "missing")
+
+    def test_a_directory_that_cannot_be_read_is_unavailable(self):
+        real = os.listdir
+        for name in diskledger.DIRECTORIES:
+            with self.subTest(directory=name):
+                refused = str(self.store / name)
+
+                def listdir(path="."):
+                    if os.fspath(path) == refused:
+                        raise PermissionError(13, "Permission denied", refused)
+                    return real(path)
+                with mock.patch("os.listdir", listdir):
+                    self.assertEqual(self.unavailable(), "unreadable")
+
+    def test_one_broken_or_invalid_record_in_any_directory_is_unavailable_and_the_silent_reads_pass_it_by(self):
+        marker = str(store.open_path(self.root, self.gid))
+        invalid = {
+            "reserves": {"grant_id": "c" * 32, "root": str(self.root), "fs": self.fs, "budget_bytes": -1,
+                         "used_bytes": 0, "marker_path": marker},
+            "claims": {"grant_id": "c" * 32, "fs": self.fs, "marker_path": marker},
+            "source-claims": {"grant_id": "c" * 32, "fs": self.fs, "bytes": 1, "inodes": "1", "marker_path": marker},
+            "source-writes": {"grant_id": "c" * 32, "fs": self.fs, "bytes": 1, "inodes": 1, "marker_path": marker,
+                              "pid": 0, "start_ticks": None},
+        }
+        numbers = (diskledger.line(self.store, self.fs), diskledger.held(self.store, self.fs, self.root))
+        self.assertEqual(numbers, (FLOOR + 1024 * 1024 ** 2, 0))  # the site's grant: 1024 MiB, nothing used
+        for name in diskledger.DIRECTORIES:
+            for kind, text in (("broken", "{not json"), ("invalid", json.dumps(invalid[name]))):
+                with self.subTest(directory=name, record=kind):
+                    path = self.store / name / "x-broken.json"
+                    path.write_text(text)
+                    try:
+                        self.assertEqual(self.unavailable(), "record")
+                        self.assertEqual((diskledger.line(self.store, self.fs),
+                                          diskledger.held(self.store, self.fs, self.root)), numbers)
+                    finally:
+                        path.unlink()
+
+    def test_a_live_grant_of_the_root_without_its_reserve_is_a_separate_ledger(self):
+        diskledger.reserve_path(self.store, self.root, self.gid).unlink()
+        self.assertEqual(self.unavailable(), "separate")
+        store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
+        self.assertEqual(diskledger.strict_entries(self.config, self.root, self.fs).reserves, [])
+
+
+class StrictLineTest(LedgerCase):
+    """line_strict = max(L, P) in bytes; the inode floor plus the source store's claims and writes in inodes."""
+
+    def setUp(self):
+        super().setUp()
+        diskledger.ensure_directories(self.store)
+
+    def entries(self, lives=None):
+        return diskledger.strict_entries(self.config, self.roots[0], self.fs, lives)
+
+    def records(self, gid, fs, claimed, source, source_inodes, write, write_inodes, op="op1", pid=None, marker=True):
+        root = self.roots[1]
+        if marker:
+            store.open_path(root, gid).touch()
+        diskledger.claim(self.store, root, gid, fs, claimed)
+        diskledger.source_claim(self.store, root, gid, fs, source, source_inodes)
+        diskledger.source_write_begin(self.store, root, gid, op, fs, write, write_inodes, pid, "1" if pid else None)
+
+    def test_a_previous_versions_grant_with_budget_left_makes_p_the_line(self):
+        self.grant(self.roots[1], "b" * 32, 10 * GIB, used=4 * GIB)
+        self.assertEqual(diskledger.line_strict(self.entries(), self.fs),
+                         (FLOOR + 10 * GIB, diskledger.MIN_FREE_INODES))  # L = floor + 6 GiB
+
+    def test_claims_and_live_writes_of_both_pools_make_l_the_line_above_p(self):
+        self.grant(self.roots[0], "a" * 32, 4 * GIB)
+        self.grant(self.roots[1], "b" * 32, 4 * GIB)
+        self.records("c" * 32, self.fs, 1 * GIB, 2 * GIB, 30, GIB // 2, 5)
+        expected = FLOOR + 4 * GIB + 4 * GIB + 1 * GIB + 2 * GIB + GIB // 2  # P = floor + 4 GiB
+        self.assertEqual(diskledger.line_strict(self.entries(), self.fs), (expected, diskledger.MIN_FREE_INODES + 35))
+        self.assertEqual(diskledger.line_strict(self.entries(), self.fs, reserve_bytes=FLOOR + 3 * GIB)[0],
+                         expected + 3 * GIB)
+        self.assertEqual(diskledger.line_strict(self.entries(), self.fs, except_gid="c" * 32),
+                         (FLOOR + 8 * GIB, diskledger.MIN_FREE_INODES))
+
+    def test_another_filesystems_records_and_dead_writes_are_not_in_the_line(self):
+        self.grant(self.roots[0], "a" * 32, 4 * GIB)
+        self.records("c" * 32, self.fs + 1, 7 * GIB, 7 * GIB, 70, 7 * GIB, 70)
+        self.records("d" * 32, self.fs, 0, 0, 0, 3 * GIB, 30, pid=4242)  # its writer has ended
+        self.records("e" * 32, self.fs, 0, 0, 0, 5 * GIB, 50, marker=False)  # its grant has closed
+        self.assertEqual(diskledger.line_strict(self.entries(lambda pid, ticks: False), self.fs),
+                         (FLOOR + 4 * GIB, diskledger.MIN_FREE_INODES))
+        self.assertEqual(diskledger.line_strict(self.entries(lambda pid, ticks: True), self.fs),
+                         (FLOOR + 7 * GIB, diskledger.MIN_FREE_INODES + 30))
+
+
+class SourceRecordsTest(LedgerCase):
+    """The source store's claims and writes live in their own directories: `reserves/` and `claims/` stay as they
+    would be without them, settle takes each pool and resource apart, withdraw removes them with the reserve."""
+
+    def files(self, directory):
+        found = self.store / directory
+        return {path.name: path.read_bytes() for path in sorted(found.glob("*.json"))} if found.is_dir() else {}
+
+    def test_source_records_go_to_their_own_directories_only(self):
+        root_a, _ = self.roots
+        gid = self.grant(root_a, "a" * 32, 6 * GIB)
+        diskledger.claim(self.store, root_a, gid, self.fs, 2 * GIB)
+        before = (self.files("reserves"), self.files("claims"))
+        diskledger.source_claim(self.store, root_a, gid, self.fs, 3 * GIB, 40)
+        write = diskledger.source_write_begin(self.store, root_a, gid, "op1", self.fs, GIB, 4, 77, "9")
+        self.assertEqual(json.loads(diskledger.source_claim_path(self.store, root_a, gid).read_text()),
+                         {"grant_id": gid, "fs": self.fs, "bytes": 3 * GIB, "inodes": 40,
+                          "marker_path": str(store.open_path(root_a, gid))})
+        self.assertEqual(json.loads(write.read_text()),
+                         {"grant_id": gid, "fs": self.fs, "bytes": GIB, "inodes": 4, "pid": 77, "start_ticks": "9",
+                          "marker_path": str(store.open_path(root_a, gid))})
+        self.assertEqual(write.parent, self.store / "source-writes")
+        self.assertEqual((self.files("reserves"), self.files("claims")), before)
+        diskledger.source_write_end(write)
+        self.assertEqual(self.files("source-writes"), {})
+        self.assertEqual((self.files("reserves"), self.files("claims")), before)
+
+    def test_settle_takes_each_pool_and_resource_apart(self):
+        root_a, _ = self.roots
+        gid = self.grant(root_a, "a" * 32, 6 * GIB)
+        diskledger.claim(self.store, root_a, gid, self.fs, 2 * GIB)
+        diskledger.source_claim(self.store, root_a, gid, self.fs, 3 * GIB, 40)
+        source = diskledger.source_claim_path(self.store, root_a, gid)
+        claim = diskledger.claim_path(self.store, root_a, gid)
+        diskledger.settle(self.store, gid, self.fs, GIB, pool=diskledger.SOURCE_CLAIMS, freed_inodes=10)
+        self.assertEqual((json.loads(source.read_text())["bytes"], json.loads(source.read_text())["inodes"]),
+                         (2 * GIB, 30))
+        self.assertEqual(json.loads(claim.read_text())["bytes"], 2 * GIB)
+        diskledger.settle(self.store, gid, self.fs, GIB)
+        self.assertEqual((json.loads(claim.read_text())["bytes"], json.loads(source.read_text())["bytes"]),
+                         (GIB, 2 * GIB))
+        diskledger.settle(self.store, gid, self.fs + 1, 9 * GIB, pool=diskledger.SOURCE_CLAIMS, freed_inodes=99)
+        self.assertEqual(json.loads(source.read_text())["bytes"], 2 * GIB)  # another filesystem's freeing
+        diskledger.settle(self.store, gid, self.fs, 5 * GIB, pool=diskledger.SOURCE_CLAIMS)
+        self.assertEqual(json.loads(source.read_text()), {"grant_id": gid, "fs": self.fs, "bytes": 0, "inodes": 30,
+                                                          "marker_path": str(store.open_path(root_a, gid))})
+        diskledger.settle(self.store, gid, self.fs, 0, pool=diskledger.SOURCE_CLAIMS, freed_inodes=30)
+        self.assertFalse(source.exists())
+        self.assertTrue(claim.exists())
+
+    def test_withdraw_removes_the_grants_source_records_and_leaves_the_others(self):
+        root_a, root_b = self.roots
+        gid = self.grant(root_a, "a" * 32, 6 * GIB)
+        other = self.grant(root_b, "a" * 32, 6 * GIB)
+        for root in (root_a, root_b):
+            diskledger.source_claim(self.store, root, gid, self.fs, GIB, 1)
+            diskledger.source_write_begin(self.store, root, gid, "op1", self.fs, GIB, 1, None, None)
+            diskledger.source_write_begin(self.store, root, gid, "op2", self.fs, GIB, 1, None, None)
+        diskledger.withdraw(self.config, root_a, gid)
+        self.assertFalse(diskledger.source_claim_path(self.store, root_a, gid).exists())
+        self.assertTrue(diskledger.source_claim_path(self.store, root_b, other).exists())
+        self.assertEqual(sorted(self.files("source-writes")),
+                         sorted(path.name for path in (diskledger.source_write_path(self.store, root_b, other, "op1"),
+                                                       diskledger.source_write_path(self.store, root_b, other, "op2"))))
 
 
 class LifecycleTest(LedgerCase):
