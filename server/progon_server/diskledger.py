@@ -419,13 +419,13 @@ def strict_entries(config, root, lives=None):
         raise Unavailable("grants", store.grants_dir(root)) from None
     for name in sorted(names):
         gid = name[:-len(".open")]
-        if not name.endswith(".open") or not store.valid_grant_id(gid) or (own, gid) in published:
+        if not name.endswith(".open") or not store.valid_grant_id(gid):
             continue
         try:
             grant = store.read_grant(root, gid)
         except (OSError, ProgonError):  # a grant record that cannot be read: what it holds cannot be known
             raise Unavailable("grants", store.grants_dir(root)) from None
-        if grant is None or grant.get("state") in store.TERMINAL_STATES:
+        if grant is None or grant.get("state") in store.TERMINAL_STATES or (own, gid) in published:
             continue
         if store.open_path(root, gid).exists():
             raise Unavailable("separate", reserve_path(path, root, gid))
