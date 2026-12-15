@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -21,6 +22,7 @@ from tests.test_top import DATES, announced, grant, host, reply, week_reply
 ROOT = "/srv/top-root"
 ESC = "\x1b"
 CLEAR = "\x1b[H\x1b[2J"
+SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def answer(document):
@@ -98,9 +100,10 @@ class Environment(unittest.TestCase):
     def main(self, argv, replies):
         transport = Transport(replies)
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch("progon.server.local_transport", return_value=transport), \
+        with mock.patch("progon.server.local_transport", return_value=transport) as local, \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(argv)
+        self.local_transport = local  # how the transport was made: from the configuration
         return code, out.getvalue(), err.getvalue(), transport
 
     def stats_code(self, replies):
@@ -134,19 +137,25 @@ class ArgumentsTest(Environment):
         self.assertEqual(top.parse_args(["--watch"]), top.Options(watch=10))
         self.assertEqual(top.parse_args(["--watch", "5"]), top.Options(watch=5))
         self.assertEqual(top.parse_args(["--watch=30", "--plain"]), top.Options(plain=True, watch=30))
+        self.assertEqual(top.parse_args(["--plain", "--watch", "30"]), top.Options(plain=True, watch=30))
         self.assertEqual(top.parse_args(["--watch", "--json"]), top.Options(json=True, watch=10))
         self.assertEqual(top.parse_args([]), top.Options())
 
     def test_a_wrong_argument_is_64_before_any_vm_and_before_the_vm_settings(self):
         del os.environ["PROGON_VM_HOSTS"]
-        for argv in (["top", "--watch", "4"], ["top", "--watch", "0"], ["top", "--watch", "x"],
-                     ["top", "--watch", "5.5"], ["top", "--plain", "--json"], ["top", "--bogus"], ["top", "unit"]):
+        for argv, bad in ((["top", "--watch", "4"], "4"), (["top", "--watch", "0"], "0"),
+                          (["top", "--watch", "x"], "x"), (["top", "--watch", "5.5"], "5.5"),
+                          (["top", "--plain", "--json"], None), (["top", "--bogus"], "--bogus"),
+                          (["top", "unit"], "unit"), (["top", "--watch", "--watch"], None)):
             with self.subTest(argv=argv):
                 with mock.patch("progon.server.local_transport", side_effect=AssertionError("a transport")):
                     code, out, err, _ = self.main(argv, {})
                 self.assertEqual((code, out), (EXIT_USAGE, ""))
                 self.assertTrue(err.startswith("progon: "), err)
                 self.assertNotIn("not configured", err)
+                self.assertIn(top.USAGE, err)
+                if bad is not None:  # the argument refused is named
+                    self.assertIn(repr(bad), err)
 
     def test_without_the_vm_settings_a_right_command_is_a_configuration_error(self):
         del os.environ["PROGON_VM_HOSTS"]
@@ -173,6 +182,23 @@ class ModesTest(Environment):
         _, out, _, _ = self.run_top(top.Options(), pool(), out=Terminal(), environ={"NO_COLOR": ""})
         self.assertIn("\x1b[3", out)
 
+    def test_no_color_is_read_from_the_environment_of_the_process(self):
+        out = Terminal()
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            code = top.run(load_config(), Transport(pool()), top.Options(), out, io.StringIO(), Clock())
+        self.assertEqual(code, 0)
+        self.assertNotIn("\x1b[3", out.getvalue())
+
+    def test_a_coloured_frame_is_cut_to_the_width_of_the_terminal(self):
+        class Sized(Terminal):
+            def fileno(self):
+                return 1
+        with mock.patch("os.get_terminal_size", return_value=os.terminal_size((40, 24))):
+            _, out, _, _ = self.run_top(top.Options(), pool(), out=Sized())
+        widths = [len(SGR.sub("", line)) for line in out.replace(CLEAR, "").splitlines()]
+        self.assertTrue(all(width <= 40 for width in widths), widths)
+        self.assertEqual(max(widths), 40)
+
     def test_plain_or_no_terminal_has_no_escape_and_frames_one_after_another(self):
         for options, out in ((top.Options(plain=True, watch=10), Terminal()), (top.Options(watch=10), io.StringIO())):
             with self.subTest(plain=options.plain):
@@ -188,7 +214,7 @@ class ModesTest(Environment):
         self.assertEqual(len(lines), 3)
         self.assertNotIn(ESC, text)
         for line in lines:
-            self.assertEqual(json.loads(line)["format"], 1)
+            self.assertEqual((json.loads(line)["format"], json.loads(line)["root"]), (1, ROOT))
 
 
 class OneShotTest(Environment):
@@ -198,6 +224,8 @@ class OneShotTest(Environment):
         code, out, err, _ = self.main(["top"], pool(second=SILENT))
         self.assertEqual((code, err), (0, ""))
         self.assertIn("vm2   no answer: ssh: connect to host h port 22: Connection refused", out)
+        [made] = self.local_transport.call_args_list  # one transport, for the VMs of the configuration
+        self.assertEqual(made.args[0].hosts, ["u@h1", "u@h2"])
 
     def test_no_answer_is_the_code_of_stats_with_the_reasons_on_stderr(self):
         silent = {("u@h1", "status"): SILENT, ("u@h2", "status"): fail("state_corrupt"),
@@ -272,8 +300,8 @@ class WatchTest(Environment):
                 self.assertNotIn(" before ", frames[2])
 
     def test_cycles_start_every_n_seconds_and_at_once_after_a_long_poll(self):
-        clock = Clock(stop=60)
-        durations = iter([3, 14, 2, 25, 1, 1, 1, 1])
+        clock = Clock(stop=70)
+        durations = iter([9, 3, 14, 2, 25, 1, 1, 1])  # the first poll leaves 1 s of its 10 to sleep
         starts = []
         original = top.poll_status
 
@@ -285,7 +313,7 @@ class WatchTest(Environment):
         with mock.patch.object(top, "poll_status", poll):
             code, _, _, _ = self.run_top(top.Options(plain=True, watch=10), replies, clock=clock)
         self.assertEqual(code, 0)
-        self.assertEqual(starts, [0, 10, 24, 34, 59])
+        self.assertEqual(starts, [0, 10, 20, 34, 44, 69])
 
 
 class CallsTest(Environment):
@@ -321,6 +349,7 @@ class CallsTest(Environment):
         # are 120 s old, so none is due before the end
         self.assertEqual([(argv[-1], timeout) for _, _, argv, timeout in weeks],
                          [("2026-12-08", 15)] * 2 + [("2026-12-09", 15)] * 2)
+        self.assertEqual(weeks[0][2][2:], ["stats", "--protocol", "1", "--week", "2026-12-08"])
         self.assertEqual(set(command for _, command, _, _ in transport.calls), {"status", "stats"})
         after = {path.name: path.read_bytes() for path in (self.root / "home" / reach.DIRECTORY).iterdir()}
         self.assertEqual(after, before)
