@@ -61,6 +61,8 @@ class UploadTest(unittest.TestCase):
         executable = {name: bool(os.stat(self.workdir / "repo" / name).st_mode & 0o100)
                       for name in ("others.sh", "group.sh", "owner.sh")}
         self.assertEqual(executable, {"others.sh": False, "group.sh": False, "owner.sh": True})
+        self.assertEqual([os.stat(self.workdir / "repo" / name).st_mode & 0o111 for name in ("others.sh", "group.sh")],
+                         [0, 0])  # no one may execute what its owner may not
 
     def test_second_upload_replaces_the_sources(self):
         self.upload(make_tar([("old.txt", "file", b"old")]))
@@ -87,6 +89,28 @@ class UploadTest(unittest.TestCase):
                 self.assertEqual(os.listdir(store.uploads_dir(self.site.root, self.grant["grant_id"])), [])
                 self.assertFalse((self.workdir / "repo").exists())
         self.assertFalse((self.site.root / "runs" / "escape.txt").exists())
+
+    def test_a_link_whose_own_text_leaves_the_tree_is_refused_as_it_arrives(self):
+        # a later member that is refused for another reason shows which one the server stopped at
+        later = ("../escape.txt", "file", b"x")
+        for text in ("../x", "./../x", "a/../../x", "/etc/passwd"):
+            with self.subTest(text=text):
+                code, document, _ = self.upload(make_tar([("out", "symlink", text), later]))
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                                 (2, "unsafe_archive", {"entry": "out"}))
+        code, document, _ = self.upload(make_tar([("sub", "dir", None), ("sub/out", "symlink", "y/../../../x"),
+                                                  later]))
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                         (2, "unsafe_archive", {"entry": "sub/out"}))
+
+    def test_links_that_go_down_and_back_up_inside_the_tree_are_taken(self):
+        code, document, _ = self.upload(make_tar([
+            ("a", "dir", None), ("x", "file", b"x"), ("l", "symlink", "a/../x"),
+            ("sub", "dir", None), ("sub/x", "file", b"s"), ("sub/sub2", "dir", None), ("sub/sub2/a", "dir", None),
+            ("sub/sub2/a/b", "dir", None), ("sub/sub2/l", "symlink", "a/b/../../../x")]))
+        self.assertEqual(code, 0, document)
+        self.assertEqual(((self.workdir / "repo" / "l").read_bytes(),
+                          (self.workdir / "repo" / "sub" / "sub2" / "l").read_bytes()), (b"x", b"s"))
 
     def test_a_chain_of_links_out_of_the_sources_is_refused_in_either_order_and_not_published(self):
         # sub/b -> .. and sub/a -> b/../../outside.txt: each inside by its text, sub/a outside through sub/b
