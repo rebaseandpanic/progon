@@ -27,8 +27,9 @@ network = "grant"
 cpu = 4
 # mutmut generates the mutants of all of progon_server/ in a pool of 4 processes (one per CPU) before any test,
 # whatever the targets: the runner's memory peaks there, at about 3 GiB (3045 MiB measured). A pool process the
-# kernel kills for memory loses its file, and mutmut then waits for it forever.
-memory_mib = 4096
+# kernel kills for memory loses its file, and mutmut then waits for it forever. A run over the whole diff of a body
+# of work reached 4096 MiB later on, as mutants forked from the grown process (setup.cfg runs them from a forkserver).
+memory_mib = 6144
 # the whole suite runs once clean and once for the coverage before the first mutant (about 5 minutes each on an idle
 # VM), then the tests that cover each mutant
 timeout_seconds = 7200
