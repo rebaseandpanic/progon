@@ -479,10 +479,10 @@ class Fill:
                     return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
             pid = os.getpid()
             with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
+                self.begun = True  # from here on `end` removes what of it was made
                 root = self.ctx.root
                 sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
                                        store.grant_path(root, self.gid), pid, sourceroom._ticks(self.ctx, pid))
-            self.begun = True
         except sourceroom.Refused as exc:
             self.stop(exc.reason)
         except (OSError, ProgonError):
@@ -528,7 +528,7 @@ class Fill:
 
     def sink(self, size):
         """The receiver of the copy of a file of `size` bytes, or None when the fill is over (the file skipped)."""
-        if not self.begun or not self.in_time():
+        if not self.begun or self.code is not None or not self.in_time():
             return self._skip(size)
         begun = self.ctx.monotonic()
         try:
