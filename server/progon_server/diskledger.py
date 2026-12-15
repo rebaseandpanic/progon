@@ -27,7 +27,9 @@ A server of the previous version reads `reserves/` and `claims/` only.
 
 `line(fs, except_gid)` is what the image steps of a grant must leave free on `fs`: the preparation floor, plus the
 unused part (`budget_bytes - used_bytes`, never below 0) of every other live reserve on `fs`, plus every other live
-claim on `fs`. The grant's own reserve and claim are not in it, and records of other filesystems never are. The
+claim on `fs` of either pool (`claims/`, `source-claims/` in bytes), plus every other live write into the source store
+on `fs` (`source-writes/` in bytes, its writer living). The grant's own records are not in it, and records of other
+filesystems never are. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
 `line_strict` is the line of a write into the source store: that line with the source store's claims and writes, and
 never below the threshold of any live grant's ordinary preparation steps.
@@ -250,14 +252,21 @@ def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
             store.write_json(path, document)
 
 
-def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES):
-    """The free space an image step of grant `except_gid` must leave on filesystem `fs` (the module's docstring)."""
+def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES, lives=None):
+    """The free space an image step of grant `except_gid` must leave on filesystem `fs` (the module's docstring);
+    `lives(pid, start_ticks)` says whether the writer of a write into the source store still lives."""
     total = floor_bytes
     for document in reserves(store_dir):
         if document["fs"] == fs and document["grant_id"] != except_gid:
             total += max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
     for document in claims(store_dir):
         if document["fs"] == fs and document["grant_id"] != except_gid:
+            total += _count(document, "bytes")
+    # the source store's records, each with its fields (one without them holds nothing)
+    source = [(document, SOURCE_CLAIMS) for document in source_claims(store_dir)] \
+        + [(document, SOURCE_WRITES) for document in source_writes(store_dir, lives)]
+    for document, kind in source:
+        if document["fs"] == fs and document["grant_id"] != except_gid and _valid(document, kind):
             total += _count(document, "bytes")
     return total
 

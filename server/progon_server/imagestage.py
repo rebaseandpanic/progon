@@ -452,7 +452,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     from . import sourceroom  # sourceroom imports the image modules
     return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
-                          source=sourceroom.free_for_image_step(ctx, gid))
+                          source=sourceroom.free_for_image_step(ctx, gid), lives=sourceroom.lives(ctx))
 
 
 def _floor_bytes(ctx):

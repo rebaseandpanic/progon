@@ -889,7 +889,10 @@ record (an acquire that fails before its record removes it too; a replay writes 
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part (`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live
-claim there; the grant's own reserve and claim are not in it, and records of another filesystem never are. The
+claim there, a root of this version adding every other grant's live claim on the source store there
+(`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
+writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem
+never are. The check before a step and the watch during it use that one line. The
 ordinary preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the preparation floor
 (5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
 
