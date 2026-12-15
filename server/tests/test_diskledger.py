@@ -228,6 +228,46 @@ class StrictEntriesTest(unittest.TestCase):
         self.assertEqual(sorted(writes.glob("*.json")) if writes.is_dir() else [], [])
 
 
+class StrictRecordTest(unittest.TestCase):
+    """A strict read checks each field of each record by its kind, and reads past names that are no record."""
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="progon-strict-"))
+        self.addCleanup(shutil.rmtree, self.directory, True)
+        self.marker = self.directory / "marker"
+        self.marker.touch()
+
+    def write(self, name, document):
+        (self.directory / name).write_text(json.dumps(document))
+
+    def good(self, **changes):
+        document = {"grant_id": "a" * 32, "fs": 1, "bytes": 0, "inodes": 0, "marker_path": str(self.marker),
+                    "pid": 1, "start_ticks": "5"}
+        document.update(changes)
+        return document
+
+    def test_each_field_is_checked_by_its_kind(self):
+        self.write("b.json", self.good())
+        self.write("a-note", {"not": "a record"})  # no record: read past
+        self.assertEqual(diskledger._strict(self.directory, diskledger.SOURCE_WRITES, True), [self.good()])
+        self.write("b.json", self.good(pid=None, start_ticks=None))
+        self.assertEqual(len(diskledger._strict(self.directory, diskledger.SOURCE_WRITES, True)), 1)
+        for label, document in (("a list", [self.good()]), ("an empty string", self.good(grant_id="")),
+                                ("a number for a string", self.good(grant_id=7)), ("a pid of 0", self.good(pid=0)),
+                                ("a number for the ticks", self.good(start_ticks=5)),
+                                ("a negative count", self.good(bytes=-1))):
+            with self.subTest(label):
+                self.write("b.json", document)
+                with self.assertRaises(diskledger.Unavailable) as caught:
+                    diskledger._strict(self.directory, diskledger.SOURCE_WRITES, True)
+                self.assertEqual(caught.exception.reason, "record")
+
+    def test_the_ledgers_directories_are_private(self):
+        diskledger.ensure_directories(self.directory / "store")
+        for name in diskledger.DIRECTORIES:
+            self.assertEqual(os.stat(self.directory / "store" / name).st_mode & 0o777, 0o700)
+
+
 class StrictLineTest(LedgerCase):
     """line_strict = max(L, P) in bytes; the inode floor plus the source store's claims and writes in inodes."""
 
