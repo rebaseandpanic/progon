@@ -487,7 +487,9 @@ class RecoveryTest(SourceOpsCase):
                 failed.append(True)
                 raise OSError(errno.EIO, "injected")
             return real(root, grant)
+        self.warm(self.ENTRIES[:1])  # main.py is in the store: the put sends lib.py alone
         answer = self.asked(self.ENTRIES)
+        self.assertEqual(answer["need"], [sha(b"x = 2\n")])
         with mock.patch.object(store, "write_grant", write):
             result = self.put(answer["op"], list(payloads(self.ENTRIES).values()))
         self.assertEqual(failed, [True])
@@ -499,8 +501,11 @@ class RecoveryTest(SourceOpsCase):
     def assert_recovered(self):
         record = self.record()
         self.assertEqual(record["source_op"]["state"], "published")
-        self.assertEqual(record["uploaded"]["via"], "source_store")
-        self.assertEqual((record["uploaded"]["files"], record["uploaded"]["bytes"]), (2, 15))
+        uploaded = record["uploaded"]
+        self.assertEqual((uploaded["via"], uploaded["files"], uploaded["bytes"], uploaded["sent_files"],
+                          uploaded["sent_bytes"]), ("source_store", 2, 15, 1, 6))
+        self.assertEqual((self.operations(), self.stagings()), ([], []))  # nothing of the operation is left
+        self.assertFalse([name for name in self.pins() if self.grant["grant_id"] in name])
 
     def test_the_next_command_of_the_grant_recovers_a_publication_whose_record_was_not_written(self):  # row 41
         for command in ("source-ask", "source-put", "upload", "start"):
@@ -508,7 +513,8 @@ class RecoveryTest(SourceOpsCase):
                 self.setUp()
                 answer = self.cut_after_rename()
                 if command == "source-ask":
-                    self.assertEqual(self.asked(self.ENTRIES)["action"], "published")
+                    again = self.asked(self.ENTRIES)
+                    self.assertEqual((again["action"], again["sent_files"], again["sent_bytes"]), ("published", 1, 6))
                 elif command == "source-put":
                     code, document, _ = self.put(answer["op"], [])
                     self.assertEqual((code, document["error"]["code"]), (4, "source_stale"))
