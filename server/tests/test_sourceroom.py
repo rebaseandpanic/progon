@@ -75,9 +75,11 @@ class SourceRoomCase(unittest.TestCase):
         for _ in range(count):
             data = os.urandom(MIB)  # incompressible: its blocks are its size on any filesystem
             sourcestore.incoming_begin(ctx, name, op)
-            sourcestore.receive(ctx, name, op, sha(data), len(data), io.BytesIO(data), pin=pin)
+            sourcestore.receive(ctx, name, op, sha(data), len(data), io.BytesIO(data))
             shas.append(sha(data))
             site.clock.advance(1)  # each content used later than the one before
+        if pin:
+            self.assertEqual(sourcestore.pin(ctx, name, op, shas), [])
         return shas
 
     @staticmethod
@@ -90,11 +92,11 @@ class SourceRoomCase(unittest.TestCase):
 
     @staticmethod
     def leave(site, free_bytes, free_inodes=1 << 20):
-        """The filesystem has `free_bytes` and `free_inodes` free now."""
+        """The filesystem has `free_bytes` and `free_inodes` free now; its size (the static capacity) stays."""
         filesystem = site.filesystem
         used, used_inodes = filesystem.occupied()
-        filesystem.capacity_bytes = free_bytes + used - filesystem.added_bytes + sum(filesystem.held.values())
-        filesystem.capacity_inodes = free_inodes + used_inodes - filesystem.added_inodes
+        filesystem.added_bytes = free_bytes - filesystem.capacity_bytes + used + sum(filesystem.held.values())
+        filesystem.added_inodes = free_inodes - filesystem.capacity_inodes + used_inodes
 
     @staticmethod
     def records(site, directory):
