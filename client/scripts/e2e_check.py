@@ -6,6 +6,9 @@
     python3 client/scripts/e2e_check.py --also-root ROOT2 'project kind [args]'
                                                          one row whose key is new, run again from a second root of
                                                          the same VM while the first builds its image
+    python3 client/scripts/e2e_check.py --top-root ROOT 'project kind [args]'
+                                                         one row waiting for quota on the dedicated root ROOT held
+                                                         in drain, seen by `progon top`, then granted
     (e2e/run.sh is the entry point)
 
 The set is the rows `e2e/matrix.toml` lists (`project kind [args]`); each project has `e2e/expect/<name>.toml` with
@@ -27,6 +30,16 @@ from ROOT2 on the same VM. The two must share one build: the folder `built` by t
 second, every folder of the chain with one image id in both reports. The first run shows no build within
 BUILDING_DEADLINE_SECONDS, or ends first: the row is a mismatch with the reason and the second root never starts.
 Nothing here removes an image: what the VM holds besides the row's images stays as it was.
+
+With `--top-root ROOT` one row runs on ROOT, a dedicated (staging) root of every VM, at least 2 of them, while the
+mode holds ROOT in drain with its own owner: the row waits for quota with `--cpu` TOP_ROOT_CPU, its announcement
+must reach the raw `status` of every VM and show as one item of `progon top --json` (the request as it is, seen on
+every VM, a good LOAD of each, its wait growing) and of `--plain`; then the drain is lifted, the run gets its grant,
+the announcement must be withdrawn on every VM (not expired) and gone from the first `progon top` after, and the run
+is compared with its row. ROOT must not be the configured root or the source store's on any VM (their real paths
+are compared) and must answer with `pool_status` and `wait_announce` and no drain. The drain is recorded in
+drain.json before it begins and lifted in every case, its own owner only, never forced; a VM where that is not
+confirmed makes the exit 2 with the procedure on stderr. Every command of the mode has its own new PROGON_HOME.
 
 Rows of a project with a scenario tree can make a sequence on one VM: a row with `same_vm_as` starts once the row it
 follows has ended (released its grant), alone on that row's VM, and may itself be followed, step after step. Before
@@ -52,10 +65,12 @@ row is compared as soon as its run has finished; a pair row once its step has en
 its runs have), then only the rows that do not match (expected and got, each mismatch, the run id and VM) and the
 count `N of M row(s) match`, with the VMs no row ran on. The whole table, each run started with its row, the
 results as JUnit XML and the summaries of `progon wait` go to e2e/.work/ (table.txt, runs.txt, junit.xml, wait.log;
-`-vm<N>` in each name with --each-vm, `-also-root` with --also-root).
+`-vm<N>` in each name with --each-vm, `-also-root` with --also-root; --top-root keeps them, its drain.json, home,
+the raw `status` answers and the `progon top` frames in e2e/.work/<time>-top-root/).
 
 Exit 0: every row matches, known mismatches aside; 1: a mismatch; 2: the set cannot run (not whole, not understood,
-an image not resolved, a row progon refused to start, no VM configured).
+an image not resolved, a row progon refused to start, no VM configured), or --top-root's drain is not known to be
+lifted on some VM.
 """
 
 import fnmatch
@@ -2307,15 +2322,16 @@ def row_environment(row, env):
     return env
 
 
-def start(project, row, profile, env, run=subprocess.run):
+def start(project, row, profile, env, run=subprocess.run, quota_wait=QUOTA_WAIT, extra=()):
     """Start one row in the background (its own profile file, never a search) in its environment (row_environment);
-    its run id. SetError when progon does not start it, or the row cannot run here (refusal)."""
+    its run id. `extra`: run options added after the row's own (--top-root's `--cpu`). SetError when progon does not
+    start it, or the row cannot run here (refusal)."""
     why = refusal(row, env)
     if why is not None:
         raise SetError("%s: %s" % (row_key(project, row), why))
     env = row_environment(row, env)
     argv = [sys.executable, str(PROGON), project, row["kind"], "--profile", str(profile), "--background", "--keep",
-            "--quota-wait", str(QUOTA_WAIT), "--fresh", *row.get("args", [])]
+            "--quota-wait", str(quota_wait), "--fresh", *row.get("args", []), *extra]
     # --fresh: no row reuses a tool's incremental state of an earlier run (of the set, or of rows started with it)
     result = run(argv, env=env, cwd=str(REPO), capture_output=True, text=True)
     for line in (result.stdout or "").splitlines():
@@ -3289,6 +3305,435 @@ def _also_root_entry(key, load_rows=None):
     return entry
 
 
+# -- --top-root: a waiting run seen by progon top on a root held in drain ------------------------------------------
+
+TOP_ROOT_TAG = "-top-root"
+TOP_ROOT_CPU = 1.5  # fractional on purpose: the announcement and `top` must carry it as it is
+TOP_ROOT_QUOTA_WAIT = 900
+TOP_ROOT_POLL_SECONDS = 5
+TOP_ROOT_SEEN_SECONDS = 180  # how long the wait may take to show on every VM and in `progon top`
+TOP_ROOT_GONE_SECONDS = 30  # how long after the grant the withdrawal may take to show on every VM
+TOP_ROOT_GRANT_SECONDS = 300  # how long after the undrain the run may take to get its grant
+TOP_ROOT_CALL_SECONDS = 60  # `drain` and `undrain`, which have no entry in server.TIMEOUTS
+TOP_ROOT_CANCEL_SECONDS = 300  # how long a cancelled run of the mode may take to end
+TOP_ROOT_REASON = "e2e top"
+REALPATHS = "import json, os, sys; print(json.dumps([os.path.realpath(p) for p in sys.argv[1:]]))"
+SERVER_PYZ = "bin/progon-server.pyz"
+
+
+def _top_root(names):
+    """(the names without `--top-root ROOT`, ROOT): the dedicated root the mode holds in drain, an absolute path;
+    None without the option."""
+    if "--top-root" not in names:
+        return names, None
+    at = names.index("--top-root")
+    value = names[at + 1] if at + 1 < len(names) else ""
+    if not value.startswith("/"):
+        raise SetError("--top-root needs the absolute path of a dedicated (staging) root on the VMs")
+    return names[:at] + names[at + 2:], value
+
+
+def _top_root_entry(key, load_rows=None):
+    """The row `project kind [args]` --top-root runs, from the set as `load` reads it. SetError for a row not in the
+    set, a linked or paired row, a row of the source store's root, or one that sets the budget the mode sets."""
+    words = key.split()
+    if len(words) < 2:
+        raise SetError("--top-root runs one row, named `project kind [args]` as in e2e/matrix.toml")
+    rows = (load_rows or load)([words[0]])
+    entry = next((r for r in rows if row_key(r[0], r[1]) == " ".join(words)), None)
+    if entry is None:
+        raise SetError("--top-root: no row %r (the rows of %s: %s)" % (" ".join(words), words[0], ", ".join(
+            row_key(r[0], r[1]) for r in rows)))
+    row = entry[1]
+    for key_name, why in (("same_vm_as", "follows another row (`same_vm_as`)"),
+                          ("pair", "runs as a pair from one root (`pair`)")):
+        if row.get(key_name):
+            raise SetError("--top-root: %s %s" % (" ".join(words), why))
+    if row.get("root") == "source":
+        raise SetError("--top-root: %s runs on the source store's root (`root = \"source\"`)" % " ".join(words))
+    if any(arg.split("=")[0] in ("--cpu", "--quota-wait") for arg in row.get("args", [])):
+        raise SetError("--top-root: %s sets --cpu or --quota-wait, which the mode sets" % " ".join(words))
+    return entry
+
+
+def expected_request(profile_file, kind):
+    """What the row's run asks for, as `orchestrate.build_spec` makes its budget with `--cpu TOP_ROOT_CPU`: project,
+    kind, cpu (to 3 decimals), memory_mib and disk_mib, read by the client's own profile loader."""
+    import math
+    from progon import profile as profiles
+    from progon.errors import ProgonError
+    try:
+        loaded = profiles.load_profile(profile_file, kind)
+        profiles.apply_overrides(loaded, cpu=TOP_ROOT_CPU)
+    except ProgonError as exc:
+        raise SetError("--top-root: the request of %s %s cannot be told: %s" % (profile_file, kind, exc)) from None
+    return {"project": loaded.project, "kind": kind, "cpu": round(loaded.budget_cpu(), 3),
+            "memory_mib": math.ceil(loaded.budget_memory_mib()), "disk_mib": loaded.disk_gib * 1024}
+
+
+def key_hash(owner, request_key):
+    """`request_key_hash` of a request, as the server keeps it (protocol §3 `own`)."""
+    return hashlib.sha256(("%s\0%s" % (owner, request_key)).encode("utf-8")).hexdigest()
+
+
+def actual_roots(transport, host, paths):
+    """The real paths of `paths` on `host`, links resolved (one `python3 -c` over SSH); SetError when they cannot be
+    read."""
+    try:
+        code, out, err = transport.run(host, ["python3", "-c", REALPATHS, *paths], timeout=TOP_ROOT_CALL_SECONDS)
+        resolved = json.loads(out.decode()) if code == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        raise SetError("--top-root: the roots of %s cannot be resolved: %s" % (host, exc)) from None
+    if not isinstance(resolved, list) or len(resolved) != len(paths):
+        raise SetError("--top-root: the roots of %s cannot be resolved (exit %d): %s"
+                       % (host, code, err.decode(errors="replace").strip()))
+    return [posixpath.dirname(posixpath.dirname(path)) for path in resolved]
+
+
+def check_top_target(servers, transport, root, others, owner):
+    """Before anything is touched: on every VM the root ROOT really is (its pyz's real parent) is none of `others`
+    (the configured root, the source store's), and ROOT's `status` answers with `pool_status` and `wait_announce`
+    and no drain. [(host, real root)]; SetError otherwise."""
+    from progon import server as servers_module
+    targets = []
+    for srv in servers:
+        pyz = [posixpath.join(path, SERVER_PYZ) for path in [root, *others]]
+        real, *taken = actual_roots(transport, srv.host, pyz)
+        if real in taken:
+            raise SetError("--top-root %s is the root %s on %s (the configured or the source store's root): the "
+                           "mode drains a dedicated root only" % (root, real, srv.host))
+        try:
+            answer = srv.status(owner, timeout=TOP_ROOT_CALL_SECONDS)
+        except servers_module.ServerError as exc:
+            raise SetError("--top-root: status of %s on %s: %s" % (root, srv.host, exc.line())) from None
+        missing = [name for name in ("pool_status", "wait_announce") if name not in (answer.get("features") or ())]
+        if missing:
+            raise SetError("--top-root: the server of %s on %s lacks %s" % (root, srv.host, ", ".join(missing)))
+        if answer.get("draining"):
+            raise SetError("--top-root: %s on %s is drained already (%s)" % (root, srv.host, answer["draining"]))
+        targets.append((srv.host, real))
+    return targets
+
+
+def _raw_statuses(servers, owner):
+    """{host: the `status` answer of ROOT, or the error's line} of every VM."""
+    from progon import server as servers_module
+    raw = {}
+    for srv in servers:
+        try:
+            raw[srv.host] = srv.status(owner, timeout=TOP_ROOT_CALL_SECONDS)
+        except servers_module.ServerError as exc:
+            raw[srv.host] = exc.line()
+    return raw
+
+
+def _announced(answer, owner, wanted_hash):
+    """The entries of the run's pair in a `status` answer's `waiting`; None when the answer has no such part."""
+    if not isinstance(answer, dict) or "wait_announce" not in (answer.get("features") or ()):
+        return None
+    waiting = answer.get("waiting")
+    if not isinstance(waiting, list):
+        return None
+    return [entry for entry in waiting if isinstance(entry, dict) and entry.get("owner") == owner
+            and entry.get("request_key_hash") == wanted_hash]
+
+
+def _top(env, run, plain=False):
+    """`progon top --json` (a document) or `--plain` (its text); None and the reason when it fails."""
+    argv = [sys.executable, str(PROGON), "top", "--plain" if plain else "--json"]
+    result = run(argv, env=env, cwd=str(REPO), capture_output=True, text=True)
+    if result.returncode != 0:
+        return None, "progon top exited %d: %s" % (result.returncode, (result.stderr or "").strip())
+    if plain:
+        return result.stdout, None
+    try:
+        return json.loads(result.stdout), None
+    except ValueError as exc:
+        return None, "progon top --json is not one JSON object: %s" % exc
+
+
+def top_waiting_problems(document, owner, wanted_hash, expected, labels):
+    """Why a `progon top --json` frame does not show the run's wait as one item seen on every VM with the request
+    as it is and a good LOAD of every VM; [] when it does. The item's `waited_seconds` is the caller's."""
+    items = (document.get("waiting") or {}).get("items")
+    if not isinstance(items, list):
+        return ["top: waiting.items is %r" % items]
+    mine = [item for item in items if item.get("owner") == owner and item.get("request_key_hash") == wanted_hash]
+    problems = []
+    if len(mine) != 1:
+        problems.append("top: %d items of the run's wait in WAITING, expected 1" % len(mine))
+    else:
+        item = mine[0]
+        if item.get("vms") != labels:
+            problems.append("top: the run's wait is seen on %s, expected %s" % (item.get("vms"), labels))
+        for name in ("cpu", "memory_mib", "disk_mib", "project", "kind"):
+            if item.get(name) != expected[name]:
+                problems.append("top: the run's wait has %s %r, expected %r" % (name, item.get(name), expected[name]))
+    for vm in document.get("vms") or []:
+        load = vm.get("load")
+        if (vm.get("parts") or {}).get("load", {}).get("state") != "ok" or not isinstance(load, dict) or not all(
+                isinstance(load.get(name), (int, float)) for name in ("load1", "cores", "memory_total_mib",
+                                                                      "disk_total_mib", "disk_available_mib")):
+            problems.append("top: no good LOAD of %s: %s" % (vm.get("vm"), (vm.get("parts") or {}).get("load")))
+    return problems
+
+
+def top_plain_problems(text, expected, labels):
+    """Why `progon top --plain` does not show the wait with its fractional request and a LOAD line with numbers for
+    every VM, or holds an escape sequence; [] when it does."""
+    from progon import topview
+    lines = text.splitlines()
+    problems = ["top --plain: an escape sequence"] if "\x1b" in text else []
+    needs = "needs %s CPU" % topview.number(expected["cpu"])
+    if not any(expected["project"] in line and needs in line for line in lines):
+        problems.append("top --plain: no WAITING line of %s with %r" % (expected["project"], needs))
+    for label in labels:
+        numbers = re.compile(r"^%s\s.*\d+%%\s+\d+ of \d+\s+\d+ of \d+ GB\s" % re.escape(label))
+        if not any(numbers.match(line + " ") for line in lines):
+            problems.append("top --plain: no LOAD line with numbers for %s" % label)
+    return problems
+
+
+def _seen(servers, labels, run_env, run, owner, wanted_hash, expected, files, base, sleep, clock, ended_run):
+    """Phase 3: every TOP_ROOT_POLL_SECONDS, at most TOP_ROOT_SEEN_SECONDS: the run's announcement in the raw
+    `status` of every VM with its request, then one item in two `progon top --json` frames whose wait grows, and
+    the same in `--plain`. ([problems], {host: the last copy seen}): no problem once all hold."""
+    deadline = clock() + TOP_ROOT_SEEN_SECONDS
+    last_copies, waited, why, frame = {}, None, ["nothing polled"], 0
+    while True:
+        frame += 1
+        raw = _raw_statuses(servers, owner)
+        files.write(base / ("status-%d.json" % frame), json.dumps(raw, indent=1, default=str))
+        why = []
+        for srv in servers:
+            copies = _announced(raw[srv.host], owner, wanted_hash)
+            if not copies:
+                why.append("raw status of %s: no announcement of the run (%s)" % (
+                    srv.host, "no waiting part" if copies is None else "not in waiting"))
+                continue
+            copy = copies[-1]
+            last_copies[srv.host] = copy
+            wrong = [name for name in ("cpu", "memory_mib", "disk_mib", "project", "kind")
+                     if copy.get(name) != expected[name]]
+            if wrong:
+                why.append("raw status of %s: the announcement has %s" % (srv.host, ", ".join(
+                    "%s %r, expected %r" % (name, copy.get(name), expected[name]) for name in wrong)))
+        if not why:
+            document, failed = _top(run_env, run)
+            files.write(base / ("top-%d.json" % frame), json.dumps(document, indent=1) if document else str(failed))
+            why = [failed] if document is None else top_waiting_problems(document, owner, wanted_hash, expected,
+                                                                         labels)
+            if not why:
+                item = next(i for i in document["waiting"]["items"] if i["owner"] == owner)
+                if waited is None or item["waited_seconds"] <= waited:
+                    why = ["top: waited_seconds %s, not yet grown since %s" % (item["waited_seconds"], waited)]
+                    waited = item["waited_seconds"] if waited is None else waited
+        if not why:
+            text, failed = _top(run_env, run, plain=True)
+            files.write(base / ("top-%d.txt" % frame), text or str(failed))
+            why = [failed] if text is None else top_plain_problems(text, expected, labels)
+            if not why:
+                return [], last_copies
+        if ended_run():
+            return ["top-root: the run ended before its wait was seen: %s" % "; ".join(why)], last_copies
+        if clock() >= deadline:
+            return ["top-root: the wait was not seen within %d s: %s" % (TOP_ROOT_SEEN_SECONDS, "; ".join(why))], \
+                last_copies
+        sleep(TOP_ROOT_POLL_SECONDS)
+
+
+def _granted(run_id, run_env, run):
+    """The VM `progon status <run> --json` names, or None."""
+    result = run([sys.executable, str(PROGON), "status", run_id, "--json"], env=run_env, cwd=str(REPO),
+                 capture_output=True, text=True)
+    try:
+        return json.loads(result.stdout).get("vm")
+    except (ValueError, AttributeError):
+        return None
+
+
+def _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, sleep, clock):
+    """Phase 5, once the run has its grant: within TOP_ROOT_GONE_SECONDS every VM's raw `status` answers with
+    `wait_announce` and without the pair, while the last copy seen there had not expired by that answer's `now`
+    (withdrawn, not expired); then the first `progon top --json` frame has no item of the pair. [problems]."""
+    deadline = clock() + TOP_ROOT_GONE_SECONDS
+    while True:
+        raw = _raw_statuses(servers, owner)
+        files.write(base / "status-gone.json", json.dumps(raw, indent=1, default=str))
+        why = []
+        for srv in servers:
+            copies = _announced(raw[srv.host], owner, wanted_hash)
+            if copies is None:
+                why.append("withdrawal not confirmed on %s: no good answer with waiting (%s)" % (
+                    srv.host, raw[srv.host] if isinstance(raw[srv.host], str) else "no waiting part"))
+            elif copies:
+                why.append("withdrawal not confirmed on %s: the announcement is still there" % srv.host)
+            else:
+                expires = (last_copies.get(srv.host) or {}).get("expires_at")
+                if not isinstance(expires, str) or not expires > raw[srv.host].get("now", ""):
+                    why.append("withdrawal not confirmed on %s: the last copy seen (expires %s) may have expired by "
+                               "%s" % (srv.host, expires, raw[srv.host].get("now")))
+        if not why:
+            break
+        if clock() >= deadline:
+            return ["top-root: %s" % "; ".join(why)]
+        sleep(TOP_ROOT_POLL_SECONDS)
+    document, failed = _top(run_env, run)
+    files.write(base / "top-gone.json", json.dumps(document, indent=1) if document else str(failed))
+    if document is None:
+        return ["top-root: after the withdrawal: %s" % failed]
+    items = (document.get("waiting") or {}).get("items")
+    if not isinstance(items, list):
+        return ["top-root: after the withdrawal top's waiting.items is %r" % items]
+    if any(item.get("owner") == owner and item.get("request_key_hash") == wanted_hash for item in items):
+        return ["top-root: the first top frame after the withdrawal still shows the run's wait"]
+    return []
+
+
+def _drain_all(servers, token):
+    for srv in servers:
+        srv.call("drain", ["--owner", token, "--reason", TOP_ROOT_REASON], timeout=TOP_ROOT_CALL_SECONDS)
+
+
+def lift_drain(servers, token, record, files, err=sys.stderr):
+    """Undrain every VM of `record` with the mode's owner, each on its own, then its `status`: `lifted` (undrain ok
+    and `draining` empty) or `unknown`. SIGINT is ignored meanwhile, so a second Ctrl-C cannot cut it short. For
+    each VM whose outcome is unknown, the procedure to check and lift it by hand on stderr (never --force). True
+    when every VM is lifted; `record` is then marked lifted."""
+    import signal
+    from progon import server as servers_module
+    by_host = {srv.host: srv for srv in servers}
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    unknown = []
+    try:
+        for vm in record["vms"]:
+            srv = by_host[vm["host"]]
+            try:
+                srv.call("undrain", ["--owner", token], timeout=TOP_ROOT_CALL_SECONDS)
+                answer = srv.status(token, timeout=TOP_ROOT_CALL_SECONDS)
+                if answer.get("draining"):
+                    unknown.append((srv, "still drained: %s" % answer["draining"]))
+            except servers_module.ServerError as exc:
+                unknown.append((srv, exc.line()))
+            except Exception as exc:  # noqa: BLE001 - every VM is lifted on its own, whatever its neighbour did
+                unknown.append((srv, "%s: %s" % (type(exc).__name__, exc)))
+    finally:
+        signal.signal(signal.SIGINT, previous)
+    for srv, why in unknown:
+        pyz = posixpath.join(record["root"], SERVER_PYZ)
+        err.write("e2e: --top-root: the drain of %s on %s is not known to be lifted (%s); check it with\n"
+                  "  ssh %s python3 %s status --protocol 1 --owner %s   (draining must be null)\n"
+                  "and lift it with\n"
+                  "  ssh %s python3 %s undrain --protocol 1 --owner %s\n"
+                  "(never --force; the record is %s)\n"
+                  % (record["root"], srv.host, why, srv.host, pyz, token, srv.host, pyz, token,
+                     shown_path(files.drain)))
+    if not unknown:
+        record["lifted"] = True
+        files.write(files.drain, json.dumps(record, indent=1))
+    return not unknown
+
+
+def _cancel(run_id, run_env, run, runs_dir, ended, sleep, clock, err=sys.stderr):
+    """Cancel the mode's own run and wait at most TOP_ROOT_CANCEL_SECONDS for its end; its id on stderr if not."""
+    run([sys.executable, str(PROGON), "cancel", run_id], env=run_env, cwd=str(REPO), capture_output=True, text=True)
+    deadline = clock() + TOP_ROOT_CANCEL_SECONDS
+    while not ended(runs_dir, run_id):
+        if clock() >= deadline:
+            err.write("e2e: --top-root: run %s did not end after its cancel: cancel it with `progon cancel %s` "
+                      "(PROGON_HOME=%s)\n" % (run_id, run_id, run_env.get("PROGON_HOME")))
+            return
+        sleep(ENDED_POLL_SECONDS)
+
+
+def run_top_root(entry, root, config, env, run=subprocess.run, out=say, work=None, resolve=resolve_digest,
+                 sleep=time.sleep, clock=time.monotonic, ended=_ended, transport=None):
+    """One row run on the dedicated root `root` of every VM while the mode holds it in drain: the run waits for
+    quota, its announcement is seen in the raw `status` of every VM and as one item of `progon top` (with the
+    fractional CPU as it is), the drain is lifted, the run gets its grant, the announcement is withdrawn on every
+    VM and gone from the first `progon top` frame after, and the run is compared with its row; the exit code (2 when
+    the drain is not known to be lifted on some VM). Every command of the mode has its own new PROGON_HOME."""
+    import types
+    from progon import server as servers_module
+    if len(config.hosts) < 2:
+        raise SetError("--top-root needs at least 2 VMs: the withdrawal is checked on the neighbours of the grant")
+    work = Path(work or E2E / ".work")
+    (project, row, adapter, source, (target, images)), = _prepare([entry], work, resolve)
+    base = work / ("%s%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), TOP_ROOT_TAG))
+    home = base / "home"
+    try:
+        home.mkdir(parents=True)
+    except OSError as exc:
+        raise SetError("--top-root: %s cannot be made: %s" % (home, exc)) from None
+    files = _Files(base, TOP_ROOT_TAG)
+    files.drain = base / "drain.json"
+    run_env = dict(env, PROGON_HOME=str(home), PROGON_VM_ROOT=root)
+    mode = types.SimpleNamespace(root=root, runs_dir=home / "runs", hosts=list(config.hosts))
+    expected = expected_request(target, row["kind"])
+    owner = config.owner
+    token = "e2e-top-%s" % SET_NONCE[:16]
+    transport = transport or servers_module.local_transport(config)
+    servers = [servers_module.Server(transport, host, root, "vm%d" % index)
+               for index, host in enumerate(config.hosts, 1)]
+    labels = [srv.label for srv in servers]
+    others = [config.root] + ([env[SOURCE_ROOT_VARIABLE]] if env.get(SOURCE_ROOT_VARIABLE) else [])
+    targets = check_top_target(servers, transport, root, others, token)
+    record = {"owner": token, "root": root, "vms": [{"host": host, "root": real} for host, real in targets],
+              "lifted": False}
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        files.drain.write_text(json.dumps(record, indent=1), encoding="utf-8")
+    except OSError as exc:
+        raise SetError("--top-root: %s cannot be written, so no drain begins: %s" % (files.drain, exc)) from None
+    out("e2e: --top-root %s on %s: drained by %s while %s waits; files in %s"
+        % (root, " ".join(config.hosts), token, row_key(project, row), shown_path(base)))
+    run_id, problems, lifted, finished = None, [], None, False
+    try:
+        try:
+            _drain_all(servers, token)
+        except servers_module.ServerError as exc:
+            raise SetError("--top-root: drain: %s" % exc.line()) from None
+        run_id = start(project, row, target, run_env, run, TOP_ROOT_QUOTA_WAIT, ["--cpu", "%g" % TOP_ROOT_CPU])
+        files.started(run_id, project, row, "(root %s, drained)" % root)
+        wanted_hash = key_hash(owner, run_id)
+        problems, last_copies = _seen(servers, labels, run_env, run, owner, wanted_hash, expected, files, base, sleep,
+                                      clock, lambda: ended(mode.runs_dir, run_id))
+        lifted = lift_drain(servers, token, record, files)
+        if not problems:
+            deadline = clock() + TOP_ROOT_GRANT_SECONDS
+            while _granted(run_id, run_env, run) is None and not ended(mode.runs_dir, run_id):
+                if clock() >= deadline:
+                    problems.append("top-root: the run got no grant within %d s of the undrain"
+                                    % TOP_ROOT_GRANT_SECONDS)
+                    break
+                sleep(1)
+        if not problems:
+            problems += _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, sleep, clock)
+        if problems:
+            _cancel(run_id, run_env, run, mode.runs_dir, ended, sleep, clock)
+        else:
+            progress = _Progress(1, out, mode.runs_dir, clock)
+            _progon_wait([run_id], run_env, run, files, False, sleep, progress, mode.runs_dir, ended)
+            finished = True
+    except BaseException:  # an error of the set, Ctrl-C, anything: the mode's own run does not stay behind
+        if run_id is not None:
+            _cancel(run_id, run_env, run, mode.runs_dir, ended, sleep, clock)
+        raise
+    finally:
+        if lifted is None:  # the drain is lifted once, whatever ended the mode
+            lifted = lift_drain(servers, token, record, files)
+    if not finished:
+        result = {"project": project, "row": row, "run_id": run_id, "report": None, "summary": "", "versions": [],
+                  "problems": problems, "known": [], "images": images, "vm": None}
+    else:
+        result = collect(mode.runs_dir, project, row, run_id, adapter, source, mode.hosts,
+                         _build_log_shower(run, run_env))
+        result["images"] = images
+        result["problems"] = problems + result["problems"]
+    code = _report_set([result], mode, out, False, files)
+    return code if lifted else max(code, 2)
+
+
 def each_vm(rows, config, env, run=subprocess.run, out=say, work=None, resolve=resolve_digest, parallel=PARALLEL,
             room=None):
     """The whole set on every configured VM in turn, each run alone in `PROGON_VM_HOSTS`; the worst exit. `room`: as
@@ -3311,8 +3756,14 @@ def main(argv=None, run=subprocess.run, out=say):
     names = [n for n in names if n != "--each-vm"]
     try:
         names, root2 = _also_root(names)
+        names, top_root = _top_root(names)
         names, parallel = _parallel(names)
-        if root2 is not None:
+        if top_root is not None:
+            if every or root2 is not None or len(names) != 1:
+                raise SetError("--top-root runs one row, named `project kind [args]` in one argument, alone: not "
+                               "with --each-vm or --also-root")
+            entry = _top_root_entry(names[0])
+        elif root2 is not None:
             if every or len(names) != 1:
                 raise SetError("--also-root runs one row, named `project kind [args]` in one argument, and not "
                                "with --each-vm")
@@ -3327,6 +3778,8 @@ def main(argv=None, run=subprocess.run, out=say):
         if not config.hosts:
             raise SetError("no VM is configured (vm.hosts, PROGON_VM_HOSTS)")
         env = config.child_environment(dict(os.environ))  # absolute settings: every progon of the set, one context
+        if top_root is not None:
+            return run_top_root(entry, top_root, config, env, run, out)
         if root2 is not None:
             if posixpath.normpath(root2) == posixpath.normpath(config.root):
                 raise SetError("--also-root %s is the configured root itself: the second root is another one" % root2)

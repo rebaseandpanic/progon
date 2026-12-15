@@ -7,6 +7,7 @@ of client/docs/model.md and the report formats of the tools; the reports here ar
 
 import contextlib
 import email.message
+import hashlib
 import io
 import json
 import shutil
@@ -2051,6 +2052,194 @@ class TwoRootsTest(unittest.TestCase):
                     self.assertEqual(check.main(argv), 2)
                 self.assertIn("--also-root", err.getvalue())
 
+
+
+def top_reply(**fields):
+    """An `ok` reply of `status` on a root with `pool_status` and `wait_announce`, no drain."""
+    payload = {"now": "2026-12-15T12:00:10Z", "features": ["pool_status", "wait_announce"], "draining": None,
+               "waiting": [], "waiting_incomplete": False}
+    payload.update(fields)
+    return 0, json.dumps(dict(payload, ok=True)).encode(), b""
+
+
+class TopRootTransport:
+    """Answers `python3 -c` with the real roots of `real` ({host: {path asked: real path}}) and the commands of
+    progon-server from `replies` ({(host, command): reply or a list, one per call, the last one staying})."""
+
+    def __init__(self, real, replies):
+        self.real, self.replies, self.calls = real, replies, []
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        if argv[1] == "-c":
+            self.calls.append((host, "realpath", argv[3:]))
+            return 0, json.dumps([self.real[host].get(path, path) for path in argv[3:]]).encode(), b""
+        self.calls.append((host, argv[2], argv[5:]))
+        reply = self.replies[(host, argv[2])]
+        if isinstance(reply, list):
+            reply = reply.pop(0) if len(reply) > 1 else reply[0]
+        return reply
+
+
+ENTRY = {"owner": "agent", "whose": {"text": "agent"}, "project": "shell", "kind": "exit",
+         "request_key_hash": check.key_hash("agent", "run-1"), "cpu": 1.5, "memory_mib": 2048, "disk_mib": 10240,
+         "waited_seconds": 12, "vms": ["vm1", "vm2"]}
+EXPECTED = {"project": "shell", "kind": "exit", "cpu": 1.5, "memory_mib": 2048, "disk_mib": 10240}
+LOAD = {"load1": 1.0, "cores": 8, "cpu": 0.125, "memory_total_mib": 16384, "memory_available_mib": 8192,
+        "disk_total_mib": 102400, "disk_free_mib": 51200, "disk_available_mib": 51200, "disk_room_mib": 40960,
+        "disk_short": False, "drained": True}
+
+
+def top_document(items, loads=(LOAD, LOAD)):
+    return {"format": 1, "vms": [{"vm": "vm%d" % n, "parts": {"load": {"state": "ok" if load else "error"}},
+                                  "load": load} for n, load in enumerate(loads, 1)],
+            "waiting": {"items": items, "incomplete": []}}
+
+
+class TopRootTest(unittest.TestCase):
+    """--top-root (e2e/README.md, "A root held in drain"): its arguments, the row it takes, what it expects of the
+    raw `status` and of `progon top`, the target it refuses, and how it lifts its drain."""
+
+    ROWS = SetTest.ROWS
+    setUp, project, listed, load = SetTest.setUp, SetTest.project, SetTest.listed, SetTest.load
+    HOSTS = ["u@h1", "u@h2"]
+
+    def servers(self, transport, root="/srv/staging"):
+        return [server.Server(transport, host, root, "vm%d" % n) for n, host in enumerate(self.HOSTS, 1)]
+
+    def test_arguments_name_one_row_and_an_absolute_root_and_go_alone(self):
+        self.assertEqual(check._top_root(["a", "--top-root", "/srv/staging", "b"]), (["a", "b"], "/srv/staging"))
+        self.assertEqual(check._top_root(["a"]), (["a"], None))
+        for argv in (["--top-root", "relative", "plain unit"], ["--top-root"], ["--top-root", "/r", "plain", "unit"],
+                     ["--each-vm", "--top-root", "/r", "plain unit"],
+                     ["--top-root", "/r", "--also-root", "/r2", "plain unit"]):
+            # refused before any row is read or any VM is asked
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(check.main(argv), 2)
+                self.assertIn("--top-root", err.getvalue())
+
+    def test_the_row_is_one_of_the_set_alone_on_the_configured_roots_with_no_budget_of_its_own(self):
+        self.project("plain", rows=self.ROWS + self.ROWS.replace('"unit"', '"again"') + 'same_vm_as = "plain unit"\n'
+                     + self.ROWS.replace('"unit"', '"stored"') + 'root = "source"\n'
+                     + self.ROWS.replace('"unit"', '"cpu"') + 'args = ["--cpu", "2"]\n'
+                     + self.ROWS.replace('"unit"', '"waits"') + 'args = ["--quota-wait=10"]\n')
+        self.project("paired", rows='[workspace]\ncopy = "proj"\nnonce = "base"\n' + self.ROWS + "pair = true\n")
+        self.listed("plain unit", "plain again", "plain stored", "plain cpu --cpu 2", "plain waits --quota-wait=10",
+                    "paired unit")
+
+        def load(names):
+            return self.load(names, adapters=("go",))
+        entry = check._top_root_entry("plain unit", load)
+        self.assertEqual((entry[0], entry[1]["kind"]), ("plain", "unit"))
+        for key in ("plain other", "plain again", "plain stored", "plain cpu --cpu 2", "plain waits --quota-wait=10",
+                    "paired unit", "plain"):
+            with self.subTest(key=key), self.assertRaises(check.SetError):
+                check._top_root_entry(key, load)
+
+    def test_the_expected_request_is_the_runs_budget_with_the_fractional_cpu(self):
+        # the grant's budget (orchestrate.build_spec): the runner's CPU as --cpu 1.5 sets it, plus the broker's room
+        profile = self.root / "shell.toml"
+        profile.write_text('schema = 1\nroot = "."\n[defaults]\nadapter = "shell"\nimage = "alpine:3"\n'
+                           'memory_mib = 2048\ndisk_gib = 10\n[kind.exit.selection]\ndefault = ["a.sh"]\n'
+                           '[kind.room]\nbroker = true\nbroker_cpu = 0.25\nbroker_memory_mib = 512\n'
+                           '[kind.room.selection]\ndefault = ["a.sh"]\n')
+        self.assertEqual(check.expected_request(profile, "exit"), EXPECTED)
+        self.assertEqual(check.expected_request(profile, "room"), dict(EXPECTED, kind="room", cpu=1.75,
+                                                                       memory_mib=2560))
+
+    def test_the_key_hash_is_the_servers_form(self):
+        # protocol: request_key_hash = sha256 of owner, a zero byte and the request key (the run id)
+        self.assertEqual(check.key_hash("agent", "run-1"), hashlib.sha256(b"agent\x00run-1").hexdigest())
+
+    def test_top_must_show_one_item_seen_on_every_vm_with_the_request_as_it_is_and_a_good_load(self):
+        wanted = ENTRY["request_key_hash"]
+        self.assertEqual(check.top_waiting_problems(top_document([ENTRY]), "agent", wanted, EXPECTED,
+                                                    ["vm1", "vm2"]), [])
+        cases = {
+            "no item": top_document([]),
+            "two items": top_document([ENTRY, dict(ENTRY)]),
+            "seen on one VM": top_document([dict(ENTRY, vms=["vm1"])]),
+            "cpu rounded": top_document([dict(ENTRY, cpu=2)]),
+            "another run of the same request": top_document([dict(ENTRY, request_key_hash="0" * 64)]),
+            "no load of vm2": top_document([ENTRY], loads=(LOAD, None)),
+            "unknown waiting": top_document(None),
+        }
+        for name, document in cases.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(check.top_waiting_problems(document, "agent", wanted, EXPECTED,
+                                                               ["vm1", "vm2"]), [])
+
+    def test_plain_top_must_show_the_fractional_request_and_numbers_for_every_vm_without_escapes(self):
+        load_line = "%s  ##                  13%%    1 of 8     8 of 16 GB    50%%   0 runs   drained"
+        waiting = "      shell               exit          waits 12s    needs 1.5 CPU 2 GB   agent"
+        good = "\n".join([load_line % "vm1", load_line % "vm2", "WAITING FOR QUOTA", waiting]) + "\n"
+        self.assertEqual(check.top_plain_problems(good, EXPECTED, ["vm1", "vm2"]), [])
+        for name, text in {"cpu rounded": good.replace("1.5 CPU", "2 CPU"),
+                           "vm2 without numbers": good.replace(load_line % "vm2", "vm2   no answer: ssh_failed"),
+                           "an escape": "\x1b[1m" + good}.items():
+            with self.subTest(case=name):
+                self.assertNotEqual(check.top_plain_problems(text, EXPECTED, ["vm1", "vm2"]), [])
+
+    def test_a_root_that_is_the_configured_one_under_another_path_is_refused_before_any_drain(self):
+        real = {"u@h1": {}, "u@h2": {"/srv/staging/bin/progon-server.pyz": "/srv/progon/bin/progon-server.pyz"}}
+        replies = {(host, "status"): top_reply() for host in self.HOSTS}
+        transport = TopRootTransport(real, replies)
+        with self.assertRaises(check.SetError) as raised:
+            check.check_top_target(self.servers(transport), transport, "/srv/staging", ["/srv/progon"], "e2e-top-x")
+        self.assertIn("u@h2", str(raised.exception))
+        self.assertNotIn("drain", [command for _, command, _ in transport.calls])
+
+    def test_a_root_without_the_features_or_already_drained_is_refused(self):
+        for name, answer in {"old server": top_reply(features=["pool_status"]),
+                             "drained": top_reply(draining={"reason": "r", "since": "s"})}.items():
+            with self.subTest(case=name):
+                replies = {("u@h1", "status"): top_reply(), ("u@h2", "status"): answer}
+                transport = TopRootTransport({"u@h1": {}, "u@h2": {}}, replies)
+                with self.assertRaises(check.SetError):
+                    check.check_top_target(self.servers(transport), transport, "/srv/staging", ["/srv/progon"], "o")
+        transport = TopRootTransport({"u@h1": {}, "u@h2": {}}, {(h, "status"): top_reply() for h in self.HOSTS})
+        self.assertEqual(check.check_top_target(self.servers(transport), transport, "/srv/staging", ["/srv/progon"],
+                                                "o"), [("u@h1", "/srv/staging"), ("u@h2", "/srv/staging")])
+
+    def record(self):
+        files = types.SimpleNamespace(drain=self.root / "drain.json", write=lambda path, text: path.write_text(text))
+        return {"owner": "e2e-top-x", "root": "/srv/staging", "lifted": False,
+                "vms": [{"host": h, "root": "/srv/staging"} for h in self.HOSTS]}, files
+
+    def test_the_drain_is_lifted_on_every_vm_with_its_own_owner_and_never_forced(self):
+        record, files = self.record()
+        replies = {}
+        for host in self.HOSTS:
+            replies[(host, "undrain")] = top_reply(was_draining=True)
+            replies[(host, "status")] = top_reply()
+        transport = TopRootTransport({}, replies)
+        err = io.StringIO()
+        self.assertTrue(check.lift_drain(self.servers(transport), "e2e-top-x", record, files, err))
+        undrains = [(host, args) for host, command, args in transport.calls if command == "undrain"]
+        self.assertEqual(undrains, [(h, ["--owner", "e2e-top-x"]) for h in self.HOSTS])
+        self.assertEqual((err.getvalue(), json.loads(files.drain.read_text())["lifted"]), ("", True))
+
+    def test_a_vm_not_confirmed_lifted_gets_the_procedure_and_its_neighbours_are_still_lifted(self):
+        import signal
+        record, files = self.record()
+        replies = {("u@h1", "undrain"): SILENT_REPLY, ("u@h1", "status"): top_reply(),
+                   ("u@h2", "undrain"): top_reply(was_draining=True), ("u@h2", "status"): top_reply()}
+        transport = TopRootTransport({}, replies)
+        err = io.StringIO()
+        before = signal.getsignal(signal.SIGINT)
+        self.assertFalse(check.lift_drain(self.servers(transport), "e2e-top-x", record, files, err))
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+        self.assertIn(("u@h2", "undrain", ["--owner", "e2e-top-x"]), transport.calls)
+        text = err.getvalue()
+        self.assertIn("ssh u@h1 python3 /srv/staging/bin/progon-server.pyz undrain --protocol 1 --owner e2e-top-x",
+                      text)
+        self.assertNotIn("u@h2", text)
+        self.assertNotIn("--force", text.replace("never --force", ""))
+        self.assertFalse(files.drain.exists())  # not marked lifted
+
+
+SILENT_REPLY = (255, b"", b"ssh: connect to host h1 port 22: Connection refused\n")
 
 IMAGE_FAILED_SUMMARY = "progon demo unit: INFRASTRUCTURE FAILURE (vm1, 3s)\nimage base: image_build_failed at step 2\n"
 

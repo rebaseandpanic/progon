@@ -18,6 +18,7 @@ PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run
                                    # same VMs, e.g. a staging server, once over the pool
 e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
 e2e/run.sh --also-root /srv/progon-staging 'image-build-roots roots'   # one row from two roots of one VM (below)
+e2e/run.sh --top-root /srv/progon-staging 'shell exit'   # one run waiting on a drained root, seen by progon top
 ```
 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
@@ -68,13 +69,14 @@ A set starts by taking these files over: it empties the run list and removes the
 summaries, so a set that stops early (exit 2) leaves none of an earlier set beside its run list.
 
 With `--each-vm` each VM's set has its own, `-vm<N>` in the name (`table-vm1.txt`, `wait-vm1.log`); with
-`--also-root`, `-also-root` (`table-also-root.txt`).
+`--also-root`, `-also-root` (`table-also-root.txt`); `--top-root` keeps its own in a folder of its run
+(below).
 
 Exit 0: every row matches (known mismatches aside, below) and, for the whole set, the runner of at least one row
 whose VM the pool chose started on every configured VM (a row started alone on a VM does not count: a linked row, a
 waiter, a builder started on the VM that had room for its pair); 1: any other mismatch; 2: the set cannot run: not
 whole, an expectation not understood, an image whose current digest the registry does not tell, a row progon refused
-to start, no VM.
+to start, no VM; with `--top-root`, also a drain the mode cannot confirm it lifted.
 
 ## When it runs
 
@@ -82,7 +84,8 @@ By hand, not per commit (a whole run takes as long as its slowest mutation row a
 before a client release over the pool; before a server release once over the pool on the staging root of every VM,
 its table showing that every VM ran image build and mutation rows and naming the VM of the source store rows, and
 with `--each-vm` only when the release changes what depends on the machine (RELEASING.md, step 2); and when an
-adapter, the runner script or the protocol client changes.
+adapter, the runner script or the protocol client changes. `--top-root` (below) runs when the client's wait for quota
+or `progon top` changes.
 
 ## Two roots of one VM
 
@@ -110,6 +113,68 @@ one, with progon-server installed on the VM by its release process (`RELEASING.m
 The first run shows no build within 1800 s, or ends before it does: its row is a mismatch with that reason and the
 second root never starts. The mode removes no image: whatever else the VM holds stays as it was. Exit codes are the
 set's (0, 1, 2); the VMs' coverage is not asked for.
+
+## A root held in drain (`--top-root`)
+
+`e2e/run.sh --top-root ROOT 'project kind [args]'` runs one row, named as in `e2e/matrix.toml`, while the mode holds
+ROOT in drain on every VM: it checks on real servers that a run waiting for quota announces its wait, that
+`progon top` shows it, and that the run withdraws it once granted. Its row is `shell exit`. ROOT is required, an
+absolute path given only as the argument (no root is taken by default): a **dedicated** root, a staging one, with
+progon-server of this version on every VM. The configuration needs at least 2 VMs (the withdrawal is checked on
+the VMs that did not grant). The mode runs alone: not with `--each-vm`, `--also-root` or other rows. Its row has no
+`pair`, `same_vm_as` or `root = "source"`, and sets neither `--cpu` nor `--quota-wait`, which the mode sets.
+
+Every command of the mode (the row, `progon top`, `progon status`, `progon cancel`) runs with a new, empty
+`PROGON_HOME` of its own, `e2e/.work/<time>-top-root/home/`: the user's memory of the VMs neither steers the run nor
+changes.
+
+1. Before anything is touched, on every VM: the real path of `ROOT/bin/progon-server.pyz` is compared with those of
+   the configured root and of `PROGON_SOURCE_ROOT` when set; ROOT resolving to either (an alias) stops the mode.
+   ROOT's `status` must answer `ok` with `pool_status` and `wait_announce` and no drain. Any of these failing: exit
+   2, nothing changed.
+2. `drain.json` is written in the mode's folder: the drain's owner (`e2e-top-<nonce>`), ROOT, and each VM with its
+   real root. It cannot be written: exit 2, no drain begins.
+3. `drain --owner <owner> --reason "e2e top"` on every VM; the row starts in the background with
+   `PROGON_VM_ROOT=ROOT`, `--quota-wait 900` and `--cpu 1.5`, and waits for quota.
+4. Every 5 s, for at most 180 s: the raw `status` of ROOT on every VM must carry the run's announcement (its owner,
+   the hash of its request key, which is the run id, and the request the client sends: CPU, memory and disk as the profile
+   and `--cpu 1.5` make them, project, kind); then `progon top --json` must show exactly one item of it in
+   `waiting.items`, seen on every VM, its `cpu` 1.5 as it is (not rounded), its wait growing between two frames,
+   and every VM's `parts.load` `ok` with numbers; `progon top --plain` must show its WAITING line with
+   `needs 1.5 CPU`, a LOAD line with numbers for every VM, and no escape sequence.
+5. The drain is lifted on every VM (below). Once `progon status` of the run names its VM, within 30 s the raw
+   `status` of every VM must answer with `wait_announce` and without the announcement, while the last copy seen
+   there had not expired by that answer's `now`: it was withdrawn, not left to expire. A VM with no good answer or
+   no `waiting` is a withdrawal not confirmed, a mismatch. Then the first `progon top --json` frame after must not
+   show it.
+6. The run is waited for and compared with its row as in the set.
+
+Any of steps 4 to 6 failing is a mismatch of the row with its reason (exit 1); the mode then cancels its own run
+(`progon cancel`, at most 300 s for it to end, else its run id on stderr). The mode's files in
+`e2e/.work/<time>-top-root/`: `drain.json`, `runs-top-root.txt`, `wait-top-root.log`, `table-top-root.txt`,
+`junit-top-root.xml`, the raw `status` answers (`status-<n>.json`, `status-gone.json`) and the `progon top`
+frames (`top-<n>.json`, `top-<n>.txt`, `top-gone.json`).
+
+**Lifting the drain.** Once the first `drain` is sent, the drain is lifted whatever happens (a match, a mismatch, an
+error, Ctrl-C; a second Ctrl-C does not cut it short): `undrain --owner <owner>` on every VM of `drain.json`, each on
+its own, then ROOT's `status` there: `draining` empty is lifted; no answer, an error or a drain still there is
+unknown. The mode lifts its own drain only, never with `--force`. A VM whose outcome is unknown makes the exit 2
+whatever the row gave, and stderr names, for each, the command to check it (ROOT's `status` on that VM) and the one
+to lift it (`undrain --owner <owner>` with that ROOT on that host), with the path of `drain.json`. When every VM is
+lifted, `drain.json` is marked `"lifted": true`.
+
+**When the mode was killed** (SIGKILL, a lost session: it could neither lift the drain nor print the procedure),
+lift it by hand from the newest `e2e/.work/<time>-top-root/drain.json` whose `lifted` is false. It holds `owner`,
+`root` and `vms` (each `host` and its real `root`). For each VM:
+
+```sh
+ssh <host> python3 <root>/bin/progon-server.pyz undrain --protocol 1 --owner <owner>
+ssh <host> python3 <root>/bin/progon-server.pyz status --protocol 1 --owner <owner>   # "draining": null
+```
+
+`undrain` with its own owner does not lift another owner's drain (`drain_owned`); do not use `--force`. If the
+mode's own run is still there, cancel it with `PROGON_HOME=e2e/.work/<time>-top-root/home progon cancel <run id>`
+(the run id is in `runs-top-root.txt` of that folder).
 
 ## Steps on one VM and pairs
 
