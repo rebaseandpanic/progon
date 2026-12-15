@@ -219,8 +219,8 @@ trusted users, not a determined attacker with a shell on the VM.
   path or any output (`server/docs/protocol.md` §2). The repository is the URL
   of the remote `origin` as the client sends it, with its userinfo (user,
   password, token), query and fragment removed before it leaves the client, or,
-  for a local origin (a path, `file://`) or none, the repository's directory
-  name, never its path. `stats` reads it with the grant records and
+  for a local origin (a path, a drive, `file://`), one whose host cannot be told
+  for sure, or none, the repository's directory name, never its path. `stats` reads it with the grant records and
   takes no lock. Its short answer names no other owner, project or repository,
   but that filter is about noise, not protection: whoever can reach the server's
   user can ask for `--full`, which names every owner, project and repository of

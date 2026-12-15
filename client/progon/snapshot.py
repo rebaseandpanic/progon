@@ -51,15 +51,39 @@ def repository_state(repo):
 # The longest repository name `acquire` takes (protocol §3 `--repository`).
 REPOSITORY_LIMIT = 256
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
-# git's scp-like form `[user@]host:path`: the userinfo runs up to the last `@` that leaves a host (a bracketed IPv6
-# address or a name without `:`, `@`, `/`) followed by `:`; a path may hold `@` and `:`.
-_SCP = re.compile(r"(?:.*@)?(?P<host>\[[^\]/]*\]|[^:@/\[\]]+):(?P<path>.*)", re.DOTALL)
+# git's `<transport>::<address>`, a remote helper given explicitly
+_HELPER = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)::(.*)", re.DOTALL)
+
+
+def _scp_host(head):
+    """The host of git's scp-like `[user@]host:path` whose part before the first `/` is `head`, and where in `head`
+    its `:` is; None when `head` is no such form or is ambiguous about where a userinfo ends."""
+    at = head.find("@")
+    start = at + 1 if at != -1 else 0
+    if head.startswith("[", start):  # a bracketed IPv6 address
+        end = head.find("]", start)
+        colon = end + 1 if end != -1 and head.startswith(":", end + 1) else -1
+    else:
+        colon = head.find(":", start)
+    if colon == -1 or head.find(":") < start:
+        # no `host:`, or a `:` before the first `@` (`user:token@host:path` or `host:dir@x:y`): which part is the
+        # host cannot be told for sure, so neither is named
+        return None
+    host = head[start:colon]
+    if not host or "@" in host or (len(host) == 1 and host.isalpha()):  # `C:` is a drive, not a host
+        return None
+    return host, colon
 
 
 def strip_credentials(url):
     """A remote's URL without what may hold a credential: the userinfo (`user:token@`), the query and the fragment of
-    `scheme://` and of git's scp-like `user@host:path`. None for a local repository (`file://`, a path or a name with
-    no `host:` before its first `/`): the grant names it by its directory instead (repository_name)."""
+    `scheme://` and of git's scp-like `user@host:path`, also inside `<transport>::<address>`. None for a local
+    repository (`file://`, a path, a drive, a name with no `host:` before its first `/`) and for an address that
+    cannot be read for sure: the grant names it by its directory instead (repository_name)."""
+    helper = _HELPER.fullmatch(url)
+    if helper and "/" not in helper.group(1):
+        inner = strip_credentials(helper.group(2))
+        return None if inner is None else helper.group(1) + "::" + inner
     scheme = _SCHEME.match(url)
     if scheme:
         if url[:scheme.end()].lower() == "file://":
@@ -67,10 +91,14 @@ def strip_credentials(url):
         rest = re.split(r"[?#]", url[scheme.end():], maxsplit=1)[0]
         authority, slash, path = rest.partition("/")
         return url[:scheme.end()] + authority.rpartition("@")[2] + slash + path
-    scp = _SCP.fullmatch(url.partition("/")[0]) and _SCP.fullmatch(url)
-    if not scp or url.startswith(("/", ".", "~")):
+    url = re.split(r"[?#]", url, maxsplit=1)[0]
+    if url.startswith(("/", ".", "~")) or "\\" in url:
         return None
-    return scp.group("host") + ":" + re.split(r"[?#]", scp.group("path"), maxsplit=1)[0]
+    found = _scp_host(url.partition("/")[0])
+    if found is None:
+        return None
+    host, colon = found
+    return host + url[colon:]
 
 
 def _git_text(repo, *args):
@@ -94,7 +122,7 @@ def repository_name(repo):
     long, not printable), the name of the top-level
     directory of the git working tree around `repo` (of `repo` itself outside one). None when neither is 1..256
     printable characters."""
-    url = _git_text(repo, "config", "--get", "remote.origin.url")
+    url = _git_text(repo, "remote", "get-url", "origin")  # the URL git fetches from: the first of several
     stripped = strip_credentials(url) if url is not None else None
     if _usable_name(stripped):
         return stripped

@@ -33,20 +33,28 @@ class StripCredentialsTest(unittest.TestCase):
                 ("https://u:t0ken@[2001:db8::1]:8443/x.git", "https://[2001:db8::1]:8443/x.git"),
                 ("ssh://git@git.example.org:2222/team/demo.git", "ssh://git.example.org:2222/team/demo.git"),
                 ("git@git.example.org:team/demo.git", "git.example.org:team/demo.git"),
-                ("deploy:t0ken@git.example.org:demo.git", "git.example.org:demo.git"),
                 ("git.example.org:team/v@2.git", "git.example.org:team/v@2.git"),
                 ("git@one.example:team@v2/app.git", "one.example:team@v2/app.git"),
                 ("git@two.example:team@v2/app.git", "two.example:team@v2/app.git"),
                 ("git@git.example.org:team/demo.git?private_token=t0ken#t0ken", "git.example.org:team/demo.git"),
                 ("git@[2001:db8::1]:team/demo.git", "[2001:db8::1]:team/demo.git"),
+                ("git@example.org:team@release:v2/app.git", "example.org:team@release:v2/app.git"),
+                ("git@one.example:team/lib@v2:app.git", "one.example:team/lib@v2:app.git"),
+                ("git@one.example:a.git?x@y:z#t0ken", "one.example:a.git"),
+                ("https::https://user:t0ken@git.example.org/team/app.git",
+                 "https::https://git.example.org/team/app.git"),
+                ("ssh::git@git.example.org:team/app.git", "ssh::git.example.org:team/app.git"),
                 ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git")):
             with self.subTest(url=url):
                 self.assertEqual(strip_credentials(url), expected)
                 self.assertNotIn("t0ken", strip_credentials(url))
 
-    def test_a_local_origin_is_not_a_name_of_its_own(self):
+    def test_a_local_origin_or_one_whose_host_is_unclear_is_not_a_name_of_its_own(self):
         for url in ("file:///srv/git/demo.git", "FILE:///srv/git/demo.git", "/srv/git/a@b.git", "../a@b.git",
-                    "./demo.git", "~/git/demo.git", "team@v2/app.git", "demo.git"):
+                    "./demo.git", "~/git/demo.git", "team@v2/app.git", "demo.git", "C:/work/private/app.git",
+                    "C:\\work\\private\\app.git", "c:app.git", "file::/srv/git/demo.git",
+                    "helper::opaque-address", "deploy:t0ken@git.example.org:demo.git",
+                    "deploy:t0ken@example.org:team@release:v2/app.git"):
             with self.subTest(url=url):
                 self.assertIsNone(strip_credentials(url))
 
@@ -77,6 +85,11 @@ class RepositoryNameTest(unittest.TestCase):
             with self.subTest(name=name):
                 repo = self.repo(name, origin)
                 self.assertEqual((repository_name(repo), repository_name(repo / "sub")), (name, name))
+
+    def test_of_several_origin_urls_the_first_one_git_fetches_from(self):
+        repo = self.repo("mirrored", "https://git.example.org/team/demo.git")
+        git(repo, "config", "--add", "remote.origin.url", "https://mirror.example.org/team/demo.git")
+        self.assertEqual(repository_name(repo), "https://git.example.org/team/demo.git")
 
     def test_outside_a_working_tree_the_name_of_the_directory(self):
         outside = self.directory / "not-a-repo"
