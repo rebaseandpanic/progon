@@ -872,6 +872,27 @@ class ImageStepSourceTest(SourceRoomCase):
                          (True, [("source", ctx, "g", 7, 50, 0), ("images", ctx, "g", 7, 100, "proj")]))
         self.assertEqual(run([(50, 10)], False, True, images=False), (False, [("source", ctx, "g", 7, 50, 0)]))
 
+    def test_an_image_step_short_of_room_evicts_the_store_only_on_its_filesystem_measured_at_its_path(self):
+        site = self.make_site()
+        self.make_store(site)
+        ctx = self.ctx(site)
+        fs = ctx.device(ctx.root)
+        free = sourceroom.free_for_image_step(ctx, "g" * 32)
+        evicting = contextlib.nullcontext
+        calls = []
+        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments: calls.append(arguments)):
+            free(fs + 1, "/elsewhere", 5 * MIB, evicting)  # not the store's filesystem
+            self.assertEqual(calls, [])
+            free(fs, "/step/path", 5 * MIB, evicting)
+        self.assertEqual(calls, [(ctx, "g" * 32, fs, "/step/path", 5 * MIB, evicting)])
+
+    def test_a_writers_start_ticks_are_the_contexts_measure_or_else_the_systems(self):
+        from types import SimpleNamespace
+        from progon_server.broker.context import process_start_ticks
+        self.assertEqual(sourceroom._ticks(SimpleNamespace(process_ticks=lambda pid: "t%d" % pid), 5), "t5")
+        self.assertEqual(sourceroom._ticks(SimpleNamespace(process_ticks=None), os.getpid()),
+                         process_start_ticks(os.getpid()))
+
     def test_a_build_makes_free_its_promise_of_the_store_only_with_a_claim_of_bytes_there(self):
         site = self.make_site()
         self.make_store(site)
