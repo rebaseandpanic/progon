@@ -18,8 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import (config, diskledger, imagestage, imagestore, preparation, repotree, sourceops, sourceroom,
-                           sourcestore, store)
+from progon_server import (config, diskledger, imagedisk, imagestage, imagestore, preparation, repotree, sourceops,
+                           sourceroom, sourcestore, store)
 from progon_server.errors import ProgonError
 from tests.support import MIB, SERVER_TOML, FakeFilesystem, Site, make_tar
 
@@ -703,6 +703,72 @@ class ImageStepSourceTest(SourceRoomCase):
     """A grant admitted on the source store, its project image not cached: the image step that comes before any upload
     and is short of room evicts the store's contents no pin holds on that filesystem first, settling the grant's claim
     by what was freed as measured; a stopped step evicts nothing of it."""
+
+    def test_a_writer_short_of_room_steps_by_what_it_lacks_until_it_has_it_or_nothing_goes(self):
+        ctx = SimpleNamespace(root="/root", device=lambda path: 7)
+        room = sourceroom.Room(ctx, {"grant_id": "g", "project": "proj"})
+
+        def prepare(free, steps, need_bytes, *need_inodes):
+            measures, asked = iter(free), []
+
+            def step(want_bytes=sourceroom.BLOCK, want_inodes=0):
+                asked.append((want_bytes, want_inodes))
+                return steps.pop(0)
+            with mock.patch.object(sourceroom, "measure", lambda *arguments: next(measures)), \
+                    mock.patch.object(room, "step", step):
+                room.prepare(need_bytes, *need_inodes)
+            return asked
+        self.assertEqual(prepare([(100, 1)], [], 100), [])  # exactly enough: no step
+        self.assertEqual(prepare([(40, 0), (100, 3)], [True], 100, 3), [(60, 3)])
+        self.assertEqual(prepare([(100, 0), (100, 1)], [True], 100), [(0, 1)])  # one inode by default
+        self.assertEqual(prepare([(40, 2), (40, 2)], [False], 100, 2), [(60, 0)])  # nothing went: it stops
+        fails = [OSError(errno.ENOSPC, "full"), OSError(errno.EDQUOT, "quota")]
+
+        def action():
+            if fails:
+                raise fails.pop(0)
+            return "made"
+        with mock.patch.object(room, "step", return_value=True) as step:
+            self.assertEqual(room.run(action), "made")
+        self.assertEqual(step.call_args_list, [mock.call(sourceroom.BLOCK, 1)] * 2)
+        with mock.patch.object(room, "step", return_value=True) as step:
+            with self.assertRaises(OSError):
+                room.run(mock.Mock(side_effect=OSError(errno.EACCES, "denied")))
+        step.assert_not_called()
+
+    def test_an_eviction_step_takes_the_store_first_and_the_images_only_for_bytes(self):
+        ctx = object()
+
+        def run(source, want_bytes, want_inodes):
+            calls = []
+
+            def evict_source(*arguments):
+                calls.append(("source",) + arguments)
+                return source
+
+            def evict_images(*arguments):
+                calls.append(("images",) + arguments)
+                return True
+            with mock.patch.object(sourceroom, "_evict_source", evict_source), \
+                    mock.patch.object(sourceroom, "_evict_images", evict_images), \
+                    mock.patch.object(sourceroom, "measure", lambda *arguments: (1000, 5)):
+                return sourceroom.evict_step(ctx, "g", 7, want_bytes, want_inodes, "proj"), calls
+        self.assertEqual(run(True, 10, 2), (True, [("source", ctx, "g", 7, 10, 2)]))
+        self.assertEqual(run(False, 0, 2), (False, [("source", ctx, "g", 7, 0, 2)]))
+        self.assertEqual(run(False, 1, 0), (True, [("source", ctx, "g", 7, 1, 0), ("images", ctx, "g", 7, 1001, "proj")]))
+
+    def test_the_image_store_is_evicted_with_the_grants_project_and_the_contexts_sleep(self):
+        ctx = SimpleNamespace(docker="docker", device="device", sleep="sleep")
+        bound = object()
+        with mock.patch.object(sourceroom, "_bound", return_value=bound), \
+                mock.patch.object(sourceroom, "_settle") as settle, \
+                mock.patch.object(imagedisk, "evict", return_value={"count": 1, "freed_bytes": 9}) as evict:
+            self.assertTrue(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
+        self.assertEqual(evict.call_args.args[:4] + evict.call_args.args[5:], (bound, "docker", "device", 7, 500, "proj"))
+        self.assertEqual(evict.call_args.kwargs, {"sleep": "sleep"})
+        settle.assert_called_once_with(ctx, "g", 7, diskledger.CLAIMS, 9)
+        with mock.patch.object(sourceroom, "_bound", return_value=None):
+            self.assertFalse(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
 
     def test_free_up_evicts_the_store_then_the_images_while_short_and_stops_without_progress(self):
         ctx = object()
