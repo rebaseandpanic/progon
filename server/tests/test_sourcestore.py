@@ -338,6 +338,21 @@ class ReceiveTest(StoreTest):
                 self.assertEqual(os.listdir(self.path / "incoming" / self.name), [])
         self.assertEqual(list((self.path / "objects").rglob("*")), [])
 
+    def test_a_size_a_hash_or_a_name_that_is_not_one_is_refused_before_anything(self):
+        for size in (True, -1, 1.0, "3"):
+            with self.subTest(size=size):
+                with self.assertRaises(ValueError):
+                    sourcestore.receive(self.ctx, self.name, "op1", sha(b"x"), size, io.BytesIO(b"x"))
+        for digest in ("A" * 64, "zz", 5, None):
+            with self.subTest(sha=digest):
+                with self.assertRaises(ValueError):
+                    sourcestore.pin(self.ctx, self.name, "op1", [digest])
+        for name in ("../escape", "", None, 7):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    sourcestore.incoming_remove(self.ctx, name)
+        self.assertEqual(list((self.path / "objects").rglob("*")), [])
+
     def test_a_stored_content_is_never_replaced(self):
         data = b"kept as it is"
         self.assertTrue(self.put(self.name, "op1", data))
@@ -413,6 +428,21 @@ class VerifiedReadTest(StoreTest):
         self.assertFalse(os.path.lexists(self.target))
         self.assertFalse(sourcestore.has(self.ctx, sha(self.data)))
 
+
+    def test_a_reader_whose_bytes_changed_quarantines_them_under_its_operation_and_closes_once(self):
+        os.chmod(self.target, 0o600)
+        self.target.write_bytes(b"THE BYTES OF A FILE")  # the same size
+        reader = sourcestore.reader(self.ctx, self.name, sha(self.data), len(self.data))
+        fd = reader.fd
+        self.assertEqual(reader.read(len(self.data) + 1), b"THE BYTES OF A FILE")
+        with self.assertRaises(ProgonError) as caught:
+            reader.verify()
+        self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": sha(self.data)}))
+        self.assertTrue((self.path / "quarantine" / ("%s-%s" % (self.name, sha(self.data)))).is_file())
+        reader.close()
+        reader.close()
+        with self.assertRaises(OSError):
+            os.fstat(fd)
 
     def test_a_content_that_is_not_there_or_is_a_link_is_missing_with_its_hash(self):
         absent = sha(b"never stored")
@@ -656,6 +686,42 @@ class LockWaitTest(StoreTest):
         self.assertEqual(found, fact(self.path))
         self.assertEqual(found.inodes, 1)
         self.assertLess(self.site.clock.now - start, 2.0)
+
+
+    def test_a_wait_without_a_limit_lasts_until_the_holder_lets_go(self):
+        start = self.site.clock.now
+
+        def let_go(now):
+            if now - start >= 30:
+                self.release()
+        self.site.on_sleep = let_go
+        with sourcestore._locked(self.ctx, self.path):
+            self.assertFalse(self.held[0])
+        self.assertEqual(set(self.site.sleeps), {sourcestore.LOCK_INTERVAL})
+
+    def test_the_holder_takes_the_lock_again_without_waiting(self):
+        self.release()
+        with sourcestore._locked(self.ctx, self.path, timeout=0):
+            with sourcestore._locked(self.ctx, self.path, timeout=0):
+                pass
+        self.assertEqual(self.site.sleeps, [])
+
+    def test_a_lock_file_made_anew_while_it_was_waited_for_is_the_one_held(self):
+        lock = self.path / "lock"
+
+        def replace(now):
+            if self.held[0]:
+                os.unlink(lock)
+                os.close(os.open(lock, os.O_RDWR | os.O_CREAT, 0o600))
+                self.release()
+        self.site.on_sleep = replace
+        with sourcestore._locked(self.ctx, self.path):
+            other = os.open(lock, os.O_RDWR)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(other)
 
 
 class EvictTest(StoreTest):
