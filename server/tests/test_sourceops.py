@@ -431,6 +431,40 @@ class AskAndPutTest(SourceOpsCase):
         self.assertEqual(document["error"]["details"]["sha256"], sha(b"a" * 5000))
         self.assertEqual(os.lstat(self.repo()).st_ino, inode)
 
+    def test_a_content_evicted_between_the_look_and_the_pin_is_needed_or_sends_the_archive(self):
+        limit = 1000
+        self.site.enable_source_store(fallback_bytes=limit)
+        kept, lost, new = b"k" * 300, b"l" * 400, b"n" * 600
+        self.warm([("kept.bin", "file", kept), ("lost.bin", "file", lost)])
+        real_pin = sourcestore.pin
+        victims = []
+
+        def pin(ctx, name, op, shas, keep=None):  # an eviction of another root between `has` and the pin
+            for digest in victims:
+                os.unlink(self.obj(digest))
+            victims.clear()
+            return real_pin(ctx, name, op, shas, keep=keep)
+        entries = [("kept.bin", "file", kept), ("lost.bin", "file", lost), ("new.bin", "file", new)]
+        victims.append(sha(lost))
+        with mock.patch.object(sourcestore, "pin", pin):
+            answer = self.asked(entries)
+        self.assertEqual((answer["action"], sorted(answer["need"]), answer["need_bytes"]),
+                         ("need", sorted([sha(lost), sha(new)]), limit))  # at the threshold: still sent
+        self.assertEqual(len(self.pins()), 1)
+        self.assertEqual(os.listdir(self.site.source_store / "pins" / self.pins()[0]), [sha(kept)])
+        self.site.ok(self.put(answer["op"], [lost, new]))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        heavy = b"h" * 450
+        self.warm([("heavy.bin", "file", heavy)])
+        victims.append(sha(heavy))
+        more = [("heavy.bin", "file", heavy), ("more.bin", "file", b"m" * 600)]
+        with mock.patch.object(sourcestore, "pin", pin):
+            answer = self.asked(more)
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "miss"))
+        self.assertNotIn("op", answer)
+        self.nothing_begun()
+        self.assertEqual(self.pins(), [])
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
