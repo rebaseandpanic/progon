@@ -1,7 +1,10 @@
 """The source store's place in the disk ledger (protocol §4 "Source store room"): a write into the store reserved
 under ledger.lock, the line two roots of one filesystem keep, a grant's promise made free at the entry of `upload`, an
-ordinary preparation step evicting the store, and a root with the store turned off."""
+ordinary preparation step evicting the store, a grant's image step evicting it, a full disk at the writer, and a
+root with the store turned off."""
 
+import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -12,10 +15,12 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import config, diskledger, imagestore, preparation, sourceroom, sourcestore, store
-from tests.support import MIB, SERVER_TOML, Site, make_tar
+from progon_server import config, diskledger, imagestage, imagestore, preparation, runs, sourceroom, sourcestore, store
+from progon_server.errors import ProgonError
+from tests.support import MIB, SERVER_TOML, FakeFilesystem, Site, make_tar
 
 FLOOR = diskledger.FLOOR_BYTES  # 5 GiB: the preparation floor, and server.toml's reserve as well
 FILLER = "f" * 32  # the grant whose operation received the contents no pin holds
@@ -197,6 +202,35 @@ class ReserveWriteTest(SourceRoomCase):
             shutil.rmtree(ledger)
             self.refused(sourceroom.LEDGER)
 
+    def test_the_line_and_the_free_space_are_read_under_the_lock_after_its_wait(self):
+        ledger = self.site.image_store
+        self.leave(self.site, self.line + self.NEED)  # the write fits the line as the ledger reads before the wait
+        reserve = diskledger.reserve_path(ledger, self.site.root, self.writer["grant_id"])
+        holder = contextlib.ExitStack()
+        holder.enter_context(imagestore.hold(ledger / "ledger.lock", shared=False))  # held before the writer starts
+        waited = []
+
+        def on_sleep(now):  # the writer waits for the lock: the live reserves change, then the lock is let go
+            if waited:
+                return
+            waited.append(now)
+            document = json.loads(reserve.read_text())
+            document["budget_bytes"] = 3 * MIB  # the line grows by 2 MiB (L and P both FLOOR + 3 MiB)
+            store.write_json(reserve, document)
+            holder.close()
+        self.site.on_sleep = on_sleep
+        seen = []
+        try:
+            calls = self.reserve(during=lambda: seen.append(self.writes()))
+        finally:
+            holder.close()
+            self.site.on_sleep = None
+        self.assertEqual(len(waited), 1)
+        self.assertEqual(calls, 1)  # 2 MiB short of the line read after the wait: one eviction
+        self.assertEqual(len(self.present(self.path, self.free)), 4 - 2)
+        self.assertEqual(seen, [{self.writer["grant_id"]: (self.NEED, 0)}])
+        self.assertEqual(self.writes(), {})
+
     def test_another_roots_acquire_waits_for_the_reservation_and_then_counts_the_write(self):
         other = self.make_site(image_store=self.site.image_store, source_store=self.site.source_store,
                                filesystem=self.site.filesystem, controlled=False)
@@ -237,8 +271,9 @@ class ReserveWriteTest(SourceRoomCase):
 
 
 class LineOfTwoRootsTest(SourceRoomCase):
-    """A live grant of root A holds its unused budget; a write of root B into the store keeps max(L, P) free on their
-    filesystem, so the grant's preparation steps still pass and its whole budget can still be written."""
+    """A live grant of root A holds its unused budget; a write of a live grant of root B into the store keeps
+    max(L, P) free on their filesystem, so the grant's preparation steps still pass and its whole budget can still be
+    written."""
 
     NEED = 2 * MIB
 
@@ -249,21 +284,24 @@ class LineOfTwoRootsTest(SourceRoomCase):
         self.make_store(self.a)
         self.b = self.make_site(image_store=self.a.image_store, source_store=self.a.source_store,
                                 filesystem=self.a.filesystem)
+        self.writer = self.b.grant(key="writer", disk="1")  # live, its open marker there; 1 MiB unused
+        self.assertTrue(store.open_path(self.b.root, self.writer["grant_id"]).exists())
         self.fs = os.stat(self.a.root).st_dev
 
-    def write(self, ctx=None):
-        with sourceroom.reserve_write(ctx or self.ctx(self.b), "b" * 32, "op1", self.NEED, 0):
-            pass
+    def write(self, ctx=None, during=None):
+        with sourceroom.reserve_write(ctx or self.ctx(self.b), self.writer["grant_id"], "op1", self.NEED, 0):
+            if during is not None:
+                during()
 
     def test_a_write_of_the_other_root_stops_at_max_of_l_and_p_on_both_sides(self):
         budget = 8 * MIB
         cases = [
             # (label, A's claim on the source store, the line)
-            ("P above L", 0, FLOOR + budget),  # L = FLOOR + 5 MiB unused
-            ("L above P", 4 * MIB, FLOOR + 5 * MIB + 4 * MIB),
+            ("P above L", 0, FLOOR + budget),  # L = FLOOR + 5 MiB unused of A + 1 MiB of B
+            ("L above P", 4 * MIB, FLOOR + 5 * MIB + MIB + 4 * MIB),
         ]
-        required = preparation.disk_required(preparation.Grant.from_record(store.read_grant(self.a.root,
-                                                                                            self.grant["grant_id"])))
+        grant = preparation.Grant.from_record(store.read_grant(self.a.root, self.grant["grant_id"]))
+        required = preparation.disk_required(grant)
         self.assertEqual(required, FLOOR + budget)
         for label, claimed, line in cases:
             with self.subTest(label):
@@ -275,12 +313,18 @@ class LineOfTwoRootsTest(SourceRoomCase):
                     self.write()
                 self.assertEqual(caught.exception.reason, sourceroom.LINE)
                 self.leave(self.a, line + self.NEED)
-                self.write()
-                self.a.filesystem.added_bytes -= self.NEED  # the write lands
-                free = self.a.filesystem.free()[0]
-                self.assertEqual(free, line)
-                self.assertGreaterEqual(free, required)  # A's ordinary preparation step is admitted
-                self.assertGreaterEqual(free - (budget - 3 * MIB), FLOOR)  # and the rest of its budget fits
+                landed = []
+
+                def lands():  # the write is made while its record in source-writes/ is live
+                    self.a.filesystem.added_bytes -= self.NEED
+                    free = self.a.filesystem.free()[0]
+                    landed.append(free)
+                    # A's ordinary preparation step is admitted on that measure, and the rest of its budget fits
+                    preparation.admit_disk(self.a.root, grant,
+                                           SimpleNamespace(disk_free=lambda where: self.a.filesystem.free()[0]))
+                    self.assertGreaterEqual(free - (budget - 3 * MIB), FLOOR)
+                self.write(during=lands)
+                self.assertEqual(landed, [line])
                 self.a.filesystem.added_bytes += self.NEED
 
     def test_the_same_write_on_another_filesystem_leaves_the_line_alone(self):
@@ -295,7 +339,8 @@ class LineOfTwoRootsTest(SourceRoomCase):
         with self.assertRaises(sourceroom.Refused) as caught:
             self.write()
         self.assertEqual(caught.exception.reason, sourceroom.LEDGER)
-        code, document, _ = self.upload(self.a, self.grant)
+        self.assertEqual(self.records(self.b, "source-writes"), {})
+        code, document, _ = self.upload(self.b, self.writer)  # the same live grant's sources are written
         self.assertEqual(code, 0, document)
 
 
@@ -339,19 +384,29 @@ class UploadEntryTest(SourceRoomCase):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
     def upload_watched(self, grant):
-        """`upload` of `grant`, with what was free and what the work directory held when its entry was done."""
-        seen = []
-        real = sourceroom.ensure
-        repo = self.site.root / "runs" / grant["grant_id"] / "repo"
+        """`upload` of `grant`, with what was free at the moment its first member is written into the staging
+        directory, measured there (not by `ensure`), plus what the writer itself made on the filesystem from the end
+        of `ensure` to that moment (its directories): (bytes, inodes)."""
+        filesystem = self.site.filesystem
+        baseline, seen = [], []
+        real_ensure, real_write = sourceroom.ensure, runs._write_file_with_room
 
         def ensure(ctx, record):
-            done = real(ctx, record)
-            seen.append((sourceroom.measure(ctx), sorted(os.listdir(repo)) if repo.is_dir() else []))
+            done = real_ensure(ctx, record)
+            baseline.append(filesystem.occupied())
             return done
-        with mock.patch.object(sourceroom, "ensure", ensure):
+
+        def first(target, *arguments):
+            if not seen:
+                self.assertTrue(Path(target).parent.name.startswith(".upload-"), target)  # a staging member
+                (free_bytes, free_inodes), (used, used_inodes) = filesystem.free(), filesystem.occupied()
+                seen.append((free_bytes + used - baseline[0][0], free_inodes + used_inodes - baseline[0][1]))
+            return real_write(target, *arguments)
+        with mock.patch.object(sourceroom, "ensure", ensure), mock.patch.object(runs, "_write_file_with_room", first):
             code, document, _ = self.upload(self.site, grant)
         self.assertEqual(code, 0, document)
-        return seen
+        self.assertEqual(len(seen), 1)
+        return seen[0]
 
     def test_a_promise_from_both_pools_is_made_free_before_the_first_member_and_no_more(self):
         cases = [
@@ -376,9 +431,7 @@ class UploadEntryTest(SourceRoomCase):
                 self.assertEqual(self.records(self.site, "source-claims"),
                                  {self.other["grant_id"]: (0, 3), gid: ((short - 3) * MIB, 0)})
                 target = FLOOR + MIB + (1 + short) * MIB  # the others' line plus the grant's unused budget
-                seen = self.upload_watched(grant)
-                (free_bytes, _), members = seen[0]
-                self.assertEqual(members, [])  # made free before the first member
+                free_bytes, _ = self.upload_watched(grant)  # made free before the first member
                 if freed == MIB:
                     self.assertEqual(free_bytes, target)
                 self.assertEqual(len(self.images()), images_left)
@@ -395,11 +448,33 @@ class UploadEntryTest(SourceRoomCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(self.records(self.site, "source-claims"),
                          {self.other["grant_id"]: (0, 3), grant["grant_id"]: (0, 2)})
-        seen = self.upload_watched(grant)
-        (_, free_inodes), members = seen[0]
-        self.assertEqual((free_inodes, members), (1000 + 3, []))
+        _, free_inodes = self.upload_watched(grant)
+        self.assertEqual(free_inodes, 1000 + 3)
         self.assertEqual(len(self.present(self.path, contents)), 1)
         self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})
+
+    def test_the_store_freeing_less_than_its_estimate_leaves_the_rest_of_the_claim(self):
+        self.prepare()
+        contents = self.contents(self.site, 2)
+        self.leave(self.site, FLOOR + MIB + MIB)  # 1 MiB beyond the reserve and the other grant
+        code, grant = self.site.acquire(key="promised", disk=str(1 + 2))  # 2 MiB short: no image, the store
+        self.assertEqual(code, 0, grant)
+        gid = grant["grant_id"]
+        self.assertEqual(self.records(self.site, "claims"), {})
+        self.assertEqual(self.records(self.site, "source-claims"),
+                         {self.other["grant_id"]: (0, 3), gid: (2 * MIB, 0)})
+        real = sourcestore.evict_lru
+
+        def less(ctx, *arguments):  # half of each content's blocks stay taken after its removal
+            evicted = real(ctx, *arguments)
+            self.site.filesystem.added_bytes -= (MIB // 2) * evicted.files
+            return evicted
+        with mock.patch.object(sourcestore, "evict_lru", less):
+            self.upload_watched(grant)
+        self.assertEqual(self.present(self.path, contents), [])
+        # settled by what was freed as measured (1 MiB), not by the estimate (2 MiB); the other's claim as it was
+        self.assertEqual(self.records(self.site, "source-claims"),
+                         {self.other["grant_id"]: (0, 3), gid: (MIB, 0)})
 
 
 class PreparationEvictionTest(unittest.TestCase):
@@ -469,6 +544,256 @@ class PreparationEvictionTest(unittest.TestCase):
                 if image_store == "bound":  # the source store first: the image store's data is kept
                     self.assertEqual([tag for tag in docker.images if tag.startswith("progon-image:")],
                                      [imagestore.image_reference("1" * 64)])
+
+
+class StoreOnItsOwnFilesystemTest(SourceRoomCase):
+    """The source store on another filesystem than its root: a write into it is lined, measured and recorded on the
+    store's filesystem, whatever the root's has; the root's grant keeps its reserve on the root's filesystem and the
+    ledger is still complete."""
+
+    NEED = 2 * MIB
+    ROOT_FS, STORE_FS = 1, 2
+
+    def setUp(self):
+        site = self.site = self.make_site()
+        site.use_devices({site.root: self.ROOT_FS, site.image_store: self.ROOT_FS,
+                          site.source_store.parent: self.STORE_FS})
+        self.root_fs = FakeFilesystem(1 << 50, 1 << 30, [site.root])
+        self.store_fs = FakeFilesystem(1 << 50, 1 << 30, [site.source_store])
+        site.filesystem = self.root_fs
+        self.writer = site.grant(key="writer", disk="1")  # its reserve on the root's filesystem: 1 MiB unused there
+        self.assertIsInstance(sourcestore.create(self.both()), Path)
+
+    def both(self):
+        """A context of the site whose measures are those of the filesystem the path is on."""
+        ctx = self.ctx(self.site)
+        ctx.statvfs = lambda where: (self.store_fs if ctx.device(where) == self.STORE_FS else self.root_fs).statvfs()
+        return ctx
+
+    def set_free(self, filesystem, free_bytes, free_inodes):
+        self.leave(SimpleNamespace(filesystem=filesystem), free_bytes, free_inodes)
+
+    def write(self, need_inodes):
+        """Reserve a write: the records in source-writes/ during its block, with their filesystem."""
+        seen = []
+
+        def during():
+            for path in sorted((self.site.image_store / "source-writes").glob("*.json")):
+                document = json.loads(path.read_text())
+                seen.append((document["grant_id"], document["bytes"], document["inodes"], document["fs"]))
+        with sourceroom.reserve_write(self.both(), self.writer["grant_id"], "op1", self.NEED, need_inodes):
+            during()
+        return seen
+
+    def test_the_line_the_measure_and_the_record_are_those_of_the_stores_filesystem(self):
+        # no reserve lies on the store's filesystem: its line is the floor (the root's reserve) and the inode floor
+        cases = [
+            # (label, the root's free (bytes, inodes), the store's free (bytes, inodes), need inodes, refused)
+            ("the store's short of bytes, the root's not", (1 << 40, 1 << 20), (FLOOR + self.NEED - 4096, 1 << 20), 0,
+             True),
+            ("the store's short of inodes, the root's not", (1 << 40, 1 << 20), (1 << 40, 1000 + 2 - 1), 2, True),
+            ("the root's short of both, the store's not", (FLOOR, 10), (FLOOR + self.NEED, 1000 + 2), 2, False),
+        ]
+        for label, root_free, store_free, need_inodes, refused in cases:
+            with self.subTest(label):
+                self.set_free(self.root_fs, *root_free)
+                self.set_free(self.store_fs, *store_free)
+                if refused:
+                    with self.assertRaises(sourceroom.Refused) as caught:
+                        self.write(need_inodes)
+                    self.assertEqual(caught.exception.reason, sourceroom.LINE)
+                else:
+                    self.assertEqual(self.write(need_inodes),
+                                     [(self.writer["grant_id"], self.NEED, need_inodes, self.STORE_FS)])
+                self.assertEqual(self.records(self.site, "source-writes"), {})
+
+
+class ImageStepSourceTest(SourceRoomCase):
+    """A grant admitted on the source store, its project image not cached: the image step that comes before any upload
+    and is short of room evicts the store's contents no pin holds on that filesystem first, settling the grant's claim
+    by what was freed as measured; a stopped step evicts nothing of it."""
+
+    def test_an_image_step_short_of_room_evicts_the_source_store_before_any_upload(self):
+        for stopped in (False, True):
+            with self.subTest(stopped=stopped):
+                site = self.make_site()
+                (site.image_store / "format").write_text("%d\n" % imagestore.FORMAT)
+                (site.image_store / "anchor.json").write_text(json.dumps({"daemon_id": site.docker.info["ID"],
+                                                                          "path": str(site.image_store)}))
+                bound = imagestore.Store(site.image_store, site.docker.info["ID"])
+                path = self.make_store(site)
+                contents = self.contents(site, 4)
+                self.leave(site, FLOOR + MIB)  # 1 MiB beyond the reserve
+                code, grant = site.acquire(key="image", disk="3")  # 2 MiB short: promised from the store
+                self.assertEqual(code, 0, grant)
+                gid = grant["grant_id"]
+                self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
+                stop = (lambda: "cancelled") if stopped else imagestore.never
+                room = imagestage._room(self.ctx(site), bound, gid, "demo", stop)
+                # the received folder of the project's image: the grant's whole budget beyond its line (the floor)
+                if stopped:
+                    with self.assertRaises((ProgonError, imagestore.Stopped)):
+                        room.require("context", site.root, 3 * MIB)
+                    self.assertEqual(len(self.present(path, contents)), 4)
+                    self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
+                    continue
+                room.require("context", site.root, 3 * MIB)
+                self.assertEqual(len(self.present(path, contents)), 2)  # what was short, no more
+                self.assertEqual(self.records(site, "source-claims"), {})
+                self.assertEqual(room.evicted["count"], 0)  # nothing of the image store's data was needed
+
+
+class _NoRoomFile:
+    """os.fdopen of a file FullDisk watches: its data is refused while the disk is full."""
+
+    def __init__(self, fd, disk):
+        self.fd, self.disk = fd, disk
+
+    def write(self, data):
+        if self.disk.full:
+            self.disk.refuse()
+        view = memoryview(data)
+        while view:
+            view = view[self.disk.real["write"](self.fd, view):]
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def fileno(self):
+        return self.fd
+
+    def close(self):
+        if self.fd is not None:
+            self.disk.close(self.fd)
+            self.fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class FullDisk:
+    """A disk that is full under `places` while `full` is set: with `kind` `inodes`, every new file, directory or link
+    there fails with ENOSPC; with `bytes`, every new directory or link and every data write into a file made there
+    (its creation passes). The removal of a content of the source store (under `objects`) ends it. `refusals` counts
+    what it refused."""
+
+    NAMES = ("open", "write", "close", "fdopen", "mkdir", "link", "symlink", "unlink")
+
+    def __init__(self, kind, places, objects):
+        self.kind = kind
+        self.places = [os.path.abspath(place) for place in places]
+        self.objects = os.path.abspath(objects)
+        self.full = False
+        self.refusals = 0
+        self.fds = set()
+        self.real = {name: getattr(os, name) for name in self.NAMES}
+        self.patches = contextlib.ExitStack()
+
+    def __enter__(self):
+        for name in self.NAMES:
+            self.patches.enter_context(mock.patch.object(os, name, getattr(self, "_" + name)))
+        return self
+
+    def __exit__(self, *exc):
+        self.patches.close()
+
+    @staticmethod
+    def _within(path, places):
+        try:
+            full = os.path.abspath(os.fspath(path))
+        except TypeError:
+            return False
+        return any(full == place or full.startswith(place + os.sep) for place in places)
+
+    def refuse(self):
+        self.refusals += 1
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def close(self, fd):
+        self.fds.discard(fd)
+        return self.real["close"](fd)
+
+    def _new(self, path, kwargs):
+        return kwargs.get("dir_fd") is None and self._within(path, self.places) and not os.path.lexists(path)
+
+    def _open(self, path, flags, mode=0o777, **kwargs):
+        new = bool(flags & os.O_CREAT) and self._new(path, kwargs)
+        if new and self.full and self.kind == "inodes":
+            self.refuse()
+        fd = self.real["open"](path, flags, mode, **kwargs)
+        if new:
+            self.fds.add(fd)
+        else:
+            self.fds.discard(fd)
+        return fd
+
+    def _write(self, fd, data):
+        if self.full and self.kind == "bytes" and fd in self.fds and len(data):
+            self.refuse()
+        return self.real["write"](fd, data)
+
+    def _close(self, fd):
+        return self.close(fd)
+
+    def _fdopen(self, fd, *arguments, **kwargs):
+        if fd in self.fds and self.kind == "bytes":
+            return _NoRoomFile(fd, self)
+        return self.real["fdopen"](fd, *arguments, **kwargs)
+
+    def _mkdir(self, path, *arguments, **kwargs):
+        if self.full and self._new(path, kwargs):
+            self.refuse()
+        return self.real["mkdir"](path, *arguments, **kwargs)
+
+    def _link(self, source, target, *arguments, **kwargs):
+        if self.full and kwargs.get("dst_dir_fd") is None and self._within(target, self.places) \
+                and not os.path.lexists(target):
+            self.refuse()
+        return self.real["link"](source, target, *arguments, **kwargs)
+
+    def _symlink(self, source, target, *arguments, **kwargs):
+        if self.full and self._new(target, kwargs):
+            self.refuse()
+        return self.real["symlink"](source, target, *arguments, **kwargs)
+
+    def _unlink(self, path, *arguments, **kwargs):
+        self.real["unlink"](path, *arguments, **kwargs)
+        if kwargs.get("dir_fd") is None and self._within(path, [self.objects]):
+            self.full = False
+
+
+class FullDiskTest(SourceRoomCase):
+    """The writer of a grant's sources runs into a disk that is full in bytes or in inodes, as measured nowhere: what
+    needs room evicts the source store's contents no pin holds, and that eviction makes nothing before it removes,
+    so the upload completes."""
+
+    def test_a_full_disk_at_the_writer_is_relieved_by_the_source_store_and_the_upload_completes(self):
+        for kind in ("bytes", "inodes"):
+            with self.subTest(kind):
+                site = self.make_site()
+                path = self.make_store(site)
+                contents = self.contents(site, 3)
+                grant = site.grant(disk="1")
+                places = [store.state_dir(site.root) / "uploads", site.root / "runs", path]
+                with FullDisk(kind, places, path / "objects") as disk:
+                    real = sourceroom.ensure
+
+                    def ensure(ctx, record):
+                        done = real(ctx, record)
+                        disk.full = True  # from here every new allocation fails until a content is removed
+                        return done
+                    with mock.patch.object(sourceroom, "ensure", ensure):
+                        code, document, _ = self.upload(site, grant)
+                self.assertEqual(code, 0, document)
+                self.assertGreater(disk.refusals, 0)  # the writer did run into the full disk
+                self.assertFalse(disk.full)
+                self.assertEqual(len(self.present(path, contents)), 2)  # one content made the room
+                repo = site.root / "runs" / grant["grant_id"] / "repo"
+                self.assertEqual((repo / "main.py").read_bytes(), b"print(1)\n")
 
 
 class TurnedOffRootTest(SourceRoomCase):
