@@ -572,6 +572,18 @@ class RecordAfterLostAnswersTest(ExchangeCase):
                                  ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
                 self.assertEqual(self.recorded(), {"via": via})
 
+    def test_a_put_answered_without_its_counts_is_an_unknown_outcome_too(self):
+        # the answer says nothing of what was published: when the check and `upload` fail, diagnostics tells the way
+        grant = self.grant({"source-ask": [NEED_ALPHA, SSH_DOWN], "source-put": activation(),
+                            "upload": fail("upload_refused", 12, stream=True),
+                            "diagnostics": ok(grant_id="g-1", uploaded={"via": "source_store", "files": 4})})
+        with self.assertRaises(ServerError) as caught:
+            self.send(grant)
+        self.assertEqual(caught.exception.code, "upload_refused")
+        self.assertEqual(self.transport.commands(),
+                         ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
+        self.assertEqual(self.recorded(), {"via": "source_store"})
+
 
 
 class RecordWithoutLostAnswersTest(ExchangeCase):
