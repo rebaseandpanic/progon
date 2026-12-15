@@ -473,6 +473,16 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.pins(), [])
 
+    def test_a_put_whose_first_line_does_not_name_an_operation_is_invalid_arguments_for_op(self):
+        self.asked([("a.txt", "file", b"a\n")])
+        for label, stdin in (("no line", b"op1"), ("an empty line", b"\n"), ("not ASCII", b"op\xff\n"),
+                             ("not an operation id", b"-op\n")):
+            with self.subTest(label):
+                code, document, _ = self.site.call("source-put", *self.site.cred(self.grant), stdin=stdin)
+                self.assertNotEqual(code, 0)
+                self.assertEqual((document["error"]["code"], document["error"]["details"]),
+                                 ("invalid_arguments", {"field": "op"}))
+
     def test_a_store_that_could_not_be_made_is_unavailable_with_the_configured_path_and_why(self):
         entries = [("a.txt", "file", b"a\n")]
         cases = [("unusable", sourcestore.Unusable(self.site.source_store, "mode", "others may write it"), "mode"),
