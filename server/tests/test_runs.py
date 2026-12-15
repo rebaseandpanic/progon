@@ -383,7 +383,7 @@ class UploadOnAFullDiskTest(SourceRoomCase):
                 with self.subTest("nothing to evict", error=errno.errorcode[error], point=point):
                     site = self.make_site()
                     # the fill's copies of the files unpacked before the fault would be room to evict
-                    with mock.patch.object(sourceops.Fill, "sink", lambda fill, size: fill._skip(size)):
+                    with mock.patch.object(sourceops.Fill, "offer", lambda fill, path, sha, size: fill._skip(size)):
                         code, document, workdir, inode, _ = self.upload_with_fault(site, point, error, 0)
                     expected = today[error, "file" if point == "data" else point]  # the same OSError of a file
                     self.assertEqual((code, document["error"]["code"], document["error"].get("details")), expected)

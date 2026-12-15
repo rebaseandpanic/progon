@@ -574,10 +574,12 @@ errors; a later `start` runs on it. `uploaded` of the grant (`diagnostics`) is t
 "source_store", sent_files, sent_bytes}`; an `upload` on a root that enables the store, or of a grant that had an
 operation, records `via: "archive"`.
 
-The fill: on a root that enables the store, `upload` copies each regular file of the archive into the store in the
-same pass as it writes it (its own copy, never a link to `repo/`), and a content the store lacks is added to it; the
-store is made first when it is absent. The copy takes at most `max(2 s, 30 %)` of the time the unpacking took beyond
-it, and none past 600 s after the command began. A refusal of the store (unusable, the ledger not whole, no room on
+The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
+writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is
+copied from the written file into the store (its own copy, never a link to `repo/`); the store is made first when it
+is absent. The work the fill adds (making the store and its record, the copies) takes at most `max(2 s, 30 %)` of the
+time the unpacking took beyond it, checked before and after each file and at its end, and none past 600 s after the
+command began; a fill past it stops (`time`), the files already in the store stay. A refusal of the store (unusable, the ledger not whole, no room on
 its line, an input or output error) or the copy out of its time stops the fill of this upload only: the upload ends
 as it would without the store, with the same answer, codes and tree, and records one grant event
 `source_store_skipped` (`code`: `unusable`, `ledger`, `line`, `io`, `time`; `details{files_skipped, bytes_skipped}`).

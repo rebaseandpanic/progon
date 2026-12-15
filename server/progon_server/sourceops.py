@@ -446,11 +446,12 @@ SKIPPED = "source_store_skipped"
 
 
 class Fill:
-    """The fill of the source store by one `upload` (protocol §3 `upload`): each regular file the archive brings is
-    copied into the store in the same pass as it is written into the staging tree (repotree.Writer `copy`), and
-    linked into `objects/` when the store lacks it. Any refusal of the store, or the copy past its time, stops the
-    fill of this upload only (`code`: `unusable`, `ledger`, `line`, `time`, `io`); the upload goes on as without the
-    store. `end` removes all of it, whatever happened."""
+    """The fill of the source store by one `upload` (protocol §3 `upload`): each regular file the archive brings,
+    once written whole into the staging tree (its sha256 taken in the same pass, repotree.Writer `copy`), is used
+    when the store holds its content and otherwise copied from the staging file into the fill's `incoming/` and
+    linked into `objects/`. Any refusal of the store, or the copy past its time, stops the fill of this upload only
+    (`code`: `unusable`, `ledger`, `line`, `time`, `io`); the upload goes on as without the store. `end` removes all of
+    it, whatever happened."""
 
     def __init__(self, ctx, gid, started):
         self.ctx, self.gid, self.started = ctx, gid, started
@@ -458,7 +459,8 @@ class Fill:
         self.name = sourcestore.op_name(ctx.root, gid, self.op)
         self.code = None
         self.begun = False
-        self.extra = 0.0  # seconds the copy took beyond the unpacking
+        self.setup = 0.0  # seconds the fill took before the unpacking began (`begin`)
+        self.extra = 0.0  # seconds the copy took during the unpacking
         self.unpacking = None  # when the unpacking began (Context.monotonic)
         self.skipped_files = self.skipped_bytes = 0
         self.portion = None  # the reservation now held (an ExitStack) and what is left of it
@@ -489,8 +491,8 @@ class Fill:
         except (OSError, ProgonError):
             self.stop("io")
         finally:
-            self.extra += self.ctx.monotonic() - begun
             self.unpacking = self.ctx.monotonic()
+            self.setup = self.unpacking - begun
 
     def stop(self, code):
         if self.code is None:
@@ -506,12 +508,14 @@ class Fill:
                 pass  # its record is a dead write's once this process ends
 
     def in_time(self):
-        """Whether the copy is still within its time; stopped (`time`) otherwise."""
+        """Whether the work the fill added (`setup` and the copy) is still within its time: at most
+        max(FILL_FLOOR_SECONDS, FILL_SHARE of the unpacking so far), and not past FILL_DEADLINE_SECONDS from the
+        command's start; stopped (`time`) otherwise."""
         if self.code is None:
             now = self.ctx.monotonic()
             unpacked = 0.0 if self.unpacking is None else max(0.0, now - self.unpacking - self.extra)
             late = now - self.started > FILL_DEADLINE_SECONDS
-            if self.extra > max(FILL_FLOOR_SECONDS, FILL_SHARE * unpacked) or late:
+            if self.setup + self.extra > max(FILL_FLOOR_SECONDS, FILL_SHARE * unpacked) or late:
                 self.stop("time")
         return self.code is None
 
@@ -527,23 +531,49 @@ class Fill:
         self.portion = portion
         self.left = (claim[0] - need_bytes, claim[1] - need_inodes)
 
-    def sink(self, size):
-        """The receiver of the copy of a file of `size` bytes, or None when the fill is over (the file skipped)."""
+    def offer(self, path, sha, size):
+        """A file written whole into the staging tree at `path`, of content `sha` and `size` bytes: used when the store
+        holds it, else copied into the store; never fails the upload. Skipped (counted) once the fill is over."""
         if not self.begun or self.code is not None or not self.in_time():
             return self._skip(size)
         begun = self.ctx.monotonic()
         try:
-            self._reserve(size)
-            fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op)
+            if sourcestore.has(self.ctx, sha):
+                sourcestore.touch(self.ctx, [sha])  # a use: nothing is written
+            else:
+                self._copy(path, sha, size)
         except sourceroom.Refused as exc:
             self.stop(exc.reason)
-            return self._skip(size)
+            self._skip(size)
         except (OSError, ProgonError):
             self.stop("io")
-            return self._skip(size)
+            self._skip(size)
         finally:
             self.extra += self.ctx.monotonic() - begun
-        return _Copy(self, fd, temporary, size)
+        self.in_time()  # a copy that went past the time stops the fill after it
+
+    def _copy(self, path, sha, size):
+        """Copy the staging file into a temporary file of the fill and link it into `objects/`: the temporary file is
+        removed on any failure, its descriptor closed once."""
+        self._reserve(size)
+        fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op)
+        try:
+            try:
+                with open(path, "rb") as source:
+                    while True:
+                        block = source.read(READ_CHUNK)
+                        if not block:
+                            break
+                        view = memoryview(block)
+                        while view:
+                            view = view[os.write(fd, view):]
+            finally:
+                os.close(fd)
+            sourcestore.fill_commit(self.ctx, self.name, self.op, sha, size, temporary)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(temporary)  # else removed with the fill's incoming directory
+            raise
 
     def _skip(self, size):
         self.skipped_files += 1
@@ -558,7 +588,9 @@ class Fill:
                                               "bytes_skipped": self.skipped_bytes}
 
     def end(self):
-        """Remove the fill's reservation, temporary files and record."""
+        """Remove the fill's reservation, temporary files and record; a fill past its time is stopped (`time`)."""
+        if self.begun:
+            self.in_time()
         self._release()
         if not self.begun:
             return
@@ -567,56 +599,6 @@ class Fill:
             sourcestore.fill_end(self.ctx, self.name)
         except (OSError, ProgonError):
             pass  # a dead operation's: the next estimate or gc pass removes it
-
-
-class _Copy:
-    """The copy of one file into the fill's temporary file; it never fails the write of the file itself."""
-
-    def __init__(self, fill, fd, temporary, size):
-        self.fill, self.fd, self.temporary, self.size = fill, fd, temporary, size
-
-    def write(self, block):
-        if self.fd is None:
-            return
-        fill = self.fill
-        begun = fill.ctx.monotonic()
-        try:
-            view = memoryview(block)
-            while view:
-                view = view[os.write(self.fd, view):]
-        except OSError:
-            fill.stop("io")
-        finally:
-            fill.extra += fill.ctx.monotonic() - begun
-        if not fill.in_time():
-            self.abort()
-
-    def abort(self):
-        """Drop the copy: the file is counted as skipped."""
-        if self.fd is None:
-            return
-        os.close(self.fd)
-        self.fd = None
-        try:
-            os.unlink(self.temporary)
-        except OSError:
-            pass  # removed with the fill's incoming directory
-        self.fill._skip(self.size)
-
-    def done(self, sha):
-        if self.fd is None:
-            return
-        fill = self.fill
-        begun = fill.ctx.monotonic()
-        os.close(self.fd)
-        self.fd = None
-        try:
-            sourcestore.fill_commit(fill.ctx, fill.name, fill.op, sha, self.size, self.temporary)
-        except (OSError, ProgonError):
-            fill.stop("io")
-            fill._skip(self.size)
-        finally:
-            fill.extra += fill.ctx.monotonic() - begun
 
 
 # ---- the operation's end and its publication's recovery --------------------------------------------------------------
