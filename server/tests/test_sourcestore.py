@@ -328,6 +328,7 @@ class ReceiveTest(StoreTest):
         sourcestore.incoming_begin(self.ctx, self.name, "op1")
         data = b"what was sent"
         cases = [("hash", sha(b"what was announced"), len(data)), ("longer", sha(data), len(data) - 1),
+                 ("longer than its size and hash", sha(data[:-1]), len(data) - 1),
                  ("shorter", sha(data), len(data) + 1)]
         for case, digest, size in cases:
             with self.subTest(case=case):
@@ -453,6 +454,24 @@ class PinTest(StoreTest):
         self.assertEqual(fact(self.path).inodes, 1)
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs() + 1), sourcestore.Estimate(0, 0))
+
+    def test_a_received_content_pinned_or_not_is_counted_once(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        b = self.op(GID_B, "opb")
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", []), [])  # the pin directory `source-ask` makes
+        new, old = b"n" * 3000, b"o" * 7000
+        steps = [("a new content pinned", a, "opa", new, True, 2),
+                 ("an unpinned content", b, "opb", old, False, 1),
+                 ("the same again, unpinned", b, "opb", old, False, 1),
+                 ("that content pinned", a, "opa", old, True, 2),
+                 ("pinned again by the same operation", a, "opa", old, True, 2)]
+        for step, name, op, data, pin, links in steps:
+            with self.subTest(step=step):
+                self.put(name, op, data, pin=pin)
+                self.assertEqual(os.lstat(stored(self.path, sha(data))).st_nlink, links)
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+                self.assertEqual(recorded_estimate(self.path), fact(self.path))
 
     def test_a_content_the_store_lacks_is_not_pinned(self):
         self.make()
