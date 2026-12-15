@@ -6,7 +6,7 @@ import json
 import threading
 import unittest
 
-from progon import server, top
+from progon import server, top, topview
 
 TODAY = "2026-12-15"
 DATES = ["2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14",
@@ -320,6 +320,46 @@ class WeekCacheTest(unittest.TestCase):
         frame, _ = self.cycle([vm])
         self.assertEqual((frame.week_sources["vm1"], frame.week),
                          ({"state": "too_old", "reason": "stats_week", "at": None}, None))
+
+    def test_a_present_week_part_that_cannot_be_read_keeps_the_data_and_an_absent_one_drops_them(self):
+        # rule "Week" 1 and protocol §3: an answer without the week part is a server too old, whose data go; a week
+        # part present but null, or a day whose measured values contradict its coverage (a covered day has its
+        # CPU·h and its wait, an uncovered one neither), is a bad reply, and the data of the last good answer stay
+        def contradicted(index, **values):
+            record = day(DATES[index], 2)
+            record.update(values)
+            return week_reply(days={index: record})
+        cases = [({"ok": True, "format": 1, "week": None}, "week"),
+                 (contradicted(3, cpu_hours=None), "days[3].cpu_hours"),
+                 (contradicted(2, wait=None), "days[2].wait"),
+                 (contradicted(0, coverage={"state": "none", "reasons": ["before_data"]}), "days[0].cpu_hours"),
+                 (contradicted(5, cpu_hours=None, wait=None, coverage={"state": "partial", "reasons": ["before_data"]}),
+                  "days[5].cpu_hours")]
+        for outcome, reason in cases:
+            with self.subTest(reason=reason):
+                self.setUp()
+                vm = Vm("vm1", week=week_reply(capacity=12, days={1: day(DATES[1], 5)}))
+                self.cycle([vm])
+                self.clock.advance(300)
+                vm.week_outcome = outcome
+                frame, asked = self.cycle([vm])
+                document = top.document(frame, "/r")
+                self.assertEqual((asked, document["vms"][0]["sources"]["week"], document["vms"][0]["week_age_seconds"]),
+                                 (["vm1"], {"state": "bad_reply", "reason": reason, "at": None}, 300.0))
+                self.assertEqual((document["week"]["capacity_cpu"], document["week"]["days"][1]["cpu_hours"]), (12, 5))
+                lines = topview.frame(frame, color=False)
+                self.assertIn("1 of 1 VMs, oldest data 5 m old", "\n".join(lines))
+                self.assertTrue(any(line.startswith("09.12") and line.endswith("5    —") for line in lines), lines)
+        vm = Vm("vm1", week=week_reply(capacity=12, days={1: day(DATES[1], 5)}))
+        self.setUp()
+        self.cycle([vm])
+        self.clock.advance(300)
+        vm.week_outcome = {"ok": True, "format": 1}
+        frame, _ = self.cycle([vm])
+        document = top.document(frame, "/r")
+        self.assertEqual((document["vms"][0]["sources"]["week"], document["vms"][0]["week_age_seconds"],
+                          document["week"]), ({"state": "too_old", "reason": "stats_week", "at": None}, None, None))
+        self.assertIn("unknown (0 of 1 VMs)", topview.frame(frame, color=False))
 
     def test_the_right_to_ask_is_the_whole_status_and_the_feature_not_its_parts(self):
         vm = Vm("vm1", status=reply(host=None, grants="?", waiting="?"))

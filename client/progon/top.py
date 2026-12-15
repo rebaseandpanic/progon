@@ -252,6 +252,12 @@ def week_fault(week, dates):
         key = _fault(day, DAY_CHECKS)
         if key is not None:
             return "days[%d].%s" % (index, key)
+        # a day the sources cover at all has its CPU·h and its wait (0 and an empty one without a grant); only a day
+        # they do not cover has neither (protocol §3): a null measured value is not a measured zero
+        covered = day["coverage"]["state"] != "none"
+        for name in ("cpu_hours", "wait"):
+            if (day[name] is not None) != covered:
+                return "days[%d].%s" % (index, name)
     top = week["top"]
     key = _fault(top, (("since", lambda v: moment(v) is not None), ("until", lambda v: moment(v) is not None),
                        ("projects", lambda v: isinstance(v, list)), ("coverage", _coverage)))
@@ -313,12 +319,13 @@ class WeekCache:
         if isinstance(outcome, server.ServerError):
             self.sources[label] = failure(outcome)
             return
-        week = outcome.get("week")
-        if week is None:
+        if "week" not in outcome:  # a server that does not know the week part: its earlier data go
             self.sources[label] = source(TOO_OLD, server.STATS_WEEK)
             self.data.pop(label, None)
             return
-        fault = week_fault(week, week_dates(today))
+        week = outcome["week"]
+        # a week part present but unreadable (null included) is a bad reply: the data of an earlier answer stay
+        fault = "week" if week is None else week_fault(week, week_dates(today))
         if fault is not None:
             self.sources[label] = source(BAD_REPLY, fault)
             return
