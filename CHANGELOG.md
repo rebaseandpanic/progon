@@ -6,6 +6,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- A run's grant names the repository its sources come from: the URL of the remote `origin` of the project's repository without its userinfo (user, password, token), query or fragment, else the name of its top-level directory; it goes with `acquire --repository` only to a VM whose `status` names `repository` in `features`, so an older server is asked as before. (progon-310)
+- `progon stats --full` shows your repositories, verdicts, expiries and usage by repository, and the repository of each grant; `--json` has the same (`mine.repositories`, `verdicts_by_repository`, `expired_by_repository`, `usage.by_repository`); a VM that does not report repositories counts as none. (progon-310)
+
 ### 0.26.0 - 2026-12-15
 
 - A VM whose operator enables the source store gets a manifest of the sources and then only the contents its store lacks, instead of the whole archive: `source-ask`, then `source-put`; without the store, with `PROGON_NO_SOURCE_STORE=1`, or after a failure of that way that `upload` survives, the archive goes up with `upload` on the same grant as before, and the run's `state.json` records the way as `upload`. (progon-284)
@@ -361,6 +366,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- `acquire` takes `--repository R` (1..256 printable characters): kept in the grant's record, shown with the caller's grants in `status`, a fact of the run history (only of a grant that has one), and no part of what a replay compares; `status` names the capabilities that need no config in `features`, as `hello` does, which now include `repository`. (progon-310)
+- `stats` groups by repository: `repositories` of your confirmed grants in the short document, `verdicts_by_repository`, `expired_by_repository` and `usage.by_repository` in the full one, where each grant carries its `repository`. (progon-310)
 
 ### 0.14.0 - 2026-12-15
 

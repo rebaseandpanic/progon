@@ -214,12 +214,16 @@ trusted users, not a determined attacker with a shell on the VM.
   patch (`client/docs/profiles.md`).
 - **Run history and `stats`.** `state/history/` (mode 0700, its files 0600, the
   server's user only) holds metadata of grants and runs: owner, project, the
-  kind of run, resources, moments, how a grant ended, counters and the client's
-  verdict, never a spec, an environment, a secret, a token, a path or any output
-  (`server/docs/protocol.md` §2). `stats` reads it with the grant records and
-  takes no lock. Its short answer names no other owner or project, but that
-  filter is about noise, not protection: whoever can reach the server's user can
-  ask for `--full`, which names every owner and project of the window.
+  repository, the kind of run, resources, moments, how a grant ended, counters
+  and the client's verdict, never a spec, an environment, a secret, a token, a
+  path or any output (`server/docs/protocol.md` §2). The repository is the URL
+  of the remote `origin` as the client sends it, with its userinfo (user,
+  password, token), query and fragment removed before it leaves the client, or
+  the repository's directory name. `stats` reads it with the grant records and
+  takes no lock. Its short answer names no other owner, project or repository,
+  but that filter is about noise, not protection: whoever can reach the server's
+  user can ask for `--full`, which names every owner, project and repository of
+  the window.
 
 ## Reporting a vulnerability
 

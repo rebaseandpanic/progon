@@ -52,9 +52,14 @@ test counters), with the grant's credential, before or after the grant's end; th
 history gets it with the grant's facts. A server that takes it names `report` in `features` (protocol §3).
 
 `stats [--since T] [--base B] [--full]` answers what the root did in a window (default 7 days): grants that ended,
-verdict buckets, OOM and expiries, your grants and projects, distributions of wait, preparation and run, capacity
-and peaks; `--full` adds the grants and the aggregates by name. It reads the grant records and the run history
-without a lock, and a server that has it names `stats` in `features` (protocol §3).
+verdict buckets, OOM and expiries, your grants, projects and repositories, distributions of wait, preparation and
+run, capacity and peaks; `--full` adds the grants and the aggregates by name (project, repository, kind, base). It
+reads the grant records and the run history without a lock, and a server that has it names `stats` in `features`
+(protocol §3).
+
+`acquire --repository R` names where the run's sources come from; the grant's record keeps it, `status` shows it
+with the caller's grants and `stats` groups by it. `status` and `hello` name `repository` in `features`, and a
+client sends the key only to a server that does (protocol §3).
 
 A grant acquired with `--image-build` builds its project images before `start` with `image-build`: `--begin` records
 the stage (`state/image-stages/<gid>.json`) and starts its executor in a session of its own (`image-stage`), so a

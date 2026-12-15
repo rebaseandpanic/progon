@@ -8,6 +8,7 @@ and dirty state are recorded for the run metadata.
 
 import fnmatch
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -45,6 +46,54 @@ def repository_state(repo):
     head = _git(repo, "rev-parse", "HEAD").decode().strip() if _has_commits(repo) else None
     status = _git(repo, "status", "--porcelain", "--untracked-files=normal", "--", ".")
     return {"head": head, "dirty": bool(status.strip())}
+
+
+# The longest repository name `acquire` takes (protocol §3 `--repository`).
+REPOSITORY_LIMIT = 256
+_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def strip_credentials(url):
+    """A remote's URL without what may hold a credential: the userinfo (`user:token@`) of `scheme://` and of the
+    scp-like `user@host:path` (everything up to the last `@` before the first `/`), and the query and fragment of
+    `scheme://`. A path (`/...`, `.`...) is kept as it is."""
+    scheme = _SCHEME.match(url)
+    if scheme:
+        rest = re.split(r"[?#]", url[scheme.end():], maxsplit=1)[0]
+        authority, slash, path = rest.partition("/")
+        return url[:scheme.end()] + authority.rpartition("@")[2] + slash + path
+    if url.startswith(("/", ".")):
+        return url
+    head, slash, path = url.partition("/")
+    return head.rpartition("@")[2] + slash + path
+
+
+def _git_text(repo, *args):
+    """The output of a git command that may fail, stripped; None when it fails or git is missing."""
+    try:
+        result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="replace").strip() or None
+
+
+def _usable_name(text):
+    return isinstance(text, str) and 0 < len(text) <= REPOSITORY_LIMIT and text.isprintable()
+
+
+def repository_name(repo):
+    """The repository a run's sources come from, as its grant names it (protocol §3 `acquire --repository`): the URL
+    of the remote `origin` without credentials (strip_credentials); without a usable one, the name of the top-level
+    directory of the git working tree around `repo` (of `repo` itself outside one). None when neither is 1..256
+    printable characters."""
+    url = _git_text(repo, "config", "--get", "remote.origin.url")
+    if url is not None and _usable_name(strip_credentials(url)):
+        return strip_credentials(url)
+    top = _git_text(repo, "rev-parse", "--show-toplevel")
+    name = Path(top).name if top is not None else Path(repo).resolve().name
+    return name if _usable_name(name) else None
 
 
 def _has_commits(repo):

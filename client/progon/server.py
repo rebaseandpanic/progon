@@ -209,6 +209,9 @@ def scp_host(host):
 
 TOKEN_STDIN = "token_stdin"  # the feature of a server that reads the grant token from stdin (protocol §3)
 REPORT = "report"  # the feature of a server that takes the client's outcome of a grant (protocol §3 `report`)
+# The feature of a server whose `acquire` takes `--repository`, named in its `status` (protocol §3): the key is sent
+# only to such a server, since an older one refuses an argument it does not know.
+REPOSITORY = "repository"
 # The feature of a server that takes the sources through its source store: `source-ask` and `source-put` (protocol §3
 # "Source store operations"); its acquire then also answers `activation_seconds`.
 SOURCE_STORE = "source_store"
@@ -386,6 +389,8 @@ class Server:
         # request key -> the first sending of `acquire` with it here: a repeated acquire may be the replay of a grant
         # the first one made, which the replay does not refresh
         self.acquire_sent = {}
+        # the optional capabilities this VM named in its last `status` (protocol §3); none before one answered
+        self.features = ()
 
     @property
     def client_path(self):
@@ -457,7 +462,11 @@ class Server:
         return self.call("hello", timeout=timeout, interrupt=interrupt)
 
     def status(self, owner, timeout=None):
-        return self.call("status", ["--owner", owner], timeout=timeout)
+        reply = self.call("status", ["--owner", owner], timeout=timeout)
+        features = reply.get("features") if isinstance(reply, dict) else None
+        self.features = tuple(name for name in features if isinstance(name, str)) \
+            if isinstance(features, list) else ()
+        return reply
 
     def stats(self, since, base=None, full=False, timeout=None, interrupt=None):
         """The `stats` document of this VM for the window from `since` (epoch seconds, sent as a moment in UTC) to its
@@ -476,7 +485,9 @@ class Server:
                                       "--project", request["project"], "--task", request["task"],
                                       "--cpu", _number(request["cpu"]), "--memory-mib", str(request["memory_mib"]),
                                       "--disk-mib", str(request["disk_mib"])]
-                          + (["--image-build"] if request.get("image_build") else []))
+                          + (["--image-build"] if request.get("image_build") else [])
+                          + (["--repository", request["repository"]]
+                             if request.get("repository") and REPOSITORY in self.features else []))
         if not all(isinstance(reply.get(key), str) and reply[key] for key in ("grant_id", "token")):
             # No usable grant in the reply: as for no reply, the VM may hold one, which the choice reclaims.
             raise self._failed("acquire", ServerError(self.label, "acquire", BAD_REPLY,

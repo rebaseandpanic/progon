@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 from progon.errors import ProgonError
-from progon.snapshot import build_snapshot
+from progon.snapshot import build_snapshot, repository_name, strip_credentials
 
 
 def git(repo, *args):
@@ -18,6 +18,61 @@ def git(repo, *args):
 
 def files_under(root):
     return sorted(str(p.relative_to(root)) for p in Path(root).rglob("*") if p.is_file())
+
+
+class StripCredentialsTest(unittest.TestCase):
+    """The repository a grant names never carries a credential of the remote's URL (protocol §3 `--repository`)."""
+
+    def test_userinfo_query_and_fragment_go_and_the_rest_stays(self):
+        for url, expected in (
+                ("https://user:t0ken@git.example.org/team/demo.git", "https://git.example.org/team/demo.git"),
+                ("https://oauth2:t0ken@git.example.org:8443/a/b.git?private_token=t0ken#t0ken",
+                 "https://git.example.org:8443/a/b.git"),
+                ("https://t0k@en@git.example.org/x.git", "https://git.example.org/x.git"),
+                ("https://git.example.org/path@kept.git", "https://git.example.org/path@kept.git"),
+                ("ssh://git@git.example.org:2222/team/demo.git", "ssh://git.example.org:2222/team/demo.git"),
+                ("git@git.example.org:team/demo.git", "git.example.org:team/demo.git"),
+                ("deploy:t0ken@git.example.org:demo.git", "git.example.org:demo.git"),
+                ("git.example.org:team/v@2.git", "git.example.org:team/v@2.git"),
+                ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git"),
+                ("file:///srv/git/demo.git", "file:///srv/git/demo.git"),
+                ("/srv/git/a@b.git", "/srv/git/a@b.git"),
+                ("../a@b.git", "../a@b.git")):
+            with self.subTest(url=url):
+                self.assertEqual(strip_credentials(url), expected)
+                self.assertNotIn("t0ken", strip_credentials(url))
+
+
+@unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+class RepositoryNameTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory)
+
+    def repo(self, name, origin=None):
+        repo = self.directory / name
+        (repo / "sub").mkdir(parents=True)
+        git(repo, "init", "-q")
+        if origin is not None:
+            git(repo, "remote", "add", "origin", origin)
+        return repo
+
+    def test_the_origin_without_its_credentials_from_anywhere_in_the_working_tree(self):
+        repo = self.repo("checkout", "https://ci:t0ken@git.example.org/team/demo.git")
+        for where in (repo, repo / "sub"):
+            with self.subTest(where=where.name):
+                self.assertEqual(repository_name(where), "https://git.example.org/team/demo.git")
+
+    def test_without_a_usable_origin_the_name_of_the_top_level_directory(self):
+        for name, origin in (("plain", None), ("long-origin", "https://git.example.org/" + "a" * 300)):
+            with self.subTest(name=name):
+                repo = self.repo(name, origin)
+                self.assertEqual((repository_name(repo), repository_name(repo / "sub")), (name, name))
+
+    def test_outside_a_working_tree_the_name_of_the_directory(self):
+        outside = self.directory / "not-a-repo"
+        outside.mkdir()
+        self.assertEqual(repository_name(outside), "not-a-repo")
 
 
 @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")

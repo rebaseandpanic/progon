@@ -387,14 +387,15 @@ def _measures(grants):
     return histogram(wait), histogram(prep), histogram(run)
 
 
-def _projects(ended):
+def _projects(ended, key="project"):
+    """The `key` (project or repository) of the caller's confirmed grants, the PROJECT_LIMIT with the most grants."""
     counts = {}
     for grant in ended:
-        if grant["mine"] and grant["belonging"] == CONFIRMED and isinstance(grant.get("project"), str):
-            counts[grant["project"]] = counts.get(grant["project"], 0) + 1
+        if grant["mine"] and grant["belonging"] == CONFIRMED and isinstance(grant.get(key), str):
+            counts[grant[key]] = counts.get(grant[key], 0) + 1
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     named = ranked[:PROJECT_LIMIT]
-    return {"items": [{"project": name, "grants": count} for name, count in named],
+    return {"items": [{key: name, "grants": count} for name, count in named],
             "rest": sum(count for _, count in ranked[PROJECT_LIMIT:]),
             "truncated": len(ranked) > PROJECT_LIMIT}
 
@@ -428,6 +429,7 @@ def document(collected, capacity, full):
                  "inferred": sum(1 for grant in mine if grant["belonging"] == INFERRED),
                  "cpu_hours": round(sum(usage(grant, since, now)[0] for grant in held if grant["mine"]), 6)},
         "projects": _projects(ended),
+        "repositories": _projects(ended, "repository"),
         "wait": wait,
         "preparation": prep,
         "run": run,
@@ -442,24 +444,28 @@ def document(collected, capacity, full):
 def _full(collected, ended, held):
     since, now = collected["since"], collected["now"]
     days = {}
-    by_project, by_kind, expired_project, expired_kind = {}, {}, {}, {}
+    by_project, by_repository, by_kind = {}, {}, {}
+    expired_project, expired_repository, expired_kind = {}, {}, {}
     for grant in ended:
         day = utc_day(moment_of(grant["ended_at"]))
         days[day] = days.get(day, 0) + 1
         side = "started" if grant.get("started") else "not_started"
-        for table, key in ((by_project, grant.get("project")), (by_kind, grant.get("run_kind"))):
+        for table, key in ((by_project, grant.get("project")), (by_repository, grant.get("repository")),
+                           (by_kind, grant.get("run_kind"))):
             cells = table.setdefault(key, {"started": _verdict_cell(), "not_started": _verdict_cell()})
             _count_verdict(cells[side], grant)
         end = grant.get("end")
         if end in ("expired:activation", "expired:lease"):
-            for table, key in ((expired_project, grant.get("project")), (expired_kind, grant.get("run_kind"))):
+            for table, key in ((expired_project, grant.get("project")),
+                               (expired_repository, grant.get("repository")), (expired_kind, grant.get("run_kind"))):
                 counts = table.setdefault(key, {"activation": 0, "lease": 0})
                 counts[end.split(":", 1)[1]] += 1
-    by_base, use_project, use_kind = {}, {}, {}
+    by_base, use_project, use_repository, use_kind = {}, {}, {}, {}
     for grant in held:
         cpu_hours, gib_hours = usage(grant, since, now)
         _add_usage(by_base, (grant["base"], grant["belonging"]), cpu_hours, gib_hours)
         _add_usage(use_project, grant.get("project"), cpu_hours, gib_hours)
+        _add_usage(use_repository, grant.get("repository"), cpu_hours, gib_hours)
         _add_usage(use_kind, grant.get("run_kind"), cpu_hours, gib_hours)
     refusals = {}
     for line in collected["refusals"]:
@@ -472,8 +478,10 @@ def _full(collected, ended, held):
     return {
         "days": [{"day": day, "grants": days[day]} for day in sorted(days)],
         "verdicts_by_project": keyed(by_project, "project"),
+        "verdicts_by_repository": keyed(by_repository, "repository"),
         "verdicts_by_kind": keyed(by_kind, "run_kind"),
         "expired_by_project": keyed(expired_project, "project"),
+        "expired_by_repository": keyed(expired_repository, "repository"),
         "expired_by_kind": keyed(expired_kind, "run_kind"),
         "usage": {
             "by_base": [{"base": base, "belonging": kind, "cpu_hours": round(value[0], 6),
@@ -482,6 +490,9 @@ def _full(collected, ended, held):
                             _sort_key(item[0][0]), item[0][1]))],
             "by_project": [{"project": key, "cpu_hours": round(value[0], 6), "gib_hours": round(value[1], 6)}
                            for key, value in sorted(use_project.items(), key=lambda item: _sort_key(item[0]))],
+            "by_repository": [{"repository": key, "cpu_hours": round(value[0], 6), "gib_hours": round(value[1], 6)}
+                              for key, value in sorted(use_repository.items(),
+                                                       key=lambda item: _sort_key(item[0]))],
             "by_kind": [{"run_kind": key, "cpu_hours": round(value[0], 6), "gib_hours": round(value[1], 6)}
                         for key, value in sorted(use_kind.items(), key=lambda item: _sort_key(item[0]))],
         },

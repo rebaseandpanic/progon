@@ -897,9 +897,11 @@ class Site:
             document = json.loads(raw)
         return code, document, raw
 
-    def acquire(self, key="request-1", owner="alice", cpu="2", memory="2048", disk="1024", task="unit"):
+    def acquire(self, key="request-1", owner="alice", cpu="2", memory="2048", disk="1024", task="unit",
+                repository=None):
         code, document, _ = self.call("acquire", "--owner", owner, "--request-key", key, "--project", "demo",
-                                      "--task", task, "--cpu", cpu, "--memory-mib", memory, "--disk-mib", disk)
+                                      "--task", task, "--cpu", cpu, "--memory-mib", memory, "--disk-mib", disk,
+                                      *(["--repository", repository] if repository is not None else []))
         return code, document
 
     def grant(self, **kwargs):

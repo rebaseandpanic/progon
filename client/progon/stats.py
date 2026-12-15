@@ -136,11 +136,18 @@ def _coverage(value):
             and (value["refusals"] is None or isinstance(value["refusals"], dict)))
 
 
-def _projects(value):
+def _projects(value, key="project"):
     return (isinstance(value, dict) and isinstance(value.get("items"), list)
-            and all(isinstance(item, dict) and isinstance(item.get("project"), str) and _count(item.get("grants"))
+            and all(isinstance(item, dict) and isinstance(item.get(key), str) and _count(item.get("grants"))
                     for item in value["items"])
             and _count(value.get("rest")) and isinstance(value.get("truncated"), bool))
+
+
+def _repositories(document):
+    """The caller's repositories of a VM's answer; an empty part from a server before them (or one not well formed:
+    it is optional, so the rest of the answer stands)."""
+    value = document.get("repositories")
+    return value if _projects(value, "repository") else {"items": [], "rest": 0, "truncated": False}
 
 
 def valid_document(document):
@@ -271,10 +278,12 @@ def pool(polls):
     VMs, the refusals of each VM kept under its label and summed by kind. Nothing of an invalid answer is taken."""
     valid = [result for result in polls if result.status == VALID]
     documents = [result.document for result in valid]
-    projects, refusals_by_vm, refusals = {}, {}, {}
+    projects, repositories, refusals_by_vm, refusals = {}, {}, {}, {}
     for result in valid:
         for item in result.document["projects"]["items"]:
             projects[item["project"]] = projects.get(item["project"], 0) + item["grants"]
+        for item in _repositories(result.document)["items"]:
+            repositories[item["repository"]] = repositories.get(item["repository"], 0) + item["grants"]
         kinds = {}
         for entry in result.document.get("refusals") or ():
             kinds[entry["refusal"]] = kinds.get(entry["refusal"], 0) + entry["count"]
@@ -297,6 +306,9 @@ def pool(polls):
                  "cpu_hours": round(sum(document["mine"]["cpu_hours"] for document in documents), 6)},
         "projects": {"counts": projects, "rest": sum(document["projects"]["rest"] for document in documents),
                      "truncated": any(document["projects"]["truncated"] for document in documents)},
+        "repositories": {"counts": repositories,
+                         "rest": sum(_repositories(document)["rest"] for document in documents),
+                         "truncated": any(_repositories(document)["truncated"] for document in documents)},
         "wait": merge_distributions(document["wait"] for document in documents),
         "preparation": merge_distributions(document["preparation"] for document in documents),
         "run": merge_distributions(document["run"] for document in documents),
@@ -469,18 +481,21 @@ def aggregates(valid):
     total = pool(valid)
     ended, with_outcome = total["ended"], total["with_outcome"]
     mine = total["mine"]
-    days, by_project, by_kind, expired_project, expired_kind = {}, {}, {}, {}, {}
-    by_base, use_project, use_kind = {}, {}, {}
+    days, by_project, by_repository, by_kind = {}, {}, {}, {}
+    expired_project, expired_repository, expired_kind = {}, {}, {}
+    by_base, use_project, use_repository, use_kind = {}, {}, {}, {}
     broker = {"count": 0, "incomplete": False}
     for result in valid:
         document = result.document
         for row in document.get("days") or ():
             days[row["day"]] = days.get(row["day"], 0) + row["grants"]
         for rows, table, key in ((document.get("verdicts_by_project"), by_project, "project"),
+                                 (document.get("verdicts_by_repository"), by_repository, "repository"),
                                  (document.get("verdicts_by_kind"), by_kind, "run_kind")):
             for row in rows or ():
                 _add_cells(table.setdefault(row.get(key), {}), row)
         for rows, table, key in ((document.get("expired_by_project"), expired_project, "project"),
+                                 (document.get("expired_by_repository"), expired_repository, "repository"),
                                  (document.get("expired_by_kind"), expired_kind, "run_kind")):
             for row in rows or ():
                 counts = table.setdefault(row.get(key), {"activation": 0, "lease": 0})
@@ -489,6 +504,7 @@ def aggregates(valid):
         usage = document.get("usage") or {}
         for rows, table, key in ((usage.get("by_base"), by_base, ("base", "belonging")),
                                  (usage.get("by_project"), use_project, ("project",)),
+                                 (usage.get("by_repository"), use_repository, ("repository",)),
                                  (usage.get("by_kind"), use_kind, ("run_kind",))):
             for row in rows or ():
                 name = tuple(row.get(part) for part in key)
@@ -499,6 +515,7 @@ def aggregates(valid):
         broker["count"] += refused.get("count", 0)
         broker["incomplete"] = broker["incomplete"] or bool(refused.get("incomplete"))
     ranked = sorted(total["projects"]["counts"].items(), key=lambda item: (-item[1], item[0]))
+    repositories = sorted(total["repositories"]["counts"].items(), key=lambda item: (-item[1], item[0]))
     return {
         "ended": ended, "live": total["live"], "with_outcome": with_outcome,
         "vms": [{"label": label, "ended": share(total["ended_by_vm"][label], ended)} for label in total["vms"]],
@@ -511,16 +528,23 @@ def aggregates(valid):
                  "runs": share(mine["confirmed"] + mine["inferred"], ended),
                  "projects": [{"project": name, "grants": share(count, mine["confirmed"])} for name, count in ranked],
                  "projects_rest": share(total["projects"]["rest"], mine["confirmed"]),
-                 "projects_approximate": total["projects"]["truncated"]},
+                 "projects_approximate": total["projects"]["truncated"],
+                 "repositories": [{"repository": name, "grants": share(count, mine["confirmed"])}
+                                  for name, count in repositories],
+                 "repositories_rest": share(total["repositories"]["rest"], mine["confirmed"]),
+                 "repositories_approximate": total["repositories"]["truncated"]},
         "days": [{"day": day, "grants": days[day]} for day in sorted(days)],
         "verdicts_by_project": _keyed(by_project, "project"),
+        "verdicts_by_repository": _keyed(by_repository, "repository"),
         "verdicts_by_kind": _keyed(by_kind, "run_kind"),
         "expired_by_project": _keyed(expired_project, "project"),
+        "expired_by_repository": _keyed(expired_repository, "repository"),
         "expired_by_kind": _keyed(expired_kind, "run_kind"),
         "usage": {
             "by_base": [{"base": base, "belonging": kind, **value} for (base, kind), value in sorted(
                 by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or ""), str(item[0][1])))],
             "by_project": _keyed(use_project, "project"),
+            "by_repository": _keyed(use_repository, "repository"),
             "by_kind": _keyed(use_kind, "run_kind"),
         },
         "refusals": {"by_vm": [{"label": label, "refusals": [{"refusal": kind, "count": count}
@@ -601,15 +625,25 @@ def full_lines(polls, options, base):
     wait = total["wait"]
     lines.append("wait for quota: %d measured, p50 %s, p95 %s, max %s" % (
         wait["n"], duration(wait["p50"]), duration(wait["p95"]), duration(wait["max"])))
+    mine = total["mine"]
+    approximate = "~" if mine["repositories_approximate"] else ""
+    shares = ["%s %s%s" % (row["repository"], approximate, percent(row["grants"]["numerator"], mine["confirmed"]))
+              for row in mine["repositories"]]
+    if mine["repositories_rest"]["numerator"]:
+        shares.append("others %s%s" % (approximate, percent(mine["repositories_rest"]["numerator"],
+                                                            mine["confirmed"])))
+    lines.append("your repositories (of %d confirmed): %s" % (mine["confirmed"], ", ".join(shares) or NO_VALUE))
     lines.append("grants a day: " + (", ".join("%s %d" % (row["day"], row["grants"]) for row in total["days"])
                                      or NO_VALUE))
     for title, rows, key in (("verdicts by project", total["verdicts_by_project"], "project"),
+                             ("verdicts by repository", total["verdicts_by_repository"], "repository"),
                              ("verdicts by kind", total["verdicts_by_kind"], "run_kind")):
         lines.append(title + ":" + ("" if rows else " " + NO_VALUE))
         for row in rows:
             lines.append("  %s: started: %s; not started: %s" % (
                 _name(row[key]), _cell_text(row["started"]), _cell_text(row["not_started"])))
     for title, rows, key in (("expired by project", total["expired_by_project"], "project"),
+                             ("expired by repository", total["expired_by_repository"], "repository"),
                              ("expired by kind", total["expired_by_kind"], "run_kind")):
         lines.append("%s: %s" % (title, ", ".join("%s activation %d lease %d" % (
             _name(row[key]), row["activation"], row["lease"]) for row in rows) or NO_VALUE))
@@ -619,6 +653,7 @@ def full_lines(polls, options, base):
         _name(row["base"]), row["belonging"], hours(row["cpu_hours"]), hours(row["gib_hours"]))
         for row in usage["by_base"]) or NO_VALUE))
     for title, rows, key in (("usage by project", usage["by_project"], "project"),
+                             ("usage by repository", usage["by_repository"], "repository"),
                              ("usage by kind", usage["by_kind"], "run_kind")):
         lines.append("%s: %s" % (title, ", ".join("%s %s cpu·h %s GiB·h" % (
             _name(row[key]), hours(row["cpu_hours"]), hours(row["gib_hours"])) for row in rows) or NO_VALUE))
@@ -676,11 +711,12 @@ def grant_line(record):
     if any(outcome.get(name) is not None for name in ("passed", "failed", "skipped", "other")):
         tests = "/".join(_count_text(outcome.get(name)) for name in ("passed", "failed", "skipped", "other"))
     waited = outcome.get("waited_seconds")
-    return ("%s %s %s owner %s base %s (%s) project %s kind %s cpu %s memory %s MiB disk %s MiB acquired %s started %s "
-            "container ended %s ended %s end %s exit %s oom %s cleanup pending %s verdict %s waited %s tests %s") % (
+    return ("%s %s %s owner %s base %s (%s) project %s repository %s kind %s cpu %s memory %s MiB disk %s MiB "
+            "acquired %s started %s container ended %s ended %s end %s exit %s oom %s cleanup pending %s verdict %s "
+            "waited %s tests %s") % (
         _name(record.get("ended_at")), record["vm"], _name(record.get("grant_id")), _name(record.get("owner")),
         _name(record.get("base")), _name(record.get("belonging")), _name(record.get("project")),
-        _name(record.get("run_kind")), _number_text(record.get("cpu")), _number_text(record.get("memory_mib")),
+        _name(record.get("repository")), _name(record.get("run_kind")), _number_text(record.get("cpu")), _number_text(record.get("memory_mib")),
         _number_text(record.get("disk_mib")), _name(record.get("acquired_at")), _name(record.get("started_at")),
         _name(record.get("finished_at")), _name(record.get("ended_at")), _name(record.get("end") or "unknown"),
         _name(record.get("exit_code")), _flag(record.get("oom")), _flag(record.get("cleanup_pending")),

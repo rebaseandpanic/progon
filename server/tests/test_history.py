@@ -314,13 +314,14 @@ LINE_KEYS = {"v", "kind", "grant_id", "at", "fseq"}
 # The facts of a `grant` line, as protocol §2 lists them.
 PROTOCOL_FACTS = {"owner", "project", "run_kind", "cpu", "memory_mib", "disk_mib", "acquired_at", "started_at",
                   "finished_at", "ended_at", "started", "end", "exit_code", "oom", "oom_total", "cleanup_pending",
-                  "broker_refusals", "broker_refusals_incomplete", "preparation_seconds"}
+                  "broker_refusals", "broker_refusals_incomplete", "preparation_seconds", "repository"}
 
 
 def terminal_record(text, kind_text):
     """A terminal grant record whose text fields are `text` and whose run kind is `kind_text`; every number at the
     protocol's bounds of a run."""
-    return {"grant_id": "a" * 32, "owner": text, "project": text, "task": "progon %s %s" % (kind_text, "r" * 40),
+    return {"grant_id": "a" * 32, "owner": text, "project": text, "repository": text + text,
+            "task": "progon %s %s" % (kind_text, "r" * 40),
             "cpu": 1024.5, "memory_mib": 4_194_304, "disk_mib": 16_777_216, "created_at": "2027-01-15T08:00:00Z",
             "started_at": "2027-01-15T08:01:00Z", "finished_at": "2027-01-15T09:01:00Z",
             "released_at": "2027-01-15T09:02:00Z", "state": "expired", "expired_reason": "lease",
@@ -363,7 +364,7 @@ class MetadataOnlyTest(unittest.TestCase):
 
     def test_the_history_holds_metadata_only_and_its_lines_keys_of_the_closed_list(self):
         site = Site(self)
-        grant = site.grant(task="progon unit demo-unit-1")
+        grant = site.grant(task="progon unit demo-unit-1", repository="https://git.example.org/demo.git")
         gid = grant["grant_id"]
         cred = site.cred(grant)
         site.ok(site.call("upload", *cred, stdin=make_tar([("notes.txt", "file", self.MARKER.encode())])))
@@ -398,6 +399,36 @@ class MetadataOnlyTest(unittest.TestCase):
         self.assertEqual(set(lines["grant"][0]), PROTOCOL_FACTS | LINE_KEYS)
         self.assertEqual(set(lines["update"][0]), {"oom"} | LINE_KEYS)
         self.assertTrue(set(lines["update"][0]) <= PROTOCOL_FACTS | LINE_KEYS)
+
+
+class RepositoryFactTest(unittest.TestCase):
+    def grant_line(self, site, grant):
+        site.ok(site.call("release", *site.cred(grant)))
+        for path in sorted(history.history_dir(site.root).glob("*" + history.SUFFIX)):
+            for line in history.read_file(path)[0]:
+                if line["grant_id"] == grant["grant_id"] and line["kind"] == "grant":
+                    return line
+        self.fail("no grant line")
+
+    def test_the_grant_line_carries_the_repository_acquire_took_and_a_grant_without_one_has_no_such_fact(self):
+        site = Site(self)
+        named = site.grant(key="named", repository="https://git.example.org/team/demo.git")
+        unnamed = site.grant(key="unnamed")
+        self.assertEqual(self.grant_line(site, named)["repository"], "https://git.example.org/team/demo.git")
+        self.assertNotIn("repository", self.grant_line(site, unnamed))
+
+    def test_a_grant_recorded_without_a_repository_gets_no_update_line_for_it(self):
+        # a grant of an older server: its mark holds facts without the key, and nothing it has changed since
+        site = Site(self)
+        grant = site.grant()
+        self.grant_line(site, grant)
+        stored = site.stored(grant)
+        stored["history_mark"]["facts"].pop("repository", None)  # as an older server wrote the mark
+        store.write_grant(site.root, stored)
+        site.ok(site.call("release", *site.cred(grant)))
+        kinds = [line["kind"] for path in sorted(history.history_dir(site.root).glob("*" + history.SUFFIX))
+                 for line in history.read_file(path)[0] if line["grant_id"] == grant["grant_id"]]
+        self.assertEqual(kinds, ["grant"])
 
 
 if __name__ == "__main__":

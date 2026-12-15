@@ -496,6 +496,59 @@ class ReclaimTest(unittest.TestCase):
         self.assertEqual(result, {"outcome": server.RECLAIM_FAILED, "replayed": True, "code": "cleanup_pending"})
 
 
+class RepositoryTest(unittest.TestCase):
+    """`acquire --repository` goes only to a VM whose `status` names the feature (protocol §3): an older server refuses
+    an argument it does not know, so it is asked as before."""
+
+    NAMED = dict(REQUEST, repository="https://git.example.org/team/demo.git")
+    FEATURES = ["export_paths", "token_stdin", "report", "stats", "repository"]
+
+    def acquire_argv(self, transport):
+        return [argv[5:] for _, argv, _ in transport.calls if argv[2] == "acquire"]
+
+    def test_the_repository_goes_only_to_a_vm_that_names_the_feature(self):
+        for features, request, sent in (
+                (FEATURES_ABSENT, self.NAMED, False), (self.FEATURES, self.NAMED, True),
+                (["export_paths", "stats"], self.NAMED, False), ("repository", self.NAMED, False),
+                (self.FEATURES, REQUEST, False)):
+            with self.subTest(features=features, repository=request.get("repository")):
+                more = {} if features is FEATURES_ABSENT else {"features": features}
+                transport = FakeTransport({("h1", "status"): status(8, 8192, **more),
+                                           ("h1", "acquire"): ok(grant_id="g", token="t")})
+                acquire(servers(transport, 1), request)
+                [argv] = self.acquire_argv(transport)
+                self.assertEqual(argv[:14], ["--owner", "agent", "--request-key", "run-1", "--project", "demo",
+                                             "--task", "progon unit run-1", "--cpu", "2", "--memory-mib", "2048",
+                                             "--disk-mib", "4096"])
+                self.assertEqual(argv[14:], ["--repository", self.NAMED["repository"]] if sent else [])
+
+    def test_each_vm_is_asked_by_what_its_own_status_named(self):
+        # the VM with the most room is an older server; once it refuses for capacity the next one, a current server,
+        # gets the key
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384), ("h2", "status"): status(8, 8192, features=self.FEATURES),
+            ("h1", "acquire"): fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"]}),
+            ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, _ = acquire(servers(transport), self.NAMED)
+        self.assertEqual(chosen.label, "vm2")
+        acquires = {host: argv[5:] for host, argv, _ in transport.calls if argv[2] == "acquire"}
+        self.assertNotIn("--repository", acquires["h1"])
+        self.assertEqual(acquires["h2"][-2:], ["--repository", self.NAMED["repository"]])
+
+    def test_the_reclaim_of_a_silent_acquire_repeats_it_with_the_repository(self):
+        transport = FakeTransport({("h1", "status"): status(8, 8192, features=self.FEATURES),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t2", replayed=True),
+                                   ("h1", "release"): ok(state="released")})
+        [vm] = servers(transport, 1)
+        vm.status("agent")
+        server.reclaim(vm, self.NAMED)
+        [argv] = self.acquire_argv(transport)
+        self.assertEqual(argv[-2:], ["--repository", self.NAMED["repository"]])
+
+
+FEATURES_ABSENT = object()  # a status without `features`: a server before it
+
+
 class ImageBuildChoiceTest(unittest.TestCase):
     """A kind with image_build goes only to a VM whose status says it can build project images (protocol §3
     `status.image_build`), and asks it with `--image-build`; other kinds choose among all VMs as before."""

@@ -167,7 +167,7 @@ share one line), and
 - `--baseline-without fix.patch`: proves the new tests fail without the fix
 - Profile and targets checked before any VM is used (`progon check`)
 - What the pool did: `progon stats` asks every VM at once and prints at most 6 lines (runs, waits, verdict shares,
-  yours); `--full` and `--json` add the aggregates by project, kind and base and a line per grant
+  yours); `--full` and `--json` add the aggregates by project, repository, kind and base and a line per grant
 - The project's own runner image: `image_build = "<name>"` builds `.progon/images/<name>/Dockerfile` on the VM the
   run gets (BuildKit syntax, multi-stage, folders built on each other as `progon.local/<name>`), checked by
   `progon check` before any VM; a line per folder in the summary (`built`, `present`, `waited`) and

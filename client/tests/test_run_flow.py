@@ -3669,8 +3669,9 @@ class PreparedBaseTest(ModeCase):
         self.assertEqual(code, 0, out + err)
         return started
 
-    def finish(self, run_dir, host, grant_id, token, results):
-        """Take a prepared part to its end through supervise against one VM: its report calls."""
+    def finish(self, run_dir, host, grant_id, token, results, features=None):
+        """Take a prepared part to its end through supervise against one VM: its report calls. `features`: those its
+        `status` names (none without). The VM's calls are kept in `self.fake`."""
         plan = store.read_json(run_dir / "plan.json")
         plan.update(adapter="go", kind="unit", selection={}, selection_text="", state={}, keep=True)
         store.write_json(run_dir / "plan.json", plan)  # its results are those of a go test run
@@ -3679,7 +3680,10 @@ class PreparedBaseTest(ModeCase):
         replies.update(acquire=ok(grant_id=grant_id, token=token, workdir=ROOT + "/runs/" + grant_id,
                                   activation_deadline="d", features=REPORT_FEATURES),
                        report=ok(grant_id=grant_id, at="t", oseq=1, changed=True), results=(0, results, b""))
-        fake = FakeServer(clock, replies)
+        if features is not None:
+            replies["status"] = [ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 100000}, active_grants=0, own=[],
+                                    features=features)]
+        fake = self.fake = FakeServer(clock, replies)
         home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, home, True)
         config = Config([host], ROOT, None, None, home, [], None, "environment")
@@ -3698,6 +3702,19 @@ class PreparedBaseTest(ModeCase):
         sent += self.finish(parts[1], "u@h2", "g-b", "tok-b", FAILED_RESULTS)
         self.assertEqual(sent, [("u@h1", "g-a", b"tok-a\n", "GREEN", "team"),
                                 ("u@h2", "g-b", b"tok-b\n", "FAILED", "team")])
+
+    def test_a_prepared_run_names_its_repository_without_credentials_and_only_a_vm_that_takes_it_gets_it(self):
+        git(self.repo, "remote", "add", "origin", "https://ci:t0ken@git.example.org/team/calc.git")
+        for features, sent in ((None, False), (REPORT_FEATURES + ["repository"], True)):
+            with self.subTest(features=features):
+                [run_dir] = self.prepared("./calc")
+                spec = json.loads((run_dir / "run.json").read_text())
+                self.assertEqual(spec["repository"], "https://git.example.org/team/calc.git")
+                self.finish(run_dir, "u@h1", "g-1", "tok-1", GREEN_RESULTS, features)
+                [argv] = [record[2] for record in self.fake.records if record[1] == "acquire"]
+                self.assertNotIn("t0ken", " ".join(argv))
+                self.assertEqual(argv[argv.index("--repository") + 1] if "--repository" in argv else None,
+                                 "https://git.example.org/team/calc.git" if sent else None)
 
     def test_a_prepared_run_sends_the_base_of_its_config_not_its_owner(self):
         [run_dir] = self.prepared("./calc")

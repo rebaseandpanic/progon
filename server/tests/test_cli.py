@@ -174,7 +174,7 @@ class CliTest(unittest.TestCase):
         self.site.clock.advance(5)
         short = self.site.ok(self.site.call("stats", "--base", "alice"))
         skeleton = {"ok", "format", "window", "coverage", "ended", "live", "with_outcome", "verdicts", "oom", "expired",
-                    "mine", "projects", "wait", "preparation", "run", "capacity", "peaks"}
+                    "mine", "projects", "repositories", "wait", "preparation", "run", "capacity", "peaks"}
         self.assertEqual(set(short), skeleton)
         self.assertEqual((short["ended"], short["mine"]["inferred"]), (1, 1))
         self.assertEqual(short["window"]["since"], store.iso(self.site.clock() - 7 * 86400))
@@ -210,7 +210,8 @@ class CliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertTrue(document["ok"])
         self.assertEqual(document["protocol"], 1)
-        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report", "stats"])  # none needs the config
+        # none needs the config
+        self.assertEqual(document["features"], ["export_paths", "token_stdin", "report", "stats", "repository"])
         self.assertEqual(document["client_path"], str(self.site.root / "dist" / "progon.pyz"))
         self.assertIsNone(document["client_version"])
 

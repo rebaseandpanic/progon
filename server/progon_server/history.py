@@ -346,7 +346,7 @@ def make_durable(root, months):
 # The facts a `grant` line carries, in the closed list of protocol §2; an `update` line carries those that changed.
 FACT_KEYS = ("owner", "project", "run_kind", "cpu", "memory_mib", "disk_mib", "acquired_at", "started", "started_at",
              "finished_at", "ended_at", "end", "exit_code", "oom", "oom_total", "cleanup_pending", "broker_refusals",
-             "broker_refusals_incomplete", "preparation_seconds")
+             "broker_refusals_incomplete", "preparation_seconds", "repository")
 # Docker states of a recorded run container that do not prove it ever ran.
 NOT_STARTED_STATES = ("created", "unknown")
 EXPIRED_REASONS = ("activation", "lease")
@@ -400,9 +400,10 @@ def preparation_seconds(root, gid, jobs=None):
 
 def facts(root, grant, jobs=None):
     """The server's facts of a grant (protocol §2, FACT_KEYS): metadata only, never its spec, environment, secret,
-    events, paths or output. `jobs`: as for `preparation_seconds`."""
+    events, paths or output. `jobs`: as for `preparation_seconds`. `repository` only for a grant whose record has
+    one: a grant of an older server or client is not given a fact it never had (no `update` line for it)."""
     oom_total = store.oom_counters(grant)[1]
-    return {
+    result = {
         "owner": grant.get("owner"),
         "project": grant.get("project"),
         "run_kind": run_kind(grant.get("task")),
@@ -423,6 +424,9 @@ def facts(root, grant, jobs=None):
         "broker_refusals_incomplete": bool(grant.get("events_dropped")),
         "preparation_seconds": preparation_seconds(root, grant["grant_id"], jobs),
     }
+    if isinstance(grant.get("repository"), str):
+        result["repository"] = grant["repository"]
+    return result
 
 
 def outcome_fields(grant, outcome):

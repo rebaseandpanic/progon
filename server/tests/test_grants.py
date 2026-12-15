@@ -111,6 +111,46 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
 
 
+class RepositoryTest(unittest.TestCase):
+    """`acquire --repository` (protocol §3): kept in the grant's record, shown in `status`, no part of a replay's
+    comparison; `status` names the feature for a client to know before it asks."""
+
+    URL = "https://git.example.org/team/demo.git"
+
+    def setUp(self):
+        self.site = Site(self)
+
+    def test_the_repository_is_kept_in_the_record_and_shown_with_the_callers_grant_in_status(self):
+        named = self.site.grant(key="named", repository=self.URL)
+        unnamed = self.site.grant(key="unnamed")
+        self.assertEqual(self.site.stored(named)["repository"], self.URL)
+        self.assertNotIn("repository", self.site.stored(unnamed))
+        own = {g["grant_id"]: g for g in self.site.ok(self.site.call("status", "--owner", "alice"))["own"]}
+        self.assertEqual((own[named["grant_id"]]["repository"], own[unnamed["grant_id"]]["repository"]),
+                         (self.URL, None))
+
+    def test_status_and_hello_name_the_feature(self):
+        self.assertIn("repository", self.site.ok(self.site.call("status", "--owner", "alice"))["features"])
+        self.assertIn("repository", self.site.ok(self.site.call("hello"))["features"])
+
+    def test_a_replay_with_another_or_no_repository_returns_the_grant_as_it_was_recorded(self):
+        first = self.site.grant(repository=self.URL)
+        for repository in ("https://git.example.org/other.git", None):
+            with self.subTest(repository=repository):
+                code, again = self.site.acquire(repository=repository)
+                self.assertEqual((code, again["grant_id"], again["replayed"]), (0, first["grant_id"], True))
+                self.assertEqual(self.site.stored(first)["repository"], self.URL)
+
+    def test_a_repository_outside_the_limits_is_a_usage_error_and_makes_no_grant(self):
+        for repository in ("", "r" * 257, "line\nbreak"):
+            with self.subTest(length=len(repository)):
+                code, document = self.site.acquire(repository=repository)
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
+                                 (2, "invalid_arguments", "repository"))
+        self.assertEqual(self.site.ok(self.site.call("status", "--owner", "alice"))["active_grants"], 0)
+        self.assertEqual(self.site.stored(self.site.grant(repository="r" * 256))["repository"], "r" * 256)
+
+
 class AcquireReserveTest(unittest.TestCase):
     """A grant's reserve in the daemon's disk ledger (protocol §4): one per grant, whatever its replays."""
 

@@ -467,6 +467,7 @@ class SkeletonTest(unittest.TestCase):
         self.assertEqual(short["expired"], {"activation": 0, "lease": 0})
         self.assertEqual(short["mine"], {"confirmed": 0, "inferred": 0, "cpu_hours": 0})
         self.assertEqual(short["projects"], {"items": [], "rest": 0, "truncated": False})
+        self.assertEqual(short["repositories"], {"items": [], "rest": 0, "truncated": False})
         for name in ("wait", "preparation", "run"):
             self.assertEqual((short[name]["n"], short[name]["max"], short[name]["exact"], short[name]["geometric"]),
                              (0, None, [], []))
@@ -475,9 +476,10 @@ class SkeletonTest(unittest.TestCase):
         self.assertEqual(short["peaks"], {"cpu": 0, "memory_mib": 0, "disk_mib": 0, "grants": 0})
         full = stats.build(site.ctx(), at(SINCE), "alice", True)
         self.assertEqual({key: full[key] for key in short}, short)
-        self.assertEqual((full["days"], full["verdicts_by_project"], full["verdicts_by_kind"], full["expired_by_project"],
-                          full["expired_by_kind"], full["refusals"], full["grants"]), ([], [], [], [], [], [], []))
-        self.assertEqual(full["usage"], {"by_base": [], "by_project": [], "by_kind": []})
+        self.assertEqual((full["days"], full["verdicts_by_project"], full["verdicts_by_repository"],
+                          full["verdicts_by_kind"], full["expired_by_project"], full["expired_by_repository"],
+                          full["expired_by_kind"], full["refusals"], full["grants"]), ([],) * 9)
+        self.assertEqual(full["usage"], {"by_base": [], "by_project": [], "by_repository": [], "by_kind": []})
         self.assertEqual(full["broker_refusals"], {"count": 0, "incomplete": False})
 
     def test_a_line_longer_than_2_kib_reaches_the_full_document_whole(self):
@@ -583,9 +585,9 @@ class HoldingTest(unittest.TestCase):
         site = StatsSite(self)
         lines = [
             with_outcome(grant_line(GID % 1, cpu=2, memory_mib=2048, acquired_at="2027-01-13T23:30:00Z",
-                                    ended_at="2027-01-14T00:30:00Z", run_kind="unit"), "GREEN"),
+                                    ended_at="2027-01-14T00:30:00Z", run_kind="unit", repository="r1"), "GREEN"),
             grant_line(GID % 2, owner="alice/claude=a", cpu=4, memory_mib=1024, acquired_at="2027-01-14T01:00:00Z",
-                       ended_at="2027-01-14T01:15:00Z", run_kind="e2e"),
+                       ended_at="2027-01-14T01:15:00Z", run_kind="e2e", repository="r2"),
             grant_line(GID % 3, owner="bob", project="other", cpu=1, memory_mib=4096,
                        acquired_at="2027-01-14T02:00:00Z", ended_at="2027-01-14T03:00:00Z", run_kind="unit"),
         ]
@@ -597,6 +599,10 @@ class HoldingTest(unittest.TestCase):
                         {"base": "bob", "belonging": "inferred", "cpu_hours": 1.0, "gib_hours": 4.0}],
             "by_project": [{"project": "demo", "cpu_hours": 2.0, "gib_hours": 1.25},
                            {"project": "other", "cpu_hours": 1.0, "gib_hours": 4.0}],
+            # a grant without a repository (an older client or server) is the null one, last
+            "by_repository": [{"repository": "r1", "cpu_hours": 1.0, "gib_hours": 1.0},
+                              {"repository": "r2", "cpu_hours": 1.0, "gib_hours": 0.25},
+                              {"repository": None, "cpu_hours": 1.0, "gib_hours": 4.0}],
             "by_kind": [{"run_kind": "e2e", "cpu_hours": 1.0, "gib_hours": 0.25},
                         {"run_kind": "unit", "cpu_hours": 2.0, "gib_hours": 5.0}]})
         self.assertEqual(full["days"], [{"day": "2027-01-14", "grants": 3}])
@@ -681,31 +687,39 @@ class YouTest(unittest.TestCase):
 
     def test_the_short_document_names_no_other_owner_or_project(self):
         site = StatsSite(self)
-        lines = [with_outcome(grant_line(GID % 1, project="demo"), "GREEN"),
-                 with_outcome(grant_line(GID % 2, owner="bob", project="secret-proj"), "FAILED", base="bob"),
-                 grant_line(GID % 3, owner="alice/ci", project="ci-proj"),
+        lines = [with_outcome(grant_line(GID % 1, project="demo", repository="demo-repo"), "GREEN"),
+                 with_outcome(grant_line(GID % 2, owner="bob", project="secret-proj", repository="secret-repo"),
+                              "FAILED", base="bob"),
+                 grant_line(GID % 3, owner="alice/ci", project="ci-proj", repository="ci-repo"),
                  grant_line(GID % 4, owner="alice/codex=x", project="x")]
         short = build(site, lines)
         raw = short_bytes(short)
         self.assertEqual(short["ended"], 4)
         self.assertIn(b'"demo"', raw)
-        for name in (b"bob", b"secret-proj", b"alice/ci", b"ci-proj", b'"x"', b"codex", GID.encode() % 2):
+        self.assertEqual(short["repositories"]["items"], [{"repository": "demo-repo", "grants": 1}])
+        for name in (b"bob", b"secret-proj", b"secret-repo", b"alice/ci", b"ci-proj", b"ci-repo", b'"x"', b"codex",
+                     GID.encode() % 2):
             self.assertNotIn(name, raw)
         self.assertNotIn("grants", short)
 
-    def test_100_projects_of_128_ascii_characters_fit_64_kib_and_wide_names_come_whole(self):
+    def test_100_projects_of_128_and_repositories_of_256_ascii_characters_fit_64_kib_and_wide_names_come_whole(self):
         for wide in (False, True):
             with self.subTest(wide=wide):
                 site = StatsSite(self)
-                names = ["%03d" % n + ("\U0001F600" if wide else "a") * 125 for n in range(100)]
-                lines = [with_outcome(grant_line(GID % n, project=name), "GREEN") for n, name in enumerate(names)]
+                letter = "\U0001F600" if wide else "a"
+                names = ["%03d" % n + letter * 125 for n in range(100)]
+                repositories = ["%03d" % n + letter * 253 for n in range(100)]
+                lines = [with_outcome(grant_line(GID % n, project=name, repository=repository), "GREEN")
+                         for n, (name, repository) in enumerate(zip(names, repositories))]
                 raw = short_bytes(build(site, lines))
                 if wide:
                     self.assertGreater(len(raw), 65536)
                 else:
                     self.assertLessEqual(len(raw), 65536)
-                items = json.loads(raw)["projects"]["items"]
-                self.assertEqual(sorted(item["project"] for item in items), names)
+                document = json.loads(raw)
+                self.assertEqual(sorted(item["project"] for item in document["projects"]["items"]), names)
+                self.assertEqual(sorted(item["repository"] for item in document["repositories"]["items"]),
+                                 repositories)
 
 
 class FullDocumentTest(unittest.TestCase):
@@ -720,13 +734,15 @@ class FullDocumentTest(unittest.TestCase):
         lines, index = [], 0
         for project, kind, started, verdict, count in plan:
             for _ in range(count):
-                line = grant_line(GID % index, project=project, run_kind=kind, started=started)
+                # two projects of one repository: its rows add up both
+                line = grant_line(GID % index, project=project, run_kind=kind, started=started, repository="r-a")
                 if verdict is not None:
                     with_outcome(line, verdict, waited=4321 if index == 0 else 7)
                 lines.append(line)
                 index += 1
         lines.append(grant_line(GID % 100, project="p3", run_kind="lint", started=False, end="expired:activation"))
-        lines += [grant_line(GID % (101 + n), project="p4", run_kind="bench", end="expired:lease") for n in range(2)]
+        lines += [grant_line(GID % (101 + n), project="p4", run_kind="bench", end="expired:lease", repository="r-b")
+                  for n in range(2)]
         lines.append(grant_line(GID % 110, project="p5", run_kind="unit", broker_refusals=1))
         lines.append(grant_line(GID % 111, project="p5", run_kind="unit", broker_refusals=3,
                                 broker_refusals_incomplete=True))
@@ -740,6 +756,13 @@ class FullDocumentTest(unittest.TestCase):
             "p3": {"started": ({}, {}, 0), "not_started": ({}, {}, 1)},
             "p4": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)},
             "p5": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)}})
+        self.assertEqual(cells(full["verdicts_by_repository"], "repository"), {
+            "r-a": {"started": ({"green": 8, "failed": 2, "timeout": 6}, {}, 4),
+                    "not_started": ({"infra": 3}, {}, 5)},
+            "r-b": {"started": ({}, {}, 2), "not_started": ({}, {}, 0)},
+            None: {"started": ({}, {}, 2), "not_started": ({}, {}, 1)}})
+        self.assertEqual(full["expired_by_repository"], [{"repository": "r-b", "activation": 0, "lease": 2},
+                                                         {"repository": None, "activation": 1, "lease": 0}])
         self.assertEqual(cells(full["verdicts_by_kind"], "run_kind"), {
             "unit": {"started": ({"green": 8, "failed": 2}, {}, 2), "not_started": ({}, {}, 5)},
             "e2e": {"started": ({"timeout": 6}, {}, 4), "not_started": ({"infra": 3}, {}, 0)},

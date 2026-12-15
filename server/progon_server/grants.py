@@ -22,12 +22,14 @@ LABEL_GRANT = "progon.grant"
 LABEL_OWNER = "progon.owner"
 NAME_LIMIT = 128
 REQUEST_KEY_LIMIT = 256
+REPOSITORY_LIMIT = 256
 TEXT_PATTERN = re.compile(r"[^\x00-\x1f\x7f]+")
 WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
-# the `results` archive carries under `.progon-export/`.
-FEATURES = ("export_paths", "token_stdin", "report", "stats")
+# the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
+# learns from `status` (or `hello`) before it asks.
+FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository")
 MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -123,11 +125,15 @@ def _budget(cpu, memory_mib, disk_mib):
 
 # ---- acquire ------------------------------------------------------------------
 
-def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build=False):
+def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, image_build=False, repository=None):
+    """`repository`: where the run's sources come from, as the client names it; kept in the record, never part of
+    the request's fingerprint, so a replay with or without it answers as its grant does."""
     validate_text("owner", owner)
     validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
     validate_text("project", project)
     validate_text("task", task)
+    if repository is not None:
+        validate_text("repository", repository, REPOSITORY_LIMIT)
     requested = _budget(cpu, memory_mib, disk_mib)
     key_hash = request_key_hash(owner, request_key)
     request = {"project": project, "task": task, **requested}
@@ -187,7 +193,7 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
                     # Every reserve is written under ledger.lock, the free space measured again there (_secure): a
                     # write into the source store is reserved under the same lock and never overtakes it.
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
-                                   (sample, grants))
+                                   (sample, grants), repository)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             raise
@@ -312,12 +318,13 @@ def _replay(ctx, gid, fingerprint):
     return result
 
 
-def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None, repository=None):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
     try:
-        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure)
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure,
+                     repository)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
@@ -328,7 +335,8 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
         raise
 
 
-def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None):
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None,
+          repository=None):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -376,6 +384,8 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     }
     if image_build:
         grant["image_build"] = True  # its acquire passed the check of `--image-build`: it may build project images
+    if repository is not None:
+        grant["repository"] = repository  # absent otherwise: the grant of a client that sent none
     record(ctx, grant, "acquired")
     store.make_grant_files(ctx.root, gid)
     # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
@@ -609,7 +619,8 @@ def status(ctx, owner):
     grants = store.list_grants(ctx.root)
     live = [g for g in grants if not is_terminal(g)]
     own = [{
-        "grant_id": g["grant_id"], "project": g["project"], "task": g["task"], "state": g["state"],
+        "grant_id": g["grant_id"], "project": g["project"], "repository": g.get("repository"), "task": g["task"],
+        "state": g["state"],
         "request_key_hash": g["request_key_hash"], "cpu": g["cpu"], "memory_mib": g["memory_mib"],
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
@@ -619,7 +630,9 @@ def status(ctx, owner):
                                    _evictable_mib(ctx, ctx.now(), fs, source)),
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
-            "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx)}
+            "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx),
+            # the capabilities that need no config, as `hello` names them: what the client may send to `acquire`
+            "features": list(FEATURES)}
 
 
 def _image_build(ctx):

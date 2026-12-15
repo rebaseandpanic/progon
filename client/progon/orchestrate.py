@@ -32,7 +32,7 @@ from .adapters.base import MUTANTS_FILE
 from .adapters.mutation import INITIAL_RUN
 from .live import (QUIET_SHOWN_SECONDS, STAGES_FILE, ProgressPrinter, Quiet, broker_snapshot, live_state, parse_mutants,
                    parse_stages, quiet_text, snapshot)
-from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, secret_of
+from .snapshot import HISTORY_BUNDLE, build_snapshot, copy_checked, history_bundle, repository_name, secret_of
 from .summary import KILLED_TESTS, image_line, summary_lines, verdict
 
 SERVER_DIR = "server"
@@ -144,6 +144,11 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         # The owner's base the run's outcome goes to its VM with (protocol §3 `report`); a run.json prepared before
         # it has none and sends no outcome.
         spec["owner_base"] = config.owner_base
+        # Where the run's sources come from, named in its grant (protocol §3 `acquire --repository`): the first
+        # source's repository, the project's own (snapshot.repository_name); sent only to a server that takes it.
+        repository = repository_name(profile.sources[0]["repo"])
+        if repository is not None:
+            spec["repository"] = repository
         # The files under repo/ the adapter declares for the results archive (server/docs/protocol.md, "Declared
         # exports"): asked here, where the profile and the selection are known, and sent only to a server that takes
         # them (_run_grant).
@@ -500,6 +505,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
                "disk_mib": budget["disk_mib"]}
     if plan.get("images"):
         request["image_build"] = True  # only a VM that can build project images (server.acquire)
+    if spec.get("repository"):
+        request["repository"] = spec["repository"]  # only to a VM whose status names the feature (server.acquire)
     asked = clock.monotonic()
 
     def attempt(pool, wait):

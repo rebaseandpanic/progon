@@ -207,6 +207,21 @@ class ClassifyTest(unittest.TestCase):
                 result, _ = self.classify(ok(**vm_document(**broken)))
                 self.assertEqual((result.status, result.code), (stats.FAILED, "bad_reply"))
 
+    def test_the_repositories_are_optional_and_a_broken_part_of_them_is_left_out_of_the_pool(self):
+        # a server before them has none; one not well formed costs only that part, never the answer
+        mine_part = {"confirmed": 2, "inferred": 0, "cpu_hours": 1}
+        repositories = {"items": [{"repository": "r", "grants": 2}], "rest": 0, "truncated": False}
+        for given, counted in ((None, {}), (repositories, {"r": 2}),
+                               (dict(repositories, items=[{"repository": 1, "grants": 2}]), {}),
+                               (dict(repositories, rest=-1), {})):
+            with self.subTest(given=given):
+                document = vm_document(ended=2, mine=mine_part)
+                if given is not None:
+                    document["repositories"] = given
+                result, _ = self.classify(ok(**document))
+                self.assertEqual(result.status, stats.VALID)
+                self.assertEqual(stats.pool([result])["repositories"]["counts"], counted)
+
 
 class GateClock:
     """One managed clock for every thread; a thread named in `gates` reads it first only once its gate opens."""
@@ -679,9 +694,11 @@ def counters_only(record, **counts):
 # Two answers that reach every branch of the aggregates and of --full: rows of one name on both VMs, a missing name,
 # keys a row leaves out, an other label, a tie of the end, each test counter alone, sums that need their rounding.
 WINDOW_SINCE = "2026-12-01T13:30:15Z"
+BETA = "https://git.example.org/beta.git"  # a repository, as a current server names it
 RICH_A = full_document(
     ended=3, live=1, with_outcome=2, verdicts=verdicts(infra=1, other=1), oom=1,
     expired={"activation": 1, "lease": 0}, mine=mine(2, 0, 0.100001), projects=projects([("beta", 1), ("alpha", 1)]),
+    repositories={"items": [{"repository": BETA, "grants": 2}], "rest": 0, "truncated": False},
     wait=distribution([2] * 10), preparation=distribution([3, 3]), run=distribution([10]),
     capacity={"cpu": 14.0, "memory_mib": 61440, "disk_mib": 100000},
     peaks={"cpu": 2.12345, "memory_mib": 4096, "disk_mib": 2048, "grants": 3},
@@ -691,21 +708,28 @@ RICH_A = full_document(
         {"project": "beta", "started": cell(infra=1, other_labels={"WEIRD": 1}),
          "not_started": {"verdicts": verdicts(), "other_labels": {"WEIRD": 1}}},
         {"project": None, "started": cell(no_outcome=1), "not_started": cell()}],
+    verdicts_by_repository=[
+        {"repository": BETA, "started": cell(infra=1, other_labels={"WEIRD": 1}), "not_started": cell()},
+        {"repository": None, "started": cell(no_outcome=1),
+         "not_started": {"verdicts": verdicts(), "other_labels": {"WEIRD": 1}}}],
     verdicts_by_kind=[{"run_kind": "unit", "started": cell(infra=1, other=1, no_outcome=1, other_labels={"WEIRD": 1}),
                        "not_started": cell()}],
     expired_by_project=[{"project": "beta", "activation": 1, "lease": 0}],
+    expired_by_repository=[{"repository": None, "activation": 1, "lease": 0}],
     expired_by_kind=[{"run_kind": "unit", "activation": 1, "lease": 0}],
     usage={"by_base": [{"base": "team", "belonging": "inferred", "cpu_hours": 1, "gib_hours": 1},
                        {"base": "team", "belonging": "confirmed", "cpu_hours": 0.100001, "gib_hours": 0.1},
                        {"base": "alpha", "belonging": "inferred", "cpu_hours": 10.5, "gib_hours": 2}],
            "by_project": [{"project": "beta", "cpu_hours": 1, "gib_hours": 1},
                           {"project": "alpha", "cpu_hours": 9, "gib_hours": 1.5}],
+           "by_repository": [{"repository": BETA, "cpu_hours": 10, "gib_hours": 2},
+                             {"repository": None, "cpu_hours": 0.5, "gib_hours": 0.5}],
            "by_kind": [{"run_kind": "unit", "cpu_hours": 10.5, "gib_hours": 2.5}]},
     refusals=[{"refusal": "transient_shortage", "count": 1}, {"refusal": "transient_shortage", "count": 2}],
     broker_refusals={"count": 2, "incomplete": False},
     grants=[counters_only(grant_record("g-b", "2026-12-03T10:00:00Z", "GREEN", 0), passed=1),
             counters_only(grant_record("g-a", "2026-12-03T10:00:00Z", "FAILED", 3600, exit_code=1, oom=True,
-                                       cleanup_pending=True), failed=2),
+                                       cleanup_pending=True, repository=BETA), failed=2),
             grant_record("g-c", None, end=None, oom=None, cleanup_pending=None, cpu=0.5, exit_code=None, project=None,
                          run_kind=None, started_at=None, finished_at=None)])
 RICH_B = full_document(
@@ -731,6 +755,7 @@ RICH_B = full_document(
             counters_only(grant_record("g-e", "2026-12-04T00:00:00Z", "WEIRD", 59, base=None, belonging="unknown"),
                           other=4)])
 del RICH_B["broker_refusals"]  # a document without it counts no refusal of the broker
+# RICH_B is of a server before the repositories: no part of them, no repository of a grant
 RICH_POLLS = [stats.Poll("vm0", stats.UNREACHABLE), stats.Poll("vm1", stats.VALID, document=RICH_A),
               stats.Poll("vm2", stats.VALID, document=RICH_B), stats.Poll("vm3", stats.TOO_OLD)]
 
@@ -863,19 +888,25 @@ class FullAndJsonTest(unittest.TestCase):
                      "projects": [{"project": "gamma", "grants": {"numerator": 3, "denominator": 5}},
                                   {"project": "alpha", "grants": {"numerator": 1, "denominator": 5}},
                                   {"project": "beta", "grants": {"numerator": 1, "denominator": 5}}],
-                     "projects_rest": {"numerator": 0, "denominator": 5}, "projects_approximate": False},
+                     "projects_rest": {"numerator": 0, "denominator": 5}, "projects_approximate": False,
+                     "repositories": [{"repository": BETA, "grants": {"numerator": 2, "denominator": 5}}],
+                     "repositories_rest": {"numerator": 0, "denominator": 5}, "repositories_approximate": False},
             "days": [{"day": "2026-12-02", "grants": 3}, {"day": "2026-12-03", "grants": 1}],
             "verdicts_by_project": [
                 {"project": "alpha", "started": cell(green=1), "not_started": cell()},
                 {"project": "beta", "started": cell(infra=1, failed=1, other_labels={"WEIRD": 3}),
                  "not_started": cell(other_labels={"WEIRD": 1})},
                 {"project": None, "started": cell(no_outcome=1), "not_started": cell()}],
+            "verdicts_by_repository": [
+                {"repository": BETA, "started": cell(infra=1, other_labels={"WEIRD": 1}), "not_started": cell()},
+                {"repository": None, "started": cell(no_outcome=1), "not_started": cell(other_labels={"WEIRD": 1})}],
             "verdicts_by_kind": [
                 {"run_kind": "e2e", "started": cell(failed=1, green=1), "not_started": cell()},
                 {"run_kind": "unit", "started": cell(infra=1, other=1, no_outcome=1, other_labels={"WEIRD": 1}),
                  "not_started": cell()}],
             "expired_by_project": [{"project": "alpha", "activation": 0, "lease": 1},
                                    {"project": "beta", "activation": 1, "lease": 2}],
+            "expired_by_repository": [{"repository": None, "activation": 1, "lease": 0}],
             "expired_by_kind": [{"run_kind": "unit", "activation": 1, "lease": 0},
                                 {"run_kind": None, "activation": 0, "lease": 1}],
             "usage": {"by_base": [{"base": "alpha", "belonging": "inferred", "cpu_hours": 10.5, "gib_hours": 3},
@@ -886,6 +917,8 @@ class FullAndJsonTest(unittest.TestCase):
                                      {"project": "beta", "cpu_hours": 1, "gib_hours": 1},
                                      {"project": "проект", "cpu_hours": 1, "gib_hours": 1},
                                      {"project": None, "cpu_hours": 0.5, "gib_hours": 0.5}],
+                      "by_repository": [{"repository": BETA, "cpu_hours": 10, "gib_hours": 2},
+                                        {"repository": None, "cpu_hours": 0.5, "gib_hours": 0.5}],
                       "by_kind": [{"run_kind": "e2e", "cpu_hours": 3, "gib_hours": 1.5},
                                   {"run_kind": "unit", "cpu_hours": 10.5, "gib_hours": 2.5}]},
             "refusals": {"by_vm": [{"label": "vm1", "refusals": [{"refusal": "transient_shortage", "count": 3}]},
@@ -948,39 +981,50 @@ class FullAndJsonTest(unittest.TestCase):
             "verdicts: INFRA 25% TIMEOUT 0% CANCELLED 0% OOM 20% expired 20% (no verdict: 20%)",
             "you (team): 5 runs 100%, 0.3 cpu·h; top projects (of 5 confirmed): gamma 60%, alpha 20%, others 20%",
             "wait for quota: 20 measured, p50 2s, p95 2s, max 50s",
+            "your repositories (of 5 confirmed): %s 40%%" % BETA,
             "grants a day: 2026-12-02 3, 2026-12-03 1",
             "verdicts by project:",
             "  alpha: started: GREEN 1; not started: -",
             "  beta: started: INFRA 1, FAILED 1, WEIRD 3; not started: WEIRD 1",
             "  -: started: no verdict 1; not started: -",
+            "verdicts by repository:",
+            "  %s: started: INFRA 1, WEIRD 1; not started: -" % BETA,
+            "  -: started: no verdict 1; not started: WEIRD 1",
             "verdicts by kind:",
             "  e2e: started: GREEN 1, FAILED 1; not started: -",
             "  unit: started: INFRA 1, WEIRD 1, no verdict 1; not started: -",
             "expired by project: alpha activation 0 lease 1, beta activation 1 lease 2",
+            "expired by repository: - activation 1 lease 0",
             "expired by kind: unit activation 1 lease 0, - activation 0 lease 1",
             "OOM: 1",
             "usage by base: alpha (inferred) 10 cpu·h 3 GiB·h, team (confirmed) 0.3 cpu·h 0.1 GiB·h, "
             "team (inferred) 1 cpu·h 1 GiB·h, - (unknown) 2 cpu·h 1 GiB·h",
             "usage by project: alpha 9 cpu·h 1.5 GiB·h, beta 1 cpu·h 1 GiB·h, проект 1 cpu·h 1 GiB·h, - 0.5 cpu·h 0.5 GiB·h",
+            "usage by repository: %s 10 cpu·h 2 GiB·h, - 0.5 cpu·h 0.5 GiB·h" % BETA,
             "usage by kind: e2e 3 cpu·h 1.5 GiB·h, unit 10 cpu·h 2.5 GiB·h",
             "refusals: vm1 transient_shortage 3 (partial: months incomplete 2026-11 2026-12); "
             "vm2 draining 1, transient_shortage 4",
             "broker refusals: 2",
             "grants (5):",
-            "- vm1 g-c " + common + "project - kind - cpu 0.5 memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z "
-            "started - container ended - ended - end unknown exit - oom - cleanup pending - verdict - waited - tests -",
-            "2026-12-02T08:00:00Z vm2 g-d " + common + "project проект kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
-            "acquired 2026-12-01T10:00:00Z started - container ended - ended 2026-12-02T08:00:00Z end released exit 0 "
+            "- vm1 g-c " + common + "project - repository - kind - cpu 0.5 memory 2048 MiB disk 1024 MiB "
+            "acquired 2026-12-01T10:00:00Z started - container ended - ended - end unknown exit - oom - "
+            "cleanup pending - verdict - waited - tests -",
+            "2026-12-02T08:00:00Z vm2 g-d " + common + "project проект repository - kind unit cpu 2 "
+            "memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z started - container ended - "
+            "ended 2026-12-02T08:00:00Z end released exit 0 "
             "oom no cleanup pending no verdict INFRASTRUCTURE FAILURE waited 1m00s tests -/-/3/-",
-            "2026-12-03T10:00:00Z vm1 g-a " + common + "project demo kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
-            "acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z container ended 2026-12-01T10:02:00Z "
+            "2026-12-03T10:00:00Z vm1 g-a " + common + "project demo repository " + BETA + " kind unit cpu 2 "
+            "memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z "
+            "container ended 2026-12-01T10:02:00Z "
             "ended 2026-12-03T10:00:00Z end released exit 1 oom yes cleanup pending yes verdict FAILED waited 1h00m "
             "tests -/2/-/-",
-            "2026-12-03T10:00:00Z vm1 g-b " + common + "project demo kind unit cpu 2 memory 2048 MiB disk 1024 MiB "
-            "acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z container ended 2026-12-01T10:02:00Z "
+            "2026-12-03T10:00:00Z vm1 g-b " + common + "project demo repository - kind unit cpu 2 memory 2048 MiB "
+            "disk 1024 MiB acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z "
+            "container ended 2026-12-01T10:02:00Z "
             "ended 2026-12-03T10:00:00Z end released exit 0 oom no cleanup pending no verdict GREEN waited 0s "
             "tests 1/-/-/-",
-            "2026-12-04T00:00:00Z vm2 g-e owner team/claude=s1 base - (unknown) project demo kind unit cpu 2 "
+            "2026-12-04T00:00:00Z vm2 g-e owner team/claude=s1 base - (unknown) project demo repository - "
+            "kind unit cpu 2 "
             "memory 2048 MiB disk 1024 MiB acquired 2026-12-01T10:00:00Z started 2026-12-01T10:00:20Z "
             "container ended 2026-12-01T10:02:00Z ended 2026-12-04T00:00:00Z end released exit 0 oom no "
             "cleanup pending no verdict WEIRD waited 59s tests -/-/-/4",
@@ -1000,9 +1044,10 @@ class FullAndJsonTest(unittest.TestCase):
                          ["full", "none", "partial", "partial"])
         tail = out[out.index("wait for quota: 0 measured, p50 -, p95 -, max -"):]
         self.assertEqual(tail, [
-            "wait for quota: 0 measured, p50 -, p95 -, max -", "grants a day: -", "verdicts by project: -",
-            "verdicts by kind: -", "expired by project: -", "expired by kind: -", "OOM: 0", "usage by base: -",
-            "usage by project: -", "usage by kind: -",
+            "wait for quota: 0 measured, p50 -, p95 -, max -", "your repositories (of 0 confirmed): -",
+            "grants a day: -", "verdicts by project: -", "verdicts by repository: -", "verdicts by kind: -",
+            "expired by project: -", "expired by repository: -", "expired by kind: -", "OOM: 0", "usage by base: -",
+            "usage by project: -", "usage by repository: -", "usage by kind: -",
             "refusals: vm1 0; vm2 not measured (no history); vm3 0 (partial: since 2026-12-04T00:00:00Z); "
             "vm4 draining 1 (partial: since 2026-12-04T00:00:00Z, months incomplete 2026-12)",
             "broker refusals: 0", "grants (0):"])
