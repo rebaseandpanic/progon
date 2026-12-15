@@ -32,9 +32,10 @@ from tests.test_imageexternal import Archive, FakeDaemon
 ALPINE = "docker.io/library/alpine:3.20"
 DEBIAN = "docker.io/library/debian:12"
 SYNTAX = "docker.io/docker/dockerfile:1"
-Room = collections.namedtuple("Room", "f_bavail f_frsize")
-PLENTY = Room(1 << 40, 4096)
-NONE_LEFT = Room(0, 4096)
+Room = collections.namedtuple("Room", "f_bavail f_frsize f_favail f_files")
+INODES = 1 << 30  # far above any floor: the stage measures inodes too and none of these tests is short of them
+PLENTY = Room(1 << 40, 4096, INODES, INODES)
+NONE_LEFT = Room(0, 4096, INODES, INODES)
 SUBIDS = "4321:300000:65536\n"
 
 
@@ -752,6 +753,7 @@ class ProgressTest(Case):
         class Filesystem:
             """No room while the unused folder is there; each measure meanwhile polls the stage."""
             f_frsize = 4096
+            f_favail = f_files = INODES
 
             @property
             def f_bavail(self):
