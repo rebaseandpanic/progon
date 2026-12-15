@@ -883,6 +883,19 @@ class FailureTest(StoreTest):
     def receive(self):
         return sourcestore.receive(self.ctx, self.name, "op1", sha(self.data), len(self.data), io.BytesIO(self.data))
 
+    def test_a_store_removed_after_its_check_is_unavailable_absent_with_its_path(self):
+        os.rename(self.path, self.path.with_name("store.gone"))
+        calls = [("tombstone", lambda: sourcestore.op_tombstone(self.ctx, self.name)),
+                 ("remove", lambda: sourcestore.op_remove(self.ctx, self.name)),
+                 ("receive", self.receive)]
+        with mock.patch.object(sourcestore, "check", return_value=self.path):  # it was there when checked
+            for label, call in calls:
+                with self.subTest(call=label):
+                    with self.assertRaises(ProgonError) as caught:
+                        call()
+                    self.assertEqual((caught.exception.code, caught.exception.details),
+                                     ("source_store_unavailable", {"path": str(self.path), "reason": "absent"}))
+
     def test_a_failure_of_the_store_is_source_store_unavailable(self):
         objects = str(self.path / "objects")
         real_link, real_listdir = os.link, os.listdir
