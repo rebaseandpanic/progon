@@ -1029,15 +1029,21 @@ class WeekWaitTest(unittest.TestCase):
             with_outcome(grant_line(GID % 3, acquired_at="2027-01-11T11:00:00Z", ended_at="2027-01-11T12:00:00Z"),
                          "FAILED", waited=30, at_text="2027-01-11T12:00:00Z"),
             grant_line(GID % 4, acquired_at="2027-01-11T13:00:00Z", ended_at="2027-01-11T14:00:00Z"),  # no outcome
+            grant_line(GID % 5, acquired_at="2027-01-13T13:00:00Z", ended_at="2027-01-13T14:00:00Z"),  # no outcome
         ])
         document = week(site, "2027-01-10")
-        self.assertEqual(day_of(document, "2027-01-10")["wait"], stats.histogram([99]))
-        self.assertEqual(day_of(document, "2027-01-11")["wait"], stats.histogram([5, 30]))
+        # protocol §3: whole seconds up to 20 exactly, above them bucket k holds (20·1.05^(k−1), 20·1.05^k]:
+        # 99 s in k = 33 (95.30, 100.06], 30 s in k = 9 (29.55, 31.03]
+        self.assertEqual(day_of(document, "2027-01-10")["wait"],
+                         {"n": 1, "max": 99, "exact": [], "geometric": [[33, 1]], "exact_limit": 20, "alpha": 0.05})
+        self.assertEqual(day_of(document, "2027-01-11")["wait"],
+                         {"n": 2, "max": 30, "exact": [[5, 1]], "geometric": [[9, 1]], "exact_limit": 20,
+                          "alpha": 0.05})
         self.assertEqual(day_of(document, "2027-01-11")["cpu_hours"], 6.0)  # the one without an outcome counts too
-        empty = day_of(document, "2027-01-12")
-        self.assertEqual((empty["cpu_hours"], empty["wait"], empty["coverage"]),
-                         (0, stats.histogram([]), FULL_COVERAGE))
-        self.assertIsInstance(empty["cpu_hours"], float)
+        empty = day_of(document, "2027-01-12")  # no grant at all
+        self.assertEqual((empty["cpu_hours"], empty["wait"], empty["coverage"]), (0, EMPTY_WAIT, FULL_COVERAGE))
+        quiet = day_of(document, "2027-01-13")  # a grant without an outcome: no value waited
+        self.assertEqual((quiet["cpu_hours"], quiet["wait"]), (2.0, EMPTY_WAIT))
         unknown = day_of(document, "2027-01-16")
         self.assertEqual((unknown["cpu_hours"], unknown["wait"], unknown["coverage"]["state"]), (None, None, "none"))
 
