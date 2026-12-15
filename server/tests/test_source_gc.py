@@ -108,7 +108,25 @@ class ExpiryTest(GcCase):
                 self.assertEqual(self.present([sha(old), sha(used)]), [sha(used)])
 
 
+    def test_a_content_used_exactly_one_keep_time_ago_stays_and_goes_a_second_later(self):  # row 57
+        data = b"kept\n" * 1000
+        self.site.ok(self.upload_tree([("kept.txt", "file", data)]))
+        used = os.lstat(self.obj(sha(data))).st_mtime
+        self.site.clock.advance(used + KEEP - self.site.clock.now)
+        self.assertEqual(self.gc()["removed"]["expired"]["files"], 0)
+        self.assertEqual(self.present([sha(data)]), [sha(data)])
+        self.site.clock.advance(1)
+        self.assertEqual(self.gc()["removed"]["expired"]["files"], 1)
+
+
 class CeilingTest(GcCase):
+
+    def test_a_store_at_its_ceiling_exactly_keeps_everything(self):  # row 58
+        self.make_store(self.site)
+        _, shas = self.operation(count=2)
+        self.configure(max_bytes=self.blocks())
+        self.assertEqual(self.gc()["removed"]["cap"]["files"], 0)
+        self.assertEqual(self.present(shas), shas)
 
     def test_the_ceiling_counts_blocks_and_removes_the_least_recently_used_unpinned(self):  # row 58
         self.make_store(self.site)
@@ -321,7 +339,7 @@ class EmptyStoreTest(GcCase):
                 self.assertTrue(self.site.source_store.is_dir())
                 self.site.clock.advance(KEEP + 1)
                 answer = self.gc(site)
-                self.assertTrue(answer["removed_empty_store"])
+                self.assertEqual((answer["removed_empty_store"], answer["bytes_held"]), (True, 0))
                 self.assertFalse(os.path.lexists(self.site.source_store))
                 self.assertEqual([entry for entry in os.listdir(self.site.source_store.parent) if "gone" in entry], [])
 
