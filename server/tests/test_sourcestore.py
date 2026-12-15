@@ -719,6 +719,62 @@ class PinTest(StoreTest):
         self.assertEqual(sorted(os.listdir(self.path / "pins" / a)), sorted([sha(data), sha(empty)]))
         self.assertEqual(recorded_estimate(self.path), fact(self.path))
 
+    def test_a_pin_with_keep_is_taken_at_either_line_exactly_and_on_an_estimate_below_the_fact(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        os.rmdir(self.path / "pins")  # made again by the first pin, private
+        x, y = b"x" * 5000, b"y" * 9000
+        for content in (x, y):
+            self.put(a, "opa", content)
+        value = sourcestore.estimate(self.ctx, self.fs())
+        size = os.lstat(stored(self.path, sha(x))).st_blocks * 512
+        self.assertEqual(value.inodes, 2)
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(x)], keep=(value.bytes - size, 1)), [])  # exactly
+        self.assertEqual(stat.S_IMODE(os.lstat(self.path / "pins").st_mode), 0o700)
+        b = self.op(GID_A, "opb")
+        estimate = self.path / "evictable.json"
+        document = json.loads(estimate.read_text())
+        document.update(bytes=0, inodes=0)  # an increase lost: the estimate below the fact
+        estimate.write_text(json.dumps(document))
+        self.assertEqual(sourcestore.pin(self.ctx, b, "opb", [sha(y)], keep=(0, 0)), [])  # no line: taken
+        self.assertEqual(os.lstat(stored(self.path, sha(y))).st_nlink, 2)
+
+    def test_pinning_drops_dead_pins_past_other_names_keeps_an_unreadable_records_and_names_a_failure(self):
+        self.make()
+        data = b"d" * 5000
+        dead = self.op(GID_A, "opd")
+        self.put(dead, "opd", data)
+        unreadable = self.op(GID_A, "opu")
+        for name, op in ((dead, "opd"), (unreadable, "opu")):
+            self.assertEqual(sourcestore.pin(self.ctx, name, op, [sha(data)]), [])
+        (self.path / "pins" / "-junk").mkdir()  # first in order, no operation's
+        os.unlink(store.open_path(self.site.root, GID_A))  # the grant closed: its operations are dead
+        (self.path / "ops" / (unreadable + ".json")).write_text("{")  # what it holds cannot be known: kept
+        live = self.op(GID_B, "opl")
+        self.assertEqual(sourcestore.pin(self.ctx, live, "opl", [sha(data)]), [])
+        self.assertFalse(os.path.lexists(self.path / "pins" / dead))
+        self.assertTrue(os.path.lexists(self.path / "pins" / unreadable / sha(data)))
+        self.assertEqual(stat.S_IMODE(os.lstat(self.path / "pins" / live).st_mode), 0o700)
+        other = b"o" * 3000
+        self.put(live, "opl", other)
+        with mock.patch("os.link", side_effect=OSError(errno.EIO, "injected")), \
+                self.assertRaises(ProgonError) as caught:
+            sourcestore.pin(self.ctx, live, "opl", [sha(other)])
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable", "cause": "EIO"}))
+
+    def test_a_quick_write_is_private_and_a_failed_one_leaves_no_temporary_file(self):
+        target = Path(tempfile.mkdtemp(prefix="progon-quick-")) / "evictable.json"
+        self.addCleanup(shutil.rmtree, target.parent, True)
+        sourcestore._write_quick(target, {"b": 1, "a": 2})
+        self.assertEqual((stat.S_IMODE(os.lstat(target).st_mode), json.loads(target.read_text())),
+                         (0o600, {"a": 2, "b": 1}))
+        with mock.patch.object(sourcestore.os, "replace", side_effect=OSError(errno.EIO, "injected")), \
+                self.assertRaises(OSError):
+            sourcestore._write_quick(target, {"a": 3})
+        self.assertEqual(os.listdir(target.parent), ["evictable.json"])
+        self.assertEqual(json.loads(target.read_text()), {"a": 2, "b": 1})
+
     def test_a_pin_of_another_inode_under_the_contents_name_is_replaced(self):
         self.make()
         a = self.op(GID_A, "opa")
