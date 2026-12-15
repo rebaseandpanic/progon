@@ -618,6 +618,58 @@ class PinTest(StoreTest):
         self.assertEqual(recorded_estimate(self.path), fact(self.path))
         self.assertEqual(fact(self.path).inodes, 1)  # the unpinned content, counted once
 
+    def test_a_pin_with_keep_is_refused_only_below_either_line_and_takes_each_content_once(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        os.rmdir(self.path / "pins")  # made again by the first pin
+        absent, empty, data = sha(b"never stored"), b"", b"d" * 6000
+        for content in (empty, data):
+            self.put(a, "opa", content)
+        value = sourcestore.estimate(self.ctx, self.fs())
+        size = os.lstat(stored(self.path, sha(data))).st_blocks * 512
+        with self.assertRaises(sourcestore.Promised):  # the empty content takes one inode and no byte
+            sourcestore.pin(self.ctx, a, "opa", [sha(empty)], keep=(0, value.inodes))
+        for keep in ((value.bytes - size + 1, 0), (0, value.inodes)):
+            with self.subTest(keep=keep):
+                with self.assertRaises(sourcestore.Promised):
+                    sourcestore.pin(self.ctx, a, "opa", [sha(data)], keep=keep)
+                self.assertEqual(os.lstat(stored(self.path, sha(data))).st_nlink, 1)
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [absent, sha(data)], keep=(value.bytes - size, 0)), [absent])
+        self.assertEqual(os.listdir(self.path / "pins" / a), [sha(data)])  # the absent one first stops nothing
+        value = sourcestore.estimate(self.ctx, self.fs())
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(empty)], keep=(0, value.inodes - 1)), [])
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(data), sha(empty)], keep=(1 << 40, 1 << 40)), [])
+        self.assertEqual(sorted(os.listdir(self.path / "pins" / a)), sorted([sha(data), sha(empty)]))
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_a_pin_of_another_inode_under_the_contents_name_is_replaced(self):
+        self.make()
+        a = self.op(GID_A, "opa")
+        data = b"r" * 4000
+        self.put(a, "opa", data)
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(data)]), [])
+        link = self.path / "pins" / a / sha(data)
+        os.unlink(link)
+        link.write_bytes(b"a content that left for quarantine")
+        os.unlink(self.path / "evictable.json")  # counted again from the disk: the content is unpinned now
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.assertEqual(fact(self.path).inodes, 1)
+        self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(data)]), [])
+        self.assertEqual(os.lstat(link).st_ino, os.lstat(stored(self.path, sha(data))).st_ino)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_an_operations_record_names_its_grant_root_and_writer(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        record = json.loads((self.path / "ops" / (name + ".json")).read_text())
+        self.assertEqual((record["grant_id"], record["root"], record["start_ticks"]),
+                         (GID_A, str(self.site.root.resolve()), None))
+        for ticks, recorded in ((None, None), (77, "77")):
+            with self.subTest(ticks=ticks):
+                sourcestore.op_writer(self.ctx, name, "opa", 4321, ticks)
+                record = json.loads((self.path / "ops" / (name + ".json")).read_text())
+                self.assertEqual((record["pid"], record["start_ticks"]), (4321, recorded))
+
     def test_a_content_the_store_lacks_is_not_pinned(self):
         self.make()
         a = self.op(GID_A, "opa")
