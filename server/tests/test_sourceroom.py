@@ -100,9 +100,12 @@ class SourceRoomCase(unittest.TestCase):
 
     @staticmethod
     def records(site, directory):
-        """{grant id: (bytes, inodes)} of the records in `directory` of the site's image store."""
+        """{grant id: (bytes, inodes)} of the records in `directory` of the site's image store (a broken one a test
+        put there left out)."""
         found = {}
         for path in sorted((site.image_store / directory).glob("*.json")):
+            if path.name == "x-broken.json":
+                continue
             document = json.loads(path.read_text())
             found[document["grant_id"]] = (document["bytes"], document.get("inodes"))
         return found
