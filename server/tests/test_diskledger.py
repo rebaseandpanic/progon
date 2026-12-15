@@ -334,6 +334,34 @@ class SourceRecordsTest(LedgerCase):
         self.assertFalse(source.exists())
         self.assertTrue(claim.exists())
 
+    def test_settle_keeps_a_claim_with_a_byte_or_an_inode_left_and_frees_nothing_on_nothing_freed(self):
+        root_a, _ = self.roots
+        gid = self.grant(root_a, "a" * 32, 6 * GIB)
+        source = diskledger.source_claim_path(self.store, root_a, gid)
+        claim = diskledger.claim_path(self.store, root_a, gid)
+
+        def left(path):
+            document = json.loads(path.read_text())
+            return document["bytes"], document.get("inodes")
+        diskledger.source_claim(self.store, root_a, gid, self.fs, 0, 0)
+        diskledger.claim(self.store, root_a, gid, self.fs, 0)
+        for pool in (diskledger.CLAIMS, diskledger.SOURCE_CLAIMS):
+            diskledger.settle(self.store, gid, self.fs, 0, pool=pool)  # nothing freed: even an empty claim stays
+        self.assertEqual((left(claim), left(source)), ((0, None), (0, 0)))
+        diskledger.claim(self.store, root_a, gid, self.fs, 10)
+        diskledger.settle(self.store, gid, self.fs, 9)
+        self.assertEqual(left(claim), (1, None))  # one byte left
+        diskledger.settle(self.store, gid, self.fs, 1)
+        self.assertFalse(claim.exists())
+        diskledger.source_claim(self.store, root_a, gid, self.fs, 10, 2)
+        diskledger.settle(self.store, gid, self.fs, 0, pool=diskledger.SOURCE_CLAIMS, freed_inodes=1)
+        self.assertEqual(left(source), (10, 1))  # an inode alone, no byte
+        diskledger.settle(self.store, gid, self.fs, 9, pool=diskledger.SOURCE_CLAIMS, freed_inodes=1)
+        self.assertEqual(left(source), (1, 0))  # one byte left
+        diskledger.source_claim(self.store, root_a, gid, self.fs, 10, 2)
+        diskledger.settle(self.store, gid, self.fs, 10, pool=diskledger.SOURCE_CLAIMS, freed_inodes=1)
+        self.assertEqual(left(source), (0, 1))  # one inode left
+
     def test_withdraw_removes_the_grants_source_records_and_leaves_the_others(self):
         root_a, root_b = self.roots
         gid = self.grant(root_a, "a" * 32, 6 * GIB)
