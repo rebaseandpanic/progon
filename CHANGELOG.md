@@ -372,6 +372,12 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### 0.15.2 - 2026-12-15
+
+0.15.1 was tagged but never published: a test failed in its release run (the fix below). 0.15.2 ships everything listed under 0.15.1. (progon-321)
+
+- Fixed: the test of what the writes of `source-ask` and `source-put` reserve expects the directory `objects/<2 hex>/` a put's new content makes, as 0.15.1 reserves it: it expected the reservation from before that change and failed (progon-321)
+
 ### 0.15.1 - 2026-12-15
 
 - A write into the source store reads the records of the open grants only, not every grant the root keeps: a reservation took a read of each record of the root's history, so `source-put` took about 0.2 s per received file on a root with a few thousand grants. (progon-321)
