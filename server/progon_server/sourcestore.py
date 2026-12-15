@@ -964,6 +964,7 @@ def gc(ctx, keep_seconds, max_bytes):
         removed["pressure"].update(files=_count(evicted, "files"), bytes=_count(evicted, "bytes"))
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path / "evicted.json")  # read once: no file counts 0, and its removal takes no room
+        _remove_empty_prefixes(path)
         with _room_allowing():
             _recount(ctx, path)
         held = _blocks(path)
@@ -974,6 +975,17 @@ def gc(ctx, keep_seconds, max_bytes):
     if gone:
         tree.remove(target)
     return {"removed": removed, "bytes_held": 0 if gone else held, "removed_empty_store": gone}
+
+
+def _remove_empty_prefixes(path):
+    """Under the lock: the directories `objects/<2 hex>/` with nothing left in them (a removal takes no room); one with
+    anything in it, or of another name, stays."""
+    objects = path / "objects"
+    for prefix in _names(objects):
+        if len(prefix) != 2 or any(character not in "0123456789abcdef" for character in prefix):
+            continue
+        with contextlib.suppress(OSError):  # not empty, or gone: left as it is
+            os.rmdir(objects / prefix)
 
 
 def _tally():
