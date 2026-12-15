@@ -569,12 +569,14 @@ class LocalFailureTest(ExchangeCase):
     """A local failure while the contents of a `source-put` are put together: the archive is ready, so one `upload`
     of it on the same grant, recorded `client_io`; closing the file loses no answer."""
 
-    def patched(self, factory):
-        def between():
-            patcher = mock.patch.object(sources.tempfile, "TemporaryFile", factory)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        return between
+    def send_with(self, grant, factory):
+        """`send` with `factory` in place of TemporaryFile from after the archive is prepared until the send ends
+        (tempfile is one module: the test's own archive is made by the real one)."""
+        patcher = mock.patch.object(sources.tempfile, "TemporaryFile", factory)
+        try:
+            return self.send(grant, between=patcher.start)
+        finally:
+            patcher.stop()
 
     def test_a_temporary_file_that_cannot_be_made_or_written_ends_in_upload(self):
         real = tempfile.TemporaryFile
@@ -584,7 +586,7 @@ class LocalFailureTest(ExchangeCase):
         for label, factory in cases:
             with self.subTest(label):
                 grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
-                record, data = self.send(grant, between=self.patched(factory))
+                record, data = self.send_with(grant, factory)
                 self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
                 self.assert_uploaded(data)
                 self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_io"})
@@ -593,7 +595,7 @@ class LocalFailureTest(ExchangeCase):
     def test_a_file_that_cannot_be_closed_keeps_the_answer(self):
         real = tempfile.TemporaryFile
         grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
-        record, _ = self.send(grant, between=self.patched(lambda **kwargs: LocalFile(real(**kwargs), "close")))
+        record, _ = self.send_with(grant, lambda **kwargs: LocalFile(real(**kwargs), "close"))
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
 
@@ -609,8 +611,11 @@ class DeadlineWhileReadingTest(ExchangeCase):
             self.clock.now += 600  # a read of the contents takes 600 s of the clock: 300 s are left after it
             return real(reader, size)
         grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
-        with mock.patch.object(sources._Hashing, "read", slow):
-            record, data = self.send(grant)
+        patcher = mock.patch.object(sources._Hashing, "read", slow)  # after prepare, which reads through it too
+        try:
+            record, data = self.send(grant, between=patcher.start)
+        finally:
+            patcher.stop()
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
         self.assert_uploaded(data)
         self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
