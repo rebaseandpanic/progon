@@ -39,7 +39,15 @@ class GcCase(SourceOpsCase):
         return other
 
     def blocks(self):
-        return sourcestore._blocks(self.site.source_store)
+        """The allocated blocks of everything under the store, each inode once, counted here."""
+        seen, total = set(), 0
+        for base, directories, files in os.walk(self.site.source_store):
+            for entry in directories + files:
+                info = os.lstat(os.path.join(base, entry))
+                if (info.st_dev, info.st_ino) not in seen:
+                    seen.add((info.st_dev, info.st_ino))
+                    total += info.st_blocks * 512
+        return total
 
     def operation(self, gid=OTHER, op="op1", count=0, pid=None, ticks=None, pin=False):
         """An operation of grant `gid` with its open marker there, `count` contents of 1 MiB received by it (pinned
@@ -213,13 +221,17 @@ class LeftoversTest(GcCase):
     def test_an_operation_over_for_good_leaves_nothing(self):  # row 60
         self.make_store(self.site)
         name, shas = self.operation(count=1, pin=True)
+        (self.site.source_store / "incoming" / name / "fill.ba9876543210").write_bytes(os.urandom(200 * 1024))
         self.quarantine(name)
         record = self.write_record()
         self.end()
+        files = [*(self.site.source_store / "incoming" / name).iterdir(),
+                 *(self.site.source_store / "quarantine").iterdir()]
+        held = sum(os.lstat(file).st_blocks * 512 for file in files)
         answer = self.gc()
         self.assertEqual(self.leftovers_of(name), (False, False, False, []))
         self.assertFalse(record.exists())
-        self.assertGreaterEqual(answer["removed"]["leftovers"]["files"], 2)  # the incoming file and the quarantine
+        self.assertEqual(answer["removed"]["leftovers"], {"files": 3, "bytes": held})  # two incoming, one quarantined
         self.assertEqual(self.present(shas), shas)  # unpinned now, used within the keep time
 
     def test_a_live_operation_keeps_everything_past_the_keep_time(self):  # row 60
