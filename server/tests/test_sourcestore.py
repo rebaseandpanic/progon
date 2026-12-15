@@ -190,7 +190,65 @@ class FitnessTest(StoreTest):
                 with patch or contextlib.nullcontext():
                     found = sourcestore.check(self.ctx.config, root)
                 self.assertIsInstance(found, sourcestore.Unusable)
-                self.assertEqual(found.reason, reason)
+                self.assertEqual((found.reason, found.path), (reason, Path(path)))
+
+    def test_a_damaged_path_or_mark_has_its_reason_and_the_configured_path(self):
+        base = self.site.source_store.parent
+        real_open, real_lstat = os.open, os.lstat
+
+        def store(name, mark=MARK):
+            path = base / name
+            path.mkdir(mode=0o700)
+            if mark is not None:
+                (path / "format").write_bytes(mark)
+            return path
+
+        def failing(function, real, target, error):
+            def fake(name, *args, **kwargs):
+                if os.fspath(name) == str(target):
+                    raise OSError(error, os.strerror(error), os.fspath(name))
+                return real(name, *args, **kwargs)
+            return mock.patch(function, fake)
+
+        dangling = base / "dangling"
+        os.symlink(base / "nowhere", dangling)
+        hidden = store("hidden")
+        linked = base / "linked"
+        os.symlink(hidden, linked)
+        mark_link = store("mark-link", mark=None)
+        (mark_link / "elsewhere").write_bytes(MARK)
+        os.symlink(mark_link / "elsewhere", mark_link / "format")
+        mark_directory = store("mark-directory", mark=None)
+        (mark_directory / "format").mkdir()
+        unopened = store("unopened")
+        unread = store("unread")
+        real_fstat = os.fstat
+
+        def fstat(fd):
+            if os.readlink("/proc/self/fd/%d" % fd) == str(unread / "format"):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_fstat(fd)
+        cases = [
+            ("a link to nothing", dangling, None, "not_directory"),
+            ("what the link names cannot be read", linked, failing("os.lstat", real_lstat, hidden, errno.EACCES),
+             "unavailable"),
+            ("the mark is a link", mark_link, None, "format"),
+            ("the mark is a directory", mark_directory, None, "format"),
+            ("the mark cannot be opened", unopened, failing("os.open", real_open, unopened / "format", errno.EACCES),
+             "unavailable"),
+            ("the mark cannot be read", unread, mock.patch("os.fstat", fstat), "unavailable"),
+        ]
+        for name, path, patch, reason in cases:
+            with self.subTest(case=name):
+                self.configure(path)
+                with patch or contextlib.nullcontext():
+                    found = sourcestore.check(self.ctx.config, self.site.root)
+                self.assertIsInstance(found, sourcestore.Unusable)
+                self.assertEqual((found.reason, found.path), (reason, path))
+        with mock.patch.object(sourcestore, "configured_path", return_value=None):  # no home for the default path
+            found = sourcestore.check(self.ctx.config, self.site.root)
+        self.assertIsInstance(found, sourcestore.Unusable)
+        self.assertEqual((found.reason, found.path), ("unavailable", None))
 
     def test_no_function_changes_an_unusable_path(self):
         name = sourcestore.op_name(self.site.root, GID_A, "op1")
@@ -308,13 +366,62 @@ class VerifiedReadTest(StoreTest):
         self.assertEqual(os.listdir(self.path / "quarantine"), [])
         self.assertTrue(sourcestore.has(self.ctx, sha(self.data)))
 
+    def test_a_content_of_several_chunks_is_read_whole_and_a_sink_gets_its_size(self):
+        data = bytes(range(256)) * (sourcestore.CHUNK // 256) + b"tail"
+        self.put(self.name, "op1", data)
+        self.assertEqual(sourcestore.open_verified(self.ctx, self.name, sha(data)), data)
+        chunks = []
+        self.assertEqual(sourcestore.open_verified(self.ctx, self.name, sha(data), sink=chunks.append), len(data))
+        self.assertEqual((len(chunks), b"".join(chunks)), (2, data))
+
+    def test_a_failure_to_read_a_content_is_unavailable_with_the_stores_path(self):
+        target = str(self.target)
+        real_fstat, real_read = os.fstat, os.read
+
+        def ours(fd):
+            return os.readlink("/proc/self/fd/%d" % fd) == target
+
+        def fstat(fd):
+            if ours(fd):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_fstat(fd)
+
+        def read(fd, size):
+            if ours(fd):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_read(fd, size)
+        cases = [("open", failing_open(lambda p: p == target, errno.EACCES), "EACCES"),
+                 ("fstat", mock.patch("os.fstat", fstat), "EIO"),
+                 ("read", mock.patch("os.read", read), "EIO")]
+        for name, patch, cause in cases:
+            with self.subTest(step=name):
+                with patch:
+                    with self.assertRaises(ProgonError) as caught:
+                        sourcestore.open_verified(self.ctx, self.name, sha(self.data))
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable",
+                                                               "cause": cause}))
+
     def test_a_changed_content_goes_to_quarantine_and_is_missing(self):
         os.chmod(self.target, 0o600)
         self.target.write_bytes(b"THE BYTES OF A FILE")
-        self.assertEqual(self.code(sourcestore.open_verified, self.ctx, self.name, sha(self.data)), "source_missing")
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.open_verified(self.ctx, self.name, sha(self.data))
+        self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": sha(self.data)}))
         self.assertTrue((self.path / "quarantine" / ("%s-%s" % (self.name, sha(self.data)))).is_file())
         self.assertFalse(os.path.lexists(self.target))
         self.assertFalse(sourcestore.has(self.ctx, sha(self.data)))
+
+
+    def test_a_content_that_is_not_there_or_is_a_link_is_missing_with_its_hash(self):
+        absent = sha(b"never stored")
+        os.unlink(self.target)
+        os.symlink(self.path / "last_use", self.target)
+        for digest in (absent, sha(self.data)):
+            with self.subTest(sha=digest):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.open_verified(self.ctx, self.name, digest)
+                self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": digest}))
 
 
 class PinTest(StoreTest):
