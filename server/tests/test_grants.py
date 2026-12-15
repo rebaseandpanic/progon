@@ -142,7 +142,7 @@ class RepositoryTest(unittest.TestCase):
                 self.assertEqual(self.site.stored(first)["repository"], self.URL)
 
     def test_a_repository_outside_the_limits_is_a_usage_error_and_makes_no_grant(self):
-        for repository in ("", "r" * 257, "line\nbreak", "next\x85line", "line\u2028separator", "zero\u200bwidth"):
+        for repository in ("", "r" * 257, "line\nbreak", "next\x85line", "line\u2028separator", "para\u2029graph"):
             with self.subTest(repository=repository[:8]):
                 code, document = self.site.acquire(repository=repository)
                 self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
@@ -151,7 +151,9 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(self.site.stored(self.site.grant(repository="r" * 256))["repository"], "r" * 256)
 
     def test_a_printable_unicode_name_and_one_that_starts_with_a_dash_are_taken(self):
-        for key, repository in (("request-2", "git.example.org:команда/демо.git"), ("request-3", "-demo")):
+        # an unassigned code point is taken: an older Unicode than the client's must not refuse a new character
+        for key, repository in (("request-2", "git.example.org:команда/демо.git"), ("request-3", "-demo"),
+                                ("request-4", "repo-\U000e0080")):
             with self.subTest(repository=repository):
                 code, document, _ = self.site.call(
                     "acquire", "--owner", "alice", "--request-key", key, "--project", "demo", "--task", "unit",

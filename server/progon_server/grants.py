@@ -12,6 +12,7 @@ import math
 import os
 import re
 import secrets
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -134,7 +135,9 @@ def acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, i
     validate_text("task", task)
     if repository is not None:
         validate_text("repository", repository, REPOSITORY_LIMIT)
-        if not repository.isprintable():  # nor a line or paragraph separator, which a text line would break at
+        # nor a C1 control or a line or paragraph separator, which a text line would break at; only categories that
+        # stay the same in every Unicode version, so a client's newer Python never sends what this one refuses
+        if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in repository):
             raise ProgonError("invalid_arguments", "repository must be 1..%d printable characters" % REPOSITORY_LIMIT,
                               {"field": "repository"})
     requested = _budget(cpu, memory_mib, disk_mib)
