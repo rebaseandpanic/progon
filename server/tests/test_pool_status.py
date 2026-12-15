@@ -126,10 +126,12 @@ class PoolGrantsTest(unittest.TestCase):
         entries = pool(status(site))
         self.assertEqual(
             [(entries[g["grant_id"]]["state"], entries[g["grant_id"]]["started_at"],
-              entries[g["grant_id"]]["finished_at"], entries[g["grant_id"]]["timeout_seconds"])
+              entries[g["grant_id"]]["finished_at"], entries[g["grant_id"]]["timeout_seconds"],
+              entries[g["grant_id"]]["lease_deadline"])
              for g in (offered, running, exited, odd)],
-            [("offered", None, None, None), ("running", store.iso(START), None, 100),
-             ("exited", store.iso(START), store.iso(START + 50), 100), ("running", store.iso(START), None, None)])
+            [("offered", None, None, None, None), ("running", store.iso(START), None, 100, store.iso(START + 700)),
+             ("exited", store.iso(START), store.iso(START + 50), 100, store.iso(START + 700)),
+             ("running", store.iso(START), None, None, store.iso(START + 700))])
         for moment, expected in ((700, [None, None, None, None]), (701, [None, "lease", "lease", "lease"]),
                                  (900, [None, "lease", "lease", "lease"]),
                                  (901, ["activation", "lease", "lease", "lease"])):
