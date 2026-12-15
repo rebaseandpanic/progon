@@ -83,13 +83,19 @@ class LoadTest(unittest.TestCase):
         lines = plain(shot(reply(), wall="2026-12-15T12:07:41Z"))
         self.assertTrue(lines[0].startswith("progon top "))
         self.assertTrue(lines[0].endswith("15.12 · 12:07 UTC"))
+        self.assertEqual(len(lines[0]), 76)
+        self.assertEqual(lines[1], "")
         self.assertTrue(lines[2].startswith("LOAD (host)"))
+
+    def test_the_columns_of_a_line(self):
+        self.assertEqual(self.vm1(),
+                         "vm1   █████░░░░░░░░░░░░░░░   25%    2 of 8   20 of 32 GB    65%       0")
 
     def test_cpu_its_bar_and_overload(self):
         line = self.vm1(host=host(load1=12.4, cores=8))
         self.assertIn("█" * 20 + "  155%", line)
         self.assertIn("12 of 8", line)
-        self.assertIn("OVERLOAD", line)
+        self.assertTrue(line.endswith("   OVERLOAD"), line)
         line = self.vm1(host=host(load1=2.96, cores=8))
         self.assertIn("█" * 7 + "░" * 13 + "   37%", line)
         self.assertNotIn("OVERLOAD", line)
@@ -99,17 +105,21 @@ class LoadTest(unittest.TestCase):
     def test_memory_in_whole_gib(self):
         line = self.vm1(host=host(memory_total_mib=32768, memory_available_mib=12288.5))
         self.assertIn("20 of 32 GB", line)
+        self.assertIn("2 of 2 GB", self.vm1(host=host(memory_total_mib=1536, memory_available_mib=0)))
 
     def test_disk_as_df_counts_it_rounded_up(self):
         self.assertIn(" 91%", self.vm1(host=host(disk_total_mib=1000, disk_free_mib=98, disk_available_mib=98)))
         self.assertIn(" 95%", self.vm1(host=host(disk_total_mib=102400, disk_free_mib=10240,
                                                  disk_available_mib=5120)))
+        self.assertIn("  0%", self.vm1(host=host(disk_total_mib=0, disk_free_mib=0, disk_available_mib=0)))
+        self.assertIn(" 100%", self.vm1(host=host(disk_total_mib=1, disk_free_mib=0, disk_available_mib=0)))
 
     def test_the_disk_mark_runs_and_drained(self):
         disk = host(disk_total_mib=1000, disk_free_mib=500, disk_available_mib=500)
         self.assertIn("50% !", self.vm1(host=disk, room_disk=0))
         self.assertNotIn("!", self.vm1(host=disk, room_disk=1))
         self.assertTrue(self.vm1(active=7).rstrip().endswith(" 7"))
+        self.assertTrue(self.vm1(active=-1).endswith("%" + " " * 8))
         self.assertTrue(self.vm1(draining={"reason": "r", "since": "x"}).endswith("drained"))
         self.assertNotIn("drained", self.vm1())
 
@@ -118,6 +128,7 @@ class LoadTest(unittest.TestCase):
             with self.subTest(percent=percent):
                 line = self.vm1(True, host=host(load1=percent, cores=100, disk_total_mib=100,
                                                 disk_free_mib=100 - percent, disk_available_mib=100 - percent))
+                self.assertIn(colour + topview.FULL, line)
                 self.assertIn("%s%5d%%" % (colour, percent), line)
                 self.assertIn("%s%d%%%s" % (colour, percent, RESET), line)
         line = self.vm1(True, host=host(load1=12.4, cores=8), room_disk=0)
@@ -152,6 +163,15 @@ class RunningTextTest(unittest.TestCase):
         self.assertEqual(lines[0].split(), ["VM", "PROJECT", "KIND", "FOR", "CPU", "MEMORY", "REPO", "WHOSE"])
         self.assertEqual(lines[1].split(), ["vm1", "demo", "unit", "×3", "2–22", "m", "6", "6", "GB", "demo",
                                             "01234567", "(claude)"])
+        header, row = lines
+        # PROJECT, KIND, FOR, REPO and WHOSE start under their titles; CPU and MEMORY end under theirs
+        self.assertEqual(row.index("demo"), header.index("PROJECT"))
+        self.assertEqual(row.index("unit"), header.index("KIND"))
+        self.assertEqual(row.index("2–22"), header.index("FOR"))
+        self.assertTrue(row[:header.index("CPU") + len("CPU")].endswith(" 6"), row)
+        self.assertTrue(row[:header.index("MEMORY") + len("MEMORY")].endswith(" 6 GB"), row)
+        self.assertEqual(row[header.index("REPO"):header.index("WHOSE")].rstrip(), "demo")
+        self.assertEqual(row[header.index("WHOSE"):], "01234567 (claude)")
 
     def test_the_parts_of_for(self):
         rows = {
@@ -163,17 +183,22 @@ class RunningTextTest(unittest.TestCase):
             "overdue": [grant("a", overdue="activation", state="offered")],
             "15 m done": [grant("a", state="exited", started=900)],
             "prep 5 m": [grant("a", state="offered", created=300)],
+            "2–10 m, 1 done": [grant("a", started=120), grant("b", state="exited", started=600)],
         }
         for text, grants in rows.items():
             with self.subTest(text):
                 self.assertIn("  %s  " % text, self.rows(reply(grants=grants))[1])
+        folded = self.rows(reply(grants=rows["2–10 m, 1 done"]))[1]
+        self.assertIn(" unit ×2 ", folded)
+        self.assertNotIn("×", self.rows(reply(grants=[grant()]))[1])
 
     def test_durations_and_ranges(self):
-        self.assertEqual([topview.duration(s) for s in (0, 59, 60, 3599, 3600, 86399, 86400, 90061)],
-                         ["0 s", "59 s", "1 m", "59 m", "1 h 0 m", "23 h 59 m", "1 d 0 h", "1 d 1 h"])
+        self.assertEqual([topview.duration(s) for s in (0, 59, 60, 3599, 3600, 7140, 86399, 86400, 90000, 90061)],
+                         ["0 s", "59 s", "1 m", "59 m", "1 h 0 m", "1 h 59 m", "23 h 59 m", "1 d 0 h", "1 d 1 h",
+                          "1 d 1 h"])
         self.assertEqual([topview.span(pair) for pair in ([120, 1320], [60, 3599], [30, 120], [600, 7200],
-                                                          [300, 300])],
-                         ["2–22 m", "1–59 m", "30 s–2 m", "10 m–2 h 0 m", "5 m"])
+                                                          [300, 300], [60, 3600])],
+                         ["2–22 m", "1–59 m", "30 s–2 m", "10 m–2 h 0 m", "5 m", "1 m–1 h 0 m"])
 
     def test_cpu_as_it_is_and_memory_in_gb(self):
         whole = self.rows(reply(grants=[grant(cpu=2, memory=2048)]))[1]
@@ -182,6 +207,8 @@ class RunningTextTest(unittest.TestCase):
         self.assertIn(" 1.234 ", self.rows(reply(grants=[grant(cpu=1.234)]))[1])
         self.assertIn(" 2 GB ", whole)
         self.assertIn(" 1.5 GB ", self.rows(reply(grants=[grant(memory=1536)]))[1])
+        self.assertIn(" 100 GB ", self.rows(reply(grants=[grant(memory=102400)]))[1])
+        self.assertIn(" 1.1 GB ", self.rows(reply(grants=[grant(memory=1100)]))[1])
 
     def test_yellow_past_an_hour_and_the_red_mark(self):
         line = self.rows(reply(grants=[grant(started=3700, timeout=4000)]), color=True)[1]
@@ -190,6 +217,8 @@ class RunningTextTest(unittest.TestCase):
         line = self.rows(reply(grants=[grant(started=3600, timeout=None)]), color=True)[1]
         self.assertNotIn(YELLOW, line)
         self.assertNotIn("!", line)
+        line = self.rows(reply(grants=[grant(overdue="activation", state="offered")]), color=True)[1]
+        self.assertIn(RED + "overdue" + RESET, line)
 
     def test_none_unknown_and_incomplete(self):
         self.assertEqual(self.rows(reply()), ["none"])
@@ -210,6 +239,8 @@ class WaitingTextTest(unittest.TestCase):
         line = self.rows(reply(waiting=[item]))[0]
         self.assertEqual(line.split(), ["demo", "unit", "waits", "6", "m", "needs", "1.234", "CPU", "2", "GB",
                                         "01234567", "(claude)"])
+        # in the columns of RUNNING NOW: PROJECT at 6, KIND at 26, FOR at 40
+        self.assertEqual((line.index("demo"), line.index("unit"), line.index("waits")), (6, 26, 40))
 
     def test_none_unknown_and_incomplete(self):
         self.assertEqual(self.rows(reply()), ["none"])
@@ -232,7 +263,8 @@ class WeekTextTest(unittest.TestCase):
     def test_8_days_bars_and_numbers(self):
         lines = self.week(Vm("vm1", week=week_reply(capacity=8, days={
             0: day(DATES[0], state="none"), 1: day(DATES[1], 95.6, wait=distribution([[7, 1]])),
-            2: day(DATES[2], 300), 3: day(DATES[3], 12, state="partial", reasons=["skipped_lines"])})))
+            2: day(DATES[2], 300), 3: day(DATES[3], 12, state="partial", reasons=["skipped_lines"]),
+            5: day(DATES[5], 192)})))
         days = self.days(lines)
         self.assertEqual([line[:5] for line in days], ["08.12", "09.12", "10.12", "11.12", "12.12", "13.12",
                                                        "14.12", "15.12"])
@@ -243,10 +275,13 @@ class WeekTextTest(unittest.TestCase):
         self.assertEqual(days[2].split(), ["10.12", "█" * 20, "300", "—"])
         self.assertEqual(days[3].split(), ["11.12", "█" + "░" * 19, "12~", "—"])
         self.assertEqual(days[4].split(), ["12.12", "░" * 20, "0", "—"])
+        self.assertEqual(days[5].split(), ["13.12", "█" * 20, "192", "—"])  # 8 CPU × 24 h: exactly full
 
     def test_no_bar_without_capacity(self):
         days = self.days(self.week(Vm("vm1", week=week_reply(capacity=0, days={7: day(DATES[7], 40)}))))
         self.assertEqual(days[7].split(), ["15.12", "40", "—"])
+        days = self.days(self.week(Vm("vm1", week=week_reply(capacity=1, days={7: day(DATES[7], 12)}))))
+        self.assertEqual(days[7].split(), ["15.12", "█" * 10 + "░" * 10, "12", "—"])
 
     def test_the_header_names_the_vms_left_out(self):
         lines = self.week(Vm("vm1"), Vm("vm2", error("ssh_failed")), Vm("vm3", week=error("ssh_failed")),
@@ -262,7 +297,7 @@ class WeekTextTest(unittest.TestCase):
         vm = Vm("vm1")
         cache, clock = top.WeekCache(), Clock("2026-12-15T12:07:00Z")
         header = line_of(plain(top.cycle([vm], cache, clock)), "WEEK")
-        self.assertFalse(header.endswith(")"), header)
+        self.assertEqual(header, "WEEK            CPU·h (requested)            quota wait, p95")
         vm.status_outcome = error("ssh_failed")
         clock.advance(400)
         header = line_of(plain(top.cycle([vm], cache, clock)), "WEEK")
@@ -277,9 +312,11 @@ class WeekTextTest(unittest.TestCase):
     def test_the_top_line(self):
         projects = [("api", 1237.4), ("backend-mutation", 633), ("backend", 569), ("tool", 460), ("web", 146),
                     ("rest", 1)]
-        line = line_of(self.week(Vm("vm1", week=week_reply(projects=projects))), "TOP 7 DAYS")
+        lines = self.week(Vm("vm1", week=week_reply(projects=projects)))
+        line = line_of(lines, "TOP 7 DAYS")
         self.assertEqual(line, "TOP 7 DAYS, CPU·h    api 1237 · backend-mutation 633 · backend 569 · tool 460 · "
                                "web 146")
+        self.assertEqual(lines[lines.index(line) - 1], "")
         line = line_of(self.week(Vm("vm1", week=week_reply(projects=[("api", 3)], top_state="partial",
                                                            top_reasons=["before_data"]))), "TOP 7 DAYS")
         self.assertEqual(line, "TOP 7 DAYS, CPU·h    api 3 ~")
@@ -294,17 +331,22 @@ class WidthTest(unittest.TestCase):
                           grants=[grant(project="a-very-long-project-name-" * 3, started=4000, timeout=4000)]))
 
     def test_the_coloured_lines_fit_and_end_with_a_reset(self):
-        for line in coloured(self.model(), width=40):
+        lines = coloured(self.model(), width=40)
+        for line in lines:
             with self.subTest(line=line):
                 self.assertLessEqual(len(SGR.sub("", line)), 40)
                 self.assertNotIn("\x1b", SGR.sub("", line))
                 if "\x1b" in line:
                     self.assertTrue(line.endswith(RESET))
+        self.assertEqual(max(len(SGR.sub("", line)) for line in lines), 40)
+        # wider than every line: nothing is cut
+        self.assertEqual([SGR.sub("", line) for line in coloured(self.model(), width=200)], plain(self.model()))
 
     def test_plain_and_no_width_are_never_cut(self):
         model = self.model()
         long = [line for line in plain(model) if len(line) > 100]
         self.assertTrue(long)
+        self.assertIn("a-very-long-project-name-" * 3 + " unit", long[0])
         self.assertEqual(topview.frame(model, color=False, width=40), plain(model))
         self.assertEqual([SGR.sub("", line) for line in coloured(model)], plain(model))
 
