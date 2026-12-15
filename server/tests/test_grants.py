@@ -689,6 +689,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             # lock holds all but what the store covers: admitted only because it is measured again
             ("refused for bytes, the second measure holds them", floor + 100, 1 + 10, (9, 0), (MIB, 0)),
             ("refused for inodes, the second measure holds them", floor - 10, 1, (0, 8), (0, 2)),
+            ("refused for both, the second measure holds them", floor - 10, 1 + 10, (9, 8), (MIB, 2)),
             ("both fewer than the store covers", floor + 100, 1, (-7, -107), ["disk_mib", "inodes"]),
         ]
         for label, inodes, disk, (mib, inodes_delta), outcome in cases:
