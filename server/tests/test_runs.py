@@ -115,6 +115,26 @@ class UploadTest(unittest.TestCase):
                 self.assertEqual(document["error"]["details"]["entry"], "escape")
                 self.assertFalse((self.workdir / "repo").exists())
 
+    def test_a_link_past_a_file_is_read_by_its_text_and_stays_inside(self):
+        code, _, _ = self.upload(make_tar([("f", "file", b"x"), ("a", "symlink", "f/y")]))
+        self.assertEqual(code, 0)
+        self.assertEqual(os.readlink(self.workdir / "repo" / "a"), "f/y")
+
+    def test_a_directory_on_a_links_way_that_cannot_be_opened_refuses_the_sources(self):
+        top = Path(tempfile.mkdtemp())
+        self.addCleanup(force_remove, top)
+        (top / "sub").mkdir()
+        os.symlink("sub/x", top / "a")
+        real = os.open
+
+        def refusing(path, flags, *arguments, dir_fd=None, **keywords):
+            if path == "sub" and dir_fd is not None:
+                raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+            return real(path, flags, *arguments, dir_fd=dir_fd, **keywords)
+        with mock.patch.object(repotree.os, "open", refusing), self.assertRaises(ProgonError) as caught:
+            repotree.check_links(top)
+        self.assertEqual((caught.exception.code, caught.exception.details), ("unsafe_archive", {"entry": "sub/x"}))
+
     def test_the_links_of_a_tree_deeper_than_the_recursion_limit_and_path_max_are_checked(self):
         # the check walks without recursion and reads by descriptors: a depth Python's limit and PATH_MAX allow not
         from progon_server.errors import ProgonError
