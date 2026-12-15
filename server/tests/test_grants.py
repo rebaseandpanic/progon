@@ -661,6 +661,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             # (label, free inodes, disk MiB, its promise in source-claims/)
             ("a byte shortage the store covers", floor + 100, 4, (3 * MIB, 0)),
             ("an inode shortage alone", floor - 2, 1, (0, 2)),
+            ("one inode short", floor - 1, 1, (0, 1)),
             ("both", floor - 2, 4, (3 * MIB, 2)),
             ("no shortage", floor + 100, 1, None),
         ]
@@ -714,6 +715,12 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     self.assertEqual([g["grant_id"] for g in store.list_grants(site.root)
                                       if g["state"] not in store.TERMINAL_STATES], [])
                     self.assertEqual(self.records(site, "source-claims"), {})
+                    # its room is the one status shows of the host as measured under the lock
+                    import dataclasses
+                    site.sample = dataclasses.replace(site.sample, disk_free_mib=site.sample.disk_free_mib + mib,
+                                                      inodes_free=site.sample.inodes_free + inodes_delta)
+                    self.assertEqual(result[1]["error"]["details"]["room"],
+                                     site.ok(site.call("status", "--owner", "alice"))["room"])
                     continue
                 code, document = result
                 self.assertEqual(code, 0, document)
@@ -732,9 +739,14 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.make_store(site)  # empty: nothing of the write is covered by the store's net
         writer = site.grant(key="writer", disk="1")
         record = self.live_write(site, writer["grant_id"], 2 * MIB, 0)
+        dead = diskledger.source_write_begin(Path(os.path.realpath(site.image_store)), site.root, writer["grant_id"],
+                                             "op2", os.stat(site.root).st_dev, 50 * MIB, 0, self.LIVE_PID, "1")
         self.refusal(site.acquire(key="second", disk="2"), ["disk_mib"])  # 3 MiB free less the write's 2
+        code, document = site.acquire(key="one", disk="1")  # the 1 MiB left; a write whose writer is gone holds none
+        self.assertEqual(code, 0, document)
+        self.assertTrue(dead.exists())
         diskledger.source_write_end(record)  # the write is made: its room is the disk's own again
-        code, document = site.acquire(key="after", disk="2")
+        code, document = site.acquire(key="after", disk="1")
         self.assertEqual(code, 0, document)
         self.assertEqual(self.records(site, "source-claims"), {})
 
@@ -753,6 +765,52 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, document)
         # the ledger is the first site's image store, which both roots name
         self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: (0, 3)})
+
+    def test_without_a_ledger_to_write_in_nothing_of_the_store_is_counted_on(self):
+        from progon_server import admission, diskledger
+        floor = admission.MIN_FREE_INODES
+        for label, inodes, disk, resources in (("bytes", floor + 100, 4, ["disk_mib"]),
+                                               ("inodes", floor - 2, 1, ["inodes"])):
+            with self.subTest(label):
+                site = self.make_site(5120 + 1)
+                self.make_store(site)
+                self.unpinned(site, 6)  # would cover 3 MiB or 2 inodes with a ledger
+                self.inodes(inodes, site)
+                (site.image_store / "format").write_text("999\n")  # a store of another format: no ledger
+                self.assertIsNone(diskledger.store_path(self.ctx(site).config))
+                self.refusal(site.acquire(disk=str(disk)), resources)
+
+    def test_the_first_grant_makes_the_image_stores_directory_its_lock_is_in(self):
+        from tests.support import SERVER_TOML, force_remove
+        base = Path(tempfile.mkdtemp(prefix="progon-image-store-parent-")).resolve()
+        self.addCleanup(force_remove, base)
+        deep = base / "not" / "yet" / "store"
+        site = Site(self, toml="image_store = %s\n%s" % (json.dumps(str(deep)), SERVER_TOML))
+        site.enable_source_store()
+        site.control_time()
+        site.spawned = []
+        site.sample = host_sample(disk_free_mib=5120 + 64)
+        code, document = site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(os.stat(deep).st_mode & 0o777, 0o700)
+        self.assertTrue((deep / "ledger.lock").exists())
+
+    def test_the_live_writes_the_store_does_not_cover_come_off_what_is_measured_under_the_lock(self):
+        from progon_server import admission
+        floor = admission.MIN_FREE_INODES
+        for label, (size, count), inodes, (mib, inodes_delta), resources in (
+                # the store holds 6 contents; the write of 8 leaves 2 uncovered, taken off the free space first
+                ("bytes", (8 * MIB, 0), floor + 100, (-8, 0), ["disk_mib"]),
+                ("inodes", (0, 8), floor + 10, (0, -9), ["inodes"])):
+            with self.subTest(label):
+                site = self.make_site(5120 + 1 + 10)  # the writer's 1 MiB and 10 MiB beyond the reserve
+                self.make_store(site)
+                self.unpinned(site, 6)
+                writer = site.grant(key="writer", disk="1")
+                self.inodes(inodes, site)
+                self.live_write(site, writer["grant_id"], size, count)
+                self.diverge(site, mib, inodes_delta)  # admitted on the sample, short on the measure
+                self.refusal(site.acquire(key="second", disk="1"), resources)
 
     def test_two_roots_counting_on_the_same_contents_the_second_is_refused(self):
         from progon_server import admission
