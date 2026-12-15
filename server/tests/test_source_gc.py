@@ -3,11 +3,14 @@ ceiling in allocated blocks, the leftovers of operations that are over for good,
 a pin of a live grant never touched, a path that is not a store never touched, and every root cleaning by its own
 values whether it enables the store or not."""
 
+import errno
 import io
 import json
 import os
+from unittest import mock
 
-from progon_server import config, diskledger, sourcestore, store
+from progon_server import config, diskledger, sourceroom, sourcestore, store
+from progon_server.errors import ProgonError
 from tests.test_sourceops import SourceOpsCase
 from tests.test_sourceroom import MIB, sha
 
@@ -351,6 +354,20 @@ class UnusableTest(GcCase):
                 self.site.clock.advance(100 * KEEP)
                 self.assertEqual(self.gc(), {"unusable": reason})
                 self.assertEqual(self.tree(path), before)
+
+    def test_a_store_that_fails_midway_is_unavailable_and_a_failed_sweep_of_the_writes_stops_nothing(self):
+        self.make_store(self.site)
+        failures = [OSError(errno.EIO, os.strerror(errno.EIO)), ValueError("damaged"),
+                    ProgonError("source_store_unavailable", "failed")]
+        for failure in failures:
+            with self.subTest(sweep=type(failure).__name__):
+                with mock.patch.object(sourceroom, "sweep_writes", side_effect=failure):
+                    answer = self.gc()
+                self.assertIn("removed", answer)
+        for failure in (failures[0], failures[2]):
+            with self.subTest(gc=type(failure).__name__):
+                with mock.patch.object(sourcestore, "gc", side_effect=failure):
+                    self.assertEqual(self.gc(), {"unusable": "unavailable"})
 
 
 class RootsTest(GcCase):
