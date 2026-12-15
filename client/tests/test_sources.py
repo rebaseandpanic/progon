@@ -63,11 +63,13 @@ class Transport:
     def __init__(self, script):
         self.script = {key: list(value) if isinstance(value, list) else [value] for key, value in script.items()}
         self.calls = []
+        self.interrupts = []  # (command, the interrupt it was given)
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
         data = stdin if isinstance(stdin, bytes) else stdin.read() if stdin is not None else None
         self.calls.append((command, data, timeout))
+        self.interrupts.append((command, interrupt))
         queue = self.script[command]
         step = queue.pop(0) if len(queue) > 1 else queue[0]
         if callable(step):
@@ -212,6 +214,22 @@ class PrepareTest(Case):
         self.assertEqual(data, packed.getvalue())
 
 
+class ExecuteBitTest(Case):
+    """`x` of a manifest entry is the owner's execute bit, whatever the group's and the others' say."""
+
+    def test_only_the_owner_execute_bit_makes_x(self):
+        src = self.tmp / "modes"
+        src.mkdir()
+        for name, mode in (("others-x", 0o605), ("group-x", 0o610), ("owner-x", 0o700), ("all-x", 0o755)):
+            (src / name).write_bytes(name.encode())
+            (src / name).chmod(mode)
+        with tempfile.TemporaryFile(dir=self.tmp) as tar:
+            prepared = sources.prepare(src, tar)
+        entries = json.loads(gzip.decompress(prepared.manifest))["entries"]
+        self.assertEqual({entry["p"]: entry["x"] for entry in entries if entry["t"] == "f"},
+                         {"others-x": False, "group-x": False, "owner-x": True, "all-x": True})
+
+
 class ChooseTest(unittest.TestCase):
     """The way the sources take."""
 
@@ -258,7 +276,7 @@ class ExchangeCase(Case):
         srv = Server(self.transport, "h1", ROOT, "vm1", clock=self.clock.time)
         return srv.acquire(REQUEST)
 
-    def send(self, grant, env=None, between=None):
+    def send(self, grant, env=None, between=None, interrupt=None):
         """(record, the archive's bytes) of one sending."""
         tar = tempfile.TemporaryFile(dir=self.run_dir)
         self.addCleanup(tar.close)
@@ -267,7 +285,8 @@ class ExchangeCase(Case):
         prepared.archive.seek(0)
         if between is not None:
             between()
-        return sources.send(grant, prepared, self.run_dir, env={} if env is None else env), data
+        return sources.send(grant, prepared, self.run_dir, interrupt=interrupt,
+                            env={} if env is None else env), data
 
     def recorded(self):
         return store.read_state(self.run_dir).get("upload")
@@ -378,6 +397,19 @@ class FallbackTest(ExchangeCase):
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask",
                                                      "source-put"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
+
+    def test_a_directory_made_a_link_after_the_manifest_ends_in_upload(self):
+        # d/ replaced by a link to a copy of itself: the content is the same, but it is no longer the tree's path
+        def relink():
+            shutil.copytree(self.src / "d", self.src / "d-copy")
+            os.rename(self.src / "d", self.src / "d-old")
+            os.symlink("d-copy", self.src / "d")
+        grant = self.grant({"source-ask": activation(action="need", op="0123456789abcdef", need=[sha(b"echo\n")],
+                                                     need_bytes=5), "source-put": PUT_DONE})
+        record, archived = self.send(grant, between=relink)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+        self.assert_uploaded(archived)
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
 
     def test_a_file_changed_after_the_manifest_ends_in_upload(self):
         for label, data in (("same size", b"ALPHA\n"), ("another size", b"alpha!\n")):
@@ -542,6 +574,49 @@ class RecordAfterLostAnswersTest(ExchangeCase):
 
 
 
+class RecordWithoutLostAnswersTest(ExchangeCase):
+    """A failed `upload` with no `source-put` left without an answer: nothing is recorded and diagnostics is not
+    asked, by the archive's way and after a fallback alike."""
+
+    def test_a_failed_upload_records_nothing(self):
+        cases = [
+            ("the archive's way", FEATURES[:1], {}, ["acquire", "upload"]),
+            ("after a miss", FEATURES, {"source-ask": activation(action="archive", reason="miss")},
+             ["acquire", "source-ask", "upload"]),
+            ("after a refused put", FEATURES, {"source-ask": NEED_ALPHA,
+                                               "source-put": fail("source_stale", stream=True)},
+             ["acquire", "source-ask", "source-put", "upload"]),
+        ]
+        for label, features, script, calls in cases:
+            with self.subTest(label):
+                grant = self.grant(dict(script, upload=fail("upload_refused", 12, stream=True)), features=features)
+                with self.assertRaises(ServerError) as caught:
+                    self.send(grant)
+                self.assertEqual(caught.exception.code, "upload_refused")
+                self.assertEqual(self.transport.commands(), calls)
+                self.assertIsNone(self.recorded())
+
+
+class InterruptTest(ExchangeCase):
+    """Every call of a sending is given the caller's interrupt, whichever way it goes."""
+
+    def test_each_call_takes_the_interrupt(self):
+        cases = [
+            ("the store", FEATURES, {"source-ask": NEED_ALPHA, "source-put": PUT_DONE},
+             ["source-ask", "source-put"]),
+            ("the archive's way", FEATURES[:1], {}, ["upload"]),
+            ("a fallback", FEATURES, {"source-ask": fail("source_store_unavailable", 12)}, ["source-ask", "upload"]),
+            ("a check after a lost put", FEATURES, {"source-ask": [NEED_ALPHA, SSH_DOWN], "source-put": SSH_DOWN},
+             ["source-ask", "source-put", "source-ask", "upload"]),
+        ]
+        for label, features, script, calls in cases:
+            with self.subTest(label):
+                grant = self.grant(script, features=features)
+                interrupt = mock.Mock(return_value=False)
+                self.send(grant, interrupt=interrupt)
+                self.assertEqual(self.transport.interrupts[1:], [(command, interrupt) for command in calls])
+
+
 class LocalFile:
     """A temporary file for the contents of a `source-put` whose `failing` method (flush, seek, close) fails as a
     full disk does; the rest is the real file's."""
@@ -592,6 +667,17 @@ class LocalFailureTest(ExchangeCase):
                 self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_io"})
                 self.assertEqual(self.recorded(), record)
 
+    def test_the_contents_are_written_in_the_run_directory(self):
+        real, places = tempfile.TemporaryFile, []
+
+        def factory(**kwargs):
+            places.append(kwargs.get("dir"))
+            return real(**kwargs)
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
+        record, _ = self.send_with(grant, factory)
+        self.assertEqual(record["via"], "source_store")
+        self.assertEqual(places, [self.run_dir])
+
     def test_a_file_that_cannot_be_closed_keeps_the_answer(self):
         real = tempfile.TemporaryFile
         grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
@@ -622,6 +708,34 @@ class DeadlineWhileReadingTest(ExchangeCase):
         # the ask was sent at 10000: its deadline is 10900, and upload entered at least 60 s before it
         self.assertEqual(grant.sent, 10600)
         self.assertGreaterEqual(10900 - grant.sent, sources.UPLOAD_ENTRY_SECONDS)
+
+    def test_the_read_after_the_line_does_not_begin(self):
+        # two contents: the first read takes 600 s, so the second may not begin; `upload` enters at once
+        real, reads = sources._Hashing.read, []
+
+        def slow(reader, size=-1):
+            reads.append(size)
+            self.clock.now += 600
+            return real(reader, size)
+        need = activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\n"), sha(b"beta\n")],
+                          need_bytes=11)
+        grant = self.grant({"source-ask": need, "source-put": PUT_DONE})
+        patcher = mock.patch.object(sources._Hashing, "read", slow)
+        try:
+            record, _ = self.send(grant, between=patcher.start)
+        finally:
+            patcher.stop()
+        self.assertEqual(len(reads), 1)
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
+        self.assertEqual(grant.sent, 10600)
+
+    def test_a_grant_without_a_known_span_sends_no_ask(self):
+        # the acquire named the store but no `activation_seconds`: the deadline cannot be told, `upload` goes
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE}, activation_seconds=None)
+        record, data = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+        self.assert_uploaded(data)
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
 
     def test_no_contents_are_read_when_the_put_cannot_begin(self):
         def ask():
@@ -654,6 +768,11 @@ class ReplyFieldsTest(ExchangeCase):
                                                                  sent_files="1", sent_bytes=6)),
             ("published with a count that is true", activation(action="published", files=4, bytes=21,
                                                                sent_files=True, sent_bytes=6)),
+            # what the put would send: an op that is not one line, a content the manifest does not list
+            ("an op of two lines", activation(action="none", op="0123\n4567")),
+            ("need of a content not in the manifest", activation(action="need", op="0123456789abcdef",
+                                                                 need=[sha(b"alpha\n"), sha(b"other\n")],
+                                                                 need_bytes=12)),
         ]
         for label, reply in cases:
             with self.subTest(label):
@@ -697,6 +816,16 @@ class RefreshTest(unittest.TestCase):
     def acquired(self):
         return ok(grant_id="g-1", token="tok", workdir=ROOT + "/runs/g-1", activation_deadline="d",
                   features=FEATURES, activation_seconds=900)
+
+    def test_the_span_is_the_one_the_last_refreshing_answer_gave(self):
+        srv = self.server({"acquire": ok(grant_id="g-1", token="tok", workdir=ROOT + "/runs/g-1",
+                                         activation_deadline="d", features=FEATURES, activation_seconds=1),
+                           "upload": activation(files=4, bytes=21, activation_seconds=300)})
+        grant = srv.acquire(REQUEST)
+        self.assertEqual(grant.activation_deadline, 10001)  # 1 s is a span: the least the protocol allows
+        self.clock.now += 50
+        grant.upload(b"archive")
+        self.assertEqual(grant.activation_deadline, 10350)  # sent at 10050, with the span its answer gave
 
     def test_an_acquire_repeated_after_a_lost_answer_counts_from_the_first_sending(self):
         srv = self.server({"acquire": [TIMEOUT, self.acquired()]})
