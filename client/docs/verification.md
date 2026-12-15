@@ -291,7 +291,8 @@ by hand is recorded as such, with why.
      execute bit, link text and empty directories (`find`, `stat`, `cmp`, `readlink`). Then both grants are
      released, and so they are when a step fails on the way.
 2. A cold miss. A tree whose missing contents are over `source_fallback_bytes`, run with an image the VM already has
-   and no `image_setup` (so nothing but the sources is timed): the run's `server/calls.log` has exactly `source-ask`
+   and no `image_setup` (so nothing but the sources is timed), with `--keep` (a green run's cleanup removes its
+   `server/` otherwise): the run's `server/calls.log` has exactly `source-ask`
    and `upload` between `acquire` and `start`, and `progon show <run>` says `upload: archive (miss)`. That log writes
    each call's line when the call ends, to the second: the upload phase runs from the line of the call before the
    first `source-ask` (or `upload`) to the line of the last `upload` or `source-put` before `start`, give or take
