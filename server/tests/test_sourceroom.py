@@ -886,6 +886,12 @@ class ImageStepSourceTest(SourceRoomCase):
             free(fs, "/step/path", 5 * MIB, evicting)
         self.assertEqual(calls, [(ctx, "g" * 32, fs, "/step/path", 5 * MIB, evicting)])
 
+    def test_without_an_image_store_bound_to_a_daemon_no_image_is_evicted(self):
+        site = self.make_site()
+        ctx = self.ctx(site)
+        self.assertFalse((site.image_store / "anchor.json").exists())  # not bound
+        self.assertIs(sourceroom._evict_images(ctx, "g" * 32, ctx.device(ctx.root), 1 << 50, "demo"), False)
+
     def test_a_writers_start_ticks_are_the_contexts_measure_or_else_the_systems(self):
         from types import SimpleNamespace
         from progon_server.broker.context import process_start_ticks
