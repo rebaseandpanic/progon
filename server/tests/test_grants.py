@@ -690,7 +690,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         diskledger.source_write_end(record)
         code, document = second.acquire(key="after", disk="1")
         self.assertEqual(code, 0, document)
-        self.assertEqual(self.records(second, "source-claims")[document["grant_id"]], (0, 3))
+        # the ledger is the first site's image store, which both roots name
+        self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: (0, 3)})
 
     def test_two_roots_counting_on_the_same_contents_the_second_is_refused(self):
         from progon_server import admission
