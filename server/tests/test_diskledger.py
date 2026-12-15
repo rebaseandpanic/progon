@@ -211,6 +211,16 @@ class StrictEntriesTest(unittest.TestCase):
         writes = self.store / diskledger.SOURCE_WRITES
         self.assertEqual(sorted(writes.glob("*.json")) if writes.is_dir() else [], [])
 
+    def test_the_records_of_grants_without_their_open_marker_are_not_read(self):
+        # a root keeps every grant's record until its retention ends: only an open grant can be live, so a record of
+        # a closed one, even damaged, takes no part in whether the ledger is complete
+        closed = "c" * 32
+        store.grant_path(self.root, closed).write_text("{not json")
+        entries = diskledger.strict_entries(self.config, self.root)
+        self.assertEqual([document["grant_id"] for document in entries.reserves], [self.gid])
+        store.open_path(self.root, closed).touch()  # the same record, its grant open: what it holds is unknown
+        self.assertEqual(self.unavailable(), "grants")
+
     def test_a_grant_record_that_cannot_be_read_makes_the_ledger_incomplete_and_no_write_is_reserved(self):
         from progon_server import sourceroom
         self.assertTrue(diskledger.reserve_path(self.store, self.root, self.gid).exists())

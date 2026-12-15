@@ -368,6 +368,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- A write into the source store reads the records of the open grants only, not every grant the root keeps: a reservation took a read of each record of the root's history, so `source-put` took about 0.2 s per received file on a root with a few thousand grants. (progon-321)
+
 ### 0.15.0 - 2026-12-15
 
 - `acquire` takes `--repository R` (1..256 characters, no control character, line or paragraph separator): kept in the grant's record, shown with the caller's grants in `status`, a fact of the run history (only of a grant that has one), and no part of what a replay compares; `status` names the capabilities that need no config in `features`, as `hello` does, which now include `repository`. (progon-310)
