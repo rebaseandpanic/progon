@@ -439,8 +439,11 @@ class AskAndPutTest(SourceOpsCase):
         record = sourceops.RECORD_BYTES + sourceroom.BLOCK
         self.assertEqual(first[:2], [(made * sourceroom.BLOCK, made), (record, 2)])
         self.assertEqual(asking, [(record + sourceroom.pins_need(1)[0], 2)])  # the pin of old.txt
+        # the put's portion: new.bin, its pin and the directory objects/<2 hex>/ it makes, which old.txt's is not
+        self.assertNotEqual(sha(new)[:2], sha(old)[:2])
         self.assertEqual(calls, [sourceroom.directory_need(),
-                                 (sourceroom.blocks(len(new)) + sourceroom.pins_need(1)[0], 1)])
+                                 (sourceroom.blocks(len(new)) + sourceroom.pins_need(1)[0]
+                                  + sourceroom.directory_need()[0], 2)])
 
     def test_a_put_whose_kept_manifest_or_need_is_damaged_is_stale(self):
         entries = [("a.txt", "file", b"a\n")]
