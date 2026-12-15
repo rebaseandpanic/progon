@@ -1,6 +1,8 @@
 """The run: upload safety, secret, hardened start, wait, live, stop and results (protocol §3)."""
 
 import base64
+import contextlib
+import errno
 import io
 import json
 import os
@@ -15,8 +17,10 @@ from unittest import mock
 
 from progon_server import docker, export, repotree, runs, store
 from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
-from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar, option_values
+from tests.support import (IMAGE_PATH, SERVER_TOML, FakeClock, Site, WriteBoundary, failing_open, force_remove,
+                           make_tar, option_values)
 from tests.test_imagestage import ALPINE, Case as StageCase
+from tests.test_sourceroom import SourceRoomCase
 
 MIB = 1024 * 1024
 
@@ -203,6 +207,161 @@ class UploadTest(unittest.TestCase):
         code, document, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
         self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
         self.assert_sources_kept(inode)
+
+
+BIG = bytes(range(256)) * (10 * 1024) + b"tail"  # 2.5 MiB and 4 bytes: more than two chunks of the writer
+TREE = [("src", "dir", None), ("src/big.bin", "file", BIG), ("src/main.py", "file", b"print(1)\n"),
+        ("empty", "dir", None), ("src/link.py", "symlink", "main.py"), ("run.sh", "exec", b"#!/bin/sh\n")]
+# what repo/ holds after the upload of TREE: path -> ("dir",) | ("file", bytes, executable) | ("link", text)
+PUBLISHED = {"src": ("dir",), "src/big.bin": ("file", BIG, False), "src/main.py": ("file", b"print(1)\n", False),
+             "empty": ("dir",), "src/link.py": ("link", "main.py"), "run.sh": ("file", b"#!/bin/sh\n", True)}
+
+
+def published_tree(repo):
+    found = {}
+    for directory, names, files in os.walk(repo):
+        for name in names + files:
+            path = Path(directory) / name
+            relative = str(path.relative_to(repo))
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                found[relative] = ("link", os.readlink(path))
+            elif stat.S_ISDIR(info.st_mode):
+                found[relative] = ("dir",)
+            else:
+                found[relative] = ("file", path.read_bytes(), bool(info.st_mode & 0o100))
+    return found
+
+
+class _FailOnce:
+    """`os.<name>` fails once with `error` for the first call `predicate(path, keywords)` accepts, where the path is
+    one that does not exist yet (a full disk refuses what it would have to allocate); `fired` counts it."""
+
+    def __init__(self, name, predicate, error):
+        self.name, self.predicate, self.error = name, predicate, error
+        self.real = getattr(os, name)
+        self.fired = 0
+
+    @staticmethod
+    def _missing(path, keywords):
+        try:
+            os.stat(path, dir_fd=keywords.get("dir_fd"), follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+        return False
+
+    def call(self, *arguments, **keywords):
+        path = os.fspath(arguments[1] if self.name == "symlink" else arguments[0])
+        new = self.name == "rename" or self._missing(path, keywords)
+        if not self.fired and self.predicate(path, keywords) and new:
+            self.fired += 1
+            raise OSError(self.error, os.strerror(self.error), path)
+        return self.real(*arguments, **keywords)
+
+    @contextlib.contextmanager
+    def active(self):
+        with mock.patch.object(os, self.name, self.call):
+            yield self
+
+
+def in_staging(suffix):
+    return lambda path, keywords: ".upload-" in path and path.endswith(suffix)
+
+
+class UploadOnAFullDiskTest(SourceRoomCase):
+    """A full disk at any write of `upload` with a source store that has contents no pin holds: the store is evicted
+    and the write goes on from where it stopped, and repo/ is the archive's tree; with nothing left to evict, the
+    upload fails as it does without the store."""
+
+    POINTS = ("data", "staging", "file", "directory", "empty directory", "link", "run directories", "publication",
+              "previous tree moved aside", "publication after the previous tree moved aside")
+    REPLACING = ("previous tree moved aside", "publication after the previous tree moved aside")
+
+    def fault(self, point, error, workdir):
+        """The injection of `error` at `point`: (its context manager, a check that it fired)."""
+        if point == "data":  # a write takes part of a chunk, the next fails
+            boundary = WriteBoundary(lambda path: ".upload-" in path and path.endswith("/src/big.bin"),
+                                     writes=[("short", 1000), ("error", error)])
+            return boundary.active(), lambda: self.assertEqual((boundary.writes, len(boundary.written)), ([], 1))
+        if point == "file":
+            fired = []
+
+            def predicate(path):
+                if ".upload-" in path and path.endswith("/src/main.py") and not fired:
+                    fired.append(path)
+                    return True
+                return False
+            return failing_open(predicate, error, times=1), lambda: self.assertEqual(len(fired), 1)
+        repo = "/%s/repo" % workdir.name
+        once = {
+            "staging": lambda: _FailOnce("mkdir", lambda path, kw: os.path.basename(path).startswith(".upload-"),
+                                         error),
+            "directory": lambda: _FailOnce("mkdir", in_staging("/src"), error),
+            "empty directory": lambda: _FailOnce("mkdir", in_staging("/empty"), error),
+            "link": lambda: _FailOnce("symlink", in_staging("/src/link.py"), error),
+            "run directories": lambda: _FailOnce("mkdir", lambda path, kw: path == "home" and "dir_fd" in kw, error),
+            "publication": lambda: _FailOnce("rename", lambda path, kw: os.path.basename(path).startswith(".upload-"),
+                                             error),
+            "previous tree moved aside": lambda: _FailOnce("rename", lambda path, kw: path.endswith(repo), error),
+            "publication after the previous tree moved aside": lambda: _FailOnce(
+                "rename", lambda path, kw: os.path.basename(path).startswith(".upload-"), error),
+        }[point]()
+        return once.active(), lambda: self.assertEqual(once.fired, 1)
+
+    def upload_with_fault(self, site, point, error, contents):
+        """`upload` of TREE with `error` at `point` on a site whose store holds `contents` unpinned 1 MiB contents
+        (None: no store at all); with a previous tree for the points that replace one. (code, document, workdir,
+        inode of the previous repo/ or None, the store's path or None)."""
+        path = None
+        if contents is not None:
+            path = self.make_store(site)
+            if contents:
+                self.contents(site, contents)
+        grant = site.grant(disk="16")
+        workdir = site.root / "runs" / grant["grant_id"]
+        inode = None
+        if point in self.REPLACING:
+            code, document, _ = site.call("upload", *site.cred(grant), stdin=make_tar([("kept.txt", "file", b"kept")]))
+            self.assertEqual(code, 0, document)
+            inode = os.stat(workdir / "repo").st_ino
+        injection, fired = self.fault(point, error, workdir)
+        with injection:
+            code, document, _ = site.call("upload", *site.cred(grant), stdin=make_tar(TREE))
+        fired()
+        return code, document, workdir, inode, path
+
+    def test_a_full_disk_at_any_write_evicts_the_store_and_the_tree_is_the_archives(self):
+        for error in (errno.ENOSPC, errno.EDQUOT):
+            for point in self.POINTS:
+                with self.subTest(error=errno.errorcode[error], point=point):
+                    site = self.make_site()
+                    code, document, workdir, _, path = self.upload_with_fault(site, point, error, 3)
+                    self.assertEqual(code, 0, document)
+                    self.assertEqual(document, {"ok": True, "files": 3, "bytes": len(BIG) + 19})
+                    self.assertEqual(published_tree(workdir / "repo"), PUBLISHED)
+                    self.assertTrue((workdir / "home").is_dir())
+                    self.assertLess(len(list((path / "objects").glob("*/*"))), 3)  # the store made the room
+
+    def test_with_nothing_to_evict_the_upload_fails_as_without_the_store(self):
+        today = {}
+        for error in (errno.ENOSPC, errno.EDQUOT):
+            for point in self.POINTS:
+                if point == "data":
+                    continue  # without the store a file's data is not written by os.write: no boundary to fail at
+                with self.subTest("without the store", error=errno.errorcode[error], point=point):
+                    code, document, _, _, _ = self.upload_with_fault(self.make_site(enabled=False), point, error, None)
+                    today[error, point] = (code, document["error"]["code"], document["error"].get("details"))
+                    self.assertNotEqual(code, 0)
+        for error in (errno.ENOSPC, errno.EDQUOT):
+            for point in self.POINTS:
+                with self.subTest("nothing to evict", error=errno.errorcode[error], point=point):
+                    site = self.make_site()
+                    code, document, workdir, inode, _ = self.upload_with_fault(site, point, error, 0)
+                    expected = today[error, "file" if point == "data" else point]  # the same OSError of a file
+                    self.assertEqual((code, document["error"]["code"], document["error"].get("details")), expected)
+                    if inode is not None:  # the previous sources stay published
+                        self.assertEqual(published_tree(workdir / "repo"), {"kept.txt": ("file", b"kept", False)})
+                        self.assertEqual(os.stat(workdir / "repo").st_ino, inode)
 
 
 class SecretTest(unittest.TestCase):
