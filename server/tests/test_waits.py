@@ -438,16 +438,26 @@ class LocksTest(unittest.TestCase):
         self.assertTrue(holder.alive())
 
     def test_a_write_lock_let_go_within_2_s_is_waited_for_and_one_held_longer_refuses(self):
+        """A real flock of another open file, the clock moved by the sleeps (`control_time`): let go 1.5 s into the
+        wait, the lock is taken and the announcement written; held throughout, the wait ends at 2 s with a refusal."""
         site = Site(self)
-        Holder(self, waits.lock_path(site.root), seconds=1.5)
-        code, document = announce(site, key_hash=h("waited"))
+        site.control_time()
+        with held_lock(site) as fd:
+            def let_go(now):
+                if now >= START + 1.5 - 1e-6:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            site.on_sleep = let_go
+            code, document = announce(site, key_hash=h("waited"))
+        site.on_sleep = None
         self.assertEqual((code, document["waiting_incomplete"]), (0, False))
         self.assertTrue(pair(site, key_hash=h("waited")).exists())
-        holder = Holder(self, waits.lock_path(site.root))  # until the call is over
-        code, document = announce(site, key_hash=h("refused"))
-        self.assertTrue(holder.alive())
+        self.assertAlmostEqual(sum(site.sleeps), 1.5, delta=1e-4)
+        site.sleeps = []
+        with held_lock(site):  # until the call is over
+            code, document = announce(site, key_hash=h("refused"))
         self.assertEqual((code, document["waiting_incomplete"]), (0, True))
         self.assertFalse(pair(site, key_hash=h("refused")).exists())
+        self.assertAlmostEqual(sum(site.sleeps), 2.0, delta=1e-4)
 
     def test_the_limit_mark_and_lock_of_one_root_leave_another_root_alone(self):
         first, second = Site(self), Site(self)
@@ -693,26 +703,35 @@ class OneMomentTest(unittest.TestCase):
 
 class LastPlaceTest(unittest.TestCase):
     def test_two_writers_of_new_pairs_for_the_last_place_one_is_taken(self):
+        """Both writers are held on their first blocked try until the lock is let go, the later retry of either until
+        the other's call is over: no retry is spent while the test waits, whatever the load of the host. Real time
+        only bounds a hang."""
         site = Site(self)
         site.spawned = []
         lay(site, 1023)
         waiting = set()
-        both = threading.Event()
+        both, released, first_over = threading.Event(), threading.Event(), threading.Event()
         lock = threading.Lock()
 
-        def sleep(seconds):
+        def sleep(seconds):  # Context.sleep of the writers: the monotonic clock of the Site does not move
             with lock:
+                first = threading.get_ident() not in waiting
                 waiting.add(threading.get_ident())
                 if len(waiting) == 2:
                     both.set()
-            time.sleep(seconds)
+            (released if first else first_over).wait(30)
         with_context(site, lambda ctx: setattr(ctx, "sleep", sleep))
         with held_lock(site) as fd:
             calls = [site.call_in_thread("status", "--owner", owner, *wait_arguments(dict(ANNOUNCEMENT,
                                                                                             key_hash=h(owner))))
                      for owner in ("alice", "bob")]
-            self.assertTrue(both.wait(10), "both writers wait for the lock")
+            self.assertTrue(both.wait(30), "both writers wait for the lock")
             fcntl.flock(fd, fcntl.LOCK_UN)
+            released.set()
+            give_up = time.monotonic() + 30
+            while all(call.is_alive() for call in calls) and time.monotonic() < give_up:
+                calls[0].join(0.01)
+            first_over.set()
             answers = {owner: call.result(30) for owner, call in zip(("alice", "bob"), calls)}
         taken = [owner for owner in ("alice", "bob") if pair(site, owner, h(owner)).exists()]
         self.assertEqual(len(taken), 1)
