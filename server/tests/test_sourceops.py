@@ -14,6 +14,7 @@ import os
 import signal
 import stat
 import tarfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -363,6 +364,7 @@ class AskAndPutTest(SourceOpsCase):
     def test_a_manifest_the_server_cannot_read_is_answered_with_the_archive(self):  # row 35
         self.assertEqual(sourceops.MANIFEST_LIMIT, 64 * MIB)
         for label, raw in (("not gzip", b"plain bytes"), ("not json", gzip.compress(b"{nope")),
+                           ("zlib, not gzip", zlib.compress(gzip.decompress(manifest([("a.txt", "file", b"a\n")])))),
                            ("other format", manifest(None, {"format": 2, "entries": []})),
                            ("bytes after the gzip", manifest([("a.txt", "file", b"a\n")]) + b"x"),
                            ("no fields", manifest(None, {"format": 1, "entries": [{"p": "a", "t": "f"}]})),
