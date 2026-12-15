@@ -217,6 +217,7 @@ class ReserveWriteTest(SourceRoomCase):
             document = json.loads(reserve.read_text())
             document["budget_bytes"] = 3 * MIB  # the line grows by 2 MiB (L and P both FLOOR + 3 MiB)
             store.write_json(reserve, document)
+            self.site.filesystem.added_bytes -= MIB  # and, apart from it, the free space falls by 1 MiB
             holder.close()
         self.site.on_sleep = on_sleep
         seen = []
@@ -226,8 +227,10 @@ class ReserveWriteTest(SourceRoomCase):
             holder.close()
             self.site.on_sleep = None
         self.assertEqual(len(waited), 1)
-        self.assertEqual(calls, 1)  # 2 MiB short of the line read after the wait: one eviction
-        self.assertEqual(len(self.present(self.path, self.free)), 4 - 2)
+        # 3 MiB short of the line and the free space both read after the wait: one eviction of three contents (a
+        # measure taken before the wait would see 2 MiB short, a line read before it 1 MiB)
+        self.assertEqual(calls, 1)
+        self.assertEqual(len(self.present(self.path, self.free)), 4 - 3)
         self.assertEqual(seen, [{self.writer["grant_id"]: (self.NEED, 0)}])
         self.assertEqual(self.writes(), {})
 
