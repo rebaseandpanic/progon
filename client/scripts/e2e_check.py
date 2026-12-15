@@ -412,6 +412,8 @@ def parse_expectations(document, where):
         if not {"nonce", "unique", "unique_files"} & set(workspace) and not {"file", "line", "text"} <= set(workspace):
             raise SetError("%s: a workspace needs `file`, `line` and `text`, `nonce`, `unique` or `unique_files`"
                            % where)
+        if {"file", "line", "text"} & set(workspace) and not {"file", "line", "text"} <= set(workspace):
+            raise SetError("%s: a workspace's edit needs `file`, `line` and `text` together" % where)
         if "unique" in workspace and not _tree_path(workspace["unique"]):
             raise SetError("%s: workspace.unique is the path in the tree of a file new each time the set runs"
                            % where)

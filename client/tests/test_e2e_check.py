@@ -1342,6 +1342,15 @@ class SetTest(unittest.TestCase):
             'project = "a"\n[workspace]\ncopy = "p"\nunique_files = { dir = "many", count = 600 }\n' + self.ROWS), "a")
         self.assertEqual(found[0][3], {"copy": "p", "unique_files": {"dir": "many", "count": 600}})
 
+    def test_the_edit_of_a_workspace_is_file_line_and_text_together_or_none(self):
+        for case, keys in (("file alone", 'file = "a.sh"\n'), ("no text", 'file = "a.sh"\nline = "x"\n'),
+                           ("text alone", 'text = "y"\n')):
+            with self.subTest(case):
+                with self.assertRaises(check.SetError) as raised:
+                    check.parse_expectations(check.tomllib.loads(
+                        'project = "a"\n[workspace]\ncopy = "p"\nunique = "u.bin"\n' + keys + self.ROWS), "a")
+                self.assertIn("`file`, `line` and `text` together", str(raised.exception))
+
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_unique_files_are_that_many_new_contents_of_256_bytes_committed_and_new_each_time(self):
         (self.root / "proj").mkdir()
