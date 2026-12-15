@@ -412,6 +412,36 @@ class UploadEntryTest(SourceRoomCase):
         self.assertEqual(len(seen), 1)
         return seen[0]
 
+    def test_ensure_asks_for_the_others_line_plus_the_unused_budget_and_the_others_inode_claims(self):
+        site = self.make_site()
+        ctx = self.ctx(site)
+        fs = ctx.device(ctx.root)
+        other = site.grant(key="other", disk="1")["grant_id"]
+        idle = site.grant(key="idle", disk="1")["grant_id"]
+        granted = site.grant(key="mine", disk="8")
+        mine = granted["grant_id"]
+        diskledger.publish(ctx.config, site.root, mine, 8 * MIB, 3 * MIB, fs=fs)  # 3 MiB of its budget used
+        diskledger.source_claim(site.image_store, site.root, other, fs, 0, 7)
+        diskledger.source_claim(site.image_store, site.root, idle, fs, 0, 0)
+        diskledger.source_claim(site.image_store, site.root, mine, fs, 0, 100)  # its own: not the others'
+        record = site.stored(granted)
+        asked = []
+
+        def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True):
+            asked.append((gid, fs, target_bytes, target_inodes, project, images))
+            return True
+        entries = diskledger.silent_entries(site.image_store, sourceroom.lives(ctx))
+        line, _ = diskledger.line_strict(entries, fs, except_gid=mine, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
+        self.assertGreater(line, diskledger.FLOOR_BYTES)  # the others' unused budgets are in it
+        with mock.patch.object(sourceroom, "free_up", free_up):
+            self.assertTrue(sourceroom.ensure(ctx, record))
+            shutil.move(str(site.image_store), str(site.image_store) + ".gone")  # no ledger: nothing of the others
+            self.assertTrue(sourceroom.ensure(ctx, record))
+        self.assertEqual(asked, [
+            (mine, fs, line + 5 * MIB, diskledger.MIN_FREE_INODES + 7, record["project"], True),
+            (mine, fs, max(diskledger.FLOOR_BYTES, ctx.config.reserve.disk_mib * MIB) + 8 * MIB,
+             diskledger.MIN_FREE_INODES, record["project"], True)])
+
     def test_a_promise_from_both_pools_is_made_free_before_the_first_member_and_no_more(self):
         cases = [
             # (label, MiB short, freed by each image, images left, source contents left, claims left (bytes))
