@@ -37,13 +37,13 @@ filesystem of the root; a separate Docker data filesystem is not measured by the
 
 - admission (`acquire`): the disk budget must be below the static capacity (total
   minus `reserve.disk_mib`) and fit the room now (which counts what the image store
-  could evict on the root's filesystem, protocol.md §4); fewer than 1000 free inodes also
-  refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
+  could evict on the root's filesystem, and what the source store could evict there, protocol.md §4); fewer
+  than 1000 free inodes, counted with the inodes the source store could evict, also refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
 - ordinary image preparation (a pull of `image` or a build that is not cached, `image_setup`,
   a commit, an image archive a run loads through the broker, before its body is read): the
   root's filesystem must have 5 GiB plus the grant's disk budget free. When it is short,
-  the image store's data on the root's filesystem is evicted first (protocol.md §4
-  "Eviction"); still short, `insufficient_disk` (exit 10,
+  the source store's contents no pin holds on the root's filesystem are evicted first, then
+  the image store's data there (protocol.md §4 "Source store room", "Eviction"); still short, `insufficient_disk` (exit 10,
   `details{available_bytes, required_bytes, evictable_bytes}`). While a loaded archive
   is spooled the same threshold is watched, and below it the load stops with
   `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default

@@ -11,8 +11,9 @@ The measures and clocks are the context's (`Context.statvfs`, `device`, `now`, `
 preparation step, which has no context, gives its own measures (`native_context`).
 
 Lock order: the locks of a root, then `ledger.lock` of the image store, then the source store's `lock`;
-`evict.lock` of the image store is never held with the source store's lock, and `ledger.lock` is never held while
-anything is evicted here.
+`evict.lock` of the image store is never held with the source store's lock. `ledger.lock` is held through the one
+eviction of the source store a reservation of a write makes (`reserve_write`), never through an eviction of the image
+store's data.
 """
 
 import contextlib

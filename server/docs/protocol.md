@@ -877,6 +877,8 @@ on fresh measures: under `ledger.lock`, as for a grant that claims, the root's f
 does not hold the budget, the evictable space too (with Docker, writing a new snapshot); a grant that fits then
 gets its claim, and otherwise the refusal stands with the room of those measures. Only that refusal asks Docker;
 a fresh snapshot is never measured again. So a VM left idle with its disk full of evictable images admits again.
+With the source store on the root's filesystem, a refusal for disk, inodes or both is decided again so whatever the
+snapshot (its estimate moves as the store is used and evicted; below, "Source store room").
 
 Disk reserves. Every grant of every root on the Docker daemon, with or without `--image-build`, publishes its disk
 budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,
@@ -1073,8 +1075,9 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
   root (`preparation_pending`), then the ordinary steps' threshold (§4 "Disk reserves"): the root's filesystem must
-  have 5 GiB plus the grant's disk budget free; short of it, the image store's data on the root's filesystem is
-  evicted first (§4 "Eviction", a grant event `image_evicted`), and still short is `insufficient_disk` (exit 10,
+  have 5 GiB plus the grant's disk budget free; short of it, the source store's contents no pin holds on the root's
+  filesystem are evicted first (§4 "Source store room"), then the image store's data there (§4 "Eviction", a grant
+  event `image_evicted`), and still short is `insufficient_disk` (exit 10,
   `details{available_bytes, required_bytes, evictable_bytes}`).
 - Recovery only by the holder of that flock, of `running` jobs as follows and of `unknown` ones as in the
   next item. A build, commit
