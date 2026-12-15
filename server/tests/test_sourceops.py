@@ -206,6 +206,11 @@ class AskAndPutTest(SourceOpsCase):
         self.assertEqual((document["files"], document["bytes"]), (len(files), sum(map(len, files))))
         self.assertEqual((document["sent_files"], document["sent_bytes"]), (1, len(runner)))
         self.assertEqual(published_tree(self.repo()), published(second))
+        deadline = self.record()["activation_deadline"]
+        self.site.clock.advance(10)
+        code, document, _ = self.put(answer["op"], [])  # published already: stale, and nothing refreshed
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+        self.assertEqual(self.record()["activation_deadline"], deadline)
 
     def test_a_second_snapshot_needs_its_new_contents_once_and_drops_what_it_removed(self):  # row 31
         self.send(BASE)
@@ -622,6 +627,29 @@ class EndOfOperationTest(SourceOpsCase):
         if how == "source-ask":
             return self.asked([("other.txt", "file", b"other\n")])
         return self.site.ok(self.upload_tree([("other.txt", "file", b"other\n")]))
+
+    def test_a_staging_tree_the_store_has_nothing_of_goes_at_the_end_and_the_current_one_stays(self):
+        for how in ("source-ask", "upload"):
+            with self.subTest(how):
+                self.setUp()
+                self.asked(self.ENTRIES)
+                uploads = store.uploads_dir(self.site.root, self.grant["grant_id"])
+                orphan = uploads / "source-0123456789abcdef"
+                (orphan / "repo").mkdir(parents=True)
+                (orphan / "repo" / "left.txt").write_bytes(b"left\n")
+                gid = self.grant["grant_id"]
+                incoming_only = self.site.source_store / "incoming" / sourcestore.op_name(self.site.root, gid,
+                                                                                         "1111111111111111")
+                pins_only = self.site.source_store / "pins" / sourcestore.op_name(self.site.root, gid,
+                                                                                 "2222222222222222")
+                incoming_only.mkdir(parents=True)
+                pins_only.mkdir(parents=True)
+                answer = self.trigger(how)
+                self.assertFalse(orphan.exists())
+                self.assertEqual((incoming_only.exists(), pins_only.exists()), (False, False))  # no record: ended too
+                expected = ["source-" + answer["op"]] if how == "source-ask" else []
+                self.assertEqual(sorted(entry for entry in os.listdir(uploads) if entry.startswith("source-")),
+                                 expected)
 
     def test_the_previous_operation_ends_writer_first_and_its_record_last(self):  # row 42
         for how in ("source-ask", "upload"):
