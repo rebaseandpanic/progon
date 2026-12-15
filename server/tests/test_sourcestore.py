@@ -1573,6 +1573,36 @@ class FillOpenTest(StoreTest):
             sourcestore.fill_open(self.ctx, name, "op1")
         self.assertEqual((caught.exception.code, caught.exception.details), ("source_stale", {"operation": name}))
 
+    def test_a_fills_copy_is_stored_read_only_only_as_a_regular_file_of_its_size(self):
+        self.make()
+        name = self.op(GID_A, "op1", kind="fill")
+        os.rmdir(self.path / "incoming")
+        sourcestore.incoming_begin(self.ctx, name, "op1")
+        for directory in (self.path / "incoming", self.path / "incoming" / name):
+            self.assertEqual(stat.S_IMODE(os.lstat(directory).st_mode), 0o700, directory)
+        data = b"a filled content"
+
+        def copy(payload=data):
+            fd, temporary = sourcestore.fill_open(self.ctx, name, "op1")
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(payload)
+            return temporary
+        temporary = copy()
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.fill_commit(self.ctx, name, "op1", sha(data), len(data) + 1, temporary)
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_mismatch", {"sha256": sha(data), "size": len(data) + 1}))
+        odd = self.path / "incoming" / name / "odd"
+        odd.mkdir()
+        for label, what in (("missing", self.path / "incoming" / name / "none"), ("a directory", odd)):
+            with self.subTest(label):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.fill_commit(self.ctx, name, "op1", sha(data), os.lstat(odd).st_size, what)
+                self.assertEqual(caught.exception.code, "source_mismatch")
+        self.assertTrue(sourcestore.fill_commit(self.ctx, name, "op1", sha(data), len(data), copy()))
+        target = self.path / "objects" / sha(data)[:2] / sha(data)
+        self.assertEqual((target.read_bytes(), stat.S_IMODE(os.lstat(target).st_mode)), (data, 0o400))
+
 
 if __name__ == "__main__":
     unittest.main()
