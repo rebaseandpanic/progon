@@ -168,6 +168,9 @@ share one line), and
 - Profile and targets checked before any VM is used (`progon check`)
 - What the pool did: `progon stats` asks every VM at once and prints at most 6 lines (runs, waits, verdict shares,
   yours); `--full` and `--json` add the aggregates by project, repository, kind and base and a line per grant
+- The pool now: `progon top` shows each VM's host load, the runs holding it and the runs waiting for quota (a
+  waiting run announces itself), the CPU·h and quota wait of the last 8 days and the top projects; coloured,
+  `--plain`, `--json` and `--watch [N]`
 - The project's own runner image: `image_build = "<name>"` builds `.progon/images/<name>/Dockerfile` on the VM the
   run gets (BuildKit syntax, multi-stage, folders built on each other as `progon.local/<name>`), checked by
   `progon check` before any VM; a line per folder in the summary (`built`, `present`, `waited`) and

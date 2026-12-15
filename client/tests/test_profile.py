@@ -440,13 +440,14 @@ class ReservedNamesTest(unittest.TestCase):
 
     def test_a_project_named_after_a_command_is_refused(self):
         # `progon list unit` runs `list`: such a project could never be run.
-        for command in ("show", "status", "wait", "cancel", "accept", "list", "stats", "check", "update", "version",
-                        "help"):
+        for command in ("show", "status", "wait", "cancel", "accept", "list", "stats", "top", "check", "update",
+                        "version", "help"):
             with self.subTest(command=command):
                 self.assertIn("%r" % command, self.refused(BASE, "%s.toml" % command))
         load_profile(self.write_named(BASE, "lister.toml"), "unit")  # a name that only starts like one is fine
         load_profile(self.write_named(BASE, "acceptor.toml"), "unit")
         load_profile(self.write_named(BASE, "statsd.toml"), "unit")
+        load_profile(self.write_named(BASE, "topaz.toml"), "unit")
 
     def test_check_and_an_explicit_profile_refuse_a_profile_named_stats(self):
         path = self.write_named(BASE, "stats.toml")
@@ -459,6 +460,18 @@ class ReservedNamesTest(unittest.TestCase):
                     code = cli.main(argv)
                 self.assertEqual(code, EXIT_USAGE)
                 self.assertIn("the project name 'stats' is a progon command", out.getvalue() + err.getvalue())
+
+    def test_check_and_an_explicit_profile_refuse_a_profile_named_top(self):
+        path = self.write_named(BASE, "top.toml")
+        environment = {"PROGON_CONFIG": str(self.directory / "none.toml"), "PROGON_HOME": str(self.directory / "home"),
+                       "PROGON_OWNER": "agent", "PROGON_PROFILE_PATH": str(self.directory)}
+        with mock.patch.dict(os.environ, environment):
+            for argv in (["check", "top", "unit"], ["check", "demo", "unit", "--profile", str(path)]):
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as out, \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    code = cli.main(argv)
+                self.assertEqual(code, EXIT_USAGE)
+                self.assertIn("the project name 'top' is a progon command", out.getvalue() + err.getvalue())
 
     def write_named(self, text, name):
         path = self.directory / name

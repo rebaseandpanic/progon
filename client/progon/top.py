@@ -10,12 +10,15 @@ withdraws none and asks for no grant.
 """
 
 import calendar
+import json
 import math
+import os
 import re
 import time
 from dataclasses import dataclass, field
 
 from . import config, server, stats
+from .errors import UsageError
 
 # The owner `top` sends in `status --owner`; the `own` part of the answer, which it names, is never read.
 TOP_OWNER = "progon-top"
@@ -641,3 +644,120 @@ def document(shot, root, one_shot_lost=False):
             "waiting": {"items": None if items is None else [dict(item, vms=list(item["vms"])) for item in items],
                         "incomplete": list(shot.waiting["incomplete"])},
             "week": shot.week, "top": shot.top}
+
+
+# ---- the command -------------------------------------------------------------------------------------------------
+
+USAGE = "usage: progon top [--plain] [--json] [--watch [N]]"
+WATCH_DEFAULT = 10
+WATCH_MIN = 5
+CLEAR = "\x1b[H\x1b[2J"
+
+
+@dataclass
+class Options:
+    """`--plain`, `--json`, and the seconds between the starts of the cycles of `--watch` (None for one cycle)."""
+    plain: bool = False
+    json: bool = False
+    watch: int = None
+
+
+def _seconds(text):
+    if not text.isdigit() or not text.isascii():
+        raise UsageError("--watch takes whole seconds, at least %d, not %r\n%s" % (WATCH_MIN, text, USAGE))
+    value = int(text)
+    if value < WATCH_MIN:
+        raise UsageError("--watch takes whole seconds, at least %d, not %r\n%s" % (WATCH_MIN, text, USAGE))
+    return value
+
+
+def parse_args(argv):
+    """The options of `progon top` (`argv` without the command), checked before the configuration of any VM."""
+    options = Options()
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--plain":
+            options.plain = True
+        elif argument == "--json":
+            options.json = True
+        elif argument == "--watch" or argument.startswith("--watch="):
+            if options.watch is not None:
+                raise UsageError("--watch is given twice\n%s" % USAGE)
+            if argument.startswith("--watch="):
+                options.watch = _seconds(argument[len("--watch="):])
+            elif index + 1 < len(argv) and not argv[index + 1].startswith("--"):
+                index += 1
+                options.watch = _seconds(argv[index])
+            else:
+                options.watch = WATCH_DEFAULT
+        else:
+            raise UsageError("top does not take %r\n%s" % (argument, USAGE))
+        index += 1
+    if options.plain and options.json:
+        raise UsageError("--plain and --json do not go together\n%s" % USAGE)
+    return options
+
+
+def _isatty(stream):
+    try:
+        return stream.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _width(stream):
+    try:
+        return os.get_terminal_size(stream.fileno()).columns
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def lost_line(statuses):
+    """The stderr line of a one-shot run no VM answered: each VM's reason."""
+    reasons = []
+    for vm in statuses:
+        state, reason = vm.source["state"], vm.source["reason"]
+        reasons.append("%s %s" % (vm.label, "error: %s" % reason if state == ERROR else
+                                  "%s: %s" % (state.replace("_", " "), reason) if reason else state))
+    return "progon top: no VM answered: " + "; ".join(reasons)
+
+
+def run(config, transport, options, out, err, clock=time, environ=None):
+    """`progon top`: one cycle, or one every `options.watch` seconds from the start of the last until Ctrl-C.
+
+    The servers have no host memory: every VM is asked, and `progon.reach` is neither read nor written. The exit
+    code of one cycle is 0 when any VM's `status` answered, else that of `progon stats` without an answer (the
+    reasons on stderr; `--json` prints its document of the lost pool). A cycle of `--watch` that no VM answered is
+    a whole frame, nothing on stderr, and the command goes on; Ctrl-C ends it with 0."""
+    from . import topview
+    environ = os.environ if environ is None else environ
+    tty = _isatty(out)
+    color = tty and not options.plain and not options.json and not environ.get("NO_COLOR")
+    clear = tty and not options.plain and not options.json
+    servers = server.servers_from(config, transport)
+    cache = WeekCache()
+    first = True
+    try:
+        while True:
+            started = clock.monotonic()
+            shot = cycle(servers, cache, clock)
+            if options.json:
+                lost = options.watch is None and not shot.answered
+                out.write(json.dumps(document(shot, config.root, one_shot_lost=lost), ensure_ascii=False) + "\n")
+            elif options.watch is None and not shot.answered:
+                err.write(lost_line(shot.statuses) + "\n")
+            else:
+                lines = topview.frame(shot, color, _width(out) if color else None)
+                out.write((CLEAR if clear else "" if first else "\n") + "\n".join(lines) + "\n")
+            out.flush()
+            first = False
+            if options.watch is None:
+                return 0 if shot.answered else stats.EXIT_NO_ANSWER
+            left = started + options.watch - clock.monotonic()
+            if left > 0:
+                clock.sleep(left)
+    except KeyboardInterrupt:
+        if options.watch is None:
+            raise
+        return 0

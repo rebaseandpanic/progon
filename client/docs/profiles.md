@@ -6,7 +6,8 @@ which fixtures they need, and one table per test kind. It is a TOML file named
 configuration`; `./.progon/` is always searched) or given with `--profile FILE`
 (any path, but the file name must be `<project>.toml`: `progon api unit --profile /path/to/api.toml`).
 Run kind `unit` of it with `progon <project> unit`. A project cannot be named after a progon command
-(`show`, `status`, `wait`, `cancel`, `list`, `check`, `update`, `version`, `help`): the loader refuses it.
+(`show`, `status`, `wait`, `cancel`, `accept`, `list`, `clean`, `stats`, `top`, `check`, `update`, `version`,
+`help`): the loader refuses it.
 
 The loader validates the top level, `[defaults]` and the kind being run (not the
 other kinds), its options, narrowing and mutation targets. `progon check <project>

@@ -14,6 +14,7 @@
     progon list [--limit N]
     progon clean [--dry-run] [--days N]   # remove old runs from this machine's run cache
     progon stats [--full] [--json] [--since P]   # what the pool of VMs did in a window (default 7d)
+    progon top [--plain] [--json] [--watch [N]]  # the pool now: load, who holds it, who waits, the week
     progon check <project> <kind> [options] [narrowing...]
     progon update                 # a pyz: replace it with the one on the VMs; a package: run its upgrade command
     progon version
@@ -44,8 +45,8 @@ from .errors import EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_USAGE, NothingT
 
 SPLIT_QUOTA_WAIT = 900
 
-COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "clean", "stats", "check", "update", "version",
-            "help", "_supervise")
+COMMANDS = ("show", "status", "wait", "cancel", "accept", "list", "clean", "stats", "top", "check", "update",
+            "version", "help", "_supervise")
 
 RUN_OPTIONS = {
     # option: (destination, takes value, converter)
@@ -2231,6 +2232,15 @@ def cmd_stats(config, args):
     return code
 
 
+def cmd_top(config, args):
+    """`progon top`: the pool now, once or every N seconds. Its arguments are checked first, before the VM settings
+    and any VM (64); exit 0 while any VM's `status` answers, else that of `progon stats` without an answer."""
+    from . import server, top
+    options = top.parse_args(args)
+    config.require_vm()
+    return top.run(config, server.local_transport(config), options, sys.stdout, sys.stderr)
+
+
 UPDATE_COMMAND_PYZ = "progon update"
 
 
@@ -2393,6 +2403,8 @@ def _main(argv):
             return cmd_clean(config, rest)
         if command == "stats":
             return cmd_stats(config, rest)
+        if command == "top":
+            return cmd_top(config, rest)
         if command == "update":
             return cmd_update(config, rest)
         if command == "check":

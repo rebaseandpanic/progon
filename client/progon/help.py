@@ -122,6 +122,19 @@ What the pool of VMs did in a window: every VM asked at once, each within 15 s.
   --json      the same as one JSON object (format 1); wins over --full
 Exit codes: 0 with at least one VM's answer, 2 with none (the marks on stderr; --json still prints its object),
 64 usage.""",
+    "top": """\
+progon top [--plain] [--json] [--watch [N]]
+
+The pool now, for a person at a terminal: each VM's host load (CPU, memory, disk, runs), the runs holding it, the
+runs waiting for quota, the CPU·h and quota wait of the last 8 UTC days, and the top projects of the last 7 days.
+Every VM is asked at once; top changes nothing on them.
+  (none)      one screen, coloured on a terminal (NO_COLOR turns the colour off)
+  --plain     no colour and no escape sequence at all (also when stdout is not a terminal)
+  --json      one JSON object (format 1) per screen: client/README.md "progon top"
+  --watch [N] a new screen every N seconds (default 10, at least 5) until Ctrl-C; the week is asked again every
+              5 minutes and on a new UTC day
+Exit codes: 0 with at least one VM's answer, 2 with none (the reasons on stderr; --json still prints its object;
+--watch goes on), 64 usage.""",
     "check": """\
 progon check <project> <kind> [options] [narrowing...]
 
@@ -147,6 +160,7 @@ COMMANDS = """\
   progon status <run>    progon wait <run>... | --all    progon cancel <run>    progon list
   progon clean [--dry-run] [--days N]                remove old runs from this machine's run cache
   progon stats [--full] [--json] [--since P]         what the pool of VMs did in a window (default 7d)
+  progon top [--plain] [--json] [--watch [N]]        the pool now: load, who holds it, who waits, the week
   progon update          progon version
   progon <command> --help, progon help <command>     one command's arguments (e.g. progon help wait)"""
 

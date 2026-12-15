@@ -28,6 +28,7 @@ progon accept <run|group> --drop <handle|entry id>... # drop those decisions
 progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
 progon clean [--dry-run] [--days N]                # remove old runs from this machine's run cache now
 progon stats [--full] [--json] [--since P]         # what the pool of VMs did in a window (default 7d)
+progon top [--plain] [--json] [--watch [N]]        # the pool now: load, who holds it, who waits, the week
 progon check <project> <kind> [narrowing...]       # validate the profile, no VM contact
 progon update                                      # a pyz: the VMs' copy; a package: its tool's upgrade
 progon version
@@ -331,6 +332,61 @@ whose disk has less free than it needs once its snapshot is made (estimated: the
 and twice the results the last finished run of its project and kind recorded, or 256 MiB, for each part of a split, and 64 MiB) is refused, after a
 pass, with exit 2 (stage `snapshot`); a disk that fills later is one line naming where and what is free.
 [docs/configuration.md](docs/configuration.md#run-cache) ("Run cache").
+
+### progon top
+
+`progon top` asks every configured VM for `status` at once and, from the VMs whose `status` answered, their week
+(`stats --week`, again only every 5 minutes per VM and on a new UTC day of the client); it changes nothing on a VM,
+never reads or writes the VMs' backoff memory and needs no run owner. One screen: a header with the client's time
+(`15.12 · 12:07 UTC`); LOAD (host), a line per VM: a 20-character CPU bar, CPU (`load1 / cores`, above 100 with
+`OVERLOAD`), `<load> of <cores>`, memory `<total − available> of <total> GB`, disk use as `df` counts it (rounded
+up; `!` when the root's admission room for disk is 0 or less), RUNS (its live grants, overdue ones included) and
+`drained`; RUNNING NOW, a line per VM, owner, project, kind and repository (`<kind> ×N` for several grants): FOR
+(`prep <time>`, the time since start, `done`, `overdue`; a folded line `2–22 m, 1 done, 2 prep, 1 overdue`), the
+CPU and memory asked for, REPO (the repository's last part) and WHOSE (the agent of the owner: an agent CLI's session
+as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITING FOR QUOTA, one line per wait for
+quota a client announced, however many VMs hold it, hidden once the pair has a grant; WEEK, a line per UTC day of
+the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait; TOP 7 DAYS,
+the five projects of the most CPU·h. Colours: green below 70 %, yellow below 90 %, else red; `!`, `OVERLOAD` and
+`overdue` red; a run longer than an hour yellow. Every mark is also in the text: `~` an incomplete day or window, `?`
+an unknown day, `unknown` a block no VM gave, `incomplete: <vm>, ...` the VMs a block may lack. A VM without an
+answer is `<vm> no answer: <reason>` or `<vm> error: <code>`; an older server `<vm> server too old for top (needs
+<features>)` with its RUNS; a part of an answer that cannot be read `bad reply`.
+
+Modes: on a terminal colour (off with a non-empty `NO_COLOR`) and the screen cleared before each frame; `--plain`,
+or stdout not a terminal, no escape sequence at all, frames of `--watch` one after another with an empty line
+between them; `--json` one JSON object per frame and line. `--watch [N]` starts a cycle every N seconds (default 10,
+at least 5) from the start of the last, the next one at once when a poll took longer, until Ctrl-C (exit 0); a cycle
+no VM answered is a whole frame and the command goes on.
+
+The `--json` document (format 1; within the format fields are only added): `format`, `at` (the client's moment,
+UTC), `root` (`vm.root`), and
+- `vms[]` in config order: `vm`; `sources.status` and `sources.week`, each `{state, reason, at}` with `state` one of
+  `ok`, `not_asked`, `no_answer`, `too_old`, `bad_reply`, `error` (`reason`: the cause in one line, the missing
+  feature, the server's error code or what could not be read; `at`: the VM's moment of the answer); `parts`
+  `{load, grants, waiting, week}`, each `{state, reason}`, judged apart from the success of `status`;
+  `active_grants` (from an older server too); `load` (`load1`, `cores`, `cpu` the fraction load1/cores,
+  `memory_total_mib`, `memory_available_mib`, `disk_total_mib`, `disk_free_mib`, `disk_available_mib`,
+  `disk_room_mib`, `disk_short`, `drained`); `waiting_incomplete`; `week_age_seconds`; `week_coverage` (`days`
+  `{date: reasons}` of the incomplete days, `top` the reasons of the TOP window);
+- `grants[]`, one per grant, not folded: `vm`, `owner`, `whose` (`base`, `pairs` `[[label, value]]`, `agent`,
+  `text`), `grant_id`, `project`, `repository`, `kind`, `state` (`prep`, `running`, `done`, `overdue`), `overdue`
+  (null, `activation` or `lease`), `timeout_warning`, `cpu`, `memory_mib`, `created_at`, `started_at`, `seconds`
+  (since acquisition for `prep`, else since start, by the VM's clock; null when overdue);
+- `waiting` `{items, incomplete}`: `items[]` one per owner and request key hash, `owner`, `whose`, `project`,
+  `kind`, `request_key_hash`, `cpu`, `memory_mib`, `disk_mib`, `waited_seconds` (the longest of the VMs), `vms`;
+  `incomplete` the VMs the block may lack;
+- `week` `{days, capacity_cpu, vms, of}`: `days[]` the 8 dates, each `date`, `cpu_hours`, `incomplete`, `wait`
+  (the merged distribution, as in `stats`), `p95`; `vms[]` `{vm, at, age_seconds}` the VMs counted; `of` the VMs
+  configured;
+- `top` `{projects, incomplete, vms}`: `projects[]` at most 5 `{project, cpu_hours}`; `vms[]` each counted VM's
+  own window `{vm, since, until, projects}` and its part of the projects shown.
+
+Unknown is null, a measured zero 0, an empty list `[]`, an unknown list null: `grants`, `waiting.items`, `week` and
+`top` are null when no VM gave them. A one-shot `--json` run no VM answered prints the `vms` with their errors and
+null for `grants`, `waiting`, `week` and `top`. Exit codes: 0 when any VM's `status` answered, 2 when none did (one
+line on stderr with each VM's reason, nothing on stdout but the `--json` document), 64 for a wrong argument, before
+any VM.
 
 ## Exit codes
 

@@ -207,6 +207,7 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
   the targets; `NOT GREEN (nothing to mutate)` means the diff holds no code the tool mutates.
 - Mutation and other long kinds: the exact command is in this file's testing section.
 - Is the pool busy, and what failed on it lately: `progon stats` (`--since 30d`, `--full`, `--json`).
+- Who holds the pool and who waits for quota right now: `progon top --json` (client/README.md, "progon top").
 - Not installed, no profile or outdated: `progon help start`, `progon help setup`, `progon update`.
 ````
 
