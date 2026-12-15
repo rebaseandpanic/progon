@@ -282,6 +282,19 @@ class CreateTest(StoreTest):
         self.assertEqual(os.listdir(path.parent), ["store"])
         self.assertEqual(sourcestore.check(self.ctx.config, self.site.root), path)
 
+    def test_a_parent_another_creation_makes_meanwhile_is_used(self):
+        path = self.site.source_store.parent / "a" / "store"
+        self.configure(path)
+        real_mkdir = os.mkdir
+
+        def racing(target, *arguments, **keywords):
+            if Path(target) == path.parent and not os.path.lexists(target):
+                real_mkdir(target, 0o700)  # the other one was first
+            return real_mkdir(target, *arguments, **keywords)
+        with mock.patch("os.mkdir", racing):
+            self.assertEqual(self.make(), path)
+        self.assertEqual(os.listdir(path.parent), ["store"])
+
     def test_two_creations_at_once_give_one_store_and_leave_no_temporary_directory(self):
         real_rename = os.rename
         inner = []
@@ -512,6 +525,36 @@ class VerifiedReadTest(StoreTest):
                     sourcestore.reader(self.ctx, self.name, wanted, 3)
                 self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": wanted}))
 
+    def test_a_quarantine_that_fails_is_unavailable_with_the_stores_path(self):
+        real_rename = os.rename
+
+        def failing(source, target, *arguments, **keywords):
+            if "quarantine" in str(target):
+                raise OSError(errno.EIO, "injected")
+            return real_rename(source, target, *arguments, **keywords)
+        with mock.patch("os.rename", failing), self.assertRaises(ProgonError) as caught:
+            sourcestore.reader(self.ctx, self.name, sha(self.data), len(self.data) + 1)
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable", "cause": "EIO"}))
+
+    def test_a_link_to_the_very_bytes_or_a_fifo_in_an_objects_place_is_never_read(self):
+        outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, outside)
+        linked, piped = b"the bytes asked for\n", b"a pipe\n"
+        (outside / "same").write_bytes(linked)
+        stored(self.path, sha(linked)).parent.mkdir(exist_ok=True)
+        os.symlink(outside / "same", stored(self.path, sha(linked)))  # of the right size and hash, but a link
+        stored(self.path, sha(piped)).parent.mkdir(exist_ok=True)
+        os.mkfifo(stored(self.path, sha(piped)))  # opened without waiting for a writer
+        for data in (linked, piped):
+            with self.subTest(data=data):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.reader(self.ctx, self.name, sha(data), len(data))
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("source_missing", {"sha256": sha(data)}))
+        self.assertEqual((outside / "same").read_bytes(), linked)
+        self.assertFalse(os.path.lexists(stored(self.path, sha(piped))))  # quarantined
+
     def test_a_content_read_with_another_size_leaves_with_its_pins_and_the_estimate_follows(self):
         digest = sha(self.data)
         self.assertEqual(sourcestore.pin(self.ctx, self.name, "op1", [digest]), [])
@@ -521,6 +564,7 @@ class VerifiedReadTest(StoreTest):
         (pins / "-other" / digest).write_bytes(b"another inode")  # not a link of this content: stays
         loose = b"an unpinned content"
         self.put(self.name, "op1", loose)
+        self.put(self.name, "op1", b"another unpinned content, which stays")  # the estimate stays above 0
         for wanted, size in ((digest, len(self.data) + 1), (sha(loose), len(loose) - 1)):
             with self.subTest(sha=wanted):
                 with self.assertRaises(ProgonError) as caught:
@@ -786,6 +830,27 @@ class PinTest(StoreTest):
         missing = sha(b"not there")
         self.assertEqual(sourcestore.pin(self.ctx, a, "opa", [sha(b"there"), missing]), [missing])
         self.assertEqual(os.listdir(self.path / "pins" / a), [sha(b"there")])
+
+
+class ProcessLivesTest(unittest.TestCase):
+    """A writer lives while its pid, a positive int, has the start ticks it was recorded with."""
+
+    def test_a_pid_lives_only_as_a_positive_int_with_its_start_ticks(self):
+        from types import SimpleNamespace
+        ctx = SimpleNamespace(process_ticks=lambda pid: 77)  # every pid asked for started at 77
+        for pid, ticks, lives in ((1, "77", True), (2, 77, True), (1, "78", False), (1, None, False),
+                                  (0, "77", False), (-3, "77", False), (True, "77", False), ("5", "77", False)):
+            with self.subTest(pid=pid, ticks=ticks):
+                self.assertIs(sourcestore.process_lives(ctx, pid, ticks), lives)
+
+    def test_without_its_own_measure_the_context_reads_the_system(self):
+        from types import SimpleNamespace
+        from progon_server.broker.context import process_start_ticks
+        ctx = SimpleNamespace(process_ticks=None)
+        ticks = process_start_ticks(os.getpid())
+        self.assertIsNotNone(ticks)
+        self.assertTrue(sourcestore.process_lives(ctx, os.getpid(), ticks))
+        self.assertFalse(sourcestore.process_lives(ctx, os.getpid(), str(ticks) + "0"))
 
 
 class DeadOperationTest(StoreTest):
