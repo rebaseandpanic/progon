@@ -940,6 +940,32 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertIsInstance(caught.exception.details["why"], str)
         self.assertTrue(caught.exception.details["why"])
 
+    def test_a_sweep_removes_only_the_writes_over_for_good_and_reads_past_records_it_cannot_use(self):
+        site = self.make_site()
+        ctx = self.ctx(site)
+        site.grant(key="writer", disk="1")  # the ledger's directories
+        writes = site.image_store / diskledger.SOURCE_WRITES
+        writes.mkdir(mode=0o700, exist_ok=True)
+        marker = site.root / "marker"
+        marker.touch()
+        site.ticks[4242] = "100"
+
+        def record(name, **fields):
+            (writes / name).write_text(json.dumps(dict({"marker_path": str(marker), "pid": 4242,
+                                                        "start_ticks": "100"}, **fields)))
+        record("live.json")
+        record("no-writer.json", pid=None)
+        record("another-process.json", start_ticks="99")
+        record("closed.json", marker_path=str(site.root / "gone"))
+        for number in range(5):
+            (writes / ("broken-%d.json" % number)).write_text("{")
+            (writes / ("list-%d.json" % number)).write_text("[]")
+            record("over-%d.json" % number, marker_path=str(site.root / "gone"))
+        sourceroom.sweep_writes(ctx)
+        self.assertEqual(sorted(path.name for path in writes.iterdir()),
+                         sorted(["live.json", "no-writer.json"] + ["broken-%d.json" % n for n in range(5)]
+                                + ["list-%d.json" % n for n in range(5)]))
+
     def test_settling_takes_an_inode_freed_without_a_byte_off_the_claim(self):
         site = self.make_site()
         self.make_store(site)
