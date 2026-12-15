@@ -508,7 +508,7 @@ class Fill:
         """Whether the copy is still within its time; stopped (`time`) otherwise."""
         if self.code is None:
             now = self.ctx.monotonic()
-            unpacked = max(0.0, now - (self.unpacking or now) - self.extra)
+            unpacked = 0.0 if self.unpacking is None else max(0.0, now - self.unpacking - self.extra)
             late = now - self.started > FILL_DEADLINE_SECONDS
             if self.extra > max(FILL_FLOOR_SECONDS, FILL_SHARE * unpacked) or late:
                 self.stop("time")
@@ -638,6 +638,9 @@ def recover(ctx, grant):
         grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (current["files"], current["bytes"]))
     else:
         current["state"] = CANCELLED
+    # written at once: the command that recovered it may refuse next (a stale `source-put`) and write nothing
+    with contextlib.suppress(OSError):
+        store.write_grant(ctx.root, grant)  # a record not written now is recovered again by the next command
 
 
 def finish_op(ctx, grant, stop_seconds=STOP_SECONDS):

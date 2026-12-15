@@ -175,11 +175,12 @@ class Model(_Members):
         self.kinds[parts] = ("link", linkname)
 
     def _lookup(self, parts):
+        parts = tuple(parts)  # _resolve_link walks a list
         for end in range(1, len(parts)):
             if self.kinds.get(parts[:end]) != "dir":
                 raise ProgonError("unsafe_archive", "the sources could not be checked",
                                   {"entry": "/".join(parts)[:200]})
-        kind = self.kinds.get(tuple(parts))
+        kind = self.kinds.get(parts)
         return kind if kind is None or isinstance(kind, tuple) or kind == "dir" else "other"
 
     def finish(self):
