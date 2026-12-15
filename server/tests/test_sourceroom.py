@@ -128,6 +128,18 @@ class ReserveWriteTest(SourceRoomCase):
 
     NEED = 2 * MIB
 
+    def test_a_file_or_a_directory_needs_its_blocks_and_one_inode_and_the_ledger_is_a_directory_there(self):
+        block = sourceroom.BLOCK
+        self.assertEqual([sourceroom.file_need(size) for size in (0, 1, block, block + 1)],
+                         [(0, 1), (block, 1), (block, 1), (2 * block, 1)])
+        self.assertEqual(sourceroom.directory_need(), (block, 1))
+        site = self.make_site()
+        diskledger.ensure_directories(site.image_store)
+        self.assertEqual(sourceroom._ledger(self.ctx(site)), site.image_store)
+        shutil.move(str(site.image_store), str(site.image_store) + ".gone")
+        site.image_store.write_text("not a directory")
+        self.assertIsNone(sourceroom._ledger(self.ctx(site)))
+
     def setUp(self):
         self.site = self.make_site()
         self.writer = self.site.grant(key="writer", disk="1")  # its reserve: 1 MiB unused, the line FLOOR + 1 MiB
