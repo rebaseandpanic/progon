@@ -367,6 +367,43 @@ class ReceiveTest(StoreTest):
                 self.assertEqual(os.listdir(self.path / "incoming" / self.name), [])
         self.assertEqual(list((self.path / "objects").rglob("*")), [])
 
+    def test_a_mismatch_names_the_hash_the_size_and_what_came_up_to_one_byte_past_even_in_small_pieces(self):
+        sourcestore.incoming_begin(self.ctx, self.name, "op1")
+        data = b"what was sent"
+
+        class Trickle(io.RawIOBase):
+            def __init__(self, payload):
+                super().__init__()
+                self.payload = payload
+
+            def readable(self):
+                return True
+
+            def read(self, size=-1):
+                piece, self.payload = self.payload[:1], self.payload[1:]
+                return piece
+        for case, stream in (("whole", lambda: io.BytesIO(data)), ("a byte at a time", lambda: Trickle(data))):
+            with self.subTest(case=case):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.receive(self.ctx, self.name, "op1", sha(data[:-1]), len(data) - 1, stream())
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("source_mismatch", {"sha256": sha(data[:-1]), "size": len(data) - 1,
+                                                      "received": len(data)}))
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.receive(self.ctx, self.name, "op1", sha(data), len(data) + 5, io.BytesIO(data))
+        self.assertEqual(caught.exception.details["received"], len(data))
+
+    def test_an_operation_name_needs_a_grant_id_and_an_operation_id(self):
+        for gid, op in (("a" * 32, "../x"), ("a" * 32, 5), ("not a grant", "op1")):
+            with self.subTest(gid=gid, op=op):
+                with self.assertRaises(ValueError):
+                    sourcestore.op_name(self.site.root, gid, op)
+
+    def test_a_receive_without_its_incoming_directory_is_stale_with_its_operation(self):
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.receive(self.ctx, self.name, "op1", sha(b"x"), 1, io.BytesIO(b"x"))
+        self.assertEqual((caught.exception.code, caught.exception.details), ("source_stale", {"operation": self.name}))
+
     def test_a_size_a_hash_or_a_name_that_is_not_one_is_refused_before_anything(self):
         for size in (True, -1, 1.0, "3"):
             with self.subTest(size=size):
