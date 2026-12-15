@@ -220,6 +220,10 @@ SOURCE_STORE = "source_store"
 # counts from the moment the last of them that answered was sent.
 REFRESHING = ("image", "image-build", "upload", "secret", "source-ask", "source-put")
 STATS = "stats"  # the feature of a server that answers `stats` (protocol §3)
+# The feature of a server whose `status` answers `now`, `host` and `grants` (protocol §3).
+POOL_STATUS = "pool_status"
+# The feature of a server whose `stats` takes `--week` (protocol §3).
+STATS_WEEK = "stats_week"
 # The feature of a server whose `status` takes the announcement of a wait for quota and its withdrawal (protocol §3).
 WAIT_ANNOUNCE = "wait_announce"
 ANNOUNCE_TTL_MAX = 300  # the longest `--wait-ttl` a server takes
@@ -533,6 +537,11 @@ class Server:
         if full:
             args.append("--full")
         return self.call("stats", args, timeout=timeout, interrupt=interrupt)
+
+    def week(self, first_day, timeout=None):
+        """The `stats --week` document of this VM (protocol §3): its 8 UTC days from `first_day` (`YYYY-MM-DD`) and the
+        projects of its last 7×24 h."""
+        return self.call("stats", ["--week", first_day], timeout=timeout)
 
     def acquire(self, request):
         sent = self.acquire_sent.setdefault(request["request_key"], self.clock())
