@@ -59,6 +59,7 @@ an image not resolved, a row progon refused to start, no VM configured).
 """
 
 import fnmatch
+import hashlib
 import json
 import os
 import posixpath
@@ -134,7 +135,7 @@ STATUSES = ("Killed", "Survived", "NoCoverage", "CompileError", "RuntimeError", 
 
 TOP_KEYS = {"project", "source", "workspace", "row"}
 SOURCE_KEYS = {"url", "commit"}
-WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce", "modes"}
+WORKSPACE_KEYS = {"copy", "file", "line", "text", "nonce", "modes", "unique"}
 ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "min_passed", "failure", "skip",
             "failed_stages", "stage_reason", "versions", "statuses", "killed_lines", "timeout_lines",
             "survived_lines", "survived_allowed", "absent_lines", "absent_files", "known", "note", "selection",
@@ -142,7 +143,8 @@ ROW_KEYS = {"kind", "args", "verdict", "exit", "passed", "failed", "skipped", "m
             "stable", "cause", "completeness", "measured", "plan_size", "pending_reasons", "reclassified", "unbound",
             "plan_native", "summary_lines", "fingerprinted", "same_vm_as", "edit", "images", "same_image_ids", "pair",
             "build_log", "attempt_token", "new_attempt", "summary_absent_lines", "build_log_lines", "image_reference",
-            "no_image_build", "summary_tail_max", "build_log_sequence", "stage_reason_patterns"}
+            "no_image_build", "summary_tail_max", "build_log_sequence", "stage_reason_patterns", "env", "root", "step",
+            "upload"}
 # The keys that expect an image stage, which `no_image_build` says the run has none of.
 IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_lines", "build_log_sequence",
                     "attempt_token", "summary_tail_max")
@@ -150,8 +152,18 @@ IMAGE_STAGE_KEYS = ("images", "same_image_ids", "pair", "build_log", "build_log_
 # first, then also `.`, `_`, `:` and `-` (a uuid, a number); the step's command, where the text is followed by the
 # shell that makes the token (`$(...)`, a quote), gives none.
 TOKEN_RE = r"\s*([0-9A-Za-z][0-9A-Za-z._:-]*)(?=\s|$)"
-# A step's edit of its scenario tree: a file of the tree, by its path in it, written whole with `text`.
-EDIT_KEYS = {"file", "text"}
+# A step's edit of its scenario tree, of a path `file` of the tree: written whole with `text`, `remove = true`,
+# renamed `to` another path, made `executable` (true) or not (false), or made a symbolic link to `target`.
+EDIT_KEYS = {"file", "text", "remove", "to", "executable", "target"}
+EDIT_KINDS = ("text", "remove", "to", "executable", "target")
+# `root = "source"`: the row runs on the VM root this variable names, one whose server.toml enables the source store.
+SOURCE_ROOT_VARIABLE = "PROGON_SOURCE_ROOT"
+ROOTS = ("source",)
+# `upload`: the way the run's sources went up, as its state.json records it (client/docs/configuration.md, "The
+# source store"); `sent_files` and `sent_bytes` a count or { min, max }.
+UPLOAD_KEYS = {"via", "reason", "code", "manifest_files", "sent_files", "sent_bytes"}
+UPLOAD_WAYS = ("source_store", "archive", "unknown")
+UNIQUE_BYTES = 1 << 20  # the size of a workspace's `unique` file
 # A folder's result in meta.image_build.images (client/docs/model.md), or `absent`: no result of that folder.
 IMAGE_RESULTS = ("built", "present", "waited", "absent")
 # An access mode a workspace gives a file of its tree, in octal: `0600`, `644`, `4755`.
@@ -251,12 +263,23 @@ def _check_steps(row, workspace, here):
     if "edit" in row:
         edits = row["edit"]
         if not isinstance(edits, list) or not edits:
-            raise SetError("%s: `edit` is a list of [[row.edit]] { file, text }" % here)
+            raise SetError("%s: `edit` is a list of [[row.edit]] { file, and one of %s }"
+                           % (here, ", ".join(EDIT_KINDS)))
         for edit in edits:
             _check_keys(edit, EDIT_KEYS, here + ": edit")
-            if not _tree_path(edit.get("file")) or not isinstance(edit.get("text"), str):
-                raise SetError("%s: an edit needs `file` (a path inside the tree) and `text` (its whole content)"
-                               % here)
+            kinds = [kind for kind in EDIT_KINDS if kind in edit]
+            if not _tree_path(edit.get("file")) or len(kinds) != 1:
+                raise SetError("%s: an edit needs `file` (a path inside the tree) and one of `text` (its whole "
+                               "content), `remove = true`, `to` (a new path), `executable` (true or false) or "
+                               "`target` (the text of a link)" % here)
+            kind = kinds[0]
+            value = edit[kind]
+            if (kind == "text" and not isinstance(value, str)) or (kind == "remove" and value is not True) \
+                    or (kind == "to" and not _tree_path(value)) or (kind == "executable" and not isinstance(value, bool)) \
+                    or (kind == "target" and not (isinstance(value, str) and value)):
+                raise SetError("%s: the edit of %s: `%s` is %s" % (here, edit["file"], kind, {
+                    "text": "the file's whole content", "remove": "true", "to": "a path inside the tree",
+                    "executable": "true or false", "target": "the link's text"}[kind]))
         if "same_vm_as" not in row:
             raise SetError("%s: `edit` is a step after another row: it needs `same_vm_as`" % here)
         if workspace is None:
@@ -313,9 +336,46 @@ def _check_steps(row, workspace, here):
                        "a [workspace] with `nonce`" % here)
 
 
+def _check_source_store(row, here):
+    """`env` a table of texts; `root` one of ROOTS; `step` a word; `upload` { via, reason, code, manifest_files,
+    sent_files, sent_bytes } with `via` one of UPLOAD_WAYS."""
+    environment = row.get("env", {})
+    if not isinstance(environment, dict) or not all(isinstance(name, str) and re.fullmatch(r"[A-Z_][A-Z0-9_]*", name)
+                                                    and isinstance(value, str) for name, value in environment.items()):
+        raise SetError("%s: `env` is { NAME = \"value\" }, the environment of this row alone" % here)
+    if "root" in row and row["root"] not in ROOTS:
+        raise SetError('%s: `root` is "source" (the root %s names) or absent' % (here, SOURCE_ROOT_VARIABLE))
+    if "step" in row and not (isinstance(row["step"], str) and re.fullmatch(r"[a-z][a-z0-9-]*", row["step"])):
+        raise SetError("%s: `step` is a word (lower case letters, digits, -) that tells rows of one kind apart"
+                       % here)
+    if "upload" not in row:
+        return
+    upload = row["upload"]
+    if not isinstance(upload, dict):
+        raise SetError("%s: `upload` is { via, reason, code, manifest_files, sent_files, sent_bytes }" % here)
+    _check_keys(upload, UPLOAD_KEYS, here + ": upload")
+    if upload.get("via") not in UPLOAD_WAYS:
+        raise SetError("%s: upload.via is one of %s" % (here, ", ".join(UPLOAD_WAYS)))
+    for key in ("reason", "code"):
+        if key in upload and not (isinstance(upload[key], str) and upload[key]):
+            raise SetError("%s: upload.%s is a text" % (here, key))
+    if "manifest_files" in upload and not _count(upload["manifest_files"]):
+        raise SetError("%s: upload.manifest_files is a count" % here)
+    for key in ("sent_files", "sent_bytes"):
+        bound = upload.get(key)
+        if bound is None:
+            continue
+        if isinstance(bound, dict):
+            _check_keys(bound, BOUND_KEYS, "%s: upload.%s" % (here, key))
+            if not bound or not all(_count(v) for v in bound.values()):
+                raise SetError("%s: upload.%s is a count or { min, max } of counts" % (here, key))
+        elif not _count(bound):
+            raise SetError("%s: upload.%s is a count or { min, max } of counts" % (here, key))
+
+
 def row_key(project, row):
-    """The row's place in the matrix: `project kind args...`."""
-    return " ".join([project, row["kind"], *row.get("args", [])])
+    """The row's place in the matrix: `project kind args...`, and `#<step>` for a row with a `step`."""
+    return " ".join([project, row["kind"], *row.get("args", [])] + (["#" + row["step"]] if "step" in row else []))
 
 
 def parse_expectations(document, where):
@@ -334,8 +394,11 @@ def parse_expectations(document, where):
         _check_keys(workspace, WORKSPACE_KEYS, where + ": workspace")
         if "nonce" in workspace and not (isinstance(workspace["nonce"], str) and workspace["nonce"]):
             raise SetError("%s: workspace.nonce is the image folder that gets a new file each set" % where)
-        if "nonce" not in workspace and not {"file", "line", "text"} <= set(workspace):
-            raise SetError("%s: a workspace needs `file`, `line` and `text`, or `nonce`" % where)
+        if "nonce" not in workspace and "unique" not in workspace and not {"file", "line", "text"} <= set(workspace):
+            raise SetError("%s: a workspace needs `file`, `line` and `text`, `nonce` or `unique`" % where)
+        if "unique" in workspace and not _tree_path(workspace["unique"]):
+            raise SetError("%s: workspace.unique is the path in the tree of a file new each time the set runs"
+                           % where)
         if "modes" in workspace:
             _check_modes(workspace["modes"], where)
     if source is not None and workspace is not None:
@@ -365,6 +428,7 @@ def parse_expectations(document, where):
         if "same_vm_as" in row and not isinstance(row["same_vm_as"], str):
             raise SetError("%s: `same_vm_as` is the `project kind [args]` of the row it follows" % here)
         _check_steps(row, workspace, here)
+        _check_source_store(row, here)
         for function, where in row.get("functions", {}).items():
             if not isinstance(where, str) or not re.fullmatch(r".+:\d+-\d+", where):
                 raise SetError("%s: functions.%s must be `file:first-last`" % (here, function))
@@ -2097,7 +2161,10 @@ def prepare_workspace(project, workspace, profile=None):
     place: image folders are read beside the profile, from git), else None.
 
     `modes` gives files of the tree their access mode before the commit: git keeps only whether a file is
-    executable, and the client takes a folder's modes from the working tree."""
+    executable, and the client takes a folder's modes from the working tree.
+
+    `unique` is a file of UNIQUE_BYTES the tree gets, made from a new nonce each time: contents no VM has seen, so a
+    run of the set starts cold on a VM's source store whatever earlier sets left there."""
     target = E2E / ".work" / project
     if target.exists():
         shutil.rmtree(target)
@@ -2113,6 +2180,13 @@ def prepare_workspace(project, workspace, profile=None):
         if not folder.is_dir():
             raise SetError("%s: workspace.nonce names no image folder %s" % (project, folder))
         (folder / NONCE_FILE).write_text(uuid.uuid4().hex + "\n")
+    if "unique" in workspace:
+        unique = target / workspace["unique"]
+        unique.parent.mkdir(parents=True, exist_ok=True)
+        seed, blocks = uuid.uuid4().hex.encode(), []
+        while len(blocks) * 32 < UNIQUE_BYTES:
+            blocks.append(hashlib.sha256(seed + b"%d" % len(blocks)).digest())
+        unique.write_bytes(b"".join(blocks)[:UNIQUE_BYTES])
     for path, mode in sorted((workspace.get("modes") or {}).items()):
         if not (target / path).is_file() or (target / path).is_symlink():
             raise SetError("%s: workspace.modes names no file %s of the tree" % (project, path))
@@ -2133,24 +2207,78 @@ def prepare_workspace(project, workspace, profile=None):
 
 
 def apply_edits(project, row):
-    """A step's `edit` in the project's scenario tree (e2e/.work/<project>): each file written whole, then all
-    committed, so the step runs on the tree those edits make. SetError for an edit that changes nothing (the step
-    would build what the one before it did)."""
+    """A step's `edit` in the project's scenario tree (e2e/.work/<project>), in order: a file written whole, removed,
+    renamed, made executable or not, or made a link; then all committed, so the step runs on the tree those edits
+    make. SetError for an edit that changes nothing (the step would build what the one before it did) or that names
+    a path the tree does not have (or, for `to`, has already)."""
     target = E2E / ".work" / project
     for edit in row["edit"]:
         path = target / edit["file"]
-        if path.is_file() and path.read_text() == edit["text"]:
-            raise SetError("%s: its edit of %s changes nothing" % (row_key(project, row), edit["file"]))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(edit["text"])
+
+        def refuse(why):
+            raise SetError("%s: its edit of %s %s" % (row_key(project, row), edit["file"], why))
+        if "text" in edit:
+            if path.is_file() and not path.is_symlink() and path.read_text() == edit["text"]:
+                refuse("changes nothing")
+            if path.is_symlink():
+                path.unlink()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(edit["text"])
+        elif "remove" in edit:
+            if not path.is_symlink() and not path.is_file():
+                refuse("removes a file the tree does not have")
+            path.unlink()
+        elif "to" in edit:
+            renamed = target / edit["to"]
+            if not os.path.lexists(path):
+                refuse("renames a path the tree does not have")
+            if os.path.lexists(renamed):
+                refuse("renames it to %s, which the tree has" % edit["to"])
+            renamed.parent.mkdir(parents=True, exist_ok=True)
+            path.rename(renamed)
+        elif "executable" in edit:
+            if not path.is_file() or path.is_symlink():
+                refuse("changes the mode of a file the tree does not have")
+            mode = path.stat().st_mode & 0o7777
+            changed = mode | 0o111 if edit["executable"] else mode & ~0o111
+            if changed == mode:
+                refuse("changes nothing")
+            os.chmod(path, changed)
+        else:
+            if path.is_symlink() and os.readlink(path) == edit["target"]:
+                refuse("changes nothing")
+            if os.path.lexists(path):
+                path.unlink()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(edit["target"], path)
     _git("-C", str(target), "add", "-A")
     _git("-C", str(target), "-c", "user.name=e2e", "-c", "user.email=e2e@example.com", "commit", "--quiet", "-m",
          "step: %s" % row_key(project, row))
 
 
+def refusal(row, env):
+    """Why the row cannot run in `env`, or None: a row on `root = "source"` needs the root SOURCE_ROOT_VARIABLE names."""
+    if row.get("root") == "source" and not (env or {}).get(SOURCE_ROOT_VARIABLE):
+        return ('refused: root = "source" runs on the VM root %s names (a root whose server.toml enables the source '
+                'store), and it is not set' % SOURCE_ROOT_VARIABLE)
+    return None
+
+
+def row_environment(row, env):
+    """`env` with the row's own: its `env` table, and PROGON_VM_ROOT for `root = "source"`."""
+    env = dict(env, **row.get("env", {}))
+    if row.get("root") == "source":
+        env["PROGON_VM_ROOT"] = env[SOURCE_ROOT_VARIABLE]
+    return env
+
+
 def start(project, row, profile, env, run=subprocess.run):
-    """Start one row in the background (its own profile file, never a search); its run id. SetError when progon does
-    not start it."""
+    """Start one row in the background (its own profile file, never a search) in its environment (row_environment);
+    its run id. SetError when progon does not start it, or the row cannot run here (refusal)."""
+    why = refusal(row, env)
+    if why is not None:
+        raise SetError("%s: %s" % (row_key(project, row), why))
+    env = row_environment(row, env)
     argv = [sys.executable, str(PROGON), project, row["kind"], "--profile", str(profile), "--background", "--keep",
             "--quota-wait", str(QUOTA_WAIT), "--fresh", *row.get("args", [])]
     # --fresh: no row reuses a tool's incremental state of an earlier run (of the set, or of rows started with it)
@@ -2236,12 +2364,37 @@ def collect(runs_dir, project, row, run_id, adapter, source=None, hosts=None, sh
                 + compare_native_plan(adapter, report, run_dir / "results", row)
                 + compare_images(row, report) + compare_run_image(row, report)
                 + compare_image_ids(row, report, followed)
-                + compare_build_log(row, shown) + token_problems + compare_new_attempt(row, token, followed_token))
+                + compare_build_log(row, shown) + token_problems + compare_new_attempt(row, token, followed_token)
+                + compare_upload(row, state))
     known, problems = split_known(row, problems)
     problems += known_evidence(row, report) if known else []
     return {"project": project, "row": row, "run_id": run_id, "report": report, "summary": summary,
             "versions": found, "problems": problems, "known": known, "attempt_token": token,
             "vm": vm_shown(report, state, hosts), "shown": shown}
+
+
+def compare_upload(row, state):
+    """The row's `upload` against the `upload` of the run's state.json: `via`, `reason`, `code` and `manifest_files`
+    as written, `sent_files` and `sent_bytes` as a count or within { min, max }. On `root = "source"` a run that found
+    no source store says so first: the root is not one that enables it."""
+    wanted = row.get("upload")
+    if wanted is None:
+        return []
+    got = state.get("upload")
+    if not isinstance(got, dict):
+        return ["upload: expected %s, the run recorded none" % json.dumps(wanted, sort_keys=True)]
+    problems = []
+    if row.get("root") == "source" and got.get("reason") == "no_feature":
+        problems.append('upload: the root %s names offered no source store: enable it in that root\'s server.toml '
+                        '(e2e/README.md, "The source store rows")' % SOURCE_ROOT_VARIABLE)
+    for key in ("via", "reason", "code", "manifest_files"):
+        if key in wanted and got.get(key) != wanted[key]:
+            problems.append("upload.%s: expected %s, got %s" % (key, json.dumps(wanted[key]), json.dumps(got.get(key))))
+    for key in ("sent_files", "sent_bytes"):
+        if key in wanted and not _bounded(got.get(key), wanted[key]):
+            problems.append("upload.%s: expected %s, got %s" % (key, json.dumps(wanted[key], sort_keys=True),
+                                                                json.dumps(got.get(key))))
+    return problems
 
 
 def vm_shown(report, state, hosts):
@@ -2348,7 +2501,12 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     nonces = {project: workspace["nonce"] for project, _, _, workspace, _ in rows
               if workspace is not None and "nonce" in workspace}
     step = _Step(config, env, run, out, files, parallel, sleep, ended, clock, show, progress, room, nonces)
-    results = step.run([(p, env, config.hosts) for p in first], {}, False)
+    refused = [_refused(p, refusal(p[1], env)) for p in first if refusal(p[1], env)]
+    results = step.run([(p, env, config.hosts) for p in first if not refusal(p[1], env)], {}, False) if any(
+        not refusal(p[1], env) for p in first) else []
+    for result in refused:
+        progress.count([result])
+    results += refused
     if linked:
         results += _run_linked(linked, results, config, step)
     return _report_set(results, config, out, whole, files)
@@ -2881,6 +3039,12 @@ def _host_of(result, hosts):
     return hosts[number - 1] if 1 <= number <= len(hosts) else None
 
 
+def _refused(prepared, why):
+    """The result of a row not started: `why` is its one mismatch."""
+    return {"project": prepared[0], "row": prepared[1], "run_id": None, "report": None, "summary": "", "versions": [],
+            "known": [], "images": prepared[4][1], "problems": [why]}
+
+
 def _run_linked(linked, results, config, stepper):
     """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
     it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
@@ -2900,6 +3064,9 @@ def _run_linked(linked, results, config, stepper):
             project, row = prepared[0], prepared[1]
             first = by_key.get(row["same_vm_as"]) or {}
             host = _host_of(first, config.hosts)
+            if refusal(row, stepper.env):
+                missed.append(dict(_refused(prepared, refusal(row, stepper.env)), linked=True))
+                continue
             if not reached_vm(first.get("report")) or host is None:
                 missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
                                "versions": [], "known": [], "linked": True, "images": prepared[4][1],

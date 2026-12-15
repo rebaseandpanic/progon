@@ -1,0 +1,14 @@
+# e2e: the ways the sources go up (the source store and the archive), e2e/projects/source-store as a scenario tree
+# (e2e/expect/source-store.toml, `workspace`) with a file new each time the set runs.
+schema = 1
+root = "../.work/source-store"
+
+[defaults]
+adapter = "shell"
+image = "python:latest"
+prepare = [
+    '''v=$(dpkg-query -W -f='${Version}' dash) && echo "e2e-version: dash $v"''',
+]
+
+[kind.unit.selection]
+default = ["scripts/*.sh"]

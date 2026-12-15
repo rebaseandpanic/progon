@@ -269,3 +269,34 @@ runs a test host out of memory (`stryker-net-oom`) kills for memory in every run
    come from them (cosmic-ray: `N killed result(s) reused from the kept session`; Stryker.NET: `Result based on
    previous run`). An unbound kill leaves the statuses as the tool gave them, so the second run may have no `Pending`
    mutant; a `Pending` mutant measured again is the check of a kill bound to its attempt (the signal rows above).
+
+## Source store
+
+The source store rows of the acceptance set (`e2e/README.md`, "The source store rows") see the way each run's sources
+went up and its verdict; what they cannot see is checked by hand on a staging root whose `server.toml` enables the
+store (`server/docs/install.md`), once before a release that changes the client's way of sending the sources, the
+store or `upload`. Each check is written down with its run ids and what was observed; one that cannot be made even
+by hand is recorded as such, with why.
+
+1. The same tree both ways. From one run directory's `src/`, once through the store (a warm store) and once with
+   `PROGON_NO_SOURCE_STORE=1`, on projects with several `[[source]]`, a name that is not UTF-8, the history bundle
+   (`git_history`) and a mutation kind's state: the two `repo/` trees of the grants (kept with `--keep`) are equal by
+   path, type, bytes, owner execute bit, link text and empty directories (`find`, `stat`, `cmp`, `readlink`).
+2. A cold miss. A tree whose missing contents are over `source_fallback_bytes`: the client's call log
+   (`calls.log` of the run) has exactly `source-ask` and `upload` between `acquire` and `start`, the run's `progon show
+   <run>` says `upload: archive (miss)`. Write down the time of the upload phase (from the call log), with the fill
+   and with the store off, and the share of the files the fill left out (the grant's `source_store_skipped`
+   event in `diagnostics`). The next run of the same snapshot on that VM, after a whole fill, is warm (`upload: source
+   store`, no file of the project sent); a snapshot whose own `.progon-run/` contents are over the line goes by the
+   archive again.
+3. An older client and the switch. A client without the store, and this client with `PROGON_NO_SOURCE_STORE=1`, on a
+   root that enables it: `upload` answers as on a root without the store, the fill takes place, the verdict is the
+   same.
+4. Failures. A `source-put` whose answer is lost before the tree is published and one lost after (cut the SSH
+   connection at each point): the check `source-ask` goes on with the published tree, or the archive goes up; a store
+   that refuses (`source_store_unavailable`), a content removed between the answer and the put (`source_missing`, then
+   one more pair) and a short `activation_seconds` (the client goes to `upload` with time left): each run ends with
+   the verdict of a run without the store and `progon show <run>` names the way.
+5. The VM's disk. An idle VM; an ordinary command without `--quota-wait` chooses a VM as before; a full filesystem
+   while the tree is written fails as `upload` fails there; `status` and `acquire` of the previous server version on
+   another root of the same VM give the same numbers before and after its `gc`.

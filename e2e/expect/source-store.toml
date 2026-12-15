@@ -1,0 +1,104 @@
+# The ways the sources reach a VM (client/docs/configuration.md, "The source store"), over e2e/projects/source-store:
+# scripts/tree.sh passes when the run's tree has data/beta.txt with "beta" and data/unique.bin (one point, GREEN).
+# The tree has 7 files (scripts/tree.sh, five under data/, and data/unique.bin, 1 MiB made from a new nonce each set,
+# so no VM's store has it); a snapshot adds .progon-run/run.sh, whose text names the run, so each run sends it anew:
+# the manifest lists 8 files.
+# On root = "source" (the root PROGON_SOURCE_ROOT names, whose server.toml enables the store with
+# source_fallback_bytes = 262144), one VM, step by step:
+# cold: the store lacks 1 MiB and more, over the line: `source-ask` answers `archive`/`miss` and the archive goes up;
+#   that `upload` fills the store before it answers.
+# warm: the same tree: only run.sh is sent (1 content, at most 256 KiB), no file of the project.
+# edit: data/alpha.txt changed (32 bytes), data/new.txt new (28 bytes), data/copy-of-beta.txt a copy of beta.txt
+#   (in the store), data/gamma.txt removed, data/old-name.txt renamed, data/tool.sh made executable, data/link a link:
+#   3 contents sent (the two new ones and run.sh), 60 bytes and run.sh's; 9 files in the manifest.
+# off: PROGON_NO_SOURCE_STORE=1 on that root, where the steps before used the store: the archive, `client_off`.
+# On the usual root, which does not enable the store: the archive, `no_feature`.
+project = "source-store"
+
+[workspace]
+copy = "e2e/projects/source-store"
+unique = "data/unique.bin"
+
+[[row]]
+kind = "unit"
+step = "cold"
+root = "source"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "archive", reason = "miss", manifest_files = 8 }
+
+[[row]]
+kind = "unit"
+step = "warm"
+root = "source"
+same_vm_as = "source-store unit #cold"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "source_store", manifest_files = 8, sent_files = 1, sent_bytes = { min = 1, max = 262144 } }
+
+[[row]]
+kind = "unit"
+step = "edit"
+root = "source"
+same_vm_as = "source-store unit #warm"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "source_store", manifest_files = 9, sent_files = 3, sent_bytes = { min = 61, max = 262204 } }
+[[row.edit]]
+file = "data/alpha.txt"
+text = "alpha, changed by the edit step\n"
+[[row.edit]]
+file = "data/new.txt"
+text = "a file new at the edit step\n"
+[[row.edit]]
+file = "data/copy-of-beta.txt"
+text = "beta\n"
+[[row.edit]]
+file = "data/gamma.txt"
+remove = true
+[[row.edit]]
+file = "data/old-name.txt"
+to = "data/new-name.txt"
+[[row.edit]]
+file = "data/tool.sh"
+executable = true
+[[row.edit]]
+file = "data/link"
+target = "alpha.txt"
+
+[[row]]
+kind = "unit"
+step = "off"
+root = "source"
+same_vm_as = "source-store unit #edit"
+env = { PROGON_NO_SOURCE_STORE = "1" }
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "archive", reason = "client_off" }
+
+[[row]]
+kind = "unit"
+step = "plain"
+verdict = "GREEN"
+exit = 0
+passed = 1
+failed = 0
+skipped = 0
+versions = ["dash"]
+upload = { via = "archive", reason = "no_feature" }

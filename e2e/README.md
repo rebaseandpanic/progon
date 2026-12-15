@@ -117,11 +117,13 @@ alone (`PROGON_VM_HOSTS`) on the VM the row it follows ran on, all waited for (t
 and so on. A row whose predecessor reached no VM (no runner and no image stage there) is a mismatch and does not start,
 and nor does any step after it.
 
-- `[[row.edit]]` (`file`, `text`; a row with `same_vm_as` in a project with a `[workspace]`): before its step starts,
-  each `file` of the project's tree (`e2e/.work/<name>`, a path in it, `.progon/images/<folder>/...` for an image
-  folder) is written whole with `text`, and the tree is committed: the step builds the key those edits make. An edit
-  that changes nothing stops the set (exit 2), and so does an edit at a step where another row of its project runs
-  (that row would run on the tree the edit changes).
+- `[[row.edit]]` (`file` and one of `text`, `remove`, `to`, `executable`, `target`; a row with `same_vm_as` in a
+  project with a `[workspace]`): before its step starts, in order, each `file` of the project's tree (`e2e/.work/<name>`,
+  a path in it, `.progon/images/<folder>/...` for an image folder) is written whole with `text`, removed
+  (`remove = true`), renamed to the path `to`, made executable or not (`executable = true | false`, the execute bits)
+  or made a symbolic link whose text is `target`, and the tree is committed: the step builds the key those edits make.
+  An edit that changes nothing, or names a path the tree lacks (or, for `to`, has), stops the set (exit 2), and so
+  does an edit at a step where another row of its project runs (that row would run on the tree the edit changes).
 - `images` (`{ <folder> = "built" | "present" | "waited" | "absent" }`): each named folder's result in
   `meta.image_build.images` of the run's `report.json`, once; `absent`, no result of it (a failed image stage
   reports none).
@@ -182,6 +184,32 @@ itself to the same failure. `new_attempt = true` (with `attempt_token` and `same
 `attempt_token`): the run's token is not that of the run it follows, so the key was built again and the failure that
 run left was not replayed.
 
+## The source store rows
+
+The project `source-store` checks the ways a run's sources reach a VM (`client/docs/configuration.md`, "The source
+store"): each of its rows expects the `upload` of the run's `state.json`. Its rows on `root = "source"` run on the
+root `PROGON_SOURCE_ROOT` names, another root of the same VMs whose `server.toml` enables the store with its own path
+and `source_fallback_bytes = 262144` (`server/docs/install.md`), installed like a staging root:
+
+```toml
+source_store_enabled = true
+source_store = "/srv/progon-source/store"   # a path no other root of the VM uses with other settings
+source_fallback_bytes = 262144
+```
+
+```sh
+PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh source-store
+```
+
+Without `PROGON_SOURCE_ROOT` those rows are mismatches that never start (`refused: ...`), and so are the rows after
+them; a run there that finds no store (`no_feature`) names the root to enable. The steps, on one VM: `#cold` (a 1 MiB
+`unique` file the store lacks: over the line, `archive`/`miss`; that `upload` fills the store), `#warm` (the same tree:
+only `.progon-run/run.sh`, whose text names the run, is sent), `#edit` (a changed, a new and a copied file, a removal, a
+rename, an execute bit and a link: only the two new contents and `run.sh` are sent), `#off` (`PROGON_NO_SOURCE_STORE=1`:
+`archive`/`client_off`); `#plain` runs on the usual root, which does not enable the store (`archive`/`no_feature`).
+What these rows cannot see (lost answers, a store's refusals, the activation deadline, the tree a VM builds against
+the one `upload` builds) is checked by hand: `client/docs/verification.md`, "Source store".
+
 ## Layout
 
 | Path | What |
@@ -189,7 +217,7 @@ run left was not replayed.
 | `e2e/matrix.toml` | the rows of the set, `project kind [args]`: the set refuses to run while a row here has no expectation, or an expectation is not listed, or a row is listed twice |
 | `e2e/.progon/<name>.toml` | the profile of a project: one `[[source]]` at `dest = "."` (so `--since` works); its `prepare` raises the test libraries to their latest versions where the project pins them and prints `e2e-version: <tool> <version>` lines, each from a command that must succeed |
 | `e2e/expect/<name>.toml` | its expectations, one `[[row]]` per kind and arguments |
-| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-xunit3` (the `stryker-net` project with its tests on xUnit v3, which progon gives Stryker.NET's MTP test runner), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`), `image-build` (the tests of the kinds with `image_build`, their images built from the folders of `e2e/.progon/images/`, shared by the projects `image-build`, `image-build-run`, `image-build-mode`, `image-build-chain`, `image-build-fail`, `image-build-roots` and `image-build-tools`: each its own profile, its own scenario tree and its own `nonce` folder. `image-build`: the chain `base` -> `app`, whose Dockerfiles use an ARG in an external reference, a cache mount, heredocs, `COPY --chmod`, `COPY --from` by index, by a stage named like an external image and by external image, a mount of an external image and an ONBUILD trigger, the same key again on its VM, and a kind in the `image` of `[defaults]`; `-roots`: one folder with a long step, for `--also-root`; `-run`: an image's ENTRYPOINT, HEALTHCHECK and VOLUMEs, PATH with the broker, the broker in glibc and musl images, BuildKit, a fixture, `network = "none"`; `-mode`: a file of mode 0600; `-chain`: edits of a child and a parent folder and a broken parent; `-fail`: a failed build seen by its builder and its waiter, then built again; `-tools`: a minimal image and images without sh, a runner utility, git (`--since`), git and patch (a baseline)) |
+| `e2e/projects/` | projects of its own: `shell` (exit codes, TAP, JUnit, a failed preparation, a failed collection, links read through, a run a broker refusal stops after its script wrote a report, `docker rmi <id>` of the run's own images through the broker, a container's image as its create named it), `python-unittest`, `python-baseline` (a fix whose tests fail without it, for `--baseline-without`), `source-store` (a small tree for the ways the sources go up, with a `unique` file and the edits of its steps), `stryker-net` (two production files, for `--since`; a config that names its reports), `stryker-net-xunit3` (the `stryker-net` project with its tests on xUnit v3, which progon gives Stryker.NET's MTP test runner), `stryker-net-oom` (a test host out of memory, a slow mutant for `--timeout`), `image-build` (the tests of the kinds with `image_build`, their images built from the folders of `e2e/.progon/images/`, shared by the projects `image-build`, `image-build-run`, `image-build-mode`, `image-build-chain`, `image-build-fail`, `image-build-roots` and `image-build-tools`: each its own profile, its own scenario tree and its own `nonce` folder. `image-build`: the chain `base` -> `app`, whose Dockerfiles use an ARG in an external reference, a cache mount, heredocs, `COPY --chmod`, `COPY --from` by index, by a stage named like an external image and by external image, a mount of an external image and an ONBUILD trigger, the same key again on its VM, and a kind in the `image` of `[defaults]`; `-roots`: one folder with a long step, for `--also-root`; `-run`: an image's ENTRYPOINT, HEALTHCHECK and VOLUMEs, PATH with the broker, the broker in glibc and musl images, BuildKit, a fixture, `network = "none"`; `-mode`: a file of mode 0600; `-chain`: edits of a child and a parent folder and a broken parent; `-fail`: a failed build seen by its builder and its waiter, then built again; `-tools`: a minimal image and images without sh, a runner utility, git (`--since`), git and patch (a baseline)) |
 | `client/tests/samples/` | the other projects: the samples the unit tests' fixtures came from, reused (Rust: `rust-workspace`, a workspace of two crates, and `rust-broken`, a workspace of two crates that do not compile; PHP: `php-phpunit`, `php-pest`, `php-broken`, a test file that does not parse, `php-fatal`, a test that stops PHP; Go: `go-mutation-baseline`, a test that fails when run again, so gomutants' baseline fails) |
 | `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the table, the runs, the JUnit XML and the summaries of the last set |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker, the two-roots mode included (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
@@ -301,6 +329,10 @@ Written from the tests' design, before the project's first run, never copied fro
 | `build_log_lines` | texts each a whole line of that build log, compared without the whitespace around it and also without its step number `#<n> ` ("Steps on one VM and pairs") |
 | `build_log_sequence` | texts each a whole line of that build log, compared as `build_log_lines`, in the order given, with any other lines between them: every line of a step's known output, so none of its middle is lost ("Steps on one VM and pairs") |
 | `attempt_token`, `new_attempt` | the text before the token a failing build step prints on each attempt: one token in each run's build log and summary, the same in both runs of a pair; `new_attempt = true`, another token than the run the row follows ("Steps on one VM and pairs") |
+| `step` | a word that tells rows of one `project kind [args]` apart: the row's key is `project kind [args] #<step>` (in `matrix.toml` and `same_vm_as` too) |
+| `root` | `"source"`: the row runs on the root `PROGON_SOURCE_ROOT` names (`PROGON_VM_ROOT` of its run); unset, the row is refused ("The source store rows") |
+| `env` | `{ NAME = "value" }`: the environment of this row's run alone, e.g. `PROGON_NO_SOURCE_STORE = "1"` |
+| `upload` | `{ via, reason, code, manifest_files, sent_files, sent_bytes }`: the `upload` of the run's `state.json`; `via`, `reason`, `code` and `manifest_files` exactly, `sent_files` and `sent_bytes` a count or `{ min, max }` |
 | `known` | `{ reason, mismatches, evidence }`: a defect of progon already filed that this row shows. Each mismatch it names, word for word, is printed apart (`KNOWN`) and fails nothing; any other mismatch fails, and so does a named one that is not seen any more (the defect is gone or changed: the expectation must say so). `evidence`: a part of a failed stage's reason or log tail that must be there, so another failure with the same consequences is not taken for the known one |
 
 `[workspace]` (`copy`, `file`, `line`, `text`): the row runs on a copy of `copy` committed as a git base on `main`,
@@ -308,6 +340,8 @@ with one line replaced after it, so `--since HEAD` and the default diff select e
 (an image folder) instead of the line, the copy is the row's scenario tree: the profile goes to
 `.progon/<project>.toml` in it with the image folders beside it, the folder `nonce` names gets a new file, and all
 is committed; the row runs that profile in place, never a pinned copy, so its image's key is one no VM has.
+`unique` (a path in the tree, with or without the line) gives the tree a file of 1 MiB made from a new nonce each time
+the set runs: contents no VM's source store holds, so a run starts cold there whatever earlier sets left.
 `modes` (`{ "<path in the tree>" = "0600" }`, octal) gives those files of the tree their access mode before the
 commit: git keeps only whether a file is executable, and the client takes an image folder's modes from the working
 tree (`".progon/images/app/key.txt" = "0600"` is sent with that mode). A path that is not a file of the tree stops
