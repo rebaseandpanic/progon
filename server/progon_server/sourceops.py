@@ -234,7 +234,7 @@ def _ask(ctx, grant, manifest, sizes, files, size):
                 raise ProgonError(sourcestore.UNAVAILABLE, "the source store could not be made",
                                   {"path": str(sourcestore.configured_path(ctx.config)),
                                    "reason": getattr(found, "reason", "absent")})
-        missing = [sha for sha in sizes if not sourcestore.has(ctx, sha)]
+        missing = [sha for sha in sizes if not sourcestore.has(ctx, sha, found)]
         need_bytes = sum(sizes[sha] for sha in missing)
         if need_bytes > ctx.config.source_fallback_bytes:
             return _answer(ctx, grant, action="archive", reason="miss")
@@ -366,6 +366,7 @@ def _receive(ctx, gid, name, op, stream, need):
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
             sourcestore.incoming_begin(ctx, name, op)
+        path = sourcestore.usable(ctx)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
             for member in members:
@@ -376,7 +377,8 @@ def _receive(ctx, gid, name, op, stream, need):
                 need_bytes, need_inodes = _received_need(member.size)
                 portions.take(need_bytes, need_inodes, ahead)
                 ahead[0], ahead[1] = ahead[0] - need_bytes, ahead[1] - need_inodes
-                sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True)
+                sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True,
+                                    path=path)
                 received.add(sha)
     except (tarfile.TarError, EOFError, zlib.error) as exc:
         raise ProgonError(sourcestore.MISMATCH, "the contents cannot be read: %s" % exc) from None
@@ -466,6 +468,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
     sourceroom.with_room(room, lambda: os.mkdir(tree_path, 0o700))  # never made again: its removal ends the writer
     writer = repotree.Writer(tree_path, runs.upload_limit(ctx, grant), directory_mode, file_mode, room)
     try:
+        path = sourcestore.usable(ctx)
         for entry in manifest.entries:
             writer.count()
             relative = repotree.relative_path(entry.name)
@@ -476,7 +479,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
             if entry.type == "d":
                 writer.directory(relative)
             elif entry.type == "f":
-                with sourcestore.reader(ctx, name, entry.sha, entry.size) as source:
+                with sourcestore.reader(ctx, name, entry.sha, entry.size, path) as source:
                     writer.file(relative, entry.executable, source, entry.size)
                     source.verify()
             elif entry.type == "l":
@@ -520,6 +523,7 @@ class Fill:
         self.unpacking = None  # when the unpacking began (Context.monotonic)
         self.skipped_files = self.skipped_bytes = 0
         self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES))
+        self.path = None  # the store, once `begin` found or made it
 
     def begin(self):
         """Make the store when it is absent and record the fill; on a refusal the fill is stopped, nothing raised."""
@@ -535,6 +539,7 @@ class Fill:
                     found = sourcestore.create(self.ctx)
                 if not isinstance(found, Path):
                     return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
+            self.path = found
             pid = os.getpid()
             with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
                 self.begun = True  # from here on `end` removes what of it was made
@@ -576,7 +581,7 @@ class Fill:
             return self._skip(size)
         begun = self.ctx.monotonic()
         try:
-            if sourcestore.has(self.ctx, sha):
+            if sourcestore.has(self.ctx, sha, self.path):
                 sourcestore.touch(self.ctx, [sha])  # a use: nothing is written
             else:
                 self._copy(path, sha, size)

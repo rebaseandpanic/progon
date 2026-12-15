@@ -194,8 +194,10 @@ def _overlap(real, config, root):
     return None
 
 
-def _usable(ctx):
-    """The store's path, or source_store_unavailable when it is absent or unusable."""
+def usable(ctx):
+    """The store's path, or source_store_unavailable when it is absent or unusable. A caller that reads or writes
+    many contents in one pass takes it once and hands it to `has`, `reader` and `receive` as `path`: `check` resolves
+    the root's places every time, which costs more than the content's own work."""
     found = check(ctx.config, ctx.root)
     if isinstance(found, Path):
         return found
@@ -273,9 +275,10 @@ def object_path(path, sha):
     return Path(path) / "objects" / sha[:2] / sha
 
 
-def has(ctx, sha):
-    """Whether the store holds the content `sha` (its bytes are checked when it is read, not here)."""
-    found = check(ctx.config, ctx.root)
+def has(ctx, sha, path=None):
+    """Whether the store holds the content `sha` (its bytes are checked when it is read, not here); `path`: the store
+    as `usable` gave it to the caller's pass, else it is checked now."""
+    found = check(ctx.config, ctx.root) if path is None else path
     if not isinstance(found, Path):
         return False
     try:
@@ -286,11 +289,11 @@ def has(ctx, sha):
         raise _unavailable(found, exc) from None
 
 
-def reader(ctx, name, sha, size):
+def reader(ctx, name, sha, size, path=None):
     """The content `sha` of `size` bytes for operation `name`, to be read once, forward (Reader). One that is not
     there is `source_missing`; one that is not a regular file of that size moves to `quarantine/` and is
-    `source_missing` too."""
-    path = _usable(ctx)
+    `source_missing` too. `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
+    path = usable(ctx) if path is None else Path(path)
     _require_name(name)
     try:
         fd = os.open(object_path(path, sha), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -352,7 +355,7 @@ def open_verified(ctx, name, sha, sink=None):
     caller's), or without a sink the bytes are returned. A content whose bytes do not match moves to
     `quarantine/<name>-<sha>` with its pins and is `source_missing`, as is one that is not there; the caller must not
     use what it got then."""
-    path = _usable(ctx)
+    path = usable(ctx)
     _require_name(name)
     target = object_path(path, sha)
     try:
@@ -420,7 +423,7 @@ def _quarantine(ctx, path, name, sha, info):
 def touch(ctx, shas):
     """Note a use of the contents `shas` and of the store: their `mtime` and that of `last_use` become now. A
     content that is not there is passed over."""
-    path = _usable(ctx)
+    path = usable(ctx)
     now = ctx.now()
     with _guard(path):
         for sha in shas:
@@ -454,7 +457,7 @@ def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_
     if kind not in KINDS:
         raise ValueError("not an operation kind: %r" % (kind,))
     name = op_name(root, gid, op)
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _drop_dead_pins(ctx, path)
         target = _op_path(path, name)
@@ -471,7 +474,7 @@ def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_
 def grant_ops(ctx, root, gid):
     """The names of the operations of grant `gid` of the root that the store holds anything of (a record, a pin
     directory, an incoming directory), with their records (None when there is none or it cannot be read)."""
-    path = _usable(ctx)
+    path = usable(ctx)
     prefix = op_name(root, gid, "x")[:-1]
     names = set()
     for directory, suffix in (("ops", ".json"), ("incoming", ""), ("pins", "")):
@@ -490,7 +493,7 @@ def grant_ops(ctx, root, gid):
 
 def op_writer(ctx, name, op, pid, start_ticks):
     """Record `pid`, started at `start_ticks`, as the writer of operation `name`, which must be active and `op`."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
         found = _read_op(path, name)
@@ -508,7 +511,7 @@ def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks):
 
 def fill_open(ctx, name, op):
     """A new temporary file of the fill `name` (`op`, active) in its `incoming/`: (descriptor, path)."""
-    path = _usable(ctx)
+    path = usable(ctx)
     temporary = path / "incoming" / name / ("fill.%s" % secrets.token_hex(6))
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
@@ -524,7 +527,7 @@ def fill_commit(ctx, name, op, sha, size, temporary):
     written: linked into `objects/` when the store lacks it, else the existing content is used (touched); the
     temporary file goes in either case. Returns whether the content is new."""
     _require_sha(sha)
-    path = _usable(ctx)
+    path = usable(ctx)
     target = object_path(path, sha)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
@@ -544,21 +547,21 @@ def fill_end(ctx, name):
 
 def op_read(ctx, name):
     """The record of operation `name`, or None when it is not there or cannot be read."""
-    path = _usable(ctx)
+    path = usable(ctx)
     found = _read_op(path, name)
     return found if isinstance(found, dict) else None
 
 
 def op_check(ctx, name, op):
     """`source_stale` unless operation `name` is active and is `op`."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
 
 
 def op_tombstone(ctx, name):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         found = _read_op(path, name)
         if isinstance(found, dict) and found.get("state") != TOMBSTONE:
@@ -567,7 +570,7 @@ def op_tombstone(ctx, name):
 
 def op_remove(ctx, name):
     """Remove the record of operation `name`, once everything of it (incoming, pins) is gone."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(_op_path(path, name))
@@ -575,7 +578,7 @@ def op_remove(ctx, name):
 
 def incoming_begin(ctx, name, op):
     """Make `incoming/<name>/`, where operation `name` receives contents; it must be active and `op`."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
         os.makedirs(path / "incoming", mode=0o700, exist_ok=True)
@@ -585,7 +588,7 @@ def incoming_begin(ctx, name, op):
 
 def incoming_remove(ctx, name):
     """Remove `incoming/<name>/`: a file left there that was linked into `objects/` leaves the content unpinned."""
-    path = _usable(ctx)
+    path = usable(ctx)
     _require_name(name)
     directory = path / "incoming" / name
     with _guard(path), _locked(ctx, path):
@@ -697,15 +700,16 @@ def _drop_dead_pins(ctx, path):
 
 # ---- receiving -----------------------------------------------------------------------------------------------------
 
-def receive(ctx, name, op, sha, size, stream, pin=False):
+def receive(ctx, name, op, sha, size, stream, pin=False, path=None):
     """Receive the content `sha` of `size` bytes from `stream` for operation `name` (`op`): written to
     `incoming/<name>/` with its sha256 and size counted, linked into `objects/` only when both match, else
     `source_mismatch`; an existing content is kept and the received copy dropped. With `pin` the content is pinned by
     the operation (its pin directory must be there). Each change of the store goes through only while the operation
-    is active and `op` (`source_stale`). Returns whether the content is new. Errors of `stream` are its caller's."""
+    is active and `op` (`source_stale`). Returns whether the content is new. Errors of `stream` are its caller's.
+    `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise ValueError("a size is an integer >= 0")
-    target = object_path(_usable(ctx), sha)
+    target = object_path(usable(ctx) if path is None else path, sha)
     path = target.parent.parent.parent
     directory = path / "incoming" / name
     temporary = directory / ("%s.%s" % (sha, secrets.token_hex(6)))
@@ -781,7 +785,7 @@ def pin(ctx, name, op, shas, keep=None):
     shas = list(dict.fromkeys(shas))
     for sha in shas:
         _require_sha(sha)
-    path = _usable(ctx)
+    path = usable(ctx)
     pin_dir = path / "pins" / name
     with _guard(path), _locked(ctx, path):
         _drop_dead_pins(ctx, path)
@@ -813,7 +817,7 @@ def pin(ctx, name, op, shas, keep=None):
 
 def unpin(ctx, name):
     """Remove the pins of operation `name`: what no other pin holds may be evicted again."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _unpin(ctx, path, name)
 
@@ -1065,7 +1069,7 @@ def _empty_and_unused(path, now, keep_seconds):
 
 def recount(ctx):
     """Count the estimate again from `objects/` and write it; returns it."""
-    path = _usable(ctx)
+    path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         return _recount(ctx, path)
 
