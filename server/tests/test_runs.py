@@ -47,6 +47,19 @@ class UploadTest(unittest.TestCase):
         for name in ("results", "home"):
             self.assertTrue((self.workdir / name).is_dir())
 
+    def test_a_file_is_executable_only_when_its_owner_may_execute_it(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            for name, mode in (("others.sh", 0o601), ("group.sh", 0o610), ("owner.sh", 0o700)):
+                info = tarfile.TarInfo(name)
+                info.size, info.mode = 3, mode
+                archive.addfile(info, io.BytesIO(b"x\n\n"))
+        code, _, _ = self.upload(buffer.getvalue())
+        self.assertEqual(code, 0)
+        executable = {name: bool(os.stat(self.workdir / "repo" / name).st_mode & 0o100)
+                      for name in ("others.sh", "group.sh", "owner.sh")}
+        self.assertEqual(executable, {"others.sh": False, "group.sh": False, "owner.sh": True})
+
     def test_second_upload_replaces_the_sources(self):
         self.upload(make_tar([("old.txt", "file", b"old")]))
         self.upload(make_tar([("new.txt", "file", b"new")]))
@@ -61,6 +74,7 @@ class UploadTest(unittest.TestCase):
             "hard link": [("a.txt", "file", b"a"), ("b.txt", "hardlink", "a.txt")],
             "fifo": [("pipe", "fifo", None)],
             "through a symlink": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
+            "a file in place of a directory": [("dir", "dir", None), ("dir", "file", b"x")],
         }
         for name, entries in cases.items():
             with self.subTest(case=name):
