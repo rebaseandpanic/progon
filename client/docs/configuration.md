@@ -179,6 +179,33 @@ An agent progon does not recognise gets an owner of its own from `PROGON_OWNER`
 set in the environment of its session, or from a variable of its own named in
 `run.owner_env`.
 
+**Telling who holds a grant.** The owner is what a VM's operator sees of a grant
+(`status`, `progon stats --full`), next to the repository the run's sources come
+from, which the grant names on its own (server/docs/protocol.md §3 `acquire`).
+The default base `<user>@<hostname>` names the machine only where the host name
+means something: inside a container it is often a generated id that maps to no
+one. To name the agent and the machine, give them to the owner:
+
+- the machine, or the team, as the base: `run.owner = "build-host-3"`, written
+  into each machine's config;
+- the agent as a pair: the launcher that starts agents exports a variable with
+  the agent's name in each agent's environment, and `run.owner_env` names it.
+
+```toml
+[run]
+owner = "build-host-3"
+owner_env = ["AGENT_NAME", "MACHINE_NAME"]
+```
+
+With `AGENT_NAME=reviewer-2` and `MACHINE_NAME=rack-a` the owner is
+`build-host-3/AGENT_NAME=reviewer-2,MACHINE_NAME=rack-a` (a recognised agent
+CLI's pair comes first). Each value must be 1 to 64 characters of
+`[A-Za-z0-9_.:-]`, and the whole owner should stay within 128 characters: past
+that the pairs become a fingerprint (`<base>/id-<32 hex>`) that names no agent.
+The names in `owner_env` are labels anyone who sees the owner reads, and their
+values go wherever the owner goes (below): a name and a machine, never a
+credential.
+
 **Where the owner goes.** In the readable form the owner carries the identity
 values; in the fingerprint form only the base and the fingerprint. They are
 session ids, not credentials:

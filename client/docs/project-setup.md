@@ -29,6 +29,9 @@ before adding it):
 [configuration.md](configuration.md#the-run-owner). Each identity variable with a non-empty value the owner
 rejects is one warning line on stderr per run command (its name and reason, never the value); an empty one
 is skipped silently. A run's owner is `owner` in `progon status <run> --json` (in each part's row of a group's).
+To show on the VMs which agent and machine hold a grant, put the machine into `run.owner` and a variable with the
+agent's name into `owner_env` ([configuration.md](configuration.md#the-run-owner), "Telling who holds a grant");
+the grant names the run's repository by itself (the `origin` URL without credentials, else the directory name).
 
 ## Steps
 
