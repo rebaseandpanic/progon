@@ -283,6 +283,7 @@ class AskAndPutTest(SourceOpsCase):
             "through a link": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
             "a file named as the tree": [(".", "file", b"x")],
             "a directory in place of a file": [("f", "file", b"x"), ("f", "dir", None)],
+            "a long file in place of a directory": [("d" * 250, "dir", None), ("d" * 250, "file", b"x")],
             "a chain of links out": [("sub", "dir", None), ("sub/b", "symlink", ".."),
                                      ("sub/a", "symlink", "b/../../outside.txt")],
             "a long parent path": [("../" + "x" * 300, "file", b"x")],
