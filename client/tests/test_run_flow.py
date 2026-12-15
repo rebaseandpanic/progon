@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, store
+from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, sources, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
@@ -27,6 +27,7 @@ from progon.orchestrate import CALLS_LOG, supervise
 from progon.server import Interrupted
 from progon.summary import verdict
 from tests.test_mutation_modes import ModeCase, git
+from tests.test_sources import MTIME, TREE, make_tree
 
 ROOT = "/srv/progon"
 # The keys protocol §3 allows in the runner spec of `start`.
@@ -218,8 +219,12 @@ class RunFlowCase(unittest.TestCase):
 
 class RunFlowTest(RunFlowCase):
     def test_green_run_follows_the_protocol_and_releases(self):
+        shutil.rmtree(self.run_dir / "src")
+        make_tree(str(self.run_dir / "src"))  # the reference src/ of the archive's literal members
         fake = FakeServer(self.clock, default_replies())
         code, report = self.run_with(fake)
+        self.assertEqual(archive_members(fake.stdin["upload"]), REFERENCE_MEMBERS)  # row 102: an older server's upload
+        self.assertFalse([c for c in fake.commands() if c.startswith("source-")])
         self.assertEqual(code, EXIT_GREEN)
         on_vm = [c for h, c in fake.calls if h == "u@h1"]
         self.assertEqual([c for c in on_vm if c not in ("live", "diagnostics", "wait")],
@@ -1529,9 +1534,9 @@ class ImageStageInterruptTest(ImageStageCase):
         polls = self.green_polls()[:-1] + [poll(state="succeeded", outcome=outcome, log=b"done\n", at=17)]
         fake = self.fake(polls, logs={"base": b"base log", "ci": b"ci log"}, poll_seconds=5)
         fake.interrupt_on = ("--log", 2, "answered")  # the stage's last call, answered whole with the flag set
-        with mock.patch.object(orchestrate.archive, "pack", wraps=archive.pack) as pack:
+        with mock.patch.object(orchestrate.sources, "prepare", wraps=sources.prepare) as prepare:  # row 76
             code, report = self.run_with(fake, self.spec)
-        pack.assert_not_called()
+        prepare.assert_not_called()
         actions = fake.actions()
         self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
         self.assertEqual(actions.count("image-build --log"), 2)
@@ -3699,6 +3704,377 @@ class PreparedBaseTest(ModeCase):
         self.assertEqual(json.loads((run_dir / "run.json").read_text())["owner_base"], load_config().owner_base)
         self.assertEqual(self.finish(run_dir, "u@h1", "g-1", "tok-1", GREEN_RESULTS),
                          [("u@h1", "g-1", b"tok-1\n", "GREEN", "team")])
+
+
+def archive_members(data):
+    """(name, type, mode, uid, gid, mtime, link text, bytes of a file) of each member of a tar.gz, in order."""
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        return [(m.name, m.type, m.mode, m.uid, m.gid, m.mtime, m.linkname,
+                 tar.extractfile(m).read() if m.isfile() else None) for m in tar]
+
+
+# The members of the reference src/ (tests.test_sources.TREE) as the archive holds them (row 66).
+REFERENCE_MEMBERS = [
+    (".progon-run", tarfile.DIRTYPE, 0o755, 0, 0, MTIME, "", None),
+    (".progon-run/history.bundle", tarfile.REGTYPE, 0o644, 0, 0, MTIME, "", b"# v2 git bundle\n"),
+    (".progon-run/runner.sh", tarfile.REGTYPE, 0o700, 0, 0, MTIME, "", b"#!/bin/sh\n# runner\n"),
+    (".progon-run/since.patch", tarfile.REGTYPE, 0o644, 0, 0, MTIME, "", b"--- a/a.txt\n+++ b/a.txt\n"),
+    (".progon-run/state", tarfile.DIRTYPE, 0o700, 0, 0, MTIME, "", None),
+    (".progon-run/state/mutants.json", tarfile.REGTYPE, 0o600, 0, 0, MTIME, "", b"{}\n"),
+    ("a.txt", tarfile.REGTYPE, 0o644, 0, 0, MTIME, "", b"alpha\n"),
+    ("bin", tarfile.DIRTYPE, 0o755, 0, 0, MTIME, "", None),
+    ("bin/run.sh", tarfile.REGTYPE, 0o755, 0, 0, MTIME, "", b"#!/bin/sh\necho run\n"),
+    (os.fsdecode(b"caf\xe9.txt"), tarfile.REGTYPE, 0o600, 0, 0, MTIME, "", b"cafe\n"),
+    ("empty", tarfile.DIRTYPE, 0o700, 0, 0, MTIME, "", None),
+    ("lib", tarfile.DIRTYPE, 0o755, 0, 0, MTIME, "", None),
+    ("lib/copy.py", tarfile.REGTYPE, 0o644, 0, 0, MTIME, "", b"x = 1\n"),
+    ("lib/util.py", tarfile.REGTYPE, 0o640, 0, 0, MTIME, "", b"x = 1\n"),
+    ("link", tarfile.SYMTYPE, 0o777, 0, 0, MTIME, "a.txt", None),
+]
+TOKEN_LINE = b"tok-SECRET-1\n"
+OP = "0123456789abcdef"
+
+
+def sha256(data):
+    import hashlib
+    return hashlib.sha256(data).hexdigest()
+
+
+def store_replies(**overrides):
+    """default_replies() of a server whose root offers the source store (and reads the token from stdin)."""
+    replies = default_replies()
+    replies["acquire"] = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d",
+                            features=["token_stdin", "source_store"], activation_seconds=900)
+    replies["source-ask"] = ok(action="none", op=OP, activation_seconds=900, activation_deadline="d")
+    replies["source-put"] = ok(files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
+                               activation_deadline="d")
+    replies.update(overrides)
+    return replies
+
+
+class TimedClock(Clock):
+    """A Clock that also keeps the wall time the grant's calls are sent by."""
+
+    def time(self):
+        return self.now
+
+
+class StoreFake(FakeServer):
+    """FakeServer whose calls may take the clock's time or be cut: `hooks[(command, n)]` (or `hooks[command]`) runs
+    after the n-th call of the command was received, with its `interrupt`; it may move the clock, raise as the
+    transport would (a timeout, Interrupted), or return another answer. `sent` holds (command, clock) of each call."""
+
+    def __init__(self, clock, replies, hooks=None):
+        super().__init__(clock, replies)
+        self.hooks = hooks or {}
+        self.sent = []
+        self.counts = {}
+
+    def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
+        command = argv[2]
+        self.sent.append((command, self.clock.now))
+        number = self.counts[command] = self.counts.get(command, 0) + 1
+        reply = super().run(host, argv, stdin=stdin, stdout=stdout, timeout=timeout, interrupt=interrupt)
+        hook = self.hooks.get((command, number)) or self.hooks.get(command)
+        if hook is not None:
+            replaced = hook(argv, timeout, interrupt)
+            if replaced is not None:
+                return replaced
+        return reply
+
+    def between(self, first, last):
+        """The commands sent after `first` and before `last`."""
+        commands = self.commands()
+        return commands[commands.index(first) + 1:commands.index(last)]
+
+    def body(self, command, index=-1):
+        """What a call of `command` took on stdin after the token's line."""
+        data = self.bodies[command][index]
+        self.case.assertTrue(data.startswith(TOKEN_LINE))
+        return data[len(TOKEN_LINE):]
+
+
+def later(seconds, reply=None):
+    """A hook: the call takes `seconds` of the clock, then answers (`reply`, or its scripted answer)."""
+    def hook(argv, timeout, interrupt):
+        fake = hook.fake
+        fake.clock.now += seconds
+        return reply
+    return hook
+
+
+def lost(argv, timeout, interrupt):
+    """A hook: the call gets no answer within its network timeout."""
+    raise subprocess.TimeoutExpired(argv, timeout)
+
+
+def cancelled(argv, timeout, interrupt):
+    """A hook: `progon cancel` comes during the call, which the interrupt kills."""
+    os.kill(os.getpid(), signal.SIGTERM)
+    if interrupt is not None and interrupt():
+        raise Interrupted()
+
+
+def put_contents(body):
+    """(op, [(name, bytes)]) of a `source-put`'s stdin after the token."""
+    op, data = body.split(b"\n", 1)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        return op.decode(), [(m.name, tar.extractfile(m).read()) for m in tar]
+
+
+class SourceStoreRunTest(RunFlowCase):
+    """A run whose VM offers the source store (protocol §3 "Source store operations"), on the reference src/."""
+
+    def setUp(self):
+        super().setUp()
+        self.clock = TimedClock()
+
+    def run_with(self, fake, spec=None):
+        """A run in a run directory of its own, over the reference src/: a test may compare two runs."""
+        shutil.rmtree(self.run_dir)
+        self.run_dir.mkdir(parents=True)
+        make_tree(str(self.run_dir / "src"))
+        store.write_json(self.run_dir / "plan.json", PLAN)
+        store.write_json(self.run_dir / "run.json", SPEC)
+        return super().run_with(fake, spec)
+
+    def fake(self, replies, hooks=None):
+        fake = StoreFake(self.clock, replies, hooks)
+        fake.case = self
+        for hook in (hooks or {}).values():
+            hook.fake = fake
+        return fake
+
+    def upload_record(self):
+        return store.read_state(self.run_dir).get("upload")
+
+    def failed_stage(self, report):
+        stage = self.failed(report)
+        return stage["name"], stage["reason"]
+
+    # row 77
+    def test_a_server_with_the_store_takes_the_sources_without_upload(self):
+        fake = self.fake(store_replies())
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put"])
+        self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 0,
+                                                "sent_bytes": 0})
+
+    def test_the_switch_sends_only_upload_of_the_same_archive(self):  # row 77
+        fake = self.fake(store_replies())
+        with mock.patch.dict(os.environ, {"PROGON_NO_SOURCE_STORE": "1"}):
+            code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "upload"])
+        self.assertEqual(archive_members(fake.body("upload")), REFERENCE_MEMBERS)
+        self.assertEqual(self.upload_record(), {"via": "archive", "reason": "client_off"})
+
+    def test_a_survivable_failure_goes_on_with_upload_to_the_same_verdict(self):  # row 77
+        plain_code, plain = self.run_with(self.fake(default_replies()))
+        fake = self.fake(store_replies(**{"source-ask": fail("source_store_unavailable", 12)}))
+        code, report = self.run_with(fake)
+        self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
+        self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "upload"])
+        self.assertEqual(archive_members(fake.body("upload")), REFERENCE_MEMBERS)
+        self.assertEqual(self.upload_record(), {"via": "archive", "reason": "fallback",
+                                                "code": "source_store_unavailable"})
+
+    def test_a_fatal_code_fails_the_quota_stage_as_upload_would(self):  # row 77
+        plain_code, plain = self.run_with(self.fake(dict(default_replies(), upload=fail("grant_expired", 4))))
+        fake = self.fake(store_replies(**{"source-ask": fail("grant_expired", 4)}))
+        code, report = self.run_with(fake)
+        self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
+        name, reason = self.failed_stage(report)
+        self.assertEqual((name, self.failed_stage(plain)[0]), ("quota", "quota"))
+        self.assertIn("grant_expired", reason)
+        self.assertNotIn("upload", fake.commands())
+        self.assertNotIn("start", fake.commands())
+        self.assertIn("release", fake.commands())
+
+    # row 93
+    def test_the_archive_is_ready_before_the_first_ask_and_its_time_counts(self):
+        events, real = [], sources.prepare
+
+        def prepare(*arguments):
+            self.clock.now += 80  # the packing takes the clock's time before the first call is sent
+            prepared = real(*arguments)
+            events.append("source-ask" in self.current.commands())  # whether an ask went before it was ready
+            return prepared
+        for image_seconds, asked in ((700, True), (701, False)):  # 900 - 700 - 80 = 120 = 60 + 60; one second less
+            with self.subTest(image_seconds=image_seconds):
+                events.clear()
+                fake = self.current = self.fake(store_replies(), {"image": later(image_seconds)})
+                with mock.patch.object(orchestrate.sources, "prepare", prepare):
+                    code, _ = self.run_with(fake)
+                self.assertEqual(code, EXIT_GREEN)
+                self.assertEqual(events, [False])
+                if asked:
+                    self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put"])
+                else:
+                    self.assertEqual(fake.between("acquire", "start"), ["image", "upload"])
+                    self.assertEqual(self.upload_record()["code"], "activation_deadline")
+
+    def test_each_call_begins_only_with_its_timeout_and_60_s_left(self):  # row 93
+        missing = fail("source_missing", 4)
+        cases = [
+            # (label, replies, hooks, the commands between acquire and start)
+            ("first ask", {}, {"image": later(780)}, ["image", "source-ask", "source-put"]),
+            ("first ask, 1 s less", {}, {"image": later(781)}, ["image", "upload"]),
+            ("put", {}, {("source-ask", 1): later(540)}, ["image", "source-ask", "source-put"]),
+            ("put, 1 s less", {}, {("source-ask", 1): later(541)}, ["image", "source-ask", "upload"]),
+            ("second ask", {"source-put": [missing, store_replies()["source-put"]]},
+             {("source-put", 1): later(780)}, ["image", "source-ask", "source-put", "source-ask", "source-put"]),
+            ("second ask, 1 s less", {"source-put": [missing, store_replies()["source-put"]]},
+             {("source-put", 1): later(781)}, ["image", "source-ask", "source-put", "upload"]),
+            ("second put", {"source-put": [missing, store_replies()["source-put"]]},
+             {("source-ask", 2): later(540)}, ["image", "source-ask", "source-put", "source-ask", "source-put"]),
+            ("second put, 1 s less", {"source-put": [missing, store_replies()["source-put"]]},
+             {("source-ask", 2): later(541)}, ["image", "source-ask", "source-put", "source-ask", "upload"]),
+        ]
+        for label, replies, hooks, between in cases:
+            with self.subTest(label):
+                fake = self.fake(store_replies(**replies), hooks)
+                code, _ = self.run_with(fake)
+                self.assertEqual(code, EXIT_GREEN)
+                self.assertEqual(fake.between("acquire", "start"), between)
+                if between[-1] == "upload":
+                    self.assertEqual(self.upload_record()["code"], "activation_deadline")
+                    self.assertTrue(self.upload_entry_in_time(fake))
+
+    def test_the_check_after_a_lost_put_begins_only_with_its_time(self):  # row 93
+        for seconds, checked in ((780, True), (781, False)):
+            with self.subTest(seconds=seconds):
+                def put(argv, timeout, interrupt, seconds=seconds):
+                    self.clock.now += seconds
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                fake = self.fake(store_replies(**{"source-ask": [store_replies()["source-ask"], ok(
+                    action="published", files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
+                    activation_deadline="d")]}), {"source-put": put})
+                code, _ = self.run_with(fake)
+                self.assertEqual(code, EXIT_GREEN)
+                if checked:
+                    self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put",
+                                                                         "source-ask"])
+                else:
+                    self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put",
+                                                                         "upload"])
+                    self.assertEqual(self.upload_record(), {"via": "archive", "reason": "fallback",
+                                                            "code": "call_timeout"})
+
+    def upload_entry_in_time(self, fake):
+        """`upload` was sent at least 60 s before the deadline its last refreshing call gave (900 s from its
+        sending)."""
+        refreshing = [at for command, at in fake.sent[:[c for c, _ in fake.sent].index("upload")]
+                      if command in ("acquire", "image", "source-ask")]
+        upload = next(at for command, at in fake.sent if command == "upload")
+        return refreshing[-1] + 900 - upload >= 60
+
+    def test_the_deadline_counts_from_the_sending_of_the_last_refreshing_call(self):  # row 93
+        # the acquire answers 300 s after it was sent, the image 500 s after: from the acquire's sending 100 s would be
+        # left at the first ask (too little), from the image's 400 s
+        fake = self.fake(store_replies(), {"acquire": later(300), "image": later(500)})
+        self.assertEqual(self.run_with(fake)[0], EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put"])
+        # a long image step: 1000 s from its sending leave nothing, though 900 s would be left from its answer
+        fake = self.fake(store_replies(), {"image": later(1000)})
+        self.assertEqual(self.run_with(fake)[0], EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "upload"])
+        self.assertEqual(self.upload_record()["code"], "activation_deadline")
+
+    def test_a_grant_expired_by_the_first_call_fails_as_upload_does_today(self):  # row 93
+        plain_code, plain = self.run_with(self.fake(dict(default_replies(), upload=fail("grant_expired", 4))))
+        fake = self.fake(store_replies(upload=fail("grant_expired", 4)), {"image": later(1000)})
+        code, report = self.run_with(fake)
+        self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
+        self.assertEqual(self.failed_stage(report), self.failed_stage(plain))
+        self.assertEqual(fake.between("acquire", "release")[:2], ["image", "upload"])
+
+    # row 94
+    def test_a_lost_put_whose_check_finds_it_published_goes_on_without_upload(self):
+        published = ok(action="published", files=9, bytes=80, sent_files=1, sent_bytes=6, activation_seconds=900,
+                       activation_deadline="d")
+        need = ok(action="need", op=OP, need=[sha256(b"alpha\n")], need_bytes=6, activation_seconds=900,
+                  activation_deadline="d")
+        fake = self.fake(store_replies(**{"source-ask": [need, published]}), {"source-put": lost})
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put", "source-ask"])
+        self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 1,
+                                                "sent_bytes": 6})
+
+    def test_after_both_answers_lost_and_a_failed_upload_the_way_comes_from_diagnostics(self):  # row 94
+        refused = fail("internal_error", 1)
+        diagnostics_with = ok(events=[], refusal_digest={"groups": [], "dropped": 0},
+                              uploaded={"via": "source_store", "files": 9, "bytes": 80})
+        diagnostics_without = default_replies()["diagnostics"]
+        for label, diagnostics, via in (("named", diagnostics_with, "source_store"),
+                                        ("no field", diagnostics_without, "unknown"),
+                                        ("no answer", (255, b"", b"ssh: connect to host h1 port 22: timed out"),
+                                         "unknown")):
+            with self.subTest(label):
+                plain_code, plain = self.run_with(self.fake(dict(default_replies(), upload=refused)))
+                fake = self.fake(store_replies(upload=refused, diagnostics=diagnostics),
+                                 {"source-put": lost, ("source-ask", 2): lost})
+                code, report = self.run_with(fake)
+                self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
+                self.assertEqual(self.failed_stage(report)[0], self.failed_stage(plain)[0])
+                self.assertIn("internal_error", self.failed_stage(report)[1])
+                after = fake.commands()[fake.commands().index("acquire") + 1:]
+                self.assertEqual(after[:6], ["image", "source-ask", "source-put", "source-ask", "upload",
+                                             "diagnostics"])
+                self.assertEqual(self.upload_record(), {"via": via})
+
+    # row 97
+    def test_a_miss_takes_exactly_the_ask_and_upload(self):
+        fake = self.fake(store_replies(**{"source-ask": ok(action="archive", reason="miss", activation_seconds=900,
+                                                          activation_deadline="d")}))
+        code, _ = self.run_with(fake, dict(SPEC, prepare_image=False))
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["source-ask", "upload"])
+        import gzip
+        manifest = json.loads(gzip.decompress(fake.body("source-ask")))
+        self.assertEqual([entry.get("p") or os.fsdecode(base64.b64decode(entry["pb"])) for entry in manifest["entries"]],
+                         [os.fsdecode(path) for path, _, _, _ in TREE])
+        self.assertEqual(archive_members(fake.body("upload")), REFERENCE_MEMBERS)
+        self.assertEqual(self.upload_record(), {"via": "archive", "reason": "miss"})
+
+    # row 100
+    def test_an_interrupt_during_either_call_cancels_without_upload(self):
+        need = ok(action="need", op=OP, need=[sha256(b"alpha\n")], need_bytes=6, activation_seconds=900,
+                  activation_deadline="d")
+        for command in ("source-ask", "source-put"):
+            with self.subTest(command):
+                fake = self.fake(store_replies(**{"source-ask": need}), {command: cancelled})
+                code, report = self.run_with(fake)
+                self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+                self.assertNotIn("upload", fake.commands())
+                self.assertNotIn("start", fake.commands())
+                self.assertIn("release", fake.commands())
+
+    # row 101
+    def test_a_second_pair_after_a_missing_content_publishes_with_its_own_counts(self):
+        for code in ("source_missing", "source_mismatch"):
+            with self.subTest(code):
+                first = ok(action="need", op=OP, need=[sha256(b"alpha\n")], need_bytes=6, activation_seconds=900,
+                           activation_deadline="d")
+                second = ok(action="need", op="fedcba9876543210", need=[sha256(b"alpha\n"), sha256(b"x = 1\n")],
+                            need_bytes=12, activation_seconds=900, activation_deadline="d")
+                done = ok(files=9, bytes=80, sent_files=2, sent_bytes=12, activation_seconds=900,
+                          activation_deadline="d")
+                fake = self.fake(store_replies(**{"source-ask": [first, second],
+                                                  "source-put": [fail(code, 4), done]}))
+                result, report = self.run_with(fake)
+                self.assertEqual(result, EXIT_GREEN)
+                self.assertNotIn("upload", fake.commands())
+                puts = [put_contents(fake.body("source-put", index)) for index in (0, 1)]
+                self.assertEqual(puts, [(OP, [(sha256(b"alpha\n"), b"alpha\n")]),
+                                        ("fedcba9876543210", [(sha256(b"alpha\n"), b"alpha\n"),
+                                                              (sha256(b"x = 1\n"), b"x = 1\n")])])
+                second_put = puts[1][1]
+                self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9,
+                                                        "sent_files": len(second_put),
+                                                        "sent_bytes": sum(len(data) for _, data in second_put)})
 
 
 if __name__ == "__main__":
