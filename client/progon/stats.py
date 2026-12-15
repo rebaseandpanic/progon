@@ -150,6 +150,35 @@ def _repositories(document):
     return value if _projects(value, "repository") else {"items": [], "rest": 0, "truncated": False}
 
 
+def _name_of(row, key):
+    return isinstance(row, dict) and (row.get(key) is None or isinstance(row.get(key), str))
+
+
+def _counts(value):
+    return isinstance(value, dict) and all(isinstance(name, str) and _count(count) for name, count in value.items())
+
+
+def _verdict_row(row, key):
+    return _name_of(row, key) and all(
+        isinstance(row.get(side), dict) and _counts(row[side].get("verdicts", {}))
+        and _counts(row[side].get("other_labels", {})) and _count(row[side].get("no_outcome", 0))
+        for side in ("started", "not_started"))
+
+
+def _expired_row(row, key):
+    return _name_of(row, key) and _count(row.get("activation", 0)) and _count(row.get("lease", 0))
+
+
+def _usage_row(row, key):
+    return _name_of(row, key) and _number(row.get("cpu_hours", 0)) and _number(row.get("gib_hours", 0))
+
+
+def _optional_rows(rows, check, key):
+    """The rows of an optional part of a full document (one an older server does not send): all of them when each is
+    well formed, else none, so the rest of the answer stands."""
+    return rows if isinstance(rows, list) and all(check(row, key) for row in rows) else []
+
+
 def valid_document(document):
     """Whether `document` holds every part of the `stats` skeleton of format 1 (protocol §3): a VM's answer without
     one is no answer, and nothing of it is taken. Fields it does not know are allowed."""
@@ -429,7 +458,19 @@ def _you_line(total, base):
     others = confirmed - sum(count for _, count in ranked)
     if others > 0:
         shares.append("others %s%s" % (approximate, percent(others, confirmed)))
-    return line + "; top projects (of %d confirmed): %s" % (confirmed, ", ".join(shares))
+    line += "; top projects (of %d confirmed): %s" % (confirmed, ", ".join(shares))
+    repositories = total["repositories"]
+    named = sum(repositories["counts"].values()) + repositories["rest"]
+    if not named:  # none from an older server or client: the line stays as it was
+        return line
+    # shares of the confirmed grants, as in --full: a grant that names no repository is in none of them
+    approximate = "~" if repositories["truncated"] else ""
+    ranked = sorted(repositories["counts"].items(), key=lambda item: (-item[1], item[0]))[:2]
+    shares = ["%s %s%s" % (name, approximate, percent(count, confirmed)) for name, count in ranked]
+    others = named - sum(count for _, count in ranked)
+    if others > 0:
+        shares.append("others %s%s" % (approximate, percent(others, confirmed)))
+    return line + "; top repositories: " + ", ".join(shares)
 
 
 
@@ -490,12 +531,14 @@ def aggregates(valid):
         for row in document.get("days") or ():
             days[row["day"]] = days.get(row["day"], 0) + row["grants"]
         for rows, table, key in ((document.get("verdicts_by_project"), by_project, "project"),
-                                 (document.get("verdicts_by_repository"), by_repository, "repository"),
+                                 (_optional_rows(document.get("verdicts_by_repository"), _verdict_row,
+                                                 "repository"), by_repository, "repository"),
                                  (document.get("verdicts_by_kind"), by_kind, "run_kind")):
             for row in rows or ():
                 _add_cells(table.setdefault(row.get(key), {}), row)
         for rows, table, key in ((document.get("expired_by_project"), expired_project, "project"),
-                                 (document.get("expired_by_repository"), expired_repository, "repository"),
+                                 (_optional_rows(document.get("expired_by_repository"), _expired_row,
+                                                 "repository"), expired_repository, "repository"),
                                  (document.get("expired_by_kind"), expired_kind, "run_kind")):
             for row in rows or ():
                 counts = table.setdefault(row.get(key), {"activation": 0, "lease": 0})
@@ -504,7 +547,8 @@ def aggregates(valid):
         usage = document.get("usage") or {}
         for rows, table, key in ((usage.get("by_base"), by_base, ("base", "belonging")),
                                  (usage.get("by_project"), use_project, ("project",)),
-                                 (usage.get("by_repository"), use_repository, ("repository",)),
+                                 (_optional_rows(usage.get("by_repository"), _usage_row, "repository"),
+                                  use_repository, ("repository",)),
                                  (usage.get("by_kind"), use_kind, ("run_kind",))):
             for row in rows or ():
                 name = tuple(row.get(part) for part in key)

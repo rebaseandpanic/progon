@@ -115,8 +115,10 @@ What the pool of VMs did in a window: every VM asked at once, each within 15 s.
   --since P   the window's start: <N>h, <N>d or <N>w ago (N from 1), or YYYY-MM-DD (that day's start in UTC);
               default 7d
   (none)      at most 6 lines: runs and each VM's share, waits, verdict shares, yours (your base: run.owner or
-              PROGON_OWNER, else user@host) and the marks of VMs that gave no answer or a partial one
-  --full      every VM's answer, capacity and peaks, the aggregates by project, kind and base, a line per grant
+              PROGON_OWNER, else user@host; your top projects and repositories) and the marks of VMs that gave
+              no answer or a partial one
+  --full      every VM's answer, capacity and peaks, the aggregates by project, repository, kind and base, a line
+              per grant with its project and repository (the origin of a run's first source, without credentials)
   --json      the same as one JSON object (format 1); wins over --full
 Exit codes: 0 with at least one VM's answer, 2 with none (the marks on stderr; --json still prints its object),
 64 usage.""",

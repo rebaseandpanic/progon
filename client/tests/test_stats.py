@@ -500,6 +500,23 @@ class ShortOutputTest(unittest.TestCase):
         you = stats.short_lines(polls, "7d", "team")[1][3]
         self.assertTrue(you.endswith("; top projects (of 103 confirmed): a ~42%, others ~58%"), you)
 
+    def test_your_repositories_follow_the_projects_as_shares_of_the_confirmed_grants_and_an_older_vm_adds_none(self):
+        one, two = "https://git.example.org/one.git", "git.example.org:team/two.git"
+        polls = [answer("vm1", ended=10, mine=mine(10), projects=projects([("demo", 10)]),
+                        repositories={"items": [{"repository": one, "grants": 5}, {"repository": two, "grants": 3},
+                                                {"repository": "c", "grants": 1}], "rest": 0, "truncated": False}),
+                 answer("vm2", ended=10, mine=mine(10), projects=projects([("demo", 10)]))]  # a server before them
+        you = stats.short_lines(polls, "7d", "team")[1][3]
+        self.assertEqual(you, "you (team): 20 runs 100%, 0 cpu·h; top projects (of 20 confirmed): demo 100%; "
+                              + "top repositories: %s 25%%, %s 15%%, others 5%%" % (one, two))
+        cut = {"items": [{"repository": one, "grants": 4}], "rest": 6, "truncated": True}
+        you = stats.short_lines([answer("vm1", ended=10, mine=mine(10), projects=projects([("demo", 10)]),
+                                        repositories=cut)], "7d", "team")[1][3]
+        self.assertTrue(you.endswith("; top repositories: %s ~40%%, others ~60%%" % one), you)
+        self.assertEqual(len(stats.short_lines(polls, "7d", "team")[1]), 4)
+        you = stats.short_lines([polls[1]], "7d", "team")[1][3]
+        self.assertEqual(you, "you (team): 10 runs 100%, 0 cpu·h; top projects (of 10 confirmed): demo 100%")
+
     def test_without_a_confirmed_grant_there_is_no_tail_and_an_inferred_project_is_never_named(self):
         you = stats.short_lines([answer("vm1", ended=10, mine=mine(0, 5, 0.3))], "7d", "team")[1][3]
         self.assertEqual(you, "you (team): 5 runs 50%, 0.3 cpu·h")
@@ -979,7 +996,8 @@ class FullAndJsonTest(unittest.TestCase):
             "pool 7d: 5 runs  vm1 60% vm2 40%  now: 1 running",
             "wait: p50 2s p95 2s | prep p50 3s | run p50 10s",
             "verdicts: INFRA 25% TIMEOUT 0% CANCELLED 0% OOM 20% expired 20% (no verdict: 20%)",
-            "you (team): 5 runs 100%, 0.3 cpu·h; top projects (of 5 confirmed): gamma 60%, alpha 20%, others 20%",
+            "you (team): 5 runs 100%, 0.3 cpu·h; top projects (of 5 confirmed): gamma 60%, alpha 20%, others 20%; "
+            + "top repositories: %s 40%%" % BETA,
             "wait for quota: 20 measured, p50 2s, p95 2s, max 50s",
             "your repositories (of 5 confirmed): %s 40%%" % BETA,
             "grants a day: 2026-12-02 3, 2026-12-03 1",
@@ -1029,6 +1047,26 @@ class FullAndJsonTest(unittest.TestCase):
             "container ended 2026-12-01T10:02:00Z ended 2026-12-04T00:00:00Z end released exit 0 oom no "
             "cleanup pending no verdict WEIRD waited 59s tests -/-/-/4",
         ])
+
+    def test_a_malformed_repository_part_of_a_full_answer_is_left_out_and_the_rest_stands(self):
+        good = full_document(
+            verdicts_by_repository=[{"repository": "r", "started": cell(infra=1), "not_started": cell()}],
+            expired_by_repository=[{"repository": "r", "activation": 0, "lease": 1}],
+            usage={"by_base": [], "by_project": [], "by_kind": [],
+                   "by_repository": [{"repository": "r", "cpu_hours": 1, "gib_hours": 2}]})
+        for part, broken in (("verdicts_by_repository", [None]), ("verdicts_by_repository", [{"repository": 1}]),
+                             ("expired_by_repository", [{"repository": "x", "lease": "1"}]),
+                             ("usage", {"by_base": [], "by_project": [], "by_kind": [], "by_repository": [7]})):
+            with self.subTest(part=part, broken=broken):
+                polls = [stats.Poll("vm1", stats.VALID, document=full_document(**{part: broken})),
+                         stats.Poll("vm2", stats.VALID, document=good)]
+                total = stats.aggregates(polls)
+                self.assertEqual([row["repository"] for row in total["verdicts_by_repository"]], ["r"])
+                self.assertEqual(total["expired_by_repository"], [{"repository": "r", "activation": 0, "lease": 1}])
+                self.assertEqual(total["usage"]["by_repository"], [{"repository": "r", "cpu_hours": 1, "gib_hours": 2}])
+                code, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+                self.assertEqual(code, 0)
+                self.assertIn("usage by repository: r 1 cpu·h 2 GiB·h", out)
 
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]

@@ -9,7 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - A run's grant names the repository its sources come from: the URL of the remote `origin` of the project's repository without its userinfo (user, password, token), query or fragment, else (a local origin or none) the name of its top-level directory, never a path; it goes with `acquire --repository` only to a VM whose `status` names `repository` in `features`, so an older server is asked as before. (progon-310)
-- `progon stats --full` shows your repositories, verdicts, expiries and usage by repository, and the repository of each grant; `--json` has the same (`mine.repositories`, `verdicts_by_repository`, `expired_by_repository`, `usage.by_repository`); a VM that does not report repositories counts as none. (progon-310)
+- `progon stats` names your top repositories after your top projects; `--full` shows your repositories, verdicts, expiries and usage by repository, and the repository of each grant; `--json` has the same (`mine.repositories`, `verdicts_by_repository`, `expired_by_repository`, `usage.by_repository`); a VM that does not report repositories counts as none. (progon-310)
 - The configuration guide says how to put the agent and the machine into the run owner with `run.owner` and `run.owner_env`, so the holder of a grant can be told on the VM. (progon-310)
 
 ### 0.26.0 - 2026-12-15

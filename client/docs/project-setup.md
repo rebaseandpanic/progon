@@ -546,8 +546,10 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   full for the run, estimated once its snapshot is made, refuses it before a grant is requested (`progon help
   configuration`, "Run cache");
 - `progon stats [--full] [--json] [--since P]`: what the pool of VMs did in a window (`<N>h`, `<N>d`, `<N>w` or
-  `YYYY-MM-DD`, default `7d`), at most 6 lines; `stats` is a command, so a profile cannot be named
-  `stats.toml` (rename it);
+  `YYYY-MM-DD`, default `7d`), at most 6 lines with your top projects and repositories; `--full` adds the
+  aggregates by project, repository, kind and base and a line per grant (a grant names the `origin` of the
+  profile's first source without credentials, or its directory); `stats` is a command, so a profile cannot be
+  named `stats.toml` (rename it);
 - `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
   older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,
   which prints the `progon update` hint instead).
