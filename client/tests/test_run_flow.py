@@ -3860,6 +3860,24 @@ class SourceStoreRunTest(RunFlowCase):
         self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask", "source-put"])
         self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 0,
                                                 "sent_bytes": 0})
+        # the run's call log has each call of the way, as of every other command
+        calls = [line.split(" ", 1)[1] for line in (self.run_dir / CALLS_LOG).read_text().splitlines()]
+        self.assertIn("vm1 source-ask: ok", calls)
+        self.assertIn("vm1 source-put: ok", calls)
+
+    def test_the_calls_of_the_way_take_the_runs_interrupt(self):
+        given = {}
+
+        def keep(argv, timeout, interrupt):
+            given[argv[2]] = interrupt
+        fake = self.fake(store_replies(), hooks={"source-ask": keep, "source-put": keep})
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(sorted(given), ["source-ask", "source-put"])
+        for command, interrupt in given.items():
+            with self.subTest(command):
+                self.assertTrue(callable(interrupt))
+                self.assertFalse(interrupt())  # no cancel came: the run's own, which a SIGTERM sets
 
     def test_the_switch_sends_only_upload_of_the_same_archive(self):
         fake = self.fake(store_replies())
