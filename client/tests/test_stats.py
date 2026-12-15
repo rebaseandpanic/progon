@@ -727,8 +727,7 @@ RICH_A = full_document(
         {"project": None, "started": cell(no_outcome=1), "not_started": cell()}],
     verdicts_by_repository=[
         {"repository": BETA, "started": cell(infra=1, other_labels={"WEIRD": 1}), "not_started": cell()},
-        {"repository": None, "started": cell(no_outcome=1),
-         "not_started": {"verdicts": verdicts(), "other_labels": {"WEIRD": 1}}}],
+        {"repository": None, "started": cell(no_outcome=1), "not_started": cell(other_labels={"WEIRD": 1})}],
     verdicts_by_kind=[{"run_kind": "unit", "started": cell(infra=1, other=1, no_outcome=1, other_labels={"WEIRD": 1}),
                        "not_started": cell()}],
     expired_by_project=[{"project": "beta", "activation": 1, "lease": 0}],
@@ -1056,6 +1055,11 @@ class FullAndJsonTest(unittest.TestCase):
                    "by_repository": [{"repository": "r", "cpu_hours": 1, "gib_hours": 2}]})
         for part, broken in (("verdicts_by_repository", [None]), ("verdicts_by_repository", [{"repository": 1}]),
                              ("expired_by_repository", [{"repository": "x", "lease": "1"}]),
+                             ("expired_by_repository", [{"lease": 4}]),  # no name is not the null name
+                             ("expired_by_repository", [{"repository": None, "lease": 4}]),
+                             ("verdicts_by_repository", [{"repository": "x", "started": {}, "not_started": cell()}]),
+                             ("usage", {"by_base": [], "by_project": [], "by_kind": [],
+                                        "by_repository": [{"repository": None}]}),
                              ("usage", {"by_base": [], "by_project": [], "by_kind": [], "by_repository": [7]})):
             with self.subTest(part=part, broken=broken):
                 polls = [stats.Poll("vm1", stats.VALID, document=full_document(**{part: broken})),

@@ -151,7 +151,7 @@ def _repositories(document):
 
 
 def _name_of(row, key):
-    return isinstance(row, dict) and (row.get(key) is None or isinstance(row.get(key), str))
+    return isinstance(row, dict) and key in row and (row[key] is None or isinstance(row[key], str))
 
 
 def _counts(value):
@@ -160,17 +160,17 @@ def _counts(value):
 
 def _verdict_row(row, key):
     return _name_of(row, key) and all(
-        isinstance(row.get(side), dict) and _counts(row[side].get("verdicts", {}))
-        and _counts(row[side].get("other_labels", {})) and _count(row[side].get("no_outcome", 0))
+        isinstance(row.get(side), dict) and _counts(row[side].get("verdicts"))
+        and _counts(row[side].get("other_labels")) and _count(row[side].get("no_outcome"))
         for side in ("started", "not_started"))
 
 
 def _expired_row(row, key):
-    return _name_of(row, key) and _count(row.get("activation", 0)) and _count(row.get("lease", 0))
+    return _name_of(row, key) and _count(row.get("activation")) and _count(row.get("lease"))
 
 
 def _usage_row(row, key):
-    return _name_of(row, key) and _number(row.get("cpu_hours", 0)) and _number(row.get("gib_hours", 0))
+    return _name_of(row, key) and _number(row.get("cpu_hours")) and _number(row.get("gib_hours"))
 
 
 def _optional_rows(rows, check, key):
