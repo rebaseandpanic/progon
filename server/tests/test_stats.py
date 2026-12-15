@@ -13,7 +13,7 @@ import unittest
 from progon_server import admission, config, history, stats, store
 from progon_server.errors import ProgonError
 
-from tests.support import Site, failing_open
+from tests.support import SERVER_TOML, Site, failing_open
 
 DAY = 86400
 GID = "%032x"
@@ -908,6 +908,8 @@ class WeekArgumentsTest(unittest.TestCase):
                 code, document, _ = site.call("stats", *arguments)
                 self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
                                  (2, "invalid_arguments", "week"))
+                self.assertIsInstance(document["error"]["message"], str)
+                self.assertTrue(document["error"]["message"])
 
     def test_the_answer_is_the_week_alone_and_the_feature_is_named(self):
         site = StatsSite(self)
@@ -930,6 +932,12 @@ class WeekCpuHoursTest(unittest.TestCase):
     holding cut by the window; a live grant to the server's now (US-5, the example of the spec)."""
 
     def test_the_days_and_the_top_window_of_the_example(self):
+        zone = os.environ.get("TZ")  # the days are UTC days whatever the process's zone
+        self.addCleanup(time.tzset)
+        self.addCleanup(lambda: os.environ.__setitem__("TZ", zone) if zone is not None
+                        else os.environ.pop("TZ", None))
+        os.environ["TZ"] = "Asia/Tokyo"
+        time.tzset()
         site = StatsSite(self)
         site.spawned = []
         site.meta("2026-11-01T00:00:00Z", ["2026-12"])
@@ -962,6 +970,30 @@ class WeekCpuHoursTest(unittest.TestCase):
             "since": "2026-12-08T12:07:00Z", "until": "2026-12-15T12:07:00Z",
             "projects": [{"project": "demo", "cpu_hours": 10.0}, {"project": "other", "cpu_hours": 6.0}],
             "coverage": FULL_COVERAGE})
+
+    def test_the_top_window_ranks_by_cpu_hours_then_name_and_leaves_out_what_held_nothing_in_it(self):
+        site = StatsSite(self)  # now 2027-01-15T08:00Z: the top window starts at 2027-01-08T08:00Z
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [
+            grant_line(GID % 1, project="early", cpu=1, acquired_at="2027-01-06T00:00:00Z",
+                       ended_at="2027-01-06T01:00:00Z"),  # before the window: in its day, not in the top
+            grant_line(GID % 2, project="zeta", cpu=1, acquired_at="2027-01-09T00:00:00Z",
+                       ended_at="2027-01-09T01:00:00Z"),
+            grant_line(GID % 3, project="alpha", cpu=1, acquired_at="2027-01-09T02:00:00Z",
+                       ended_at="2027-01-09T03:00:00Z"),
+            grant_line(GID % 4, project="omega", cpu=2, acquired_at="2027-01-12T04:00:00Z",
+                       ended_at="2027-01-12T05:00:00Z"),
+            grant_line(GID % 5, project="tiny", cpu=1, acquired_at="2027-01-12T06:00:00Z",
+                       ended_at="2027-01-12T06:00:01Z"),  # one second: 1/3600 CPU·h, to 6 decimals
+        ])
+        ranked = [{"project": "omega", "cpu_hours": 2.0}, {"project": "alpha", "cpu_hours": 1.0},
+                  {"project": "zeta", "cpu_hours": 1.0}, {"project": "tiny", "cpu_hours": 0.000278}]
+        document = week(site, "2027-01-05")
+        self.assertEqual(document["top"]["projects"], ranked)
+        self.assertEqual(day_of(document, "2027-01-06")["cpu_hours"], 1.0)
+        self.assertEqual(day_of(document, "2027-01-12")["cpu_hours"], 2.000278)
+        # a week whose first day is after the window's start: the top window is the same 7 × 24 h before now
+        self.assertEqual(week(site, "2027-01-10")["top"]["projects"], ranked)
 
 
 class WeekHoldingTest(unittest.TestCase):
@@ -1099,6 +1131,49 @@ class WeekCoverageTest(unittest.TestCase):
         self.assertEqual(days, {day: marked for day in days})  # every window of the months read, December's too
         self.assertEqual(len(days), 8)
         self.assertEqual(top, marked)
+
+        # a week across two months: a month's mark falls on its own days only
+        october = ["2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31"]
+        november = ["2026-11-01", "2026-11-02", "2026-11-03", "2026-11-04"]
+        months = ["2026-10", "2026-11", "2026-12", "2027-01"]
+        for left_out, marked_days, other_days in (("2026-11", november, october), ("2026-10", october, november)):
+            with self.subTest(missing=left_out):
+                site = StatsSite(self)
+                site.meta("2026-10-01T00:00:00Z", months)
+                for month in months:
+                    if month != left_out:
+                        site.write_month(month, [])
+                days, _ = self.states(week(site, "2026-10-28"))
+                self.assertEqual(days, dict({day: full for day in other_days},
+                                            **{day: ("partial", ["history_month_missing"]) for day in marked_days}))
+        with self.subTest(skipped="2027-01"):
+            site = StatsSite(self)
+            site.meta("2026-10-01T00:00:00Z", months)
+            for month in months:
+                site.write_month(month, [], raw=b"{broken\n" if month == "2027-01" else b"")
+            days, _ = self.states(week(site, "2026-10-28"))
+            self.assertEqual(days, {day: ("partial", ["skipped_lines"]) for day in october + november})
+
+        # history_months 6: the pass reads the history from 2026-07-01 on; June's days come from the records alone
+        site = StatsSite(self, toml=SERVER_TOML.replace("retention_days = 7", "retention_days = 400"))
+        site.meta("2026-12-01T00:00:00Z", ["2026-12", "2027-01"])
+        site.write_month("2026-12", [])
+        site.write_month("2027-01", [], raw=b"{broken\n")
+        days, _ = self.states(week(site, "2026-06-28"))
+        self.assertEqual(days, dict({day: full for day in ("2026-06-28", "2026-06-29", "2026-06-30")},
+                                    **{"2026-07-0%d" % index: ("partial", ["skipped_lines"]) for index in range(1, 6)}))
+
+        at_midnight = StatsSite(self)  # now is the start of a day: that day is after now, unknown
+        at_midnight.clock.now = at("2027-01-15T00:00:00Z")
+        today = day_of(week(at_midnight, "2027-01-08"), "2027-01-15")
+        self.assertEqual((today["coverage"], today["cpu_hours"]), ({"state": "none", "reasons": ["after_now"]}, None))
+
+        enabled = StatsSite(self)  # the history starts at 2027-01-07T00:00Z, before the records' 2027-01-08T08:00Z
+        enabled.meta("2027-01-07T00:00:00Z", ["2027-01"])
+        enabled.write_month("2027-01", [])
+        before = day_of(week(enabled, "2027-01-05"), "2027-01-06")  # its window ends where the data start
+        self.assertEqual((before["coverage"], before["cpu_hours"]),
+                         ({"state": "none", "reasons": ["before_data"]}, None))
 
 
 class WeekSizeTest(unittest.TestCase):
