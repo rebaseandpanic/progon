@@ -248,7 +248,7 @@ class PortionTest(FillCase):
         self.assertEqual(set(self.objects()), {sha(b"")})
 
     def test_a_portion_used_up_takes_the_next_one(self):  # row 88
-        for label, portion, files in (("bytes", (3 * MIB, 1024), [os.urandom(MIB) for _ in range(5)]),
+        for label, portion, files in (("bytes", (3 * MIB, 1024), [bytes([n]) * MIB for n in range(5)]),
                                       ("inodes", (64 * MIB, 4), [b"%d\n" % n for n in range(10)])):
             with self.subTest(label):
                 self.setUp()
@@ -258,8 +258,9 @@ class PortionTest(FillCase):
                 with mock.patch.object(sourceops, "FILL_PORTION_BYTES", portion[0]), \
                         mock.patch.object(sourceops, "FILL_PORTION_INODES", portion[1]), patches[0], patches[1]:
                     self.site.ok(self.upload_tree(entries))
-                # the store starts empty: each file makes its directory `objects/<2 hex>/` too (the small files have
-                # a prefix each; two of the large ones sharing one leaves the count of portions as it is)
+                # the store starts empty: each file makes its directory `objects/<2 hex>/` too (the contents of
+                # both cases have a prefix of the sha256 each)
+                self.assertEqual(len({sha(data)[:2] for data in files}), len(files))
                 per_file = [one + other for one, other in zip(sourceroom.file_need(len(files[0])),
                                                               sourceroom.directory_need())]
                 per_portion = min(portion[0] // per_file[0], portion[1] // per_file[1])
