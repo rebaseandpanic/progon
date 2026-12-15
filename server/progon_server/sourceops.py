@@ -357,22 +357,26 @@ def _receive(ctx, gid, name, op, stream, need):
     """Receive the contents `need` ({sha: size}) from the gzip tar on `stream`, each member named by its sha256, into
     the store, pinned by the operation; (files, bytes) received. An empty input sends nothing. A member not in
     `need`, one sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content
-    of `need` not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`."""
+    of `need` not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`. The writes
+    are reserved a portion at a time (Portions), never more ahead than what is still to come."""
     received = set()
     first = stream.read(1)
+    portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES))
+    ahead = [sum(_received_need(size)[0] for size in need.values()), len(need)]
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
             sourcestore.incoming_begin(ctx, name, op)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
-        with archive or contextlib.nullcontext([]) as members:
+        with portions, archive or contextlib.nullcontext([]) as members:
             for member in members:
                 sha = member.name
                 if sha not in need or sha in received or not member.isfile() or member.size != need[sha]:
                     raise ProgonError(sourcestore.MISMATCH, "the member was not asked for as it is",
                                       {"member": sha[:80]})
-                need_bytes, need_inodes = sourceroom.file_need(member.size)
-                with sourceroom.reserve_write(ctx, gid, op, need_bytes + sourceroom.pins_need(1)[0], need_inodes):
-                    sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True)
+                need_bytes, need_inodes = _received_need(member.size)
+                portions.take(need_bytes, need_inodes, ahead)
+                ahead[0], ahead[1] = ahead[0] - need_bytes, ahead[1] - need_inodes
+                sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True)
                 received.add(sha)
     except (tarfile.TarError, EOFError, zlib.error) as exc:
         raise ProgonError(sourcestore.MISMATCH, "the contents cannot be read: %s" % exc) from None
@@ -384,6 +388,58 @@ def _receive(ctx, gid, name, op, stream, need):
         raise ProgonError(sourcestore.MISSING, "contents asked for were not sent",
                           {"sha256": absent[0], "missing": len(absent)})
     return len(received), sum(need[sha] for sha in received)
+
+
+def _received_need(size):
+    """(bytes, inodes) a received content of `size` bytes takes in the store: the file and its pin."""
+    need_bytes, need_inodes = sourceroom.file_need(size)
+    return need_bytes + sourceroom.pins_need(1)[0], need_inodes
+
+
+RECEIVE_PORTION_BYTES = 64 * 1024 * 1024  # what one reservation of `source-put` claims ahead at most
+RECEIVE_PORTION_INODES = 1024
+
+
+class Portions:
+    """The reservations of a run of writes into the store by operation `op` of grant `gid`, one portion at a time: a
+    write is taken from the portion held while it has room left, else that portion ends and the next is reserved
+    (sourceroom.reserve_write), claiming the write and what comes after it up to `size` (bytes, inodes), and no more
+    than `ahead` (bytes, inodes still to come, the write's own included) when the caller knows it. So the
+    ledger is read once a portion, not once a write, and each write is reserved before it is made. Refused is raised
+    as reserve_write raises it. A context manager: its end releases the portion held."""
+
+    def __init__(self, ctx, gid, op, size):
+        self.ctx, self.gid, self.op, self.size = ctx, gid, op, size
+        self.held = None  # the reservation now held (an ExitStack)
+        self.left = (0, 0)
+
+    def take(self, need_bytes, need_inodes, ahead=None):
+        if self.held is not None and self.left[0] >= need_bytes and self.left[1] >= need_inodes:
+            self.left = (self.left[0] - need_bytes, self.left[1] - need_inodes)
+            return
+        self.close()
+        want_bytes, want_inodes = self.size
+        if ahead is not None:
+            want_bytes, want_inodes = min(want_bytes, ahead[0]), min(want_inodes, ahead[1])
+        claim = (max(want_bytes, need_bytes), max(want_inodes, need_inodes))
+        held = contextlib.ExitStack()
+        held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim))
+        self.held, self.left = held, (claim[0] - need_bytes, claim[1] - need_inodes)
+
+    def close(self):
+        """End the portion held, if any; its record that cannot be removed is a dead write's once this process
+        ends."""
+        if self.held is not None:
+            held, self.held, self.left = self.held, None, (0, 0)
+            with contextlib.suppress(OSError, ProgonError):
+                held.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
 
 
 class _Prefixed:
@@ -463,8 +519,7 @@ class Fill:
         self.extra = 0.0  # seconds the copy took during the unpacking
         self.unpacking = None  # when the unpacking began (Context.monotonic)
         self.skipped_files = self.skipped_bytes = 0
-        self.portion = None  # the reservation now held (an ExitStack) and what is left of it
-        self.left = (0, 0)
+        self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES))
 
     def begin(self):
         """Make the store when it is absent and record the fill; on a refusal the fill is stopped, nothing raised."""
@@ -500,12 +555,7 @@ class Fill:
         self._release()
 
     def _release(self):
-        if self.portion is not None:
-            portion, self.portion, self.left = self.portion, None, (0, 0)
-            try:
-                portion.close()
-            except (OSError, ProgonError):
-                pass  # its record is a dead write's once this process ends
+        self.portions.close()
 
     def in_time(self):
         """Whether the work the fill added (`setup` and the copy) is still within its time: at most
@@ -518,18 +568,6 @@ class Fill:
             if self.setup + self.extra > max(FILL_FLOOR_SECONDS, FILL_SHARE * unpacked) or late:
                 self.stop("time")
         return self.code is None
-
-    def _reserve(self, size):
-        need_bytes, need_inodes = sourceroom.file_need(size)
-        if self.left[0] >= need_bytes and self.left[1] >= need_inodes:
-            self.left = (self.left[0] - need_bytes, self.left[1] - need_inodes)
-            return
-        self._release()
-        portion = contextlib.ExitStack()
-        claim = (max(FILL_PORTION_BYTES, need_bytes), max(FILL_PORTION_INODES, need_inodes))
-        portion.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim))
-        self.portion = portion
-        self.left = (claim[0] - need_bytes, claim[1] - need_inodes)
 
     def offer(self, path, sha, size):
         """A file written whole into the staging tree at `path`, of content `sha` and `size` bytes: used when the store
@@ -555,7 +593,7 @@ class Fill:
     def _copy(self, path, sha, size):
         """Copy the staging file into a temporary file of the fill and link it into `objects/`: the temporary file is
         removed on any failure, its descriptor closed once."""
-        self._reserve(size)
+        self.portions.take(*sourceroom.file_need(size))
         fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op)
         try:
             try:

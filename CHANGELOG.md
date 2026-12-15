@@ -371,6 +371,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - A write into the source store reads the records of the open grants only, not every grant the root keeps: a reservation took a read of each record of the root's history, so `source-put` took about 0.2 s per received file on a root with a few thousand grants. (progon-321)
+- `source-put` reserves the files it receives a portion at a time (up to 64 MiB and 1024 inodes, never more than the rest it was asked for), as the fill of `upload` does, not one reservation with its fsynced record per file. (progon-321)
 
 ### 0.15.0 - 2026-12-15
 

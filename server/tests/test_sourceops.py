@@ -1460,6 +1460,35 @@ class WriteRoomTest(SourceOpsCase):
         self.assertEqual(len(names), 1, names)  # the pins' room reserved
         self.assertFalse(free)  # and ledger.lock held through the pin: no promise is made meanwhile
 
+    def test_a_put_of_many_contents_reserves_them_a_portion_at_a_time_never_more_than_is_left(self):
+        # the ledger is read once a portion, not once a content: a put of thousands of small files reads it a few
+        # times; each content is still received under a reservation, and the last portion claims only what is left
+        files = [b"content %d\n" % n for n in range(10)]
+        entries = [("f%d.txt" % n, "file", data) for n, data in enumerate(files)]
+        answer = self.asked(entries)
+        self.assertEqual(len(answer["need"]), 10)
+        claims, seen = [], []
+        real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
+
+        def reserve(ctx, gid, op, need_bytes, need_inodes):
+            if op == answer["op"] and (need_bytes, need_inodes) != sourceroom.directory_need():
+                claims.append((need_bytes, need_inodes))
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes)
+
+        def receive(*arguments, **keywords):
+            seen.append(self.during()[0])
+            return real_receive(*arguments, **keywords)
+        per_content = sourceroom.file_need(len(files[0]))[0] + sourceroom.pins_need(1)[0]
+        with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", 4), \
+                mock.patch.object(sourceroom, "reserve_write", reserve), \
+                mock.patch.object(sourcestore, "receive", receive):
+            self.site.ok(self.put(answer["op"], files))
+        # four contents a portion by inodes; bytes for all that is left, as that is below the 64 MiB of a portion
+        self.assertEqual(claims, [(10 * per_content, 4), (6 * per_content, 4), (2 * per_content, 2)])
+        self.assertEqual([len(records) for records in seen], [1] * 10)  # each content under a record
+        self.assertEqual(self.during()[0], [])  # none left once the put ended
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
     def snapshot(self):
         found = []
         for base, dirs, files in os.walk(self.site.source_store):

@@ -1039,7 +1039,10 @@ and every live write there, and `P` the largest threshold of the ordinary prepar
 (the floor plus its whole budget, a grant of the previous version's root too); and the free inodes at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
 again; still short, nothing is written. The write's record is in `source-writes/` until the write is made; one whose
-marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing.
+marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing. The files `source-put` receives and
+the files an `upload` copies into the store are reserved a portion at a time: one record claims the next files up to
+64 MiB and 1024 inodes (for `source-put`, no more than the rest of what it was asked for), and the files are written
+under it until it is used up, so each is written under a reservation that covers it.
 
 Before the sources of a grant are written by `upload`, with the source store on the root's filesystem or a claim of
 the grant on it, what the grant was promised is freed: until the free bytes reach the line without the grant's own
