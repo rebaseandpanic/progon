@@ -141,6 +141,17 @@ class CallTest(unittest.TestCase):
             servers(transport, 1)[0].status("agent")
         self.assertEqual(caught.exception.code, server.BAD_REPLY)
 
+    def test_an_acquire_reply_without_a_grant_is_a_bad_reply_in_the_calls_log(self):
+        logged = []
+        transport = FakeTransport({("h1", "acquire"): ok()})
+        with self.assertRaises(ServerError) as caught:
+            Server(transport, "h1", ROOT, "vm1", logged.append).acquire(REQUEST)
+        self.assertEqual(caught.exception.code, server.BAD_REPLY)
+        self.assertEqual(len(logged), 2)
+        self.assertEqual(logged[0], "vm1 acquire: ok")
+        self.assertTrue(logged[1].startswith("vm1 acquire: exit "))
+        self.assertIn(server.BAD_REPLY, logged[1])
+
     def test_credentialed_calls_carry_grant_and_token_and_the_log_never_the_token(self):
         logged = []
         transport = FakeTransport({("h1", "stop"): ok(stopped=True)})
