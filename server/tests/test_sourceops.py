@@ -875,13 +875,32 @@ class PutEntryTest(SourceRoomCase):
     key = test_sourceroom.UploadEntryTest.key
     images = test_sourceroom.UploadEntryTest.images
 
-    def put_watched(self, grant):
+    def put_watched(self, grant, room_for_put=True):
+        """`source-put` of one small file for `grant`, watched: (free bytes and inodes at its first file of the tree
+        beyond the disk as `ensure` left it, or None when it wrote none; its code, its document). With
+        `room_for_put`, right after `ensure` the disk gets exactly what the put's own write into the store (its
+        `incoming/`, the content and its pin) needs above the line, which counts every live grant's budget and
+        promise, its own too: the store is a copy beyond the grant's budget."""
         filesystem = self.site.filesystem
-        baseline, seen = [], []
+        baseline, seen, added = [], [], []
         real_ensure, real_write = sourceroom.ensure, repotree._write_file_with_room
+        payload = b"print(1)\n"
 
         def ensure(ctx, record):
             done = real_ensure(ctx, record)
+            if room_for_put:
+                place = sourceroom.store_place(ctx)
+                entries = diskledger.strict_entries(ctx.config, ctx.root, sourceroom.lives(ctx))
+                line_bytes, line_inodes = diskledger.line_strict(entries, ctx.device(place),
+                                                                 reserve_bytes=ctx.config.reserve.disk_mib * MIB)
+                need_bytes = (sourceroom.directory_need()[0] + sourceroom.file_need(len(payload))[0]
+                              + sourceroom.pins_need(1)[0])
+                need_inodes = sourceroom.directory_need()[1] + sourceroom.file_need(len(payload))[1]
+                free_bytes, free_inodes = sourceroom.measure(ctx, place)
+                added.append((max(0, line_bytes + need_bytes - free_bytes),
+                              max(0, line_inodes + need_inodes - free_inodes)))
+                filesystem.added_bytes += added[0][0]
+                filesystem.added_inodes += added[0][1]
             baseline.append(filesystem.occupied())
             return done
 
@@ -889,50 +908,80 @@ class PutEntryTest(SourceRoomCase):
             if not seen:
                 self.assertIn("/source-", str(target))  # a file of the operation's tree
                 (free_bytes, free_inodes), (used, used_inodes) = filesystem.free(), filesystem.occupied()
-                seen.append((free_bytes + used - baseline[0][0], free_inodes + used_inodes - baseline[0][1]))
+                extra_bytes, extra_inodes = added[0] if added else (0, 0)
+                seen.append((free_bytes + used - baseline[0][0] - extra_bytes,
+                             free_inodes + used_inodes - baseline[0][1] - extra_inodes))
             return real_write(target, *arguments)
-        entries = [("main.py", "file", b"print(1)\n")]
-        with IdleRootTest.headroom(self.site):
+        entries = [("main.py", "file", payload)]
+        with IdleRootTest.headroom(self.site):  # the ask's own writes, before the promise is made free
             answer = self.site.ok(self.site.call("source-ask", *self.site.cred(grant), stdin=manifest(entries)))
         self.assertEqual(answer["action"], "need", answer)
+        self.leave(self.site, self.free_at_admission)  # the ask's own record taken back: the disk as admitted
         watching = (mock.patch.object(sourceroom, "ensure", ensure),
                     mock.patch.object(repotree, "_write_file_with_room", first))
         with watching[0], watching[1]:
-            self.site.ok(self.site.call("source-put", *self.site.cred(grant),
-                                        stdin=answer["op"].encode() + b"\n" + contents_tar([b"print(1)\n"])))
-        self.assertEqual(len(seen), 1)
-        return seen[0]
+            code, document, _ = self.site.call("source-put", *self.site.cred(grant),
+                                               stdin=answer["op"].encode() + b"\n" + contents_tar([payload]))
+        self.assertEqual(len(baseline), 1)  # ensure ran, once
+        return (seen[0] if seen else None), code, document
+
+    def admitted(self, short, freed):
+        """The images and store contents of the case, a grant admitted `short` MiB beyond the room: (grant,
+        contents)."""
+        self.prepare()
+        for tag in [self.key(n, MIB) for n in (1, 2, 3)]:
+            self.fact[tag] = freed
+        contents = self.contents(self.site, 2)
+        self.free_at_admission = FLOOR + MIB + MIB
+        self.leave(self.site, self.free_at_admission)
+        code, grant = self.site.acquire(key="promised", disk=str(1 + short))
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(self.records(self.site, "source-claims"),
+                         {self.other["grant_id"]: (0, 3), grant["grant_id"]: ((short - 3) * MIB, 0)})
+        return grant, contents
+
+    CASES = [
+        # (label, MiB short, freed by each image, images left, claims left (bytes))
+        ("3 MiB of images and 2 of the store for 4 short", 4, MIB, 1, {"image": MIB}),
+        ("the pools exactly what is short", 5, MIB, 0, {}),
+        ("the images free less than their estimate", 4, MIB // 2, 0, {"image": 3 * MIB - 3 * (MIB // 2)}),
+    ]
+
+    def assert_made_free(self, grant, contents, images_left, left):
+        """Both pools evicted no more than needed, the promise settled by what was measured, the other's intact."""
+        self.assertEqual(len(self.images()), images_left)
+        self.assertEqual(self.present(self.path, contents), [])
+        self.assertEqual(self.records(self.site, "claims"),
+                         {grant["grant_id"]: (left["image"], None)} if "image" in left else {})
+        self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})
 
     def test_a_promise_from_both_pools_is_made_free_before_the_first_file_of_the_tree(self):  # row 51
-        cases = [
-            # (label, MiB short, freed by each image, images left, claims left (bytes))
-            ("3 MiB of images and 2 of the store for 4 short", 4, MIB, 1, {"image": MIB}),
-            ("the pools exactly what is short", 5, MIB, 0, {}),
-            ("the images free less than their estimate", 4, MIB // 2, 0, {"image": 3 * MIB - 3 * (MIB // 2)}),
-        ]
-        for label, short, freed, images_left, left in cases:
+        for label, short, freed, images_left, left in self.CASES:
             with self.subTest(label):
-                self.prepare()
-                tags = [self.key(n, MIB) for n in (1, 2, 3)]
-                for tag in tags:
-                    self.fact[tag] = freed
-                contents = self.contents(self.site, 2)
-                self.leave(self.site, FLOOR + MIB + MIB)
-                code, grant = self.site.acquire(key="promised", disk=str(1 + short))
-                self.assertEqual(code, 0, grant)
-                gid = grant["grant_id"]
-                self.assertEqual(self.records(self.site, "source-claims"),
-                                 {self.other["grant_id"]: (0, 3), gid: ((short - 3) * MIB, 0)})
-                target = FLOOR + MIB + (1 + short) * MIB
-                free_bytes, _ = self.put_watched(grant)
+                grant, contents = self.admitted(short, freed)
+                target = FLOOR + MIB + (1 + short) * MIB  # the others' line plus the grant's unused budget
+                seen, code, document = self.put_watched(grant)
+                self.assertEqual(code, 0, document)
+                self.assertIsNotNone(seen)
                 if freed == MIB:
-                    self.assertEqual(free_bytes, target)
-                self.assertEqual(len(self.images()), images_left)
-                self.assertEqual(self.present(self.path, contents), [])
-                self.assertEqual(self.records(self.site, "claims"),
-                                 {gid: (left["image"], None)} if "image" in left else {})
-                self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})
+                    self.assertEqual(seen[0], target)
+                record = self.site.stored(grant)
+                self.assertEqual(published_tree(Path(record["workdir"]) / "repo"),
+                                 published([("main.py", "file", b"print(1)\n")]))
+                self.assertEqual(record["uploaded"]["via"], "source_store")
+                self.assert_made_free(grant, contents, images_left, left)
 
+    def test_without_room_for_its_own_write_the_put_is_refused_after_the_same_eviction(self):  # row 51, (b)
+        for label, short, freed, images_left, left in self.CASES:
+            with self.subTest(label):
+                grant, contents = self.admitted(short, freed)
+                seen, code, document = self.put_watched(grant, room_for_put=False)
+                error = document.get("error") or {}
+                self.assertEqual((code, error.get("code"), (error.get("details") or {}).get("reason")),
+                                 (12, "source_store_unavailable", "line"), document)
+                self.assertIsNone(seen)  # refused before the first file of the tree
+                self.assertFalse((Path(self.site.stored(grant)["workdir"]) / "repo").exists())
+                self.assert_made_free(grant, contents, images_left, left)
 
 def pause_put(case, entries):
     """A `source-put` of `entries` (asked for now) in a thread, stopped inside its contents: (answer, stream, call)."""
