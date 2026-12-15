@@ -767,6 +767,37 @@ class PinTest(StoreTest):
         self.assertEqual((caught.exception.code, caught.exception.details),
                          ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable", "cause": "EIO"}))
 
+    def test_a_store_is_empty_and_unused_only_with_nothing_in_any_part_and_past_its_keep_time(self):
+        self.make()
+        last_use = self.path / "last_use"
+        now, keep = os.lstat(last_use).st_mtime + 100, 100
+        self.assertFalse(sourcestore._empty_and_unused(self.path, now, keep))  # used exactly the keep time ago
+        self.assertTrue(sourcestore._empty_and_unused(self.path, now + 1, keep))
+        for directory in ("pins", "ops", "incoming", "quarantine"):
+            with self.subTest(directory=directory):
+                entry = self.path / directory / "x"
+                entry.write_bytes(b"")
+                self.assertFalse(sourcestore._empty_and_unused(self.path, now + 1, keep))
+                os.unlink(entry)
+
+    def test_the_pins_of_a_record_that_is_no_operations_stay(self):
+        self.make()
+        data = b"k" * 3000
+        names = {}
+        for op in ("opl", "opw"):
+            names[op] = self.op(GID_A, op)
+            self.put(names[op], op, data)
+            self.assertEqual(sourcestore.pin(self.ctx, names[op], op, [sha(data)]), [])
+        (self.path / "ops" / (names["opl"] + ".json")).write_text("[]")
+        record = self.path / "ops" / (names["opw"] + ".json")
+        document = json.loads(record.read_text())
+        document["state"] = "weird"  # not a state of an operation: what it holds cannot be known
+        record.write_text(json.dumps(document))
+        other = self.op(GID_B, "opo")
+        self.assertEqual(sourcestore.pin(self.ctx, other, "opo", [sha(data)]), [])  # drops dead pins first
+        for op in ("opl", "opw"):
+            self.assertTrue(os.path.lexists(self.path / "pins" / names[op] / sha(data)), op)
+
     def test_a_quick_write_is_private_and_a_failed_one_leaves_no_temporary_file(self):
         target = Path(tempfile.mkdtemp(prefix="progon-quick-")) / "evictable.json"
         self.addCleanup(shutil.rmtree, target.parent, True)
@@ -1464,6 +1495,10 @@ class FailureTest(StoreTest):
             ("ops EIO", failing_open(lambda p: "/ops/" in p, errno.EIO), lambda: self.op(GID_B, "op2")),
             ("ops EACCES", failing_open(lambda p: "/ops/" in p, errno.EACCES),
              lambda: sourcestore.op_tombstone(self.ctx, self.name)),
+            ("ops EIO for the writer", failing_open(lambda p: "/ops/" in p, errno.EIO),
+             lambda: sourcestore.op_writer(self.ctx, self.name, "op1", os.getpid(), "1")),
+            ("ops EIO for the check", failing_open(lambda p: "/ops/" in p, errno.EIO),
+             lambda: sourcestore.op_check(self.ctx, self.name, "op1")),
         ]
         for case, patch, call in cases:
             with self.subTest(case=case):
