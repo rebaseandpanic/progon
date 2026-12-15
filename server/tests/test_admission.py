@@ -272,7 +272,8 @@ class SourceStoreRoomTest(unittest.TestCase):
         self.assertTrue(dead.exists())
         self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 4608)  # its writer does not live
         self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs, 9 * self.GIB, 0)
-        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base)  # never below 0
+        # the store's net is 0, and the live write it no longer covers comes off the free space: counted once
+        self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base - 512)
 
     def test_other_roots_unused_reserves_are_taken_off_the_images_first_and_the_rest_off_the_source_store(self):
         self.other_unused(4)

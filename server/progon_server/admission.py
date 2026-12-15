@@ -229,14 +229,15 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
             return 0
     image, held = _ledger_view(config, root, now, fs, lives)
     found = nets(image, held, source)
-    return max(0, (found.image + found.source) / MIB)
+    return (found.image + found.source - found.writes_left) / MIB
 
 
 def evictable_inodes(config, root, source, fs, lives=None):
     """The inodes eviction of the source store could free for this root's admission: its estimate less the live
-    claims on it on `fs`, never below 0."""
+    claims and writes on it on `fs`; below 0 by the inodes of live writes the store does not cover."""
     _, held = _ledger_view(config, root, None, fs, lives)
-    return max(0, source.inodes - held.source_claim_inodes)
+    found = nets(0, held, source)
+    return found.source_inodes - found.writes_left_inodes
 
 
 def _ledger_view(config, root, now, fs, lives):
@@ -253,19 +254,22 @@ def _ledger_view(config, root, now, fs, lives):
         return 0, diskledger.NO_POOLS
 
 
-Nets = namedtuple("Nets", "image source source_inodes")
+Nets = namedtuple("Nets", "image source source_inodes writes_left writes_left_inodes")
 
 
 def nets(image_bytes, held, source):
     """What eviction may free for a new grant on one filesystem, per pool (bytes; inodes of the source store):
     the image store's data less the claims on it and the other roots' unused reserves, then the source store's
     estimate less the claims and writes on it and less what of those unused reserves the image store's data left
-    uncovered (protocol §4 "Source store room")."""
+    uncovered (protocol §4 "Source store room"). `writes_left` and `writes_left_inodes`: what of the live writes
+    into the store that net does not cover, which the free space itself must hold (each write is counted once)."""
     image_left = max(0, image_bytes - held.image_claims)
     image = max(0, image_bytes - held.image_claims - held.others_unused)
     uncovered = max(0, held.others_unused - image_left)
-    source_bytes = max(0, source.bytes - held.source_claims - held.writes - uncovered)
-    return Nets(image, source_bytes, max(0, source.inodes - held.source_claim_inodes))
+    store_bytes = max(0, source.bytes - held.source_claims - uncovered)
+    store_inodes = max(0, source.inodes - held.source_claim_inodes)
+    return Nets(image, max(0, store_bytes - held.writes), max(0, store_inodes - held.write_inodes),
+                max(0, held.writes - store_bytes), max(0, held.write_inodes - store_inodes))
 
 
 def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
@@ -275,7 +279,8 @@ def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
     `cpu_floor` of its granted CPU less what it measurably uses (an unknown usage counts as none), so it counts with
     max(measured, granted × cpu_floor); an exited one, no CPU past it. In the window an exited grant owes its CPU as
     the others do: the grant's record follows its run container only, another of its containers may still run.
-    Disk room adds `evictable_mib` (evictable_mib()), never less than 0."""
+    Disk room adds `evictable_mib` (evictable_mib()): never below 0 without the source store, below 0 by the live
+    writes into it its net does not cover."""
     cpu_debt = 0.0
     memory_debt = 0.0
     disk_claim = 0.0
@@ -293,7 +298,7 @@ def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
     return {
         "cpu": round(sample.cpu_total - sample.cpu_busy - reserve.cpu - cpu_debt, 2),
         "memory_mib": math.floor(sample.memory_available_mib - reserve.memory_mib - memory_debt),
-        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim + max(0, evictable_mib)),
+        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim + evictable_mib),
     }
 
 
@@ -340,7 +345,7 @@ def admit(sample, grants, reserve, now, requested, cpu_floor, evictable_mib=0, e
             ", ".join(short), "exceeds" if above else "equals")
     else:
         short = [resource for resource in RESOURCES if requested[resource] > free[resource] + 1e-9]
-        if sample.inodes_free + max(0, evictable_inodes) < MIN_FREE_INODES:
+        if sample.inodes_free + evictable_inodes < MIN_FREE_INODES:
             short.append("inodes")
         if not short:
             return free

@@ -381,7 +381,8 @@ def _secure(ctx, gid, requested, sample, grants):
     """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
     `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
     store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
-    roots admitting at once, or a write into the source store, never count on the same bytes. The part of the budget
+    roots admitting at once, or a write into the source store, never count on the same bytes; the live writes into
+    the source store its net does not cover are taken off the free space first, short or not. The part of the budget
     the free bytes do not hold is claimed from the image store's data first (`claims/`), the rest from the source
     store (`source-claims/`), with the inodes short of the floor. Short of them now, the acquire is refused
     (`insufficient_capacity`, `transient_shortage`, `disk_mib` and/or `inodes`, with these numbers) before the grant's
@@ -393,24 +394,33 @@ def _secure(ctx, gid, requested, sample, grants):
             path.mkdir(mode=0o700, parents=True, exist_ok=True)  # as the reserve would make it: its lock is in it
             stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
         info = ctx.statvfs(ctx.root)
-        free_inodes = info.f_favail
-        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB, inodes_free=free_inodes)
+        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
+                                    inodes_free=info.f_favail)
         now = ctx.now()
         fs, source = _source_estimate(ctx)
-        need = admission.claim_mib(fresh, grants, reserve, now, floor, requested["disk_mib"])
-        need_inodes = max(0, admission.MIN_FREE_INODES - free_inodes)
-        if need > 0 or need_inodes > 0:
-            evictable = _measured_evictable(ctx, path, fs, now) if path is not None and need > 0 else 0
-            held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
-            if path is None:
-                source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
+        held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
+        if path is None:
+            source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
+
+        def shortfall(evictable):
+            """(the nets, the free space less the live writes those nets do not cover, MiB and inodes short)."""
             net = admission.nets(evictable, held, source)
+            here = dataclasses.replace(fresh, disk_free_mib=fresh.disk_free_mib - net.writes_left / MIB,
+                                       inodes_free=fresh.inodes_free - net.writes_left_inodes)
+            return (net, here, admission.claim_mib(here, grants, reserve, now, floor, requested["disk_mib"]),
+                    max(0, admission.MIN_FREE_INODES - here.inodes_free))
+        net, here, need, need_inodes = shortfall(0)
+        if need > 0 and path is not None:
+            evictable = _measured_evictable(ctx, path, fs, now)
+            if evictable > 0:
+                net, here, need, need_inodes = shortfall(evictable)
+        if need > 0 or need_inodes > 0:
             short = (["disk_mib"] if need * MIB > net.image + net.source else []) \
                 + (["inodes"] if need_inodes > net.source_inodes else [])
             if short:
                 raise admission.refusal(
                     admission.TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short), short,
-                    admission.room(fresh, grants, reserve, now, floor, (net.image + net.source) / MIB),
+                    admission.room(here, grants, reserve, now, floor, (net.image + net.source) / MIB),
                     admission.static_capacity(fresh, reserve), requested, grants)
             image_part = min(need * MIB, net.image)
             if image_part > 0:

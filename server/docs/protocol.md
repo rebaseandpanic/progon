@@ -926,9 +926,13 @@ without a usable store), `img_ev` the image store's evictable space (its snapsho
 `claims/`, `src_cl` and `src_cl_i` the live `source-claims/` (bytes, inodes), `writes` the live `source-writes/`
 there and `others_unused` the unused part of the other roots' live reserves there:
 `img_net = max(0, img_ev − img_cl − others_unused)` and `src_net = max(0, src_ev − src_cl − writes − max(0,
-others_unused − max(0, img_ev − img_cl)))`. Disk room in `status` and admission adds `img_net + src_net`; admission
-also takes `ifree + max(0, src_ev_i − src_cl_i)` for the free inodes it checks against its floor of 1000. These are
-read at the call itself, never walking `objects/`.
+others_unused − max(0, img_ev − img_cl)))`, `src_net_i = max(0, src_ev_i − src_cl_i − writes_i)` with `writes_i` the
+inodes of those writes. What of the live writes that net does not cover, `writes_left = max(0, writes − max(0,
+src_ev − src_cl − max(0, others_unused − max(0, img_ev − img_cl))))` and `writes_left_i = max(0, writes_i − max(0,
+src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free` and `ifree`, so each write counts
+once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
+what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
+it checks against its floor of 1000. These are read at the call itself, never walking `objects/`.
 
 The ledger of the image store (§4 "Disk reserves") has two more directories, which a server of the previous version
 does not read: `source-claims/<r>-<gid>.json` {grant_id, fs, bytes, inodes, marker_path} and
@@ -937,7 +941,7 @@ version makes all four directories (mode 0700) with every reserve it writes. Its
 `ledger.lock`: there the free bytes and inodes and `src_ev` are measured again (and `img_ev` with Docker when the free
 bytes do not hold the budget), the room is checked again, and the part of the budget the free bytes do not hold is
 claimed: `min(short, img_net)` in `claims/`, the rest in `source-claims/` (`bytes`), with the inodes short of the
-floor (`inodes`); when that cannot be covered, the acquire is refused as `insufficient_capacity`
+floor (`inodes`), the free bytes and inodes taken less the uncovered live writes whether the budget is short or not; when that cannot be covered, the acquire is refused as `insufficient_capacity`
 (`transient_shortage`, `resources` `disk_mib`, `inodes` or both) and no grant is made. An admission refusal for those
 resources alone is decided again so while the source store is on the root's filesystem. A cleanup removes the
 grant's records of both directories with its reserve; each eviction for the grant makes its claim of that pool
