@@ -118,6 +118,7 @@ def build_parser():
     stats_command.add_argument("--since", help="the window's start, YYYY-MM-DDTHH:MM:SSZ (default: 7 days ago)")
     stats_command.add_argument("--base", help="the caller's base, for the grants that are yours")
     stats_command.add_argument("--full", action="store_true", help="add the grants and the aggregates by name")
+    stats_command.add_argument("--week", help="the week from this UTC day, YYYY-MM-DD: 8 days and the last 7 x 24 h")
     release_command = commands.add_parser("release", parents=[common],
                                           help="release a grant: with its --token, or as the operator --force --reason")
     release_command.add_argument("--grant", required=True)
@@ -236,7 +237,7 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "status":
         return grants.status(ctx, args.owner, {name: getattr(args, "wait_" + name) for name in waits.ARGUMENTS})
     if command == "stats":
-        return stats.command(ctx, args.since, args.base, args.full)
+        return stats.command(ctx, args.since, args.base, args.full, args.week)
     if command == "acquire":
         return grants.acquire(ctx, args.owner, args.request_key, args.project, args.task,
                               args.cpu, args.memory_mib, args.disk_mib, image_build=args.image_build,

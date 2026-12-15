@@ -70,7 +70,10 @@ history gets it with the grant's facts. A server that takes it names `report` in
 verdict buckets, OOM and expiries, your grants, projects and repositories, distributions of wait, preparation and
 run, capacity and peaks; `--full` adds the grants and the aggregates by name (project, repository, kind, base). It
 reads the grant records and the run history without a lock, and a server that has it names `stats` in `features`
-(protocol §3).
+(protocol §3). `stats --week D` answers the pool's week instead, without listing a grant: the CPU·h requested and
+the distribution of the quota wait for each of the 8 UTC days from `D`, the CPU·h of every project of the root over
+the last 7 × 24 h, the static CPU capacity and how much of each window the sources cover; a server that has it names
+`stats_week` in `features`.
 
 `acquire --repository R` names where the run's sources come from; the grant's record keeps it, `status` shows it
 with the caller's grants and with every live grant of the root, and `stats` groups by it. `status` and `hello` name `repository` in `features`, and a

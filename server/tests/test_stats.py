@@ -880,5 +880,213 @@ class CommandTest(unittest.TestCase):
         self.assertEqual((full["verdicts"]["timeout"], full["expired"]["lease"], full["oom"]), (1, 1, 1))
 
 
+# ---- the week (`stats --week`) ----------------------------------------------------------------------
+
+WEEK_KEYS = {"now", "capacity_cpu", "days", "top"}
+FULL_COVERAGE = {"state": "full", "reasons": []}
+
+
+def week(site, day):
+    """The `week` of `stats --week day` through the command line."""
+    return site.ok(site.call("stats", "--week", day))["week"]
+
+
+def day_of(document, day):
+    [entry] = [entry for entry in document["days"] if entry["day"] == day]
+    return entry
+
+
+class WeekArgumentsTest(unittest.TestCase):
+    """`--week D` alone, a real day; the answer is the week and nothing else (protocol §3 `stats --week`)."""
+
+    def test_a_day_that_is_not_one_or_other_arguments_beside_it_are_refused(self):
+        site = StatsSite(self)
+        for arguments in (["--week", "2026-02-30"], ["--week", "2026-1-5"], ["--week", ""], ["--week", "2026-01-05x"],
+                          ["--week", "2027-01-08", "--since", "2027-01-01T00:00:00Z"],
+                          ["--week", "2027-01-08", "--base", "alice"], ["--week", "2027-01-08", "--full"]):
+            with self.subTest(arguments=arguments):
+                code, document, _ = site.call("stats", *arguments)
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
+                                 (2, "invalid_arguments", "week"))
+
+    def test_the_answer_is_the_week_alone_and_the_feature_is_named(self):
+        site = StatsSite(self)
+        site.spawned = []
+        site.grant()
+        code, document, _ = site.call("stats", "--week", "2027-01-08")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(set(document), {"ok", "format", "week"})
+        self.assertEqual((document["format"], set(document["week"])), (1, WEEK_KEYS))
+        self.assertEqual(set(document["week"]["top"]), {"since", "until", "projects", "coverage"})
+        self.assertEqual({key for entry in document["week"]["days"] for key in entry},
+                         {"day", "since", "until", "cpu_hours", "wait", "coverage"})
+        for features in (site.ok(site.call("hello"))["features"], site.ok(site.call("status", "--owner", "x"))["features"],
+                         site.grant(key="another")["features"]):
+            self.assertIn("stats_week", features)
+
+
+class WeekCpuHoursTest(unittest.TestCase):
+    """The CPU·h of a day and of the 7 × 24 h window: every owner's grants, with or without an outcome, over their
+    holding cut by the window; a live grant to the server's now (US-5, the example of the spec)."""
+
+    def test_the_days_and_the_top_window_of_the_example(self):
+        site = StatsSite(self)
+        site.spawned = []
+        site.meta("2026-11-01T00:00:00Z", ["2026-12"])
+        site.write_month("2026-12", [
+            # 08.12 10:00-11:00: in the row of 08.12, not in the top window from 08.12 12:07
+            with_outcome(grant_line(GID % 1, cpu=2, acquired_at="2026-12-08T10:00:00Z",
+                                    ended_at="2026-12-08T11:00:00Z"), "GREEN", at_text="2026-12-08T11:00:00Z"),
+            # another owner, no outcome, across midnight: one hour on each day
+            grant_line(GID % 2, owner="bob", project="other", cpu=3, acquired_at="2026-12-10T23:00:00Z",
+                       ended_at="2026-12-11T01:00:00Z"),
+            with_outcome(grant_line(GID % 3, cpu=1, acquired_at="2026-12-12T06:00:00Z",
+                                    ended_at="2026-12-12T08:00:00Z"), "FAILED", at_text="2026-12-12T08:00:00Z"),
+        ])
+        site.clock.now = at("2026-12-15T10:07:00Z")
+        site.grant(cpu="4")  # live: held to the server's now
+        site.clock.now = at("2026-12-15T12:07:00Z")
+        document = week(site, "2026-12-08")
+        self.assertEqual(document["now"], "2026-12-15T12:07:00Z")
+        self.assertEqual([(entry["day"], entry["since"], entry["until"], entry["cpu_hours"], entry["coverage"])
+                          for entry in document["days"]], [
+            ("2026-12-08", "2026-12-08T00:00:00Z", "2026-12-09T00:00:00Z", 2.0, FULL_COVERAGE),
+            ("2026-12-09", "2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z", 0.0, FULL_COVERAGE),
+            ("2026-12-10", "2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z", 3.0, FULL_COVERAGE),
+            ("2026-12-11", "2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z", 3.0, FULL_COVERAGE),
+            ("2026-12-12", "2026-12-12T00:00:00Z", "2026-12-13T00:00:00Z", 2.0, FULL_COVERAGE),
+            ("2026-12-13", "2026-12-13T00:00:00Z", "2026-12-14T00:00:00Z", 0.0, FULL_COVERAGE),
+            ("2026-12-14", "2026-12-14T00:00:00Z", "2026-12-15T00:00:00Z", 0.0, FULL_COVERAGE),
+            ("2026-12-15", "2026-12-15T00:00:00Z", "2026-12-15T12:07:00Z", 8.0, FULL_COVERAGE)])
+        self.assertEqual(document["top"], {
+            "since": "2026-12-08T12:07:00Z", "until": "2026-12-15T12:07:00Z",
+            "projects": [{"project": "demo", "cpu_hours": 10.0}, {"project": "other", "cpu_hours": 6.0}],
+            "coverage": FULL_COVERAGE})
+
+
+class WeekHoldingTest(unittest.TestCase):
+    def test_an_expired_grant_holds_until_its_cleanup_before_it_after_it_and_after_its_record_is_gone(self):
+        """A grant past its activation deadline at 22:00, its cleanup at 22:00: the CPU·h of its day are the same
+        before the pass, after it and after the record is deleted, on the moment of 22:00."""
+        site = StatsSite(self)
+        site.spawned = []
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [])
+        site.clock.now = at("2027-01-10T20:00:00Z")
+        grant = site.grant(cpu="2")
+        site.clock.now = at("2027-01-10T22:00:00Z")  # past the activation deadline: overdue, not yet expired
+        self.assertEqual(site.stored(grant)["state"], "offered")
+        before = day_of(week(site, "2027-01-04"), "2027-01-10")["cpu_hours"]
+        site.ok(site.call("gc"))  # expires and cleans it at 22:00
+        self.assertEqual(site.stored(grant)["state"], "expired")
+        after = day_of(week(site, "2027-01-04"), "2027-01-10")["cpu_hours"]
+        site.clock.now = at("2027-01-18T22:00:00Z")  # past retention_days
+        site.ok(site.call("gc"))
+        self.assertIsNone(site.stored(grant))
+        gone = day_of(week(site, "2027-01-04"), "2027-01-10")["cpu_hours"]
+        self.assertEqual((before, after, gone), (4.0, 4.0, 4.0))
+
+
+class WeekWaitTest(unittest.TestCase):
+    def test_the_wait_of_a_day_its_empty_day_and_its_unknown_day(self):
+        site = StatsSite(self)  # now 2027-01-15T08:00Z
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [
+            with_outcome(grant_line(GID % 1, acquired_at="2027-01-10T09:00:00Z", ended_at="2027-01-10T10:00:00Z"),
+                         "GREEN", waited=99, at_text="2027-01-10T10:00:00Z"),
+            with_outcome(grant_line(GID % 2, acquired_at="2027-01-11T09:00:00Z", ended_at="2027-01-11T10:00:00Z"),
+                         "GREEN", waited=5, at_text="2027-01-11T10:00:00Z"),
+            with_outcome(grant_line(GID % 3, acquired_at="2027-01-11T11:00:00Z", ended_at="2027-01-11T12:00:00Z"),
+                         "FAILED", waited=30, at_text="2027-01-11T12:00:00Z"),
+            grant_line(GID % 4, acquired_at="2027-01-11T13:00:00Z", ended_at="2027-01-11T14:00:00Z"),  # no outcome
+        ])
+        document = week(site, "2027-01-10")
+        self.assertEqual(day_of(document, "2027-01-10")["wait"], stats.histogram([99]))
+        self.assertEqual(day_of(document, "2027-01-11")["wait"], stats.histogram([5, 30]))
+        self.assertEqual(day_of(document, "2027-01-11")["cpu_hours"], 6.0)  # the one without an outcome counts too
+        empty = day_of(document, "2027-01-12")
+        self.assertEqual((empty["cpu_hours"], empty["wait"], empty["coverage"]),
+                         (0, stats.histogram([]), FULL_COVERAGE))
+        self.assertIsInstance(empty["cpu_hours"], float)
+        unknown = day_of(document, "2027-01-16")
+        self.assertEqual((unknown["cpu_hours"], unknown["wait"], unknown["coverage"]["state"]), (None, None, "none"))
+
+
+class WeekCoverageTest(unittest.TestCase):
+    """The coverage of each window of the week (now 2027-01-15T08:00Z, retention_days 7, history_months 6)."""
+
+    def states(self, document):
+        return ({entry["day"]: (entry["coverage"]["state"], entry["coverage"]["reasons"])
+                 for entry in document["days"]},
+                (document["top"]["coverage"]["state"], document["top"]["coverage"]["reasons"]))
+
+    def test_each_reason_on_the_windows_it_touches(self):
+        full = ("full", [])
+        site = StatsSite(self)  # no history: the records cover from now - 7 days, 2027-01-08T08:00Z
+        days, top = self.states(week(site, "2027-01-05"))
+        self.assertEqual(days, {"2027-01-05": ("none", ["before_data"]), "2027-01-06": ("none", ["before_data"]),
+                                "2027-01-07": ("none", ["before_data"]), "2027-01-08": ("partial", ["before_data"]),
+                                "2027-01-09": full, "2027-01-10": full, "2027-01-11": full, "2027-01-12": full})
+        self.assertEqual(top, full)
+        unknown = day_of(week(site, "2027-01-05"), "2027-01-06")
+        self.assertEqual((unknown["cpu_hours"], unknown["wait"]), (None, None))
+
+        late = StatsSite(self)  # the days after now
+        days, _ = self.states(week(late, "2027-01-10"))
+        self.assertEqual((days["2027-01-15"], days["2027-01-16"], days["2027-01-17"]),
+                         (full, ("none", ["after_now"]), ("none", ["after_now"])))
+
+        for reason in ("missing", "unreadable"):
+            with self.subTest(month=reason):
+                site = StatsSite(self)
+                site.meta("2026-12-01T00:00:00Z", ["2026-12", "2027-01"])
+                site.write_month("2027-01", [])
+                if reason == "unreadable":
+                    site.write_month("2026-12", [])
+                    path = str(history.month_path(site.root, "2026-12"))
+                    with failing_open(lambda opened: opened == path, errno.EACCES):
+                        days, top = self.states(stats.week(site.ctx(), at("2026-12-30T00:00:00Z")))
+                else:
+                    days, top = self.states(week(site, "2026-12-30"))
+                marked = ("partial", ["history_month_" + reason])
+                self.assertEqual(days, {"2026-12-30": marked, "2026-12-31": marked, "2027-01-01": full,
+                                        "2027-01-02": full, "2027-01-03": full, "2027-01-04": full,
+                                        "2027-01-05": full, "2027-01-06": full})
+                self.assertEqual(top, full)
+
+        skipped = StatsSite(self)
+        skipped.meta("2026-12-01T00:00:00Z", ["2026-12", "2027-01"])
+        skipped.write_month("2026-12", [])
+        skipped.write_month("2027-01", [], raw=b"{broken\n")
+        days, top = self.states(week(skipped, "2026-12-30"))
+        marked = ("partial", ["skipped_lines"])
+        self.assertEqual(set(days.values()), {marked})  # every window of the months read, December's too
+        self.assertEqual(top, marked)
+
+
+class WeekSizeTest(unittest.TestCase):
+    def test_every_project_of_the_top_window_uncut_and_no_grant_in_the_answer(self):
+        """1000 grants of 101 projects in the 7 × 24 h window, each 1 CPU for 1 h: project i has 10 grants for i < 91,
+        9 above; the answer holds 8 days and 101 projects, ties by name, and no grant."""
+        site = StatsSite(self)  # now 2027-01-15T08:00Z
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [
+            grant_line(GID % (index + 1), project="p%03d" % (index % 101), cpu=1, acquired_at="2027-01-12T00:00:00Z",
+                       ended_at="2027-01-12T01:00:00Z") for index in range(1000)])
+        code, document, raw = site.call("stats", "--week", "2027-01-08")
+        self.assertEqual(code, 0, document)
+        result = document["week"]
+        expected = [{"project": "p%03d" % index, "cpu_hours": 10.0} for index in range(91)] \
+            + [{"project": "p%03d" % index, "cpu_hours": 9.0} for index in range(91, 101)]
+        self.assertEqual(result["top"]["projects"], expected)
+        self.assertEqual(len(result["days"]), 8)
+        self.assertEqual(day_of(result, "2027-01-12")["cpu_hours"], 1000.0)
+        self.assertNotIn((GID % 1).encode(), raw)
+        self.assertNotIn(b"grant_id", raw)
+        self.assertEqual(result["capacity_cpu"],
+                         admission.static_capacity(site.sample, config.load(site.root).reserve)["cpu"])
+        self.assertEqual(result["capacity_cpu"], 14.0)  # 16 CPUs of the sample minus the reserve of 2
+
+
 if __name__ == "__main__":
     unittest.main()

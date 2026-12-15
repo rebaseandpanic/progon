@@ -30,8 +30,10 @@ STARTED_STATES = ("running", "exited")
 # Optional capabilities announced in every `acquire` reply (protocol §3): `export_paths`, the `start` key whose files
 # the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
 # learns from `status` (or `hello`) before it asks; `pool_status`, the reply of `status` carries `now`, `host` and
-# `grants`; `wait_announce`, `status` takes the `--wait-*` arguments and carries `waiting` and `waiting_incomplete`.
-FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce")
+# `grants`; `wait_announce`, `status` takes the `--wait-*` arguments and carries `waiting` and `waiting_incomplete`;
+# `stats_week`, `stats` takes `--week`.
+FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
+            "stats_week")
 MIB = admission.MIB
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 

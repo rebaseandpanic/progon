@@ -539,9 +539,108 @@ def parse_since(text, now):
     return moment.timestamp()
 
 
-def command(ctx, since_text, base, full):
-    """`stats` (protocol §3): the document of this VM for `[since, now)`; `base` the caller's, for "you". Takes no
-    lock: not the state lock, a cleanup lock or a grant's."""
+def parse_week(text):
+    """The first day of a week (`--week`): `YYYY-MM-DD`, a real day, as the epoch seconds of its start in UTC."""
+    if not isinstance(text, str) or not WEEK_FORMAT.match(text):
+        raise ProgonError("invalid_arguments", "--week must be a day: YYYY-MM-DD", {"field": "week"})
+    try:
+        day = datetime.datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        raise ProgonError("invalid_arguments", "--week is not a day", {"field": "week"}) from None
+    return day.timestamp()
+
+
+# ---- the week (`--week`) ------------------------------------------------------------------
+
+WEEK_FORMAT = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
+WEEK_DAYS = 8
+TOP_SECONDS = 7 * SECONDS_PER_DAY
+FULL, PARTIAL, NONE = "full", "partial", "none"
+
+
+def _months(since, until):
+    """The months (`YYYY-MM`) the window `[since, until)` touches; none for an empty window."""
+    if until <= since:
+        return []
+    first, last = history.month_of(since), history.month_of(math.nextafter(until, -math.inf))
+    months, year, month = [], int(first[:4]), int(first[5:])
+    while True:
+        name = "%04d-%02d" % (year, month)
+        months.append(name)
+        if name >= last:
+            return months
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+
+def window_coverage(collected, since, until, read_months):
+    """What the sources cover of the window `[since, until)` of the week (protocol §3 `stats --week`): {state,
+    reasons}. `read_months`: the months of history the pass read (`skipped_lines` makes every window of them
+    incomplete). `none` when the window lies wholly before the data or does not start before `now`."""
+    now, cov = collected["now"], collected["coverage"]
+    reasons = []
+    if since >= now:
+        return {"state": NONE, "reasons": ["after_now"]}
+    data_since = moment_of(cov["data_since"])  # None: the data start at or before the pass's own window
+    if data_since is not None and since < data_since:
+        reasons.append("before_data")
+        if until <= data_since:
+            return {"state": NONE, "reasons": reasons}
+    months = set(_months(since, until))
+    incomplete = {entry["reason"] for entry in cov["incomplete"] if entry["month"] in months}
+    if "missing" in incomplete:
+        reasons.append("history_month_missing")
+    if "unreadable" in incomplete:
+        reasons.append("history_month_unreadable")
+    if cov["skipped_lines"] and months & set(read_months):
+        reasons.append("skipped_lines")
+    return {"state": PARTIAL if reasons else FULL, "reasons": reasons}
+
+
+def _cpu_hours(grants, since, until):
+    return round(sum(usage(grant, since, until)[0] for grant in grants), 6)
+
+
+def week(ctx, first_day):
+    """The week of this VM (protocol §3 `stats --week`): the 8 UTC days from `first_day` and the last 7 × 24 h before
+    `now`, of every owner's grants, from one pass over the sources; no grant is listed."""
+    since = min(first_day, ctx.now() - TOP_SECONDS)
+    collected = collect(ctx, since, None)
+    now, grants = collected["now"], collected["grants"]
+    read_months = []
+    if collected["coverage"]["history"]["enabled_at"] is not None:
+        read_months = _months(max(since, history.retention_start(now, ctx.config.history_months)), now)
+    days = []
+    for index in range(WEEK_DAYS):
+        start = first_day + index * SECONDS_PER_DAY
+        until = min(start + SECONDS_PER_DAY, now)
+        covered = window_coverage(collected, start, until, read_months)
+        known = covered["state"] != NONE
+        ended = [grant for grant in grants if not grant["live"] and ended_in(grant, start, until)]
+        days.append({"day": utc_day(start), "since": store.iso(start), "until": store.iso(until),
+                     "cpu_hours": _cpu_hours(grants, start, until) if known else None,
+                     "wait": _measures(ended)[0] if known else None, "coverage": covered})
+    top_since = now - TOP_SECONDS
+    by_project = {}
+    for grant in grants:
+        if isinstance(grant.get("project"), str):
+            by_project[grant["project"]] = by_project.get(grant["project"], 0.0) + usage(grant, top_since, now)[0]
+    ranked = sorted(((project, round(value, 6)) for project, value in by_project.items()),
+                    key=lambda item: (-item[1], item[0]))
+    capacity = admission.static_capacity(collected["sample"], ctx.config.reserve)
+    return {"now": store.iso(now), "capacity_cpu": capacity["cpu"], "days": days,
+            "top": {"since": store.iso(top_since), "until": store.iso(now),
+                    "projects": [{"project": project, "cpu_hours": value} for project, value in ranked if value > 0],
+                    "coverage": window_coverage(collected, top_since, now, read_months)}}
+
+
+def command(ctx, since_text, base, full, week_text=None):
+    """`stats` (protocol §3): the document of this VM for `[since, now)`; `base` the caller's, for "you"; with
+    `week_text`, the week alone (`--week`, never with the others). Takes no lock: not the state lock, a cleanup lock
+    or a grant's."""
+    if week_text is not None:
+        if since_text is not None or base is not None or full:
+            raise ProgonError("invalid_arguments", "--week takes no --since, --base or --full", {"field": "week"})
+        return {"format": FORMAT, "week": week(ctx, parse_week(week_text))}
     if base is not None:
         grants_module.validate_text("base", base)
     return build(ctx, parse_since(since_text, ctx.now()), base, full)
