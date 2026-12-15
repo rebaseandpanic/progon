@@ -12,8 +12,10 @@ from tests.test_sourceroom import FLOOR, SourceRoomCase
 
 # The answers of today's server, written out: the keys of each, and the fixed values.
 ACQUIRE_KEYS = {"ok", "grant_id", "token", "workdir", "activation_deadline", "features", "replayed"}
-FEATURES = ["export_paths", "token_stdin", "report", "stats", "repository"]
-STATUS_KEYS = {"ok", "room", "capacity", "active_grants", "own", "draining", "network_ipv6", "image_build", "features"}
+FEATURES = ["export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
+            "stats_week"]
+STATUS_KEYS = {"ok", "room", "capacity", "active_grants", "own", "draining", "network_ipv6", "image_build", "features",
+               "now", "host", "grants", "waiting", "waiting_incomplete"}
 START_KEYS = {"ok", "container_id", "started_at", "lease_deadline", "replayed"}
 DIAGNOSTICS_KEYS = {"ok", "grant_id", "state", "events", "refusal_digest", "containers", "containers_dropped",
                     "oom_killed_total", "last_oom_container"}
