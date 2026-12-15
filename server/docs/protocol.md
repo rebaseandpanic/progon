@@ -964,7 +964,9 @@ the staging directory, the run directories or the rename that publishes the tree
 evicts and is done again, and the data a write did not take is written after an eviction from where the file is.
 Only once nothing is left to evict does the error stand, as it was. Without the store on the filesystem and without
 such a claim, `upload` is as before. An ordinary preparation step short of its threshold evicts the store's unpinned
-contents on the root's filesystem first, then the image store's data. A root of the previous version sees none of
+contents on the root's filesystem first, then the image store's data; so does an image step of the grant short of
+its line on a filesystem that holds the store (its received folder, its build), each eviction of the store making
+the grant's claim in `source-claims/` smaller by what it freed as measured. A root of the previous version sees none of
 this: the store's blocks and inodes are space in use to it, and its `gc` leaves the estimate alone.
 
 Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: exported

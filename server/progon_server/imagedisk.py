@@ -268,15 +268,17 @@ class Room:
     Short of it, eviction frees that filesystem up to the line and no further, so what secures other grants is never
     taken; still short, the step is refused with the numbers of that filesystem. `evicted` sums what was evicted;
     `shortage` is {fs, available_bytes, required_bytes} of the last measure that stopped a step on the watch.
-    `evicting()` is a context manager held while an eviction runs (a stage reports it as its mode)."""
+    `evicting()` is a context manager held while an eviction runs (a stage reports it as its mode). `source`, when
+    given, is called as source(fs, path, required_bytes) before the image store's data is evicted: what the source
+    store keeps there that no pin holds goes first (sourceroom.free_for_image_step)."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext):
+                 evicting=contextlib.nullcontext, source=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
-        self.evicting = evicting
+        self.evicting, self.source = evicting, source
         self.evicted = _empty()
         self.shortage = None
 
@@ -284,13 +286,16 @@ class Room:
         return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes)
 
     def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
-        """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short; else
-        `code` with details {fs, available_bytes, required_bytes, evictable_bytes}. The snapshot is written after an
-        eviction and, with `publish`, in any case: a step that checks its room many times (a folder, file by file)
-        passes `publish=False` and calls `publish()` once at its end."""
+        """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short (the source
+        store's contents no pin holds first, then the image store's data); else `code` with details {fs,
+        available_bytes, required_bytes, evictable_bytes}. The snapshot is written after an eviction and, with
+        `publish`, in any case: a step that checks its room many times (a folder, file by file) passes
+        `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
         required = self.line(path) + extra
         free = lambda: available(self.statvfs, path)  # noqa: E731
+        if self.source is not None and free() < required and not self.stop():
+            self.source(fs, path, required)
         evicted = free() < required
         if evicted:
             with self.evicting():

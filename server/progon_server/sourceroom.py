@@ -166,18 +166,19 @@ def _settle(ctx, gid, fs, pool, freed_bytes, freed_inodes=0):
         diskledger.settle(path, gid, fs, freed_bytes, pool=pool, freed_inodes=freed_inodes)
 
 
-def _evict_source(ctx, gid, fs, want_bytes, want_inodes):
-    """One eviction of the source store for the grant; its claim settled by what it freed. Whether it removed any."""
+def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None):
+    """One eviction of the source store on `fs` for the grant, measured at `path` (the root by default); its claim
+    settled by what it freed. Whether it removed any."""
     if not store_on(ctx, fs):
         return False
-    before = measure(ctx)
+    before = measure(ctx, path)
     try:
         evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes))
     except ProgonError:
         return False  # the store cannot be used now: nothing of it is evicted
     if not evicted.files:
         return False
-    after = measure(ctx)
+    after = measure(ctx, path)
     _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1])
     return True
 
@@ -239,6 +240,21 @@ def ensure(ctx, grant):
     target_inodes = MIN_FREE_INODES + sum(max(0, document.get("inodes") or 0) for document in entries.source_claims
                                           if document["fs"] == fs and document["grant_id"] != gid)
     return free_up(ctx, gid, fs, target_bytes, target_inodes, grant.get("project"))
+
+
+def free_for_image_step(ctx, gid):
+    """The source store's part of an image step's room (imagedisk.Room `source`): called as (fs, path,
+    required_bytes) when the filesystem `fs` of `path` has less than `required_bytes` free, it evicts the source
+    store's contents no pin holds there until they are free or nothing is left, the grant's source claim settled by
+    what each eviction freed as measured. Not under `ledger.lock` nor the image store's `evict.lock`."""
+    def free(fs, path, required_bytes):
+        if not store_on(ctx, fs):
+            return
+        while True:
+            have = measure(ctx, path)[0]
+            if have >= required_bytes or not _evict_source(ctx, gid, fs, required_bytes - have, 0, path):
+                return
+    return free
 
 
 def evict_step(ctx, gid, fs, want_bytes, want_inodes, project=None):
