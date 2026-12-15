@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import docker, export, runs, store
+from progon_server import docker, export, repotree, runs, store
 from progon_server.errors import EXIT_CREDENTIAL, EXIT_INFRASTRUCTURE, ProgonError
 from tests.support import IMAGE_PATH, SERVER_TOML, FakeClock, Site, force_remove, make_tar, option_values
 from tests.test_imagestage import ALPINE, Case as StageCase
@@ -109,13 +109,13 @@ class UploadTest(unittest.TestCase):
         try:
             os.symlink("leaf", "inside", dir_fd=fd)
             os.symlink("../" * 1000, "up", dir_fd=fd)  # inside: 1000 of the 1500 levels up
-            runs._check_links(top)  # no RecursionError, no ENAMETOOLONG
+            repotree.check_links(top)  # no RecursionError, no ENAMETOOLONG
             # out through up: its 501 more `..` climb above the top (each text under PATH_MAX)
             os.symlink("up/" + "../" * (DEEP - 1000 + 1) + "x", "out", dir_fd=fd)
         finally:
             os.close(fd)
         with self.assertRaises(ProgonError) as caught:
-            runs._check_links(top)
+            repotree.check_links(top)
         self.assertEqual(caught.exception.code, "unsafe_archive")
 
     def test_sources_over_the_disk_budget_are_refused(self):
@@ -157,7 +157,7 @@ class UploadTest(unittest.TestCase):
         # have the server's uid and could reshape it under the server's writes).
         self.assertEqual(self.upload(make_tar([("kept.txt", "file", b"kept")]))[0], 0)
         inode = os.stat(self.workdir / "repo").st_ino
-        write = runs._write_file
+        write = repotree._write_file
         seen = {}
 
         def write_during_start(target, *arguments):
@@ -167,7 +167,7 @@ class UploadTest(unittest.TestCase):
                 seen["target"] = target
             return write(target, *arguments)
 
-        with mock.patch.object(runs, "_write_file", write_during_start):
+        with mock.patch.object(repotree, "_write_file", write_during_start):
             code, document, _ = self.upload(make_tar([("new.txt", "file", b"new")]))
         self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
         self.assertEqual([n for n in seen["workdir"] if n.startswith((".upload-", ".repo-old-"))], [])

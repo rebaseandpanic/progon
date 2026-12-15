@@ -18,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import config, diskledger, imagestage, imagestore, preparation, runs, sourceroom, sourcestore, store
+from progon_server import config, diskledger, imagestage, imagestore, preparation, repotree, sourceroom, sourcestore, store
 from progon_server.errors import ProgonError
 from tests.support import MIB, SERVER_TOML, FakeFilesystem, Site, make_tar
 
@@ -392,7 +392,7 @@ class UploadEntryTest(SourceRoomCase):
         of `ensure` to that moment (its directories): (bytes, inodes)."""
         filesystem = self.site.filesystem
         baseline, seen = [], []
-        real_ensure, real_write = sourceroom.ensure, runs._write_file_with_room
+        real_ensure, real_write = sourceroom.ensure, repotree._write_file_with_room
 
         def ensure(ctx, record):
             done = real_ensure(ctx, record)
@@ -405,7 +405,7 @@ class UploadEntryTest(SourceRoomCase):
                 (free_bytes, free_inodes), (used, used_inodes) = filesystem.free(), filesystem.occupied()
                 seen.append((free_bytes + used - baseline[0][0], free_inodes + used_inodes - baseline[0][1]))
             return real_write(target, *arguments)
-        with mock.patch.object(sourceroom, "ensure", ensure), mock.patch.object(runs, "_write_file_with_room", first):
+        with mock.patch.object(sourceroom, "ensure", ensure), mock.patch.object(repotree, "_write_file_with_room", first):
             code, document, _ = self.upload(self.site, grant)
         self.assertEqual(code, 0, document)
         self.assertEqual(len(seen), 1)

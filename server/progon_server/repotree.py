@@ -1,0 +1,331 @@
+"""The tree of a grant's sources: written into a private staging directory and published as the workdir's repo/
+(protocol §3 `upload`).
+
+`Writer` makes the tree member by member, whatever its source: the paths, types and sizes a member may have, the
+count of members, the disk budget, links that stay inside the tree, the modes the run container needs. `publish`
+puts the finished tree in place of repo/ under the grant lock and records the upload. With a room
+(sourceroom.Room), every step that needs bytes or inodes evicts and goes on when the disk is full.
+"""
+
+import errno
+import hashlib
+import os
+import secrets
+import stat
+from pathlib import Path, PurePosixPath
+
+from . import grants, store, tree
+from .errors import ProgonError
+from .sourceroom import BLOCK, blocks, with_room
+
+MAX_ARCHIVE_MEMBERS = 500_000
+MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)
+
+
+def relative_path(text):
+    """`text` as a path below the tree, or None when it is empty, absolute, goes up or names the tree itself."""
+    path = PurePosixPath(text)
+    if not text or path.is_absolute() or any(part in ("..", "") for part in path.parts) or path.parts == (".",):
+        return None
+    parts = [part for part in path.parts if part != "."]
+    return PurePosixPath(*parts) if parts else None
+
+
+def uploads(ctx, gid):
+    """The grant's private upload directory (mode 0700, the server's; never mounted into a container)."""
+    directory = store.uploads_dir(ctx.root, gid)
+    directory.parent.mkdir(mode=0o700, exist_ok=True)
+    try:
+        os.mkdir(directory, 0o700)
+    except FileExistsError:
+        pass
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
+        raise ProgonError("unsafe_path", "upload directory is not a private directory of the server",
+                          {"path": str(directory)})
+    return directory
+
+
+class _Hashing:
+    """A source read once, forward, with the sha256 of what was read."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+
+    def read(self, size):
+        block = self.source.read(size)
+        self.digest.update(block)
+        return block
+
+
+class Writer:
+    """The tree of a grant's sources in `staging` (a new private directory of `uploads`), member by member:
+    `count` for each member of the source, then `directory`, `file` or `symlink` with its path below the tree
+    (`relative_path`), and `finish` once all are written. At most MAX_ARCHIVE_MEMBERS members; the files' sizes
+    together at most `limit_bytes` (`upload_too_large`); a file is executable for the run when its owner's bit
+    was. `on_file(path, sha256, size)`, when given, is called after each file, its sha256 taken in the same pass
+    as the write. `room` (sourceroom.Room or None) is the writer's room on a full disk."""
+
+    def __init__(self, staging, limit_bytes, directory_mode, file_mode, room=None, on_file=None):
+        self.staging = staging
+        self.limit_bytes = limit_bytes
+        self.directory_mode, self.file_mode = directory_mode, file_mode
+        self.room, self.on_file = room, on_file
+        self.members = self.files = self.size = 0
+
+    def count(self):
+        """One more member of the source: refused past MAX_ARCHIVE_MEMBERS."""
+        self.members += 1
+        if self.members > MAX_ARCHIVE_MEMBERS:
+            raise ProgonError("unsafe_archive", "archive has too many entries", {"limit": MAX_ARCHIVE_MEMBERS})
+
+    def parents(self, relative):
+        """The directories above `relative`, made as they would be for any member there; its path in the tree."""
+        target = self.staging.joinpath(*relative.parts)
+        _make_parents(self.staging, target, self.directory_mode, self.room)
+        return target
+
+    def directory(self, relative):
+        _make_directory(self.parents(relative), self.directory_mode, self.room)
+
+    def file(self, relative, executable, stream, size):
+        """A file of `size` bytes read from `stream`."""
+        target = self.parents(relative)
+        self.size += size
+        if self.size > self.limit_bytes:
+            raise ProgonError("upload_too_large", "sources exceed the disk budget of the grant",
+                              {"limit_bytes": max(0, self.limit_bytes)})
+        mode = self.file_mode | (0o111 if executable else 0)
+        source = stream if self.on_file is None else _Hashing(stream)
+        _write_file(target, source, size, mode, self.room)
+        self.files += 1
+        if self.on_file is not None:
+            self.on_file(relative, source.digest.hexdigest(), size)
+
+    def symlink(self, relative, linkname):
+        _make_symlink(relative, self.parents(relative), linkname, self.room)
+
+    def finish(self):
+        """Check the links of the whole tree; (files, bytes) written."""
+        check_links(self.staging)
+        return self.files, self.size
+
+
+def publish(ctx, grant, staging, counters, room=None, via=None):
+    """Make `staging` the grant's repo/ and record the upload: under the grant lock, only while the grant is offered,
+    open and has no run container (`start` creates it under the same lock and mounts repo/ into it as a mount point
+    of its own, which must stay the published tree: a rename from the host's mount namespace would detach that
+    mount; protocol §6, binds). `grant` is the caller's snapshot, its workdir checked (runs.workdir_path);
+    `counters` is (files, bytes); `via`, when given, is recorded with the upload. `staging` and the tree it
+    replaced are removed in any case. Returns the answer of `upload`."""
+    from . import runs  # runs imports this module
+    gid = grant["grant_id"]
+    workdir = Path(grant["workdir"])
+    files, size = counters
+    old = None
+    try:
+        with grants.locked_grant(ctx, gid) as current:
+            grants.require_state(current, "offered")
+            runs._require_open(ctx, current)
+            if current.get("run_container"):
+                raise ProgonError("grant_started", "the run container exists; the sources can no longer change",
+                                  {"grant_id": gid, "state": current["state"]})
+            old = _publish_repo(ctx, gid, workdir, staging, runs._modes(ctx)[0], room)
+            with_room(room, lambda: runs.ensure_run_dirs(ctx, workdir))
+            grants.refresh_activation(ctx, current)
+            uploaded = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
+            if via is not None:
+                uploaded["via"] = via
+            current["uploaded"] = uploaded
+            grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
+    finally:
+        tree.remove(staging)  # gone after a publication; the unpublished tree after a refusal
+        if old is not None:
+            tree.remove(old)
+    return {"files": files, "bytes": size}
+
+
+def _publish_repo(ctx, gid, workdir, staging, directory_mode, room=None):
+    """Make `staging` the workdir's repo/; returns the previous tree's new path (moved into `uploads`, to remove)
+    or None. When `staging` cannot take its place, the previous tree is put back before the error is raised. The
+    caller holds the grant lock. With `room`, a rename the disk is too full for evicts and is done again."""
+    os.chmod(staging, directory_mode)  # before the rename: a published repo/ never has the staging mode
+    repo = workdir / "repo"
+    old = None
+    try:
+        if repo.is_symlink() or repo.exists():
+            old = uploads(ctx, gid) / (".repo-old-" + secrets.token_hex(6))
+            with_room(room, lambda: os.rename(repo, old))
+        try:
+            with_room(room, lambda: os.rename(staging, repo))
+        except OSError:
+            if old is not None:
+                os.rename(old, repo)  # the previous sources stay published
+            raise
+    except OSError as exc:
+        if exc.errno == errno.EXDEV:
+            raise ProgonError("unsafe_path", "the server root's state/ and runs/ must be on one filesystem",
+                              {"path": str(store.state_dir(ctx.root))})
+        raise
+    return old
+
+
+def _make_parents(staging, target, mode, room=None):
+    current = staging
+    for part in target.relative_to(staging).parts[:-1]:
+        current = current / part
+        _make_directory(current, mode, room)
+
+
+def _make_directory(path, mode, room=None):
+    try:
+        with_room(room, lambda: os.mkdir(path, 0o700))
+        os.chmod(path, mode)
+    except FileExistsError:
+        info = path.lstat()
+        if not stat.S_ISDIR(info.st_mode):
+            raise ProgonError("unsafe_archive", "entry goes through a non-directory", {"entry": path.name[:200]})
+
+
+def _write_file(target, source, size, mode, room=None):
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    except IsADirectoryError:
+        raise ProgonError("unsafe_archive", "file entry replaces a directory", {"entry": target.name[:200]})
+    if room is not None:
+        _write_file_with_room(target, source, size, mode, room)
+        return
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        remaining = size
+        while remaining > 0:
+            block = source.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise ProgonError("unsafe_archive", "archive entry is truncated", {"entry": target.name[:200]})
+            handle.write(block)
+            remaining -= len(block)
+        os.fchmod(handle.fileno(), mode)
+
+
+def _write_file_with_room(target, source, size, mode, room):
+    """`_write_file` through `room`: the file's size made free before it, its creation done again after an eviction,
+    and its data written chunk by chunk, what a full disk did not take written after an eviction from where the file
+    is (the source is read once, forward)."""
+    room.prepare(blocks(size) + BLOCK, 1)
+    fd = room.run(lambda: os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                  0o600))
+    try:
+        remaining = size
+        while remaining > 0:
+            block = source.read(min(remaining, 1024 * 1024))
+            if not block:
+                raise ProgonError("unsafe_archive", "archive entry is truncated", {"entry": target.name[:200]})
+            room.write(fd, block)
+            remaining -= len(block)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
+def _make_symlink(relative, target, linkname, room=None):
+    link = PurePosixPath(linkname)
+    if not linkname or link.is_absolute():
+        raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
+    depth = len(relative.parts) - 1
+    for part in link.parts:
+        if part == "..":
+            depth -= 1
+        elif part != ".":
+            depth += 1
+        if depth < 0:
+            raise ProgonError("unsafe_archive", "symlink points outside the sources", {"entry": str(relative)[:200]})
+    try:
+        os.unlink(target)
+    except FileNotFoundError:
+        pass
+    with_room(room, lambda: os.symlink(linkname, target))
+
+
+def check_links(top):
+    """Every symlink of the tree `top` must resolve inside it through every link on the way, as the system resolves
+    it (a `..` after a link goes up from where that link led): each link's own text is checked as its member
+    arrives, a chain only in the whole tree. `top` is the server's private staging directory; it is walked without
+    following a link and without recursion (tree.walk), at any depth."""
+
+    def visit(fd, relative):
+        subdirectories = []
+        for name in sorted(os.listdir(fd)):
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                subdirectories.append(name)
+            elif stat.S_ISLNK(info.st_mode):
+                parts = (relative / name).parts
+                if _resolve_link(top, parts, os.readlink(name, dir_fd=fd)) is None:
+                    raise ProgonError("unsafe_archive", "symlink points outside the sources",
+                                      {"entry": "/".join(parts)[:200]})
+        return subdirectories
+    tree.walk(top, visit)
+
+
+def _lookup(top, parts):
+    """What the staging tree `top` has at `parts`: ("link", text), "dir", "other" or None; read from `top` by
+    descriptors, one directory open at a time, never following a link. The directories on the way are ones
+    `_resolve_link` met as such: one that cannot be opened now refuses the archive, never passes for missing."""
+    fd = os.open(top, tree.O_DIR)
+    try:
+        for part in parts[:-1]:
+            try:
+                child = os.open(part, tree.O_DIR, dir_fd=fd)
+            except OSError as exc:
+                raise ProgonError("unsafe_archive", "the sources could not be checked: %s" % (exc.strerror or exc),
+                                  {"entry": "/".join(parts)[:200]}) from None
+            os.close(fd)
+            fd = child
+        try:
+            info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(info.st_mode):
+            return ("link", os.readlink(parts[-1], dir_fd=fd))
+        return "dir" if stat.S_ISDIR(info.st_mode) else "other"
+    finally:
+        os.close(fd)
+
+
+def _resolve_link(top, parts, text):
+    """The parts below `top` the link at `parts` with `text` resolves to; None when it leaves `top` at any step or
+    does not end. Past a component that is no directory the rest is read by its text, until a `..` goes back above
+    it: the tree is looked at again from there."""
+    current = list(parts[:-1])
+    pending = list(PurePosixPath(text).parts)
+    if not text or PurePosixPath(text).is_absolute():
+        return None
+    hops = 0
+    beyond = None
+    while pending:
+        part = pending.pop(0)
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not current:
+                return None
+            current.pop()
+            if beyond is not None and len(current) < beyond:
+                beyond = None
+            continue
+        current.append(part)
+        if beyond is not None:
+            continue
+        kind = _lookup(top, current)
+        if isinstance(kind, tuple):
+            hops += 1
+            if hops > MAX_LINK_HOPS or not kind[1] or PurePosixPath(kind[1]).is_absolute():
+                return None
+            current.pop()
+            pending = list(PurePosixPath(kind[1]).parts) + pending
+        elif kind != "dir":
+            beyond = len(current)
+    return tuple(current)

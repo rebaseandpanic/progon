@@ -110,7 +110,7 @@ trusted users, not a determined attacker with a shell on the VM.
 - **Upload extraction.** The source archive is extracted into a staging
   directory: absolute paths, `..`, devices and other special files are
   refused, symlinks must point inside the sources, the number of entries and
-  the total size are limited (`server/progon_server/runs.py`, `_extract_repo`).
+  the total size are limited (`server/progon_server/repotree.py`, `Writer`).
   The client sends a source's symlink only when it points inside that source by
   its text and as it resolves on the client's machine through every link on the
   way, and never one that names `run.netrc_file` under any of its names
