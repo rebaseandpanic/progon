@@ -314,6 +314,29 @@ class AskAndPutTest(SourceOpsCase):
         with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
             self.assertIn(self.asked(many[:5])["action"], ("need", "none"))  # as many members as the limit: taken
 
+    def test_each_field_of_a_manifest_entry_is_checked_and_a_name_or_link_may_come_in_base64(self):
+        good = {"p": "a.txt", "t": "f", "h": "1" * 64, "s": 1, "x": False}
+        bad = {"not an object": "a.txt", "no kind": {"p": "a.txt"}, "a kind that is not a string": dict(good, t=1),
+               "a hash that is not one": dict(good, h="z" * 64), "a size that is a bool": dict(good, s=True),
+               "a negative size": dict(good, s=-1), "an executable that is not a bool": dict(good, x=1),
+               "a link without text": {"p": "l", "t": "l"}, "a name that is not a string": {"p": 5, "t": "d"},
+               "a name that is not base64": {"pb": "a!b@", "t": "d"}}
+        for label, item in bad.items():
+            with self.subTest(label):
+                answer = self.site.ok(self.ask(raw=manifest(None, {"format": 1, "entries": [item]})))
+                self.assertEqual((answer["action"], answer["reason"]), ("archive", "manifest"))
+                self.nothing_begun()
+        encoded = {"format": 1, "entries": [
+            {"pb": base64.b64encode(b"sub").decode(), "t": "d"},
+            {"p": "sub/link", "t": "l", "lb": base64.b64encode(b"../a.txt").decode()},
+            {"p": "a.txt", "t": "f", "h": sha(b"a\n"), "s": 2, "x": False}]}
+        answer = self.site.ok(self.ask(raw=manifest(None, encoded)))
+        self.assertEqual((answer["action"], answer["need"]), ("need", [sha(b"a\n")]))
+        published = self.site.ok(self.put(answer["op"], [b"a\n"]))
+        self.assertEqual(published["files"], 1)
+        repo = Path(self.record()["workdir"]) / "repo"
+        self.assertEqual(os.readlink(repo / "sub" / "link"), "../a.txt")
+
     def test_a_manifest_the_server_cannot_read_is_answered_with_the_archive(self):  # row 35
         self.assertEqual(sourceops.MANIFEST_LIMIT, 64 * MIB)
         for label, raw in (("not gzip", b"plain bytes"), ("not json", gzip.compress(b"{nope")),
