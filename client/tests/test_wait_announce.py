@@ -246,10 +246,12 @@ class RightTest(unittest.TestCase):
         real = vm2.status
 
         def traced(*args, **kwargs):
+            late = not entered.is_set()  # the call that will reach the blocked reply, not one before it
             try:
                 return real(*args, **kwargs)
             finally:
-                done.set()
+                if late and entered.is_set():
+                    done.set()  # the blocked reply came and was taken in
         vm2.status = traced
         waiting = announcer(clock)
         chosen, _ = acquire([vm1, vm2], REQUEST, 600, clock=clock, announcer=waiting)
@@ -259,9 +261,14 @@ class RightTest(unittest.TestCase):
         go.set()
         self.assertTrue(done.wait(5))
         self.assertIsNone(waiting.args(vm2))
+        polled = len(pool.of("h2"))
+        vm2.status("agent", announce=waiting, again=lambda: True)  # vm2's next status, in a round that announces
+        self.assertEqual([args for _, args in pool.of("h2")[polled:]], [plain()])
         waiting.withdraw()
         waiting.join(5)
         self.assertEqual(pool.withdrawn(), ["h1"])
+        self.assertEqual([args for host, kind, args, _, _ in pool.calls if kind == "withdraw"],
+                         [["--owner", "agent", "--wait-withdraw", waiting.key_hash]])
 
     def test_a_poll_still_going_on_gives_no_withdrawal(self):
         clock = Clock()
@@ -450,7 +457,11 @@ class InvarianceTest(unittest.TestCase):
         waiting.join(5)
         calls = {host: [(when, kind, stripped(args)) for h, kind, args, _, when in pool.calls
                         if h == host and kind != "withdraw"] for host in ("h1", "h2")}
-        return {"end": end, "clock": clock.now, "lines": lines, "memory": spied.writes, "calls": calls}, pool
+        # each host's own writes of the memory, in their order, with their moments: the hosts are polled at once, so
+        # the order of writes of two hosts is not the search's
+        memory = {host: [(when, name) for when, name, of in spied.writes if of == host]
+                  for host in sorted({of for _, _, of in spied.writes})}
+        return {"end": end, "clock": clock.now, "lines": lines, "memory": memory, "calls": calls}, pool
 
     def test_with_and_without_the_feature_the_search_is_the_same(self):
         for name, (quota, script) in self.SCENARIOS.items():
