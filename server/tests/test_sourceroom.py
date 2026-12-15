@@ -770,6 +770,85 @@ class ImageStepSourceTest(SourceRoomCase):
         with mock.patch.object(sourceroom, "_bound", return_value=None):
             self.assertFalse(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
 
+    def test_one_eviction_of_the_store_is_measured_where_asked_and_settles_the_grants_claim_by_what_it_freed(self):
+        ctx = object()
+        log = []
+        measures = iter([(100, 5), (300, 8)])
+
+        def measure(ctx, path=None):
+            log.append(("measure", path))
+            return next(measures)
+        with mock.patch.object(sourceroom, "store_on", lambda ctx, fs: log.append(("on", fs)) or True), \
+                mock.patch.object(sourceroom, "measure", measure), \
+                mock.patch.object(sourcestore, "evict_lru", return_value=sourcestore.Evicted(200, 1)) as evict, \
+                mock.patch.object(sourceroom, "_settle") as settle:
+            self.assertTrue(sourceroom._evict_source(ctx, "g", 7, 0, 0, "/at"))
+        self.assertEqual(log, [("on", 7), ("measure", "/at"), ("measure", "/at")])
+        evict.assert_called_once_with(ctx, 0, 0)
+        settle.assert_called_once_with(ctx, "g", 7, diskledger.SOURCE_CLAIMS, 200, 3)
+        cases = [("not on the filesystem", False, None), ("unusable", True, ProgonError("source_store_unavailable", "x")),
+                 ("nothing evicted", True, sourcestore.Evicted(0, 0))]
+        for label, there, evicted in cases:
+            with self.subTest(label):
+                effect = {"side_effect": evicted} if isinstance(evicted, Exception) else {"return_value": evicted}
+                with mock.patch.object(sourceroom, "store_on", return_value=there), \
+                        mock.patch.object(sourceroom, "measure", return_value=(0, 0)), \
+                        mock.patch.object(sourcestore, "evict_lru", **effect), \
+                        mock.patch.object(sourceroom, "_settle") as settle:
+                    self.assertFalse(sourceroom._evict_source(ctx, "g", 7, 5, 1))
+                settle.assert_not_called()
+
+    def test_the_entry_applies_with_the_store_on_the_roots_filesystem_or_a_claim_of_the_grant(self):
+        site = self.make_site()
+        ctx = self.ctx(site)
+        self.assertFalse(sourceroom.store_on(ctx))  # not made yet
+        self.make_store(site)
+        ctx = self.ctx(site)
+        self.assertTrue(sourceroom.store_on(ctx))
+        self.assertTrue(sourceroom.entry_applies(ctx, {"grant_id": "a" * 32}))
+
+        def failing(path):
+            raise OSError(errno.EIO, "injected")
+        ctx.device = failing
+        self.assertFalse(sourceroom.store_on(ctx, 1))
+        ctx = self.ctx(site)
+        ctx.device = lambda path: 2 if Path(path) == site.source_store else 1  # the store on another filesystem
+        claimed, other = site.grant(key="claimed", disk="1")["grant_id"], site.grant(key="other", disk="1")["grant_id"]
+        diskledger.ensure_directories(site.image_store)
+        diskledger.source_claim(site.image_store, site.root, claimed, 2, 0, 0)
+        self.assertEqual((sourceroom.entry_applies(ctx, {"grant_id": claimed}),
+                          sourceroom.entry_applies(ctx, {"grant_id": other})), (True, False))
+        shutil.move(str(site.image_store), str(site.image_store) + ".gone")
+        self.assertFalse(sourceroom.entry_applies(ctx, {"grant_id": claimed}))
+
+    def test_evicting_to_a_target_measures_at_the_path_and_asks_for_the_bytes_still_missing(self):
+        held = []
+
+        @contextlib.contextmanager
+        def evicting():
+            held.append(True)
+            yield
+
+        def run(free, evicted):
+            measures, asked = iter(free), []
+
+            def measure(ctx, path=None):
+                self.assertEqual(path, "/at")
+                return (next(measures), 0)
+
+            def evict_source(*arguments):
+                asked.append(arguments)
+                return evicted.pop(0)
+            held.clear()
+            with mock.patch.object(sourceroom, "measure", measure), \
+                    mock.patch.object(sourceroom, "_evict_source", evict_source):
+                sourceroom._evict_source_to("ctx", "g", 7, "/at", 100, evicting)
+            return asked, bool(held)
+        self.assertEqual(run([100], []), ([], False))  # exactly free: the mode is not taken
+        self.assertEqual(run([40, 40, 70, 100], [True, True]),
+                         ([("ctx", "g", 7, 60, 0, "/at"), ("ctx", "g", 7, 30, 0, "/at")], True))
+        self.assertEqual(run([40, 40], [False]), ([("ctx", "g", 7, 60, 0, "/at")], True))
+
     def test_free_up_evicts_the_store_then_the_images_while_short_and_stops_without_progress(self):
         ctx = object()
 
