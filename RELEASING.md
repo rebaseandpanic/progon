@@ -66,8 +66,13 @@ together.**
      store rows run on that root, [e2e/README.md](e2e/README.md) "The source store rows").
    - A server release: build the server from that commit (`server/scripts/build-pyz.sh`), install it with
      `server/scripts/install.sh` on the staging root of every VM ([server/docs/install.md](server/docs/install.md)
-     §4, §5), then `PROGON_VM_ROOT=<staging root> PROGON_SOURCE_ROOT=<root with the source store> e2e/run.sh --each-vm`:
-     the whole set on each VM alone.
+     §4, §5), then `PROGON_VM_ROOT=<staging root> PROGON_SOURCE_ROOT=<root with the source store> e2e/run.sh`:
+     the whole set once over the pool. Its table (`e2e/.work/table.txt`) names the VM of every row; it must show that
+     every VM ran rows of the image build (`image-build*`) and of mutation, and name the VM the source store rows
+     (`source-store`, one sequence on one VM) ran on.
+   - `--each-vm` (the whole set on each VM alone) is required only for a server release that changes what depends on
+     the machine: the image builder, the runner's rights and uid, networking, disk accounting. It takes the set's
+     time once per VM, on the VMs every project uses.
 
    Then what the change needs beyond it, as [client/docs/verification.md](client/docs/verification.md) describes.
    A problem found here is fixed by a new release commit, verified again.
@@ -87,6 +92,10 @@ together.**
    gh run watch --repo rebaseandpanic/progon --exit-status <run-id>
    gh release view client-vX.Y.Z --repo rebaseandpanic/progon
    ```
+
+5. **After the rollout** of a server release ([Release artifacts](#release-artifacts)): on each VM, `hello` names
+   the released versions (`install.sh` prints it, [server/docs/install.md](server/docs/install.md) §5) and one
+   probe run, a project's kind run on that VM alone (`PROGON_VM_HOSTS`), ends with its usual verdict.
 
 Tags are never moved, deleted or reused. A mistake in a release is fixed by
 the next release.

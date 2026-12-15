@@ -14,8 +14,8 @@ PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # the whole set, once over th
                                    # the root that enables the store ("The source store rows")
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
-PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh --each-vm   # another root
-                                   # of the same VMs, e.g. a staging server
+PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # another root of the
+                                   # same VMs, e.g. a staging server, once over the pool
 e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
 e2e/run.sh --also-root /srv/progon-staging 'image-build-roots roots'   # one row from two roots of one VM (below)
 ```
@@ -79,8 +79,10 @@ to start, no VM.
 ## When it runs
 
 By hand, not per commit (a whole run takes as long as its slowest mutation row and the VMs' capacity allows):
-before a client release over the pool, before a server release with `--each-vm` on the staging root of every VM
-(RELEASING.md, step 2), and when an adapter, the runner script or the protocol client changes.
+before a client release over the pool; before a server release once over the pool on the staging root of every VM,
+its table showing that every VM ran image build and mutation rows and naming the VM of the source store rows, and
+with `--each-vm` only when the release changes what depends on the machine (RELEASING.md, step 2); and when an
+adapter, the runner script or the protocol client changes.
 
 ## Two roots of one VM
 
