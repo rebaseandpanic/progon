@@ -491,8 +491,8 @@ class RecoveryTest(SourceOpsCase):
         answer = self.asked(self.ENTRIES)
         self.assertEqual(answer["need"], [sha(b"x = 2\n")])
         with mock.patch.object(store, "write_grant", write):
-            result = self.put(answer["op"], list(payloads(self.ENTRIES).values()))
-        self.assertEqual(failed, [True])
+            result = self.put(answer["op"], [payloads(self.ENTRIES)[digest] for digest in answer["need"]])
+        self.assertEqual(failed, [True], result)
         self.assertNotEqual(result[0], 0)
         self.assertEqual(published_tree(self.repo()), published(self.ENTRIES))
         self.assertEqual(self.record()["source_op"]["state"], "publishing")
