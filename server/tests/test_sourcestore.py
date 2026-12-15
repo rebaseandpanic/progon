@@ -275,7 +275,7 @@ class CreateTest(StoreTest):
         path = self.site.source_store.parent / "a" / "b" / "store"
         self.configure(path)
         self.assertEqual(self.make(), path)
-        for directory in (path, path.parent, path.parent.parent):
+        for directory in (path, path.parent, path.parent.parent, *(path / name for name in sourcestore.SUBDIRECTORIES)):
             self.assertEqual(stat.S_IMODE(os.lstat(directory).st_mode), 0o700, directory)
         self.assertEqual((path / "format").read_bytes(), MARK)
         self.assertAlmostEqual(os.lstat(path / "last_use").st_mtime, self.site.clock.now, delta=1e-3)
@@ -665,8 +665,8 @@ class PinTest(StoreTest):
             with mock.patch("os.unlink", unlink):
                 with self.assertRaises(Crash):
                     self.put(name, "opa", data, pin=pin)
-        (incoming / "000-directory").mkdir()  # first in order: removed, the rest still counted
-        (incoming / "000-directory" / "file").write_bytes(b"x")
+        (incoming / "-directory").mkdir()  # first in order, before any hash: removed, the rest still counted
+        (incoming / "-directory" / "file").write_bytes(b"x")
         (incoming / "junk").write_bytes(b"not a content")
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))  # the dead change counted
         self.assertEqual(os.lstat(stored(self.path, sha(kept))).st_nlink, 2)
@@ -676,6 +676,24 @@ class PinTest(StoreTest):
         self.assertEqual(os.lstat(stored(self.path, sha(pinned))).st_nlink, 2)
         self.assertEqual(recorded_estimate(self.path), fact(self.path))
         self.assertEqual(fact(self.path).inodes, 1)  # the unpinned content, counted once
+
+    def test_removing_an_incoming_directory_counts_an_empty_content_it_left_unpinned(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        incoming = self.path / "incoming" / name
+        real_unlink = os.unlink
+
+        def unlink(path, *arguments, **keywords):
+            if str(incoming) in os.fspath(path):
+                raise Crash()
+            return real_unlink(path, *arguments, **keywords)
+        with mock.patch("os.unlink", unlink):
+            with self.assertRaises(Crash):
+                self.put(name, "opa", b"")  # dies after its link: no bytes, one inode
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))  # linked twice
+        sourcestore.incoming_remove(self.ctx, name)
+        self.assertEqual(fact(self.path), sourcestore.Estimate(0, 1))
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
 
     def test_a_pin_with_keep_is_refused_only_below_either_line_and_takes_each_content_once(self):
         self.make()
@@ -759,6 +777,14 @@ class PinTest(StoreTest):
         self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
         os.unlink(record)
         record.mkdir()
+        self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
+        os.rmdir(record)
+        elsewhere = self.path / "a-record-elsewhere.json"
+        elsewhere.write_text(text)
+        os.symlink(elsewhere, record)  # a link to a valid record is no record
+        self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
+        os.unlink(record)
+        os.mkfifo(record)  # opened without waiting for a writer
         self.assertEqual(self.code(sourcestore.op_check, self.ctx, name, "opa"), "source_stale")
 
     def test_unpinning_passes_over_a_directory_and_a_pin_that_went_and_frees_the_rest(self):
@@ -1226,6 +1252,23 @@ class FailureTest(StoreTest):
 
     def receive(self):
         return sourcestore.receive(self.ctx, self.name, "op1", sha(self.data), len(self.data), io.BytesIO(self.data))
+
+    def test_a_failed_removal_of_incoming_names_its_cause_known_unknown_or_none(self):
+        incoming = str(self.path / "incoming" / self.name)
+        Path(incoming, "%s.0123456789ab" % sha(self.data)).write_bytes(self.data)  # a file of the operation's
+        real_unlink = os.unlink
+        for error, cause in ((OSError(errno.EIO, "injected"), "EIO"), (OSError(9999, "injected"), "9999"),
+                             (OSError("no errno"), "unknown")):
+            with self.subTest(cause=cause):
+                def unlink(target, *arguments, **keywords):
+                    if str(target).startswith(incoming + "/"):
+                        raise error
+                    return real_unlink(target, *arguments, **keywords)
+                with mock.patch("os.unlink", unlink), self.assertRaises(ProgonError) as caught:
+                    sourcestore.incoming_remove(self.ctx, self.name)
+                self.assertEqual((caught.exception.code, caught.exception.details),
+                                 ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable",
+                                                               "cause": cause}))
 
     def test_a_store_removed_after_its_check_is_unavailable_absent_with_its_path(self):
         os.rename(self.path, self.path.with_name("store.gone"))
