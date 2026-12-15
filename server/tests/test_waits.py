@@ -229,6 +229,30 @@ class StoreTest(unittest.TestCase):
                          ("demo", "unit", 2.0, 2048, 1024, store.iso(START - 20), store.iso(START + 310), 30))
 
 
+class WriteMomentTest(unittest.TestCase):
+    def test_the_moment_is_taken_after_the_wait_for_the_lock_and_the_ttl_holds_in_whole_seconds(self):
+        """Clock START + 0.75, the lock let go 1.5 s later: the announcement (ttl 1) is written at START + 2.25, so it
+        holds until START + 3.25 at least: `expires_at` START + 4, its whole second rounded up; an observer at
+        START + 3.24, just before the writer's next write, sees it."""
+        site = Site(self)
+        site.clock.now = START + 0.75
+        site.control_time()
+        with held_lock(site) as fd:
+            def let_go(now):
+                if now >= START + 2.2:  # after 15 sleeps of 0.1 s
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            site.on_sleep = let_go
+            code, document = announce(site, key_hash=KEY, ttl="1", seconds="0")
+        site.on_sleep = None
+        self.assertEqual((code, document["waiting_incomplete"]), (0, False))
+        self.assertAlmostEqual(sum(site.sleeps), 1.5, places=6)
+        stored = json.loads(pair(site, key_hash=KEY).read_text())
+        self.assertEqual((stored["written_at"], stored["started_at"], stored["expires_at"]),
+                         (store.iso(START + 2), store.iso(START + 2), store.iso(START + 4)))
+        site.clock.now = START + 3.24
+        self.assertIn(("alice", KEY), entries(observe(site)))
+
+
 class LimitTest(unittest.TestCase):
     def test_1024_files_expired_ones_included_refuse_a_new_pair_but_not_a_replacement(self):
         site = Site(self)

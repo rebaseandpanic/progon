@@ -154,19 +154,21 @@ def announce(ctx, owner, fields):
     before now and holds `ttl` seconds, by the VM's clock. A new pair is refused at `LIMIT` files; a refusal (the
     limit, the lock held past its wait, a failed write) is no error of the call, only the mark of the root's
     announcements as incomplete. Returns whether it was refused: the answer to this call says incomplete by itself,
-    whether or not the mark could be made."""
-    now = ctx.now()
-    document = {"v": VERSION, "owner": owner, "project": fields["project"], "kind": fields["kind"],
-                "request_key_hash": fields["request_key_hash"], "cpu": fields["cpu"],
-                "memory_mib": fields["memory_mib"], "disk_mib": fields["disk_mib"],
-                "started_at": store.iso(now - fields["seconds"]), "written_at": store.iso(now),
-                "expires_at": store.iso(now + fields["ttl"])}
+    whether or not the mark could be made. The moment of the write is read under the lock once the place is taken,
+    right before the file is written, and the expiry is rounded up to its whole second: written in whole seconds,
+    the announcement still holds the full `ttl` after it is written, however long the lock was waited for."""
     try:
         directory = _directory(ctx.root)
         path = pair_path(ctx.root, owner, fields["request_key_hash"])
         with _locked(ctx) as held:
             if held and (path.exists() or _files(directory) < LIMIT):
-                store.write_json(path, document)
+                now = ctx.now()
+                store.write_json(path, {
+                    "v": VERSION, "owner": owner, "project": fields["project"], "kind": fields["kind"],
+                    "request_key_hash": fields["request_key_hash"], "cpu": fields["cpu"],
+                    "memory_mib": fields["memory_mib"], "disk_mib": fields["disk_mib"],
+                    "started_at": store.iso(now - fields["seconds"]), "written_at": store.iso(now),
+                    "expires_at": store.iso(math.ceil(now + fields["ttl"]))})
                 return False
     except OSError:
         pass
