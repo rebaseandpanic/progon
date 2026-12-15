@@ -134,6 +134,24 @@ class StrictEntriesTest(unittest.TestCase):
         shutil.rmtree(self.store / "reserves")
         self.assertEqual(self.unavailable(), "missing")
 
+    def test_only_reserves_is_required_and_a_grant_that_is_over_needs_no_reserve(self):
+        for name in diskledger.DIRECTORIES:
+            if name != diskledger.RESERVES:
+                shutil.rmtree(self.store / name, ignore_errors=True)  # a ledger of before the source store
+        self.assertEqual([document["grant_id"] for document in
+                          diskledger.strict_entries(self.config, self.root).reserves], [self.gid])
+        over = self.site.grant(key="over")["grant_id"]
+        record = store.read_grant(self.root, over)
+        record["state"] = "released"  # its open marker not removed yet
+        store.write_grant(self.root, record)
+        diskledger.reserve_path(self.store, self.root, over).unlink()
+        self.assertTrue(store.open_path(self.root, over).exists())
+        diskledger.strict_entries(self.config, self.root)  # complete: a grant over holds nothing
+        diskledger.reserve_path(self.store, self.root, self.gid).unlink()
+        live = store.read_grant(self.root, self.gid)
+        with mock.patch.object(store, "list_grants", lambda root: [record, live]):  # the one over first
+            self.assertEqual(self.unavailable(), "separate")
+
     def test_a_directory_that_cannot_be_read_is_unavailable(self):
         real = os.listdir
         for name in diskledger.DIRECTORIES:
