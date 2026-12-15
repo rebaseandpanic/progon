@@ -445,6 +445,92 @@ class VerifiedReadTest(StoreTest):
         with self.assertRaises(OSError):
             os.fstat(fd)
 
+    def test_reader_and_has_answer_for_a_content_as_its_read_does(self):
+        digest, size, target = sha(self.data), len(self.data), str(self.target)
+        absent = sha(b"never stored")
+        self.assertTrue(sourcestore.has(self.ctx, digest))
+        self.assertFalse(sourcestore.has(self.ctx, absent))
+        real_lstat, real_fstat, real_read = os.lstat, os.fstat, os.read
+
+        def lstat(path, *arguments, **keywords):
+            if os.fspath(path) == target:
+                raise OSError(errno.EACCES, os.strerror(errno.EACCES))
+            return real_lstat(path, *arguments, **keywords)
+
+        def ours(fd):
+            return os.readlink("/proc/self/fd/%d" % fd) == target
+
+        def fstat(fd):
+            if ours(fd):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_fstat(fd)
+
+        def read(fd, count):
+            if ours(fd):
+                raise OSError(errno.EIO, os.strerror(errno.EIO))
+            return real_read(fd, count)
+
+        def unavailable(cause):
+            return ("source_store_unavailable", {"path": str(self.path), "reason": "unavailable", "cause": cause})
+        cases = [("has, lstat", mock.patch("os.lstat", lstat), lambda: sourcestore.has(self.ctx, digest), "EACCES"),
+                 ("reader, open", failing_open(lambda p: p == target, errno.EACCES),
+                  lambda: sourcestore.reader(self.ctx, self.name, digest, size), "EACCES"),
+                 ("reader, fstat", mock.patch("os.fstat", fstat),
+                  lambda: sourcestore.reader(self.ctx, self.name, digest, size), "EIO")]
+        for label, patch, call, cause in cases:
+            with self.subTest(step=label):
+                with patch:
+                    with self.assertRaises(ProgonError) as caught:
+                        call()
+                self.assertEqual((caught.exception.code, caught.exception.details), unavailable(cause))
+        reader = sourcestore.reader(self.ctx, self.name, digest, size)
+        self.addCleanup(reader.close)
+        with mock.patch("os.read", read):
+            with self.assertRaises(ProgonError) as caught:
+                reader.read(size)
+        self.assertEqual((caught.exception.code, caught.exception.details), unavailable("EIO"))
+        stored(self.path, absent).parent.mkdir(exist_ok=True)
+        os.symlink(self.path / "last_use", stored(self.path, absent))
+        for label, wanted in (("not there", sha(b"not there either")), ("a link", absent)):
+            with self.subTest(missing=label):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.reader(self.ctx, self.name, wanted, 3)
+                self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": wanted}))
+
+    def test_a_content_read_with_another_size_leaves_with_its_pins_and_the_estimate_follows(self):
+        digest = sha(self.data)
+        self.assertEqual(sourcestore.pin(self.ctx, self.name, "op1", [digest]), [])
+        pins = self.path / "pins"
+        (pins / "-empty").mkdir()  # first in order, without the content: passed over
+        (pins / "-other").mkdir()
+        (pins / "-other" / digest).write_bytes(b"another inode")  # not a link of this content: stays
+        loose = b"an unpinned content"
+        self.put(self.name, "op1", loose)
+        for wanted, size in ((digest, len(self.data) + 1), (sha(loose), len(loose) - 1)):
+            with self.subTest(sha=wanted):
+                with self.assertRaises(ProgonError) as caught:
+                    sourcestore.reader(self.ctx, self.name, wanted, size)
+                self.assertEqual((caught.exception.code, caught.exception.details), ("source_missing", {"sha256": wanted}))
+                self.assertTrue((self.path / "quarantine" / ("%s-%s" % (self.name, wanted))).is_file())
+                self.assertFalse(os.path.lexists(stored(self.path, wanted)))
+                self.assertEqual(recorded_estimate(self.path), fact(self.path))
+        self.assertFalse(os.path.lexists(pins / self.name / digest))
+        self.assertEqual((pins / "-other" / digest).read_bytes(), b"another inode")
+
+    def test_a_store_that_is_absent_or_unusable_is_unavailable_with_its_path_and_reason(self):
+        os.chmod(self.path, 0o770)
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.reader(self.ctx, self.name, sha(self.data), len(self.data))
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_store_unavailable", {"path": str(self.path), "reason": "mode"}))
+        os.chmod(self.path, 0o700)
+        elsewhere = self.path.with_name("store-elsewhere")
+        self.configure(elsewhere)
+        with self.assertRaises(ProgonError) as caught:
+            sourcestore.reader(self.ctx, self.name, sha(self.data), len(self.data))
+        self.assertEqual((caught.exception.code, caught.exception.details),
+                         ("source_store_unavailable", {"path": str(elsewhere), "reason": "absent"}))
+
     def test_a_content_that_is_not_there_or_is_a_link_is_missing_with_its_hash(self):
         absent = sha(b"never stored")
         os.unlink(self.target)
@@ -503,6 +589,34 @@ class PinTest(StoreTest):
                 self.assertEqual(os.lstat(stored(self.path, sha(data))).st_nlink, links)
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
                 self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_removing_an_incoming_directory_counts_what_its_files_left_unpinned(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        self.assertEqual(sourcestore.pin(self.ctx, name, "opa", []), [])
+        incoming = self.path / "incoming" / name
+        kept, pinned = b"k" * 5000, b"p" * 9000
+        real_unlink = os.unlink
+
+        def unlink(path, *arguments, **keywords):
+            if str(incoming) in os.fspath(path):
+                raise Crash()
+            return real_unlink(path, *arguments, **keywords)
+        for data, pin in ((kept, False), (pinned, True)):  # each dies after its link: its copy stays in incoming/
+            with mock.patch("os.unlink", unlink):
+                with self.assertRaises(Crash):
+                    self.put(name, "opa", data, pin=pin)
+        (incoming / "000-directory").mkdir()  # first in order: removed, the rest still counted
+        (incoming / "000-directory" / "file").write_bytes(b"x")
+        (incoming / "junk").write_bytes(b"not a content")
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))  # the dead change counted
+        self.assertEqual(os.lstat(stored(self.path, sha(kept))).st_nlink, 2)
+        sourcestore.incoming_remove(self.ctx, name)
+        self.assertFalse(os.path.lexists(incoming))
+        self.assertEqual(os.lstat(stored(self.path, sha(kept))).st_nlink, 1)
+        self.assertEqual(os.lstat(stored(self.path, sha(pinned))).st_nlink, 2)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+        self.assertEqual(fact(self.path).inodes, 1)  # the unpinned content, counted once
 
     def test_a_content_the_store_lacks_is_not_pinned(self):
         self.make()
