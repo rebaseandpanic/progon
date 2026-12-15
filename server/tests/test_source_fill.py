@@ -129,6 +129,16 @@ class FillTest(FillCase):
                     self.site.ok(self.upload_tree(ENTRIES))
                 self.assertEqual([event["code"] for event in self.skipped()], [code])
 
+    def test_the_numbers_of_a_stopped_fill_go_on_its_own_event_after_earlier_ones(self):
+        self.site.ok(self.upload_tree(ENTRIES))
+        before = self.record()["events"]
+        self.leave(self.site, FLOOR // 2)
+        self.site.ok(self.upload_tree([("other.txt", "file", b"other\n")]))
+        events = self.record()["events"]
+        self.assertEqual(events[:len(before)], before)
+        self.assertEqual([(event["code"], event["details"]) for event in self.skipped()],
+                         [("line", {"files_skipped": 1, "bytes_skipped": 6})])
+
     def test_a_refusal_of_the_store_at_any_step_stops_only_the_fill(self):  # row 53
         big = bytes(range(256)) * 8192  # two chunks of the copy: a copy that fails midway
         entries = [("big.bin", "file", big)] + ENTRIES
