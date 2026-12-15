@@ -90,6 +90,12 @@ class UploadTest(unittest.TestCase):
                 self.assertFalse((self.workdir / "repo").exists())
         self.assertFalse((self.site.root / "runs" / "escape.txt").exists())
 
+    def test_a_link_that_leaves_the_tree_through_another_link_names_itself_cut_to_its_limit(self):
+        name = "l" * 250
+        code, document, _ = self.upload(make_tar([("s", "symlink", "."), (name, "symlink", "s/..")]))
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
+                         (2, "unsafe_archive", {"entry": name[:200]}))
+
     def test_a_link_whose_own_text_leaves_the_tree_is_refused_as_it_arrives(self):
         # a later member that is refused for another reason shows which one the server stopped at
         later = ("../escape.txt", "file", b"x")
