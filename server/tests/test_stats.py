@@ -1060,7 +1060,8 @@ class WeekCoverageTest(unittest.TestCase):
         skipped.write_month("2027-01", [], raw=b"{broken\n")
         days, top = self.states(week(skipped, "2026-12-30"))
         marked = ("partial", ["skipped_lines"])
-        self.assertEqual(set(days.values()), {marked})  # every window of the months read, December's too
+        self.assertEqual(days, {day: marked for day in days})  # every window of the months read, December's too
+        self.assertEqual(len(days), 8)
         self.assertEqual(top, marked)
 
 
