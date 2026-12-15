@@ -1,0 +1,1307 @@
+"""The source store's way of sending a grant's sources (protocol §3 "Source store operations"): `source-ask` with a
+manifest, `source-put` with the contents it asked for, the grant's one operation and its end, the publication and
+its recovery, the feature in `acquire`, the room of every write into the store, and the store never reaching a
+container."""
+
+import base64
+import errno
+import fcntl
+import gzip
+import io
+import json
+import os
+import signal
+import stat
+import tarfile
+from pathlib import Path
+from unittest import mock
+
+from progon_server import config, diskledger, repotree, runs, sourceops, sourceroom, sourcestore, store
+from tests import test_sourceroom
+from tests.support import MIB, ControlledStream, WriteBoundary, failing_open, live_process, make_tar
+from tests.test_runs import BIG, PUBLISHED, TREE, _FailOnce, published_tree
+from tests.test_sourceroom import FLOOR, SourceRoomCase, sha
+
+# The reference tree of US-4, written out here and nowhere else: path -> ("dir",) | ("file", bytes, owner may
+# execute) | ("link", text). A path of bytes that are not UTF-8 is sent as `pb`.
+ODD = os.fsdecode(b"odd-\xff\xfe.txt")
+REFERENCE = {
+    "src": ("dir",), "src/pkg": ("dir",), "src/pkg/deep": ("dir",), "src/pkg/deep/mod.py": ("file", b"x = 1\n", False),
+    "src/main.py": ("file", b"print('main')\n", False), "src/link.py": ("link", "main.py"),
+    "src/pkg/up.py": ("link", "../main.py"), "empty": ("dir",), "empty/inner": ("dir",),
+    "run.sh": ("file", b"#!/bin/sh\nexit 0\n", True), "blank.txt": ("file", b"", False),
+    ".progon-run": ("dir",), ".progon-run/runner.sh": ("file", b"#!/bin/sh\n# runner\n", True),
+    ".progon-run/history.bundle": ("file", b"bundle\x00\x01" * 100, False),
+    ODD: ("file", b"not utf-8\n", False), "overlay": ("dir",), "overlay/conf.toml": ("file", b"[over]\n", False),
+}
+
+
+def tree_of(published):
+    """The entries (path, kind, payload) of `make_tar` for a tree written as `REFERENCE` is, parents first."""
+    entries = []
+    for path in sorted(published, key=lambda name: (name.count("/"), name)):
+        item = published[path]
+        if item[0] == "dir":
+            entries.append((path, "dir", None))
+        elif item[0] == "link":
+            entries.append((path, "symlink", item[1]))
+        else:
+            entries.append((path, "exec" if item[2] else "file", item[1]))
+    return entries
+
+
+def manifest(entries, document=None):
+    """The manifest (gzip JSON, format 1) of `make_tar` entries; `document` replaces the JSON document."""
+    if document is None:
+        items = []
+        for name, kind, payload in entries:
+            raw = os.fsencode(name)
+            try:
+                raw.decode("utf-8")
+                item = {"p": name}
+            except UnicodeDecodeError:
+                item = {"pb": base64.b64encode(raw).decode()}
+            if kind in ("file", "exec"):
+                item.update(t="f", h=sha(payload), s=len(payload), x=kind == "exec")
+            elif kind == "dir":
+                item["t"] = "d"
+            elif kind == "symlink":
+                item.update(t="l", l=payload)
+            else:
+                item["t"] = kind
+            items.append(item)
+        document = {"format": 1, "entries": items}
+    return gzip.compress(json.dumps(document).encode())
+
+
+def contents_tar(members):
+    """The gzip tar of `source-put`: `members` are bytes (named by their sha256) or (name, bytes)."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for member in members:
+            name, data = member if isinstance(member, tuple) else (sha(member), member)
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o400
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def payloads(entries):
+    """{sha: bytes} of the files of `entries`."""
+    return {sha(payload): payload for _, kind, payload in entries if kind in ("file", "exec")}
+
+
+class SourceOpsCase(SourceRoomCase):
+    """A root with the source store enabled, its filesystem far from full, and one grant."""
+
+    def setUp(self):
+        self.site = self.make_site()
+        self.grant = self.site.grant(key="main", disk="64")
+
+    def ask(self, entries=None, grant=None, raw=None, site=None):
+        site = site or self.site
+        stdin = manifest(entries) if raw is None else raw
+        return site.call("source-ask", *site.cred(grant or self.grant), stdin=stdin)
+
+    def asked(self, entries, grant=None, site=None):
+        return (site or self.site).ok(self.ask(entries, grant, site=site))
+
+    def put(self, op, members, grant=None, site=None):
+        site = site or self.site
+        stdin = op.encode() + b"\n" + (contents_tar(members) if members else b"")
+        return site.call("source-put", *site.cred(grant or self.grant), stdin=stdin)
+
+    def send(self, entries, grant=None, site=None):
+        """`source-ask` and `source-put` of the tree of `entries`: (the answer of the ask, of the put)."""
+        site = site or self.site
+        answer = self.asked(entries, grant, site)
+        self.assertIn(answer["action"], ("need", "none"), answer)
+        data = payloads(entries)
+        put = site.ok(self.put(answer["op"], [data[digest] for digest in answer.get("need", [])], grant, site))
+        return answer, put
+
+    def upload_tree(self, entries, grant=None, site=None):
+        site = site or self.site
+        return site.call("upload", *site.cred(grant or self.grant), stdin=make_tar(entries))
+
+    def repo(self, grant=None, site=None):
+        return Path((site or self.site).stored(grant or self.grant)["workdir"]) / "repo"
+
+    def record(self, grant=None, site=None):
+        return (site or self.site).stored(grant or self.grant)
+
+    def operations(self, grant=None, site=None):
+        site = site or self.site
+        if not isinstance(sourcestore.check(config.load(site.root), site.root), Path):
+            return []
+        return sourcestore.grant_ops(self.ctx(site), site.root, (grant or self.grant)["grant_id"])
+
+    def stagings(self, grant=None, site=None):
+        site = site or self.site
+        directory = store.uploads_dir(site.root, (grant or self.grant)["grant_id"])
+        return sorted(name for name in os.listdir(directory) if name.startswith("source-")) \
+            if directory.is_dir() else []
+
+    def pins(self):
+        directory = self.site.source_store / "pins"
+        return sorted(os.listdir(directory)) if directory.is_dir() else []
+
+    def obj(self, digest, site=None):
+        return sourcestore.object_path((site or self.site).source_store, digest)
+
+    def nothing_begun(self, grant=None):
+        """No operation of the grant: no record or pins in the store, no staging, nothing in its record."""
+        self.assertEqual(self.operations(grant), [])
+        self.assertEqual(self.stagings(grant), [])
+        # none begun by this ask: an earlier operation of the grant is ended by it, not replaced
+        self.assertIn((self.record(grant).get("source_op") or {}).get("state"), (None, "cancelled", "published"))
+
+    def warm(self, entries):
+        """The contents of `entries` in the store, received and published by a grant of their own, then released."""
+        self.warmed = getattr(self, "warmed", 0) + 1
+        other = self.site.grant(key="warm-%d" % self.warmed, disk="64")
+        self.send(entries, other)
+        self.site.ok(self.site.call("release", *self.site.cred(other)))
+
+
+BASE = [("src", "dir", None), ("src/main.py", "file", b"print(1)\n"), ("src/util.py", "file", b"def f():\n    pass\n"),
+        ("docs", "dir", None), ("docs/readme.md", "file", b"# demo\n" * 50), ("run.sh", "exec", b"#!/bin/sh\n"),
+        (".progon-run", "dir", None), (".progon-run/runner.sh", "exec", b"#!/bin/sh\n# run 1\n")]
+
+
+def published(entries):
+    """What repo/ holds for `make_tar` entries: the form of `published_tree`."""
+    found = {}
+    for name, kind, payload in entries:
+        if kind == "dir":
+            found[name] = ("dir",)
+        elif kind == "symlink":
+            found[name] = ("link", payload)
+        else:
+            found[name] = ("file", payload, kind == "exec")
+    return found
+
+
+class AskAndPutTest(SourceOpsCase):
+
+    def test_a_warm_ask_needs_only_the_run_files_and_the_put_publishes_the_snapshot(self):  # row 30
+        self.warm(BASE)
+        runner = b"#!/bin/sh\n# run 2\n"
+        second = [(name, kind, runner if name == ".progon-run/runner.sh" else payload) for name, kind, payload in BASE]
+        self.site.clock.advance(100)
+        answer = self.asked(second)
+        self.assertEqual((answer["action"], answer["need"], answer["need_bytes"]), ("need", [sha(runner)], len(runner)))
+        now = self.site.clock()
+        for digest in payloads(BASE):
+            if digest != sha(b"#!/bin/sh\n# run 1\n"):
+                self.assertEqual(int(os.lstat(self.obj(digest)).st_mtime), int(now))  # touched by the ask
+        code, document, _ = self.put(answer["op"], [runner, b"not asked for"])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_mismatch"), document)
+        self.assertFalse(self.repo().exists())
+        document = self.site.ok(self.put(answer["op"], [runner]))
+        self.assertEqual(set(document), {"ok", "files", "bytes", "sent_files", "sent_bytes", "activation_seconds",
+                                         "activation_deadline"})
+        files = [payload for _, kind, payload in second if kind in ("file", "exec")]
+        self.assertEqual((document["files"], document["bytes"]), (len(files), sum(map(len, files))))
+        self.assertEqual((document["sent_files"], document["sent_bytes"]), (1, len(runner)))
+        self.assertEqual(published_tree(self.repo()), published(second))
+
+    def test_a_second_snapshot_needs_its_new_contents_once_and_drops_what_it_removed(self):  # row 31
+        self.send(BASE)
+        added = b"added content\n" * 10
+        second = [entry for entry in BASE if entry[0] not in ("docs/readme.md", "src/util.py")]
+        second = [(name, "exec" if name == "src/main.py" else kind, b"print(2)\n" if name == "src/main.py" else payload)
+                  for name, kind, payload in second]
+        second += [("src/helpers.py", "file", b"def f():\n    pass\n"),  # src/util.py renamed
+                   ("src/copy.py", "file", b"#!/bin/sh\n"),  # a copy of run.sh
+                   ("src/new.py", "file", added), ("src/twin.py", "file", added),  # one new content at two paths
+                   ("src/alias.py", "symlink", "main.py"), ("void", "dir", None)]
+        answer = self.asked(second)
+        self.assertEqual(answer["action"], "need")
+        self.assertEqual(sorted(answer["need"]), sorted([sha(b"print(2)\n"), sha(added)]))
+        self.assertEqual(answer["need_bytes"], len(b"print(2)\n") + len(added))
+        self.site.ok(self.put(answer["op"], [b"print(2)\n", added]))
+        tree = published_tree(self.repo())
+        self.assertEqual(tree, published(second))
+        self.assertNotIn("docs/readme.md", tree)
+        self.assertNotIn("src/util.py", tree)
+
+    def test_the_threshold_of_the_archive_counts_every_content_the_store_lacks(self):  # row 32
+        limit = 1000
+        self.site.enable_source_store(fallback_bytes=limit)
+        exact = [("a.bin", "file", b"a" * 600), ("b.bin", "file", b"b" * 400)]
+        self.assertEqual(self.asked(exact)["action"], "need")
+        over = [("a.bin", "file", b"c" * 601), ("b.bin", "file", b"d" * 400)]
+        answer = self.asked(over)
+        self.assertEqual(answer.get("op"), None)
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "miss"))
+        self.assertNotIn("need", answer)
+        self.nothing_begun()
+        self.assertEqual(self.pins(), [])
+        small = [("small.txt", "file", b"tiny\n"), ("more.txt", "file", b"more\n")]
+        answer = self.asked(small)
+        self.assertEqual((answer["action"], sorted(answer["need"])), ("need", sorted(payloads(small))))
+        self.site.ok(self.put(answer["op"], list(payloads(small).values())))
+        runs_only = small + [(".progon-run", "dir", None), (".progon-run/history.bundle", "file", b"h" * (limit + 1))]
+        answer = self.asked(runs_only)
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "miss"))
+        self.nothing_begun()
+
+    def test_the_reference_tree_lands_the_same_through_the_store_and_through_upload(self):  # row 33
+        before = tree_of({"src": ("dir",), "src/main.py": ("file", b"old\n", False),
+                          "gone.txt": ("file", b"removed later\n", False), "overlay": ("dir",),
+                          "overlay/conf.toml": ("file", b"[base]\n", False),
+                          "src/old-name.py": ("file", b"x = 1\n", False)})
+        entries = tree_of(REFERENCE)
+        self.send(before)
+        self.send(entries)  # deletion, renaming (old-name.py is src/pkg/deep/mod.py) and the overlaid file
+        other = self.site.grant(key="by-archive", disk="64")
+        self.site.ok(self.upload_tree(entries, other))
+        self.assertEqual(published_tree(self.repo()), REFERENCE)
+        self.assertEqual(published_tree(self.repo(other)), REFERENCE)
+        for path in REFERENCE:
+            via_store, via_archive = os.lstat(self.repo() / path), os.lstat(self.repo(other) / path)
+            self.assertEqual(stat.S_IMODE(via_store.st_mode), stat.S_IMODE(via_archive.st_mode), path)
+        self.assertTrue(os.lstat(self.repo() / "run.sh").st_mode & stat.S_IXUSR)
+        self.assertFalse(os.lstat(self.repo() / "src/main.py").st_mode & stat.S_IXUSR)
+        self.assertIn(os.fsencode(ODD), os.listdir(os.fsencode(self.repo())))
+
+    def test_a_manifest_upload_would_refuse_is_refused_with_uploads_code_and_begins_nothing(self):  # row 34
+        cases = {
+            "parent": [("../escape.txt", "file", b"x")],
+            "absolute": [("/etc/escape.txt", "file", b"x")],
+            "link out": [("out", "symlink", "../../outside")],
+            "absolute link": [("out", "symlink", "/etc/passwd")],
+            "hard link": [("a.txt", "file", b"a"), ("b.txt", "hardlink", "a.txt")],
+            "through a link": [("dir", "symlink", "."), ("dir/file.txt", "file", b"x")],
+        }
+        type_codes = {"hardlink": "h"}
+        for label, entries in cases.items():
+            with self.subTest(label):
+                items = [(name, type_codes.get(kind, kind), payload) for name, kind, payload in entries]
+                code, document, _ = self.ask(items)
+                expected, expected_document, _ = self.upload_tree(entries)
+                self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
+                self.assertIn(document["error"]["code"], ("unsafe_archive", "unsafe_path"))
+                self.nothing_begun()
+        with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
+            many = [("f%d.txt" % n, "file", b"%d" % n) for n in range(6)]
+            code, document, _ = self.ask(many)
+            expected, expected_document, _ = self.upload_tree(many)
+        self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
+        self.nothing_begun()
+        workdir = Path(self.record()["workdir"])
+        (workdir / "taken.bin").write_bytes(os.urandom(MIB))  # the grant used part of its budget
+        limit = runs.upload_limit(self.ctx(self.site), self.record())
+        self.assertLess(limit, 64 * MIB)
+        too_much = {"format": 1, "entries": [{"p": "big.bin", "t": "f", "h": "0" * 64, "s": limit + 1, "x": False}]}
+        code, document, _ = self.ask(raw=manifest(None, too_much))
+        expected, expected_document, _ = self.upload_tree([("big.bin", "file", bytes(limit + 1))])
+        self.assertEqual((code, document["error"]["code"]), (expected, expected_document["error"]["code"]))
+        self.assertEqual(document["error"]["code"], "upload_too_large")
+        self.nothing_begun()
+        exact = {"format": 1, "entries": [{"p": "big.bin", "t": "f", "h": "0" * 64, "s": limit, "x": False}]}
+        self.site.enable_source_store(fallback_bytes=64 * MIB)
+        answer = self.site.ok(self.ask(raw=manifest(None, exact)))
+        self.assertEqual((answer["action"], answer["need_bytes"]), ("need", limit))
+
+    def test_a_manifest_the_server_cannot_read_is_answered_with_the_archive(self):  # row 35
+        self.assertEqual(sourceops.MANIFEST_LIMIT, 64 * MIB)
+        for label, raw in (("not gzip", b"plain bytes"), ("not json", gzip.compress(b"{nope")),
+                           ("other format", manifest(None, {"format": 2, "entries": []})),
+                           ("no fields", manifest(None, {"format": 1, "entries": [{"p": "a", "t": "f"}]})),
+                           ("two sizes", manifest(None, {"format": 1, "entries": [
+                               {"p": "a", "t": "f", "h": "1" * 64, "s": 1, "x": False},
+                               {"p": "b", "t": "f", "h": "1" * 64, "s": 2, "x": False}]}))):
+            with self.subTest(label):
+                answer = self.site.ok(self.ask(raw=raw))
+                self.assertEqual((answer["action"], answer["reason"]), ("archive", "manifest"))
+                self.nothing_begun()
+        limit = 4 * MIB
+        filler = base64.b64encode(os.urandom(3 * limit)).decode()  # hardly compressible: its gzip is long too
+        raw = manifest(None, {"format": 1, "entries": [], "pad": filler})
+        consumed = []
+
+        class Counting(io.RawIOBase):
+            def __init__(self, data):
+                super().__init__()
+                self.data, self.at = data, 0
+
+            def readable(self):
+                return True
+
+            def readinto(self, buffer):
+                size = min(len(buffer), len(self.data) - self.at)
+                buffer[:size] = self.data[self.at:self.at + size]
+                self.at += size
+                consumed.append(self.at)
+                return size
+        with mock.patch.object(sourceops, "MANIFEST_LIMIT", limit), mock.patch.object(sourceops, "READ_CHUNK", 65536):
+            answer = self.site.ok(self.ask(raw=Counting(raw)))
+            self.assertEqual((answer["action"], answer["reason"]), ("archive", "manifest"))
+            self.assertLess(max(consumed), len(raw) // 2)  # the reading stopped at the limit
+            entries = [("a.txt", "file", b"a\n")]
+            fits = {"format": 1, "entries": json.loads(gzip.decompress(manifest(entries)))["entries"]}
+            fits["pad"] = "p" * (limit - len(json.dumps(fits)) - len(', "pad": ""') - 8)
+            self.assertLess(len(json.dumps(fits)), limit)
+            self.assertGreater(len(json.dumps(fits)), limit - 64)
+            answer = self.site.ok(self.ask(raw=manifest(None, fits)))
+        self.assertEqual(answer["action"], "need")
+
+    def test_a_store_turned_off_unusable_or_a_ledger_not_whole(self):  # row 36
+        entries = [("a.txt", "file", b"a\n")]
+        (self.site.root / "server.toml").write_text(self.site.toml)  # turned off after the acquire
+        for command in ("source-ask", "source-put"):
+            with self.subTest(command):
+                stdin = manifest(entries) if command == "source-ask" else b"0123456789abcdef\n"
+                code, document, _ = self.site.call(command, *self.site.cred(self.grant), stdin=stdin)
+                self.assertEqual((code, document["error"]["code"]), (4, "source_store_disabled"))
+                self.assertFalse(self.site.source_store.exists())
+        self.site.enable_source_store()
+        self.site.source_store.mkdir()  # a directory without the store's mark: unusable
+        code, document, _ = self.ask(entries)
+        self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"))
+        self.assertEqual(os.listdir(self.site.source_store), [])
+        os.rmdir(self.site.source_store)
+        diskledger.ensure_directories(self.site.image_store)
+        (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
+        answer = self.site.ok(self.ask(entries))
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+        self.assertFalse(self.site.source_store.exists())
+        self.nothing_begun()
+
+    def test_bytes_that_do_not_match_publish_nothing_and_a_damaged_object_is_quarantined(self):  # row 37
+        self.send([("old.txt", "file", b"old\n")])
+        inode = os.lstat(self.repo()).st_ino
+        for number, label in enumerate(("another hash", "another size", "not asked for", "sent twice")):
+            first, second = b"first %d\n" % number, b"second %d\n" % number
+            members = {"another hash": [first, (sha(second), b"forged %d\n" % number)],
+                       "another size": [first, (sha(second), second + b"x")],
+                       "not asked for": [first, second, b"extra\n"],
+                       "sent twice": [first, first, second]}[label]
+            entries = [("one.txt", "file", first), ("two.txt", "file", second)]
+            with self.subTest(label):
+                answer = self.asked(entries)
+                code, document, _ = self.put(answer["op"], members)
+                self.assertEqual((code, document["error"]["code"]), (4, "source_mismatch"), document)
+                self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+                self.assertTrue(self.obj(sha(first)).exists())  # checked before the bad member: kept
+        first, second = b"first content\n", b"second content\n"
+        entries = [("one.txt", "file", first), ("two.txt", "file", second)]
+        self.send(entries)
+        answer = self.asked(entries + [("three.txt", "file", second)])
+        self.assertEqual(answer["action"], "none")
+        damaged = self.obj(sha(first))
+        os.chmod(damaged, 0o600)
+        damaged.write_bytes(b"FIRST CONTENT\n")
+        inode = os.lstat(self.repo()).st_ino
+        code, document, _ = self.put(answer["op"], [])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_missing"), document)
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        self.assertFalse(damaged.exists())
+        self.assertEqual(len(list((self.site.source_store / "quarantine").iterdir())), 1)
+        self.assertFalse((store.uploads_dir(self.site.root, self.grant["grant_id"]) / ("source-" + answer["op"])
+                          / "repo").exists())
+        answer = self.asked(entries)
+        self.assertEqual(answer["need"], [sha(first)])
+
+    def test_what_the_ask_confirmed_stays_until_the_put(self):  # row 38
+        entries = [("a.txt", "file", b"a" * 5000), ("b.txt", "file", b"b" * 7000)]
+        self.warm(entries)
+        answer = self.asked(entries)
+        self.assertEqual(answer["action"], "none")
+        sourcestore.evict_lru(self.ctx(self.site), 1 << 40, 1 << 30)
+        self.leave(self.site, 0, 0)  # pressure: a write of another grant short of its line evicts what it may
+        pressing = self.site.grant(key="pressing", disk="1")
+        with self.assertRaises(sourceroom.Refused):
+            with sourceroom.reserve_write(self.ctx(self.site), pressing["grant_id"], "press", 1 << 40, 0):
+                pass
+        self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
+        self.assertTrue(all(self.obj(digest).exists() for digest in payloads(entries)))
+        self.site.ok(self.put(answer["op"], []))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        answer = self.asked(entries + [("c.txt", "file", b"a" * 5000)])
+        inode = os.lstat(self.repo()).st_ino
+        os.unlink(self.obj(sha(b"a" * 5000)))  # gone anyway
+        code, document, _ = self.put(answer["op"], [])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_missing"))
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+
+    def test_a_pin_that_would_eat_another_grants_promise_is_answered_with_the_archive(self):  # row 39
+        entries = [("a.bin", "file", os.urandom(MIB)), ("b.bin", "file", os.urandom(MIB))]
+        self.warm(entries)
+        ctx = self.ctx(self.site)
+        fs = ctx.device(sourceroom.store_place(ctx))
+        value = sourcestore.estimate(ctx, fs)
+        taken = sum(os.lstat(self.obj(digest)).st_blocks * 512 for digest in payloads(entries))
+        promised = self.site.grant(key="promised", disk="1")
+        for label, claim, action in (("bytes", (value.bytes - taken + 1, 0), "archive"),
+                                     ("inodes", (0, value.inodes - 2 + 1), "archive"),
+                                     ("exactly enough", (value.bytes - taken, value.inodes - 2), "none")):
+            with self.subTest(label):
+                diskledger.source_claim(self.site.image_store, self.site.root, promised["grant_id"], fs, *claim)
+                answer = self.asked(entries)
+                self.assertEqual(answer["action"], action, answer)
+                claims = self.records(self.site, diskledger.SOURCE_CLAIMS)
+                self.assertEqual(claims[promised["grant_id"]], claim)
+                if action == "archive":
+                    self.assertEqual(answer["reason"], "promised")
+                    self.assertEqual(self.pins(), [])
+                    self.assertEqual({self.links(self.site.source_store, digest) for digest in payloads(entries)}, {1})
+                else:
+                    self.assertEqual({self.links(self.site.source_store, digest) for digest in payloads(entries)}, {2})
+
+    def test_the_same_manifest_again_after_a_lost_answer_is_published_without_a_second_tree(self):  # row 40
+        entries = [("big.bin", "file", BIG), ("main.py", "file", b"print(1)\n")]
+        _, put = self.send(entries)
+        inode = os.lstat(self.repo()).st_ino
+        free = self.site.filesystem.free()[0]
+        answer = self.asked(entries)
+        self.assertEqual(answer["action"], "published")
+        self.assertEqual({key: answer[key] for key in ("files", "bytes", "sent_files", "sent_bytes")},
+                         {key: put[key] for key in ("files", "bytes", "sent_files", "sent_bytes")})
+        self.assertEqual(self.operations(), [])
+        self.assertEqual(self.stagings(), [])
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        self.assertGreaterEqual(self.site.filesystem.free()[0], free)
+        previous = self.record()["source_op"]["id"]
+        answer = self.asked(entries + [("new.py", "file", b"new\n")])
+        self.assertEqual(answer["action"], "need")
+        self.assertNotEqual(answer["op"], previous)
+        self.assertEqual(self.record()["source_op"]["state"], "asked")
+
+
+class RecoveryTest(SourceOpsCase):
+    """The publication cut short between its rename and the grant record, and before its rename."""
+
+    ENTRIES = [("main.py", "file", b"print(1)\n"), ("lib.py", "file", b"x = 2\n")]
+
+    def cut_after_rename(self):
+        """A `source-put` whose grant record is not written once repo/ is its tree: the answer of the put."""
+        real = store.write_grant
+        failed = []
+
+        def write(root, grant):
+            if (grant.get("source_op") or {}).get("state") == "published" and not failed:
+                failed.append(True)
+                raise OSError(errno.EIO, "injected")
+            return real(root, grant)
+        answer = self.asked(self.ENTRIES)
+        with mock.patch.object(store, "write_grant", write):
+            result = self.put(answer["op"], list(payloads(self.ENTRIES).values()))
+        self.assertEqual(failed, [True])
+        self.assertNotEqual(result[0], 0)
+        self.assertEqual(published_tree(self.repo()), published(self.ENTRIES))
+        self.assertEqual(self.record()["source_op"]["state"], "publishing")
+        return answer
+
+    def assert_recovered(self):
+        record = self.record()
+        self.assertEqual(record["source_op"]["state"], "published")
+        self.assertEqual(record["uploaded"]["via"], "source_store")
+        self.assertEqual((record["uploaded"]["files"], record["uploaded"]["bytes"]), (2, 15))
+
+    def test_the_next_command_of_the_grant_recovers_a_publication_whose_record_was_not_written(self):  # row 41
+        for command in ("source-ask", "source-put", "upload", "start"):
+            with self.subTest(command):
+                self.setUp()
+                answer = self.cut_after_rename()
+                if command == "source-ask":
+                    self.assertEqual(self.asked(self.ENTRIES)["action"], "published")
+                elif command == "source-put":
+                    code, document, _ = self.put(answer["op"], [])
+                    self.assertEqual((code, document["error"]["code"]), (4, "source_stale"))
+                elif command == "upload":
+                    code, _, _ = self.site.call("upload", *self.site.cred(self.grant), stdin=b"not an archive")
+                    self.assertNotEqual(code, 0)
+                else:
+                    self.site.ok(self.site.start(self.grant))
+                self.assert_recovered()
+
+    def test_a_publication_cut_before_its_rename_is_cancelled_and_the_previous_tree_stays(self):  # row 41
+        self.send([("old.txt", "file", b"old\n")])
+        inode = os.lstat(self.repo()).st_ino
+        answer = self.asked(self.ENTRIES)
+        staging = "source-" + answer["op"]
+        fault = _FailOnce("rename", lambda path, kw: path.endswith("/%s/repo" % staging), errno.EIO)
+        with fault.active():
+            code, _, _ = self.put(answer["op"], list(payloads(self.ENTRIES).values()))
+        self.assertEqual((fault.fired, code != 0), (1, True))
+        self.assertEqual(self.record()["source_op"]["state"], "publishing")
+        self.assertEqual(self.asked([("old.txt", "file", b"old\n")])["action"], "none")
+        self.assertNotIn(staging, self.stagings())
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        self.assertEqual(published_tree(self.repo()), {"old.txt": ("file", b"old\n", False)})
+
+
+class EndOfOperationTest(SourceOpsCase):
+    """The end of the grant's previous operation by `source-ask` and `upload`: its writer stopped, its files, pins and
+    record removed, the record last."""
+
+    ENTRIES = [("a.txt", "file", b"a\n")]
+
+    def begin_writer(self, ticks=None, ignore_term=True):
+        """An operation asked for, with a living writer process recorded as its writer: (answer, name, process)."""
+        self.warm([("kept.txt", "file", b"kept\n")])
+        answer = self.asked(self.ENTRIES + [("kept.txt", "file", b"kept\n")])  # a.txt needed, kept.txt pinned
+        ctx = self.ctx(self.site)
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        sourcestore.incoming_begin(ctx, name, answer["op"])
+        process = live_process(self, ignore_term=ignore_term)
+        sourcestore.op_writer(ctx, name, answer["op"], process.pid,
+                              self.site.process_ticks(process.pid) if ticks is None else ticks)
+        return answer, name, process
+
+    def watch(self, process):
+        """The signals sent to `process`, with the clock's time: a list filled while the patch is active."""
+        signals, real = [], os.kill
+
+        def kill(pid, number):
+            if pid == process.pid:
+                signals.append((self.site.clock(), number))
+            return real(pid, number)
+        self.site.on_sleep = lambda now: process.poll()  # a killed child is reaped, so its ticks are gone
+        return signals, mock.patch("os.kill", kill)
+
+    def trigger(self, how):
+        if how == "source-ask":
+            return self.asked([("other.txt", "file", b"other\n")])
+        return self.site.ok(self.upload_tree([("other.txt", "file", b"other\n")]))
+
+    def test_the_previous_operation_ends_writer_first_and_its_record_last(self):  # row 42
+        for how in ("source-ask", "upload"):
+            with self.subTest(how):
+                self.setUp()
+                answer, name, process = self.begin_writer()
+                staging = store.uploads_dir(self.site.root, self.grant["grant_id"]) / ("source-" + answer["op"])
+                incoming, pin = self.site.source_store / "incoming" / name, self.site.source_store / "pins" / name
+                record = self.site.source_store / "ops" / (name + ".json")
+                self.assertTrue(staging.is_dir() and incoming.is_dir() and pin.is_dir() and record.is_file())
+                seen, real_remove = [], sourcestore.op_remove
+
+                def remove(ctx, removed):
+                    if removed == name:
+                        seen.append((staging.exists(), incoming.exists(), pin.exists(), process.poll() is not None,
+                                     json.loads(record.read_text())["state"]))
+                    return real_remove(ctx, removed)
+                signals, killing = self.watch(process)
+                begun = self.site.clock()
+                with killing, mock.patch.object(sourcestore, "op_remove", remove):
+                    self.trigger(how)
+                self.assertEqual([number for _, number in signals], [signal.SIGTERM, signal.SIGKILL])
+                self.assertEqual(signals[0][0], begun)
+                self.assertGreaterEqual(signals[1][0] - begun, sourceops.TERM_SECONDS)
+                self.assertLess(signals[1][0] - begun, sourceops.TERM_SECONDS + 1)
+                self.assertLessEqual(sum(self.site.sleeps), sourceops.STOP_SECONDS)
+                self.assertEqual(seen, [(False, False, False, True, "tombstone")])
+                self.assertFalse(record.exists())
+                self.assertEqual(self.record()["source_op"]["state"], "cancelled" if how == "upload" else "asked")
+                self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
+
+    def test_a_process_with_the_same_pid_and_other_ticks_gets_no_signal(self):  # row 42
+        answer, name, process = self.begin_writer(ticks="1")
+        signals, killing = self.watch(process)
+        with killing:
+            self.trigger("source-ask")
+        self.assertEqual(signals, [])
+        self.assertIsNone(process.poll())
+        self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
+
+    def test_a_pin_that_cannot_be_removed_leaves_the_tombstone_for_the_next_end(self):  # row 42
+        answer, name, process = self.begin_writer(ignore_term=False)
+        self.site.on_sleep = lambda now: process.poll()
+        calls, real_unpin = [], sourcestore.unpin
+
+        def unpin(ctx, removed):
+            if not calls:
+                calls.append(removed)
+                raise OSError(errno.EIO, "injected")
+            return real_unpin(ctx, removed)
+        record = self.site.source_store / "ops" / (name + ".json")
+        with mock.patch.object(sourcestore, "unpin", unpin):
+            self.trigger("source-ask")
+        self.assertEqual(calls, [name])
+        self.assertEqual(json.loads(record.read_text())["state"], "tombstone")
+        ctx = self.ctx(self.site)
+        sourcestore.estimate(ctx, ctx.device(sourceroom.store_place(ctx)))  # its pins go as a dead operation's
+        extra_links = sum(os.lstat(path).st_nlink - 1 for path in (self.site.source_store / "objects").rglob("*")
+                          if path.is_file())
+        links = [path for path in (self.site.source_store / "pins").rglob("*") if path.is_file()]
+        self.assertEqual(extra_links, len(links))  # every extra link of an object is a pin
+        holders = {path.parent.name for path in links}
+        self.assertTrue(all((self.site.source_store / "ops" / (holder + ".json")).exists() for holder in holders))
+        self.assertNotIn(name, holders)
+        self.trigger("source-ask")  # the next end finishes it
+        self.assertFalse(record.exists())
+
+
+class SlowPutTest(SourceOpsCase):
+    """A `source-put` slow to send holds the grant lock only at its entry and its publication."""
+
+    ENTRIES = [("a.bin", "file", bytes(range(256)) * 800), ("b.txt", "file", b"b\n")]
+
+    def paused_put(self):
+        answer = self.asked(self.ENTRIES)
+        line = answer["op"].encode() + b"\n"
+        body = contents_tar(list(payloads(self.ENTRIES).values()))
+        stream = ControlledStream([line + body[:20], body[20:]], pause_after=0)
+        call = self.site.call_in_thread("source-put", *self.site.cred(self.grant), stdin=stream)
+        self.assertTrue(stream.paused.wait(30))
+        return answer, stream, call
+
+    def test_a_paused_put_lets_ask_and_upload_through_and_its_late_writes_are_refused(self):  # row 43
+        answer, stream, call = self.paused_put()
+        other = [("c.txt", "file", b"c\n")]
+        self.assertEqual(self.asked(other)["action"], "need")
+        self.site.ok(self.upload_tree(other))
+        stream.resume()
+        code, document, _ = call.result()
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+        self.assertEqual(published_tree(self.repo()), published(other))
+        self.assertFalse(self.obj(sha(bytes(range(256)) * 800)).exists())
+
+    def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
+        self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))
+        inode = os.lstat(self.repo()).st_ino
+        answer, stream, call = self.paused_put()
+        self.site.ok(self.site.start(self.grant))
+        stream.resume()
+        code, document, _ = call.result()
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"), document)
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        code, document, _ = self.put(answer["op"], list(payloads(self.ENTRIES).values()))
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_started"))
+        self.assertEqual(published_tree(self.repo()), {"old.txt": ("file", b"old\n", False)})
+
+
+class ActivationTest(SourceOpsCase):
+
+    def test_every_answer_carries_the_activation_and_both_commands_refresh_it(self):  # row 44
+        seconds = config.load(self.site.root).activation_seconds
+        self.assertEqual(self.grant["activation_seconds"], seconds)
+
+        def refreshed(document):
+            self.assertEqual(document["activation_seconds"], seconds)
+            self.assertEqual(document["activation_deadline"], self.record()["activation_deadline"])
+            self.assertEqual(document["activation_deadline"], store.iso(self.site.clock() + seconds))
+        entries = [("a.txt", "file", b"a\n")]
+        for action, ask in (("need", lambda: self.ask(entries)), ("archive", lambda: self.ask(raw=b"no gzip"))):
+            self.site.clock.advance(60)
+            document = self.site.ok(ask())
+            self.assertEqual(document["action"], action)
+            refreshed(document)
+        self.site.clock.advance(60)
+        answer = self.asked(entries)
+        self.site.clock.advance(60)
+        code, _, _ = self.put(answer["op"], [b"forged\n"])  # refused at its first member: refreshed at its entry
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.record()["activation_deadline"], store.iso(self.site.clock() + seconds))
+        answer = self.asked(entries)
+        real = repotree.publish
+
+        def later(*arguments, **keywords):
+            self.site.clock.advance(30)  # the publication comes later than the entry
+            return real(*arguments, **keywords)
+        self.site.clock.advance(60)
+        with mock.patch.object(repotree, "publish", later):
+            refreshed(self.site.ok(self.put(answer["op"], [b"a\n"])))
+        for action in ("published", "none"):
+            self.site.clock.advance(60)
+            document = self.asked(entries if action == "published" else entries + [("b.txt", "file", b"a\n")])
+            self.assertEqual(document["action"], action)
+            refreshed(document)
+
+
+class FeatureTest(SourceOpsCase):
+
+    def acquired(self, key):
+        code, document = self.site.acquire(key=key, disk="1")
+        self.assertEqual(code, 0, document)
+        return document
+
+    def offered(self, document):
+        return "source_store" in document["features"], "activation_seconds" in document
+
+    def test_the_feature_is_offered_only_while_the_store_can_serve(self):  # row 45
+        self.assertEqual(self.offered(self.grant), (True, True))  # enabled, the store not made yet
+        self.assertEqual(self.offered(self.site.grant(key="main", disk="64")), (True, True))  # the replay
+        self.site.source_store.mkdir()  # unusable: no mark
+        for key in ("unusable", "unusable"):
+            document = self.acquired(key)
+            self.assertEqual(self.offered(document), (False, False))
+            events = [event for event in self.record(document)["events"] if event["kind"] == "source_store_unusable"]
+            self.assertEqual(events[-1]["message"], "no_marker")
+        os.rmdir(self.site.source_store)
+        diskledger.ensure_directories(self.site.image_store)
+        broken = self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json"
+        broken.write_text("{")
+        document = self.acquired("not whole")
+        self.assertEqual(self.offered(document), (False, False))
+        self.assertNotIn("source_store_unusable", [event["kind"] for event in self.record(document)["events"]])
+        broken.unlink()
+        (self.site.root / "server.toml").write_text(self.site.toml)
+        self.assertEqual(self.offered(self.acquired("turned off")), (False, False))
+        self.site.enable_source_store()
+        self.assertEqual(self.offered(self.acquired("again")), (True, True))
+
+
+class UploadedTest(SourceOpsCase):
+
+    def test_the_uploaded_record_says_how_the_sources_came(self):  # row 46
+        entries = [("a.txt", "file", b"same\n"), ("b.txt", "file", b"same\n"), ("c.txt", "file", b"other\n")]
+        self.send(entries)
+        via_store = self.record()["uploaded"]
+        other = self.site.grant(key="archive", disk="64")
+        self.site.ok(self.upload_tree(entries, other))
+        via_archive = self.record(other)["uploaded"]
+        self.assertEqual((via_store["files"], via_store["bytes"]), (via_archive["files"], via_archive["bytes"]))
+        self.assertEqual((via_store["via"], via_store["sent_files"], via_store["sent_bytes"]),
+                         ("source_store", 2, len(b"same\n") + len(b"other\n")))
+        self.assertEqual(via_archive["via"], "archive")
+        self.assertNotIn("sent_files", via_archive)
+        diagnostics = self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
+        self.assertEqual(diagnostics["uploaded"], via_store)
+        self.assertNotIn("uploaded", self.site.ok(self.site.call("diagnostics", *self.site.cred(other))))
+        self.site.ok(self.upload_tree(entries))
+        after = self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))["uploaded"]
+        self.assertEqual(after["via"], "archive")
+        self.assertNotIn("sent_bytes", after)
+
+    def test_a_publication_whose_answer_was_lost_is_kept_when_the_next_upload_fails(self):  # row 47
+        entries = [("big.bin", "file", BIG), ("main.py", "file", b"print(1)\n")]
+        self.send(entries)
+        with failing_open(lambda path: "/.upload-" in path, errno.ENOSPC):
+            code, document, _ = self.upload_tree([("x.txt", "file", b"x\n")])
+        self.assertNotEqual(code, 0, document)
+        diagnostics = self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
+        self.assertEqual(diagnostics["uploaded"]["via"], "source_store")
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
+
+class ContainerTest(SourceOpsCase):
+
+    def test_the_tree_is_copied_and_the_store_never_reaches_a_container(self):  # row 48
+        entries = [("main.py", "file", b"print(1)\n"), ("run.sh", "exec", b"#!/bin/sh\n")]
+        self.send(entries)
+        content = self.obj(sha(b"print(1)\n"))
+        before = os.lstat(content)
+        copied = os.lstat(self.repo() / "main.py")
+        self.assertNotEqual((copied.st_dev, copied.st_ino), (before.st_dev, before.st_ino))
+        self.assertEqual(before.st_nlink, 1)
+        os.chmod(self.repo() / "main.py", 0o644)
+        (self.repo() / "main.py").write_bytes(b"changed\n")
+        self.assertEqual(content.read_bytes(), b"print(1)\n")
+        self.assertEqual(stat.S_IMODE(os.lstat(self.site.source_store).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.lstat(content).st_mode), 0o400)
+        self.site.ok(self.site.start(self.grant))
+        sources = [value.split("src=", 1)[1].split(",", 1)[0] for arguments in self.site.docker.created
+                   for flag, value in zip(arguments, arguments[1:]) if flag == "--mount" and "src=" in value]
+        self.assertTrue(sources)
+        store_path = str(self.site.source_store)
+        self.assertFalse([source for source in sources if source == store_path or source.startswith(store_path + "/")])
+
+
+class CleanupTest(SourceOpsCase):
+
+    def test_release_and_expiry_end_the_operation_and_withdraw_its_records(self):  # row 49
+        for how in ("release", "expiry"):
+            with self.subTest(how):
+                self.setUp()
+                ctx = self.ctx(self.site)
+                self.warm([("kept.txt", "file", b"kept\n")])
+                answer = self.asked([("a.txt", "file", b"a\n"), ("kept.txt", "file", b"kept\n")])
+                gid = self.grant["grant_id"]
+                name = sourcestore.op_name(self.site.root, gid, answer["op"])
+                process = live_process(self, ignore_term=True)
+                ticks = self.site.process_ticks(process.pid)
+                sourcestore.op_writer(ctx, name, answer["op"], process.pid, ticks)
+                fs = ctx.device(sourceroom.store_place(ctx))
+                diskledger.source_claim(self.site.image_store, self.site.root, gid, fs, MIB, 1)
+                diskledger.source_write_begin(self.site.image_store, self.site.root, gid, answer["op"], fs, 4096, 1,
+                                              process.pid, ticks)
+                self.site.on_sleep = lambda now: process.poll()
+                if how == "release":
+                    self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                else:
+                    self.site.clock.advance(config.load(self.site.root).activation_seconds + 1)
+                    self.site.ok(self.site.call("gc"))
+                    self.assertIn(self.record()["state"], ("expired", "released"))
+                self.assertIsNotNone(process.poll())
+                self.assertLessEqual(sum(self.site.sleeps), sourceops.STOP_SECONDS)
+                self.assertNotIn(name, self.pins())
+                self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
+                self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
+                for directory in (diskledger.SOURCE_CLAIMS, diskledger.SOURCE_WRITES):
+                    path = self.site.image_store / directory
+                    left = [entry for entry in (os.listdir(path) if path.is_dir() else []) if gid in entry]
+                    self.assertEqual(left, [], directory)
+
+
+class TwoSendersTest(SourceOpsCase):
+
+    def test_one_content_from_two_grants_is_one_object_and_a_stale_put_publishes_nothing(self):  # row 50
+        shared = b"shared content\n" * 100
+        entries = [("shared.txt", "file", shared)]
+        other = self.site.grant(key="second", disk="64")
+        first, second = self.asked(entries), self.asked(entries, other)
+        self.assertEqual((first["need"], second["need"]), ([sha(shared)], [sha(shared)]))
+        self.site.ok(self.put(first["op"], [shared]))
+        inode = os.lstat(self.obj(sha(shared))).st_ino
+        self.site.ok(self.put(second["op"], [shared], other))
+        self.assertEqual(os.lstat(self.obj(sha(shared))).st_ino, inode)
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        self.assertEqual(published_tree(self.repo(other)), published(entries))
+        inode = os.lstat(self.repo()).st_ino
+        changed = [("shared.txt", "file", b"changed\n")]
+        old = self.asked(changed)
+        self.asked(changed + [("more.txt", "file", b"more\n")])
+        code, document, _ = self.put(old["op"], [b"changed\n"])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"))
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        late = self.asked(changed)
+        self.site.ok(self.upload_tree([("by-archive.txt", "file", b"x\n")]))
+        inode = os.lstat(self.repo()).st_ino
+        code, document, _ = self.put(late["op"], [b"changed\n"])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"))
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+
+
+class PutEntryTest(SourceRoomCase):
+    """A grant admitted on the image store's data and the source store together has them made free by `source-put`
+    before the first file of its tree, as `upload` does (test_sourceroom.UploadEntryTest)."""
+
+    prepare = test_sourceroom.UploadEntryTest.prepare
+    key = test_sourceroom.UploadEntryTest.key
+    images = test_sourceroom.UploadEntryTest.images
+
+    def put_watched(self, grant):
+        filesystem = self.site.filesystem
+        baseline, seen = [], []
+        real_ensure, real_write = sourceroom.ensure, repotree._write_file_with_room
+
+        def ensure(ctx, record):
+            done = real_ensure(ctx, record)
+            baseline.append(filesystem.occupied())
+            return done
+
+        def first(target, *arguments):
+            if not seen:
+                self.assertIn("/source-", str(target))  # a file of the operation's tree
+                (free_bytes, free_inodes), (used, used_inodes) = filesystem.free(), filesystem.occupied()
+                seen.append((free_bytes + used - baseline[0][0], free_inodes + used_inodes - baseline[0][1]))
+            return real_write(target, *arguments)
+        entries = [("main.py", "file", b"print(1)\n")]
+        answer = self.site.ok(self.site.call("source-ask", *self.site.cred(grant), stdin=manifest(entries)))
+        self.assertEqual(answer["action"], "need")
+        watching = (mock.patch.object(sourceroom, "ensure", ensure),
+                    mock.patch.object(repotree, "_write_file_with_room", first))
+        with watching[0], watching[1]:
+            self.site.ok(self.site.call("source-put", *self.site.cred(grant),
+                                        stdin=answer["op"].encode() + b"\n" + contents_tar([b"print(1)\n"])))
+        self.assertEqual(len(seen), 1)
+        return seen[0]
+
+    def test_a_promise_from_both_pools_is_made_free_before_the_first_file_of_the_tree(self):  # row 51
+        cases = [
+            # (label, MiB short, freed by each image, images left, claims left (bytes))
+            ("3 MiB of images and 2 of the store for 4 short", 4, MIB, 1, {"image": MIB}),
+            ("the pools exactly what is short", 5, MIB, 0, {}),
+            ("the images free less than their estimate", 4, MIB // 2, 0, {"image": 3 * MIB - 3 * (MIB // 2)}),
+        ]
+        for label, short, freed, images_left, left in cases:
+            with self.subTest(label):
+                self.prepare()
+                tags = [self.key(n, MIB) for n in (1, 2, 3)]
+                for tag in tags:
+                    self.fact[tag] = freed
+                contents = self.contents(self.site, 2)
+                self.leave(self.site, FLOOR + MIB + MIB)
+                code, grant = self.site.acquire(key="promised", disk=str(1 + short))
+                self.assertEqual(code, 0, grant)
+                gid = grant["grant_id"]
+                self.assertEqual(self.records(self.site, "source-claims"),
+                                 {self.other["grant_id"]: (0, 3), gid: ((short - 3) * MIB, 0)})
+                target = FLOOR + MIB + (1 + short) * MIB
+                free_bytes, _ = self.put_watched(grant)
+                if freed == MIB:
+                    self.assertEqual(free_bytes, target)
+                self.assertEqual(len(self.images()), images_left)
+                self.assertEqual(self.present(self.path, contents), [])
+                self.assertEqual(self.records(self.site, "claims"),
+                                 {gid: (left["image"], None)} if "image" in left else {})
+                self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})
+
+
+def pause_put(case, entries):
+    """A `source-put` of `entries` (asked for now) in a thread, stopped inside its contents: (answer, stream, call)."""
+    answer = case.asked(entries)
+    body = contents_tar([payloads(entries)[digest] for digest in answer["need"]])
+    stream = ControlledStream([answer["op"].encode() + b"\n" + body[:20], body[20:]], pause_after=0)
+    call = case.site.call_in_thread("source-put", *case.site.cred(case.grant), stdin=stream)
+    case.assertTrue(stream.paused.wait(30))
+    return answer, stream, call
+
+
+class IdleRootTest(SourceRoomCase):
+    """The pins of a grant past its activation free room on a root no `gc` pass has seen, from `status` on."""
+
+    def chain(self):
+        site = self.site = self.make_site()  # no gc pass runs; the image store not bound
+        expired = [("e%d.bin" % n, "file", os.urandom(MIB)) for n in range(3)]
+        live = [("l.bin", "file", os.urandom(MIB))]
+        warm = site.grant(key="warm", disk="64")
+        answer = site.ok(site.call("source-ask", *site.cred(warm), stdin=manifest(expired + live)))
+        site.ok(site.call("source-put", *site.cred(warm), stdin=answer["op"].encode() + b"\n" + contents_tar(
+            [payloads(expired + live)[digest] for digest in answer["need"]])))
+        site.ok(site.call("release", *site.cred(warm)))
+        seconds = config.load(site.root).activation_seconds
+        holder = site.grant(key="expiring", disk="1")
+        self.assertEqual(site.ok(site.call("source-ask", *site.cred(holder), stdin=manifest(expired)))["action"],
+                         "none")
+        site.clock.advance(seconds // 2)
+        other = site.grant(key="live", disk="1")
+        self.assertEqual(site.ok(site.call("source-ask", *site.cred(other), stdin=manifest(live)))["action"], "none")
+        self.leave(site, FLOOR + 2 * MIB + MIB // 2)  # the reserve, the two grants' budgets and half a MiB
+        before = site.ok(site.call("status"))["room"]["disk_mib"]
+        site.clock.advance(seconds // 2 + 1)  # the first grant waits past its activation; its open marker stays
+        self.assertTrue(store.open_path(site.root, holder["grant_id"]).exists())
+        after = site.ok(site.call("status"))["room"]["disk_mib"]
+        blocks = sum(os.lstat(self.obj(digest)).st_blocks * 512 for digest in payloads(expired)) / MIB
+        self.assertLess(before, 3)
+        self.assertAlmostEqual(after - before, blocks, delta=0.05)
+        code, grant = site.acquire(key="promised", disk="3")
+        self.assertEqual(code, 0, grant)
+        self.assertIn(grant["grant_id"], self.records(site, diskledger.SOURCE_CLAIMS))
+        return grant, expired, live
+
+    def obj(self, digest):
+        return sourcestore.object_path(self.site.source_store, digest)
+
+    def test_the_expired_pins_are_room_at_status_acquire_upload_and_put(self):  # row 86
+        for how in ("upload", "source-put"):
+            with self.subTest(how):
+                grant, expired, live = self.chain()
+                site = self.site
+                seen, real = [], sourcestore.receive if how == "source-put" else repotree._write_file_with_room
+
+                def first(*arguments, **keywords):
+                    if not seen:  # the promise made free before the first member
+                        seen.append(dict(self.records(site, diskledger.SOURCE_CLAIMS)))
+                    return real(*arguments, **keywords)
+                entries = [("main.py", "file", b"print(1)\n")]
+                if how == "upload":
+                    with mock.patch.object(repotree, "_write_file_with_room", first):
+                        site.ok(site.call("upload", *site.cred(grant), stdin=make_tar(entries)))
+                else:
+                    answer = site.ok(site.call("source-ask", *site.cred(grant), stdin=manifest(entries)))
+                    with mock.patch.object(sourcestore, "receive", first):
+                        site.ok(site.call("source-put", *site.cred(grant),
+                                          stdin=answer["op"].encode() + b"\n" + contents_tar([b"print(1)\n"])))
+                self.assertEqual(len(seen), 1)
+                self.assertNotIn(grant["grant_id"], seen[0])
+                self.assertLess(len([d for d in payloads(expired) if self.obj(d).exists()]), 3)
+                digest = sha(live[0][2])
+                self.assertEqual(os.lstat(self.obj(digest)).st_nlink, 2)  # the live pin holds it
+
+
+class WriteRoomTest(SourceOpsCase):
+    """Every write into the store by `source-ask` and `source-put` is reserved in the ledger first."""
+
+    def during(self):
+        """(the grant's records in `source-writes/`, whether `ledger.lock` is free) now."""
+        directory = self.site.image_store / diskledger.SOURCE_WRITES
+        names = [name for name in (os.listdir(directory) if directory.is_dir() else [])
+                 if self.grant["grant_id"] in name]
+        fd = os.open(self.site.image_store / "ledger.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            free = True
+        except BlockingIOError:
+            free = False
+        finally:
+            os.close(fd)
+        return names, free
+
+    def test_each_write_of_ask_and_put_runs_under_its_own_reservation(self):  # row 87
+        seen = {}
+        other = self.make_site(image_store=self.site.image_store, source_store=self.site.source_store,
+                               filesystem=self.site.filesystem)
+        fs = os.stat(self.site.root).st_dev
+
+        def watched(name, real):
+            def call(*arguments, **keywords):
+                names, free = self.during()
+                pools = diskledger.pools(other.image_store, fs, other.root, sourceroom.lives(self.ctx(other)))
+                seen.setdefault(name, (names, free, self.site.source_store.exists(), pools.writes))
+                return real(*arguments, **keywords)
+            return call
+        patches = [mock.patch.object(sourcestore, name, watched(name, getattr(sourcestore, name)))
+                   for name in ("create", "op_begin", "incoming_begin", "receive")]
+        for patch in patches:
+            patch.start()
+        try:
+            entries = [("a.txt", "file", b"a\n")]
+            answer = self.asked(entries)
+            self.site.ok(self.put(answer["op"], [b"a\n"]))
+        finally:
+            for patch in patches:
+                patch.stop()
+        self.assertEqual(set(seen), {"create", "op_begin", "incoming_begin", "receive"})
+        for name, (names, free, made, writes) in seen.items():
+            with self.subTest(name):
+                self.assertEqual(len(names), 1, names)
+                self.assertTrue(free)
+                self.assertGreater(writes, 0)  # what another root's admission reads
+        self.assertFalse(seen["create"][2])  # not there yet while its creation is reserved
+        self.assertEqual(self.during()[0], [])
+
+    def snapshot(self):
+        found = []
+        for base, dirs, files in os.walk(self.site.source_store):
+            for name in dirs + files:
+                found.append(os.path.relpath(os.path.join(base, name), self.site.source_store))
+        return sorted(name for name in found if not name.startswith(("last_use", "evictable", "evicted")))
+
+    def test_a_write_below_the_line_or_on_a_ledger_not_whole_changes_nothing(self):  # row 87
+        entries = [("a.txt", "file", b"a\n")]
+        for label, free in (("bytes, the store absent", (FLOOR // 2, 1 << 20)),
+                            ("inodes, the store absent", (1 << 40, 0))):
+            with self.subTest(label):
+                self.leave(self.site, *free)
+                answer = self.asked(entries)
+                self.assertEqual((answer["action"], answer["reason"]), ("archive", "line"))
+                self.assertFalse(self.site.source_store.exists())
+        self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
+        self.make_store(self.site)
+        before = self.snapshot()
+        for label, free in (("bytes", (FLOOR // 2, 1 << 20)), ("inodes", (1 << 40, 0))):
+            with self.subTest(label):
+                self.leave(self.site, *free)
+                answer = self.asked(entries)
+                self.assertEqual((answer["action"], answer["reason"]), ("archive", "line"))
+                self.assertEqual(self.snapshot(), before)
+                self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
+        answer = self.asked(entries)
+        self.leave(self.site, FLOOR // 2)
+        code, document, _ = self.put(answer["op"], [b"a\n"])
+        self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
+        self.assertFalse(self.repo().exists())
+        self.assertFalse(self.obj(sha(b"a\n")).exists())
+        self.site.filesystem.added_bytes = 0
+        self.site.ok(self.ask(raw=b"not gzip"))  # the operation of the refused put ends here, not below
+        diskledger.ensure_directories(self.site.image_store)
+        (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
+        before = self.snapshot()
+        answer = self.asked(entries)
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+        self.assertEqual(self.snapshot(), before)
+
+
+class PutOnAFullDiskTest(SourceOpsCase):
+    """A full disk at a write of the tree of `source-put`: the store's unpinned contents make the room."""
+
+    POINTS = ("data", "file", "previous tree moved aside", "publication after the previous tree moved aside")
+
+    @staticmethod
+    def of_put(op):
+        marker = "/source-%s/" % op
+        return (lambda path: marker in path), (lambda path: path.endswith(marker + "repo"))
+
+    @staticmethod
+    def of_upload():
+        return (lambda path: "/.upload-" in path), (lambda path: os.path.basename(path).startswith(".upload-"))
+
+    def fault(self, point, error, workdir, places):
+        """The injection of `error` at `point`; `places` (whether a path lies in the staging tree, whether it is the
+        staging tree itself)."""
+        inside, publishing = places
+        if point == "data":
+            boundary = WriteBoundary(lambda path: inside(path) and path.endswith("/src/big.bin"),
+                                     writes=[("short", 1000), ("error", error)])
+            return boundary.active(), lambda: self.assertEqual((boundary.writes, len(boundary.written)), ([], 1))
+        if point == "file":
+            fired = []
+
+            def predicate(path):
+                if inside(path) and path.endswith("/src/main.py") and not fired:
+                    fired.append(path)
+                    return True
+                return False
+            return failing_open(predicate, error, times=1), lambda: self.assertEqual(len(fired), 1)
+        if point == "previous tree moved aside":
+            once = _FailOnce("rename", lambda path, kw: path.endswith("/%s/repo" % workdir.name), error)
+        else:
+            once = _FailOnce("rename", lambda path, kw: publishing(path), error)
+        return once.active(), lambda: self.assertEqual(once.fired, 1)
+
+    def test_a_full_disk_at_any_write_of_the_tree_evicts_the_store_and_the_tree_is_the_manifests(self):  # row 90
+        for error in (errno.ENOSPC, errno.EDQUOT):
+            for point in self.POINTS:
+                with self.subTest(point=point, error=errno.errorcode[error]):
+                    self.setUp()
+                    path = self.make_store(self.site)
+                    contents = self.contents(self.site, 3)
+                    self.send([("previous.txt", "file", b"previous\n")])
+                    inode = os.lstat(self.repo()).st_ino
+                    answer = self.asked(TREE)
+                    workdir = Path(self.record()["workdir"])
+                    injected, fired = self.fault(point, error, workdir, self.of_put(answer["op"]))
+                    with injected:
+                        code, document, _ = self.put(answer["op"], [payloads(TREE)[d] for d in answer["need"]])
+                    fired()
+                    self.assertEqual(code, 0, document)
+                    self.assertEqual(published_tree(self.repo()), PUBLISHED)
+                    self.assertNotEqual(os.lstat(self.repo()).st_ino, inode)
+                    self.assertLess(len(self.present(path, contents)), 3)
+
+    def test_with_nothing_to_evict_the_put_fails_as_upload_does(self):  # row 90
+        for point in self.POINTS:
+            with self.subTest(point):
+                self.setUp()
+                self.make_store(self.site)
+                self.site.ok(self.upload_tree([("previous.txt", "file", b"previous\n")]))  # nothing left unpinned
+                inode = os.lstat(self.repo()).st_ino
+                answer = self.asked(TREE)
+                workdir = Path(self.record()["workdir"])
+                injected, fired = self.fault(point, errno.ENOSPC, workdir, self.of_put(answer["op"]))
+                with injected:
+                    code, document, _ = self.put(answer["op"], [payloads(TREE)[d] for d in answer["need"]])
+                fired()
+                plain = self.make_site(enabled=False)
+                grant = plain.grant(key="plain", disk="64")
+                plain.ok(plain.call("upload", *plain.cred(grant), stdin=make_tar([("previous.txt", "file", b"p\n")])))
+                plain_workdir = Path(plain.stored(grant)["workdir"])
+                injected, fired = self.fault(point, errno.ENOSPC, plain_workdir, self.of_upload())
+                with injected:
+                    expected, expected_document, _ = plain.call("upload", *plain.cred(grant), stdin=make_tar(TREE))
+                fired()
+                self.assertEqual((code, document["error"]["code"]),
+                                 (expected, expected_document["error"]["code"]))
+                self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+                self.assertEqual(published_tree(self.repo()), {"previous.txt": ("file", b"previous\n", False)})
+
+
+class UnfinishedPutTest(SourceOpsCase):
+
+    def test_an_upload_stops_the_unfinished_put_and_its_held_bytes_before_it_writes(self):  # row 92
+        entries = [("big.bin", "file", BIG)]
+        answer = self.asked(entries)
+        ctx, gid = self.ctx(self.site), self.grant["grant_id"]
+        name = sourcestore.op_name(self.site.root, gid, answer["op"])
+        process = live_process(self, ignore_term=True)
+        sourcestore.op_writer(ctx, name, answer["op"], process.pid, self.site.process_ticks(process.pid))
+        partial = store.uploads_dir(self.site.root, gid) / ("source-" + answer["op"]) / "repo"
+        partial.mkdir()
+        (partial / "big.bin").write_bytes(BIG[:MIB])
+        filesystem = self.site.filesystem
+        filesystem.hold(process.pid, len(BIG))  # what its writer holds until it ends
+
+        def on_sleep(now):
+            if process.poll() is not None:
+                filesystem.finish(process.pid)
+        self.site.on_sleep = on_sleep
+        seen, real = [], repotree._write_file_with_room
+
+        def first(target, *arguments):
+            if not seen:
+                seen.append((process.poll() is not None, dict(filesystem.held)))
+            return real(target, *arguments)
+        with mock.patch.object(repotree, "_write_file_with_room", first):
+            self.site.ok(self.upload_tree(TREE))
+        self.assertEqual(seen, [(True, {})])
+        self.assertFalse(partial.exists())
+        self.assertEqual(published_tree(self.repo()), PUBLISHED)
+
+
+class CleanVmTest(SourceOpsCase):
+
+    def test_the_first_operation_on_a_clean_vm_makes_the_store(self):  # row 95
+        self.assertFalse(self.site.source_store.exists())
+        self.assertIn("source_store", self.grant["features"])
+        entries = [("main.py", "file", b"print(1)\n"), ("run.sh", "exec", b"#!/bin/sh\n")]
+        answer, _ = self.send(entries)
+        self.assertEqual(sorted(answer["need"]), sorted(payloads(entries)))
+        self.assertEqual((self.site.source_store / "format").read_bytes(), sourcestore.FORMAT_MARK)
+        self.assertEqual(stat.S_IMODE(os.lstat(self.site.source_store).st_mode), 0o700)
+        self.assertIsInstance(sourcestore.check(config.load(self.site.root), self.site.root), Path)
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
+    def test_an_unusable_store_or_a_ledger_not_whole_is_left_as_it_is(self):  # row 95
+        entries = [("main.py", "file", b"print(1)\n")]
+        self.site.source_store.mkdir()
+        grant = self.site.grant(key="unusable", disk="64")
+        self.assertNotIn("source_store", grant["features"])
+        code, document, _ = self.ask(entries, grant)
+        self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"))
+        self.site.ok(self.upload_tree(entries, grant))
+        self.assertEqual(os.listdir(self.site.source_store), [])
+        os.rmdir(self.site.source_store)
+        diskledger.ensure_directories(self.site.image_store)
+        (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
+        grant = self.site.grant(key="not whole", disk="64")
+        self.assertNotIn("source_store", grant["features"])
+        answer = self.site.ok(self.ask(entries, grant))
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+        self.site.ok(self.upload_tree(entries, grant))
+        self.assertFalse(self.site.source_store.exists())
+
+
+class UseTest(SourceOpsCase):
+
+    def test_ask_and_put_note_the_use_and_the_put_drops_only_its_own_pins(self):  # row 96
+        old, new = b"old content\n" * 300, b"new content\n" * 300
+        self.warm([("old.txt", "file", old)])
+        keep = config.load(self.site.root).source_keep_seconds
+        self.site.clock.advance(keep + 100)  # older than the store keeps an unused content
+        entries = [("old.txt", "file", old), ("new.txt", "file", new)]
+        other = self.site.grant(key="pinning", disk="64")
+        self.assertEqual(self.asked([("old.txt", "file", old)], other)["action"], "none")  # a live pin of another
+        answer = self.asked(entries)
+        ctx = self.ctx(self.site)
+        fs = ctx.device(sourceroom.store_place(ctx))
+        value = sourcestore.estimate(ctx, fs)
+        self.site.ok(self.put(answer["op"], [new]))
+        now = self.site.clock()
+        for digest in (sha(old), sha(new)):
+            self.assertEqual(int(os.lstat(self.obj(digest)).st_mtime), int(now))
+        self.assertEqual(int(os.lstat(self.site.source_store / "last_use").st_mtime), int(now))
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        self.assertNotIn(name, self.pins())
+        self.assertEqual(self.links(self.site.source_store, sha(new)), 1)
+        self.assertEqual(self.links(self.site.source_store, sha(old)), 2)  # the other grant's pin stays
+        grown = sourcestore.estimate(ctx, fs)
+        self.assertEqual((grown.bytes - value.bytes, grown.inodes - value.inodes),
+                         (os.lstat(self.obj(sha(new))).st_blocks * 512, 1))
+        self.site.clock.advance(keep - 10)
+        self.site.ok(self.site.call("gc"))
+        self.assertTrue(self.obj(sha(old)).exists() and self.obj(sha(new)).exists())
+
+
+class TurnedOffMidwayTest(SourceOpsCase):
+
+    def test_an_upload_after_the_store_is_turned_off_ends_the_operation_in_flight(self):  # row 98
+        entries = [("a.bin", "file", bytes(range(256)) * 800), ("b.txt", "file", b"b\n")]
+        answer, stream, call = pause_put(self, entries)
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        (self.site.root / "server.toml").write_text(self.site.toml)  # turned off
+        self.site.ok(self.upload_tree([("c.txt", "file", b"c\n")]))
+        self.assertEqual(self.stagings(), [])
+        self.assertNotIn(name, self.pins())
+        self.assertFalse((self.site.source_store / "incoming" / name).exists())
+        self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
+        stream.resume()
+        code, document, _ = call.result()
+        self.assertNotEqual(code, 0, document)
+        self.assertEqual(published_tree(self.repo()), {"c.txt": ("file", b"c\n", False)})
+
+    def test_a_publication_stays_on_record_when_the_upload_after_turning_off_fails(self):  # row 98
+        entries = [("main.py", "file", b"print(1)\n")]
+        self.send(entries)
+        (self.site.root / "server.toml").write_text(self.site.toml)
+        with failing_open(lambda path: "/.upload-" in path, errno.ENOSPC):
+            code, _, _ = self.upload_tree([("x.txt", "file", b"x\n")])
+        self.assertNotEqual(code, 0)
+        diagnostics = self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
+        self.assertEqual(diagnostics["uploaded"]["via"], "source_store")
+        self.assertEqual(published_tree(self.repo()), published(entries))
