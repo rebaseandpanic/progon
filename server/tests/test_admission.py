@@ -229,7 +229,9 @@ class EvictableRoomTest(unittest.TestCase):
 class SourceStoreRoomTest(unittest.TestCase):
     """A root of this version adds the net of the source store (protocol §4 "Source store room"): img_net = max(0,
     img_ev − img_cl − others_unused), src_net = max(0, src_ev − src_cl − writes − max(0, others_unused − max(0, img_ev −
-    img_cl))); the inode check takes ifree + max(0, src_ev_i − src_cl_i)."""
+    img_cl))), less writes_left = max(0, writes − max(0, src_ev − src_cl − max(0, others_unused − max(0, img_ev −
+    img_cl)))), the live writes that net does not cover; the inode check takes ifree + max(0, src_ev_i − src_cl_i −
+    writes_i) − max(0, writes_i − max(0, src_ev_i − src_cl_i))."""
 
     GIB = EvictableRoomTest.GIB
     setUp = EvictableRoomTest.setUp
