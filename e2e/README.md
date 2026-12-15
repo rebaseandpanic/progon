@@ -10,10 +10,12 @@ rows on the .NET 8 and 9 SDKs (`stryker-net` `mutation8`, `mutation9`) install d
 release whose tool runs on net8.0 (5.x ships for net10.0 only).
 
 ```sh
-e2e/run.sh                         # the whole set, once over the pool
+PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # the whole set, once over the pool, the source store rows on
+                                   # the root that enables the store ("The source store rows")
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
-PROGON_VM_ROOT=/srv/progon-staging e2e/run.sh --each-vm   # another root of the same VMs, e.g. a staging server
+PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh --each-vm   # another root
+                                   # of the same VMs, e.g. a staging server
 e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
 e2e/run.sh --also-root /srv/progon-staging 'image-build-roots roots'   # one row from two roots of one VM (below)
 ```
@@ -122,6 +124,8 @@ and nor does any step after it.
   a path in it, `.progon/images/<folder>/...` for an image folder) is written whole with `text`, removed
   (`remove = true`), renamed to the path `to`, made executable or not (`executable = true | false`, the execute bits)
   or made a symbolic link whose text is `target`, and the tree is committed: the step builds the key those edits make.
+  `{nonce}` in a `text` is the nonce of this run of the set (32 hex digits): contents no earlier set sent, of a known
+  length.
   An edit that changes nothing, or names a path the tree lacks (or, for `to`, has), stops the set (exit 2), and so
   does an edit at a step where another row of its project runs (that row would run on the tree the edit changes).
 - `images` (`{ <folder> = "built" | "present" | "waited" | "absent" }`): each named folder's result in
@@ -193,7 +197,7 @@ and `source_fallback_bytes = 262144` (`server/docs/install.md`), installed like 
 
 ```toml
 source_store_enabled = true
-source_store = "/srv/progon-source/store"   # a path no other root of the VM uses with other settings
+source_store = "/srv/progon-source-store"   # beside the root, never inside it; no other root uses it with other settings
 source_fallback_bytes = 262144
 ```
 
@@ -340,7 +344,8 @@ with one line replaced after it, so `--since HEAD` and the default diff select e
 (an image folder) instead of the line, the copy is the row's scenario tree: the profile goes to
 `.progon/<project>.toml` in it with the image folders beside it, the folder `nonce` names gets a new file, and all
 is committed; the row runs that profile in place, never a pinned copy, so its image's key is one no VM has.
-`unique` (a path in the tree, with or without the line) gives the tree a file of 1 MiB made from a new nonce each time
+`[[row.edit]]` (`file` and one of `text`, `remove`, `to`, `executable`, `target`): the step's changes of the tree
+("Steps on one VM and pairs" has the five kinds). `unique` (a path in the tree, with or without the line) gives the tree a file of 1 MiB made from a new nonce each time
 the set runs: contents no VM's source store holds, so a run starts cold there whatever earlier sets left.
 `modes` (`{ "<path in the tree>" = "0600" }`, octal) gives those files of the tree their access mode before the
 commit: git keeps only whether a file is executable, and the client takes an image folder's modes from the working

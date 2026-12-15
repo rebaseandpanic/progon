@@ -164,6 +164,9 @@ ROOTS = ("source",)
 UPLOAD_KEYS = {"via", "reason", "code", "manifest_files", "sent_files", "sent_bytes"}
 UPLOAD_WAYS = ("source_store", "archive", "unknown")
 UNIQUE_BYTES = 1 << 20  # the size of a workspace's `unique` file
+# In an edit's `text`, the nonce of this run of the set (32 hex digits): contents new each time, of a known length.
+NONCE_MARK = "{nonce}"
+SET_NONCE = uuid.uuid4().hex
 # A folder's result in meta.image_build.images (client/docs/model.md), or `absent`: no result of that folder.
 IMAGE_RESULTS = ("built", "present", "waited", "absent")
 # An access mode a workspace gives a file of its tree, in octal: `0600`, `644`, `4755`.
@@ -369,6 +372,8 @@ def _check_source_store(row, here):
             _check_keys(bound, BOUND_KEYS, "%s: upload.%s" % (here, key))
             if not bound or not all(_count(v) for v in bound.values()):
                 raise SetError("%s: upload.%s is a count or { min, max } of counts" % (here, key))
+            if bound.get("min", 0) > bound.get("max", bound.get("min", 0)):
+                raise SetError("%s: upload.%s has min over max" % (here, key))
         elif not _count(bound):
             raise SetError("%s: upload.%s is a count or { min, max } of counts" % (here, key))
 
@@ -1255,9 +1260,12 @@ def expected_partial_line(report):
 
 
 def _bounded(value, bound):
+    """Whether `value`, a count (never true, false or a text), is `bound` or within its { min, max }."""
+    if not _count(value):
+        return False
     if isinstance(bound, int):
         return value == bound
-    return value is not None and bound.get("min", value) <= value <= bound.get("max", value)
+    return bound.get("min", value) <= value <= bound.get("max", value)
 
 
 def _compare_death(row, report):
@@ -2035,9 +2043,10 @@ def row_lines(r):
 
 
 def result_name(r):
-    """`project · kind args`: the row a result is of, as the table names it."""
+    """`project · kind args[ #step]`: the row a result is of, as the table and the JUnit names say it."""
     row = r["row"]
-    return "%s · %s%s" % (r["project"], row["kind"], (" " + " ".join(row["args"])) if row.get("args") else "")
+    return "%s · %s%s%s" % (r["project"], row["kind"], (" " + " ".join(row["args"])) if row.get("args") else "",
+                            " #" + row["step"] if row.get("step") else "")
 
 
 def table(results):
@@ -2218,12 +2227,13 @@ def apply_edits(project, row):
         def refuse(why):
             raise SetError("%s: its edit of %s %s" % (row_key(project, row), edit["file"], why))
         if "text" in edit:
-            if path.is_file() and not path.is_symlink() and path.read_text() == edit["text"]:
+            text = edit["text"].replace(NONCE_MARK, SET_NONCE)
+            if path.is_file() and not path.is_symlink() and path.read_text() == text:
                 refuse("changes nothing")
             if path.is_symlink():
                 path.unlink()
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(edit["text"])
+            path.write_text(text)
         elif "remove" in edit:
             if not path.is_symlink() and not path.is_file():
                 refuse("removes a file the tree does not have")
@@ -2387,13 +2397,17 @@ def compare_upload(row, state):
     if row.get("root") == "source" and got.get("reason") == "no_feature":
         problems.append('upload: the root %s names offered no source store: enable it in that root\'s server.toml '
                         '(e2e/README.md, "The source store rows")' % SOURCE_ROOT_VARIABLE)
-    for key in ("via", "reason", "code", "manifest_files"):
+    for key in ("via", "reason", "code"):
         if key in wanted and got.get(key) != wanted[key]:
             problems.append("upload.%s: expected %s, got %s" % (key, json.dumps(wanted[key]), json.dumps(got.get(key))))
-    for key in ("sent_files", "sent_bytes"):
-        if key in wanted and not _bounded(got.get(key), wanted[key]):
+    for key in ("manifest_files", "sent_files", "sent_bytes"):
+        if key not in wanted:
+            continue
+        value = got.get(key)
+        # a count only: true is not 1, and a text is no count at all
+        if not _count(value) or not _bounded(value, wanted[key]):
             problems.append("upload.%s: expected %s, got %s" % (key, json.dumps(wanted[key], sort_keys=True),
-                                                                json.dumps(got.get(key))))
+                                                                json.dumps(value)))
     return problems
 
 

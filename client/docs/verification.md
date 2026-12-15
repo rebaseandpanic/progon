@@ -278,17 +278,27 @@ store (`server/docs/install.md`), once before a release that changes the client'
 store or `upload`. Each check is written down with its run ids and what was observed; one that cannot be made even
 by hand is recorded as such, with why.
 
-1. The same tree both ways. From one run directory's `src/`, once through the store (a warm store) and once with
-   `PROGON_NO_SOURCE_STORE=1`, on projects with several `[[source]]`, a name that is not UTF-8, the history bundle
-   (`git_history`) and a mutation kind's state: the two `repo/` trees of the grants (kept with `--keep`) are equal by
-   path, type, bytes, owner execute bit, link text and empty directories (`find`, `stat`, `cmp`, `readlink`).
-2. A cold miss. A tree whose missing contents are over `source_fallback_bytes`: the client's call log
-   (`calls.log` of the run) has exactly `source-ask` and `upload` between `acquire` and `start`, the run's `progon show
-   <run>` says `upload: archive (miss)`. Write down the time of the upload phase (from the call log), with the fill
-   and with the store off, and the share of the files the fill left out (the grant's `source_store_skipped`
-   event in `diagnostics`). The next run of the same snapshot on that VM, after a whole fill, is warm (`upload: source
-   store`, no file of the project sent); a snapshot whose own `.progon-run/` contents are over the line goes by the
-   archive again.
+1. The same tree both ways. A run releases its grant and its `src/` goes with it, so the check uses one snapshot made
+   for it and two grants of its own, and compares the two published trees before anything starts:
+   - The snapshot: a directory with what the runs put there, `.progon-run/history.bundle` (`git bundle create`), a
+     mutation kind's `.progon-run/state/`, `.progon-run/baseline.patch`, the folders of several `[[source]]`, a name
+     and a link text that are not UTF-8, links, empty directories and owner execute bits. From a checkout,
+     `sources.prepare` (`client/progon/sources.py`) writes its archive and its manifest in one pass.
+   - Two grants on the VM's staging root, with `acquire` of progon-server (protocol §3) and two request keys. Grant A
+     takes the archive with `upload`. Grant B takes the manifest with `source-ask`, then with `source-put` the
+     contents its `need` names (a store warmed by an earlier `upload` of the same tree, so the way is taken).
+   - Before any `start`, the two `repo/` trees under the grants' `workdir` are equal by path, type, bytes, owner
+     execute bit, link text and empty directories (`find`, `stat`, `cmp`, `readlink`). Then both grants are
+     released, and so they are when a step fails on the way.
+2. A cold miss. A tree whose missing contents are over `source_fallback_bytes`, run with an image the VM already has
+   and no `image_setup` (so nothing but the sources is timed): the run's `server/calls.log` has exactly `source-ask`
+   and `upload` between `acquire` and `start`, and `progon show <run>` says `upload: archive (miss)`. That log writes
+   each call's line when the call ends, to the second: the upload phase runs from the line of the call before the
+   first `source-ask` (or `upload`) to the line of the last `upload` or `source-put` before `start`, give or take
+   1 s. Write it down three times each with the fill and with the store off. Also write down the share of the files
+   the fill left out (the grant's `source_store_skipped` event in `diagnostics`). The next run of the same tree on
+   that VM, after a whole fill, is warm (`upload: source store`, no file of the project sent). A tree whose own
+   `.progon-run/` contents are over the line goes by the archive again.
 3. An older client and the switch. A client without the store, and this client with `PROGON_NO_SOURCE_STORE=1`, on a
    root that enables it: `upload` answers as on a root without the store, the fill takes place, the verdict is the
    same.
@@ -297,6 +307,16 @@ by hand is recorded as such, with why.
    that refuses (`source_store_unavailable`), a content removed between the answer and the put (`source_missing`, then
    one more pair) and a short `activation_seconds` (the client goes to `upload` with time left): each run ends with
    the verdict of a run without the store and `progon show <run>` names the way.
-5. The VM's disk. An idle VM; an ordinary command without `--quota-wait` chooses a VM as before; a full filesystem
-   while the tree is written fails as `upload` fails there; `status` and `acquire` of the previous server version on
-   another root of the same VM give the same numbers before and after its `gc`.
+5. The VM's disk.
+   - An idle VM: `gc` runs there as anywhere else (`server/docs/install.md`).
+   - The choice of a VM. Make a VM whose free space is too little for the grant a run asks only because of the
+     store's pins of operations whose grants have ended (`status` before shows the room it leaves). The other VMs
+     have no room. Then run an ordinary command without `--quota-wait`. Expected: the expired pins are freed, the
+     acquire on that VM succeeds, and the run's `state.json` names it. `status` after shows the room the freeing gave.
+     Exhaustion: when the space freed is still too little, the run gets the refusal it would get without the store,
+     with the same code and numbers.
+   - A full filesystem while the tree is written (a small filesystem as `source_store`): the run fails as `upload`
+     fails there, with the same stage and code, and no half-built `repo/`.
+   - Two versions on one VM. Install the previous server version on another root of the same VM. Read `status` and
+     `acquire`'s numbers on the new root, run `gc` of the old version on its root, and read them again: the same
+     numbers. Then the same the other way round, the old root's numbers around a `gc` of the new one.

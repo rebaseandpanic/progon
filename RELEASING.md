@@ -62,10 +62,12 @@ together.**
    ([e2e/README.md](e2e/README.md)) run from that commit; it must end with exit 0 (known mismatches of filed
    defects aside; any other mismatch is fixed in the adapter, or in the expectation when the expectation was wrong,
    with the reason).
-   - A client release: `e2e/run.sh`, once over the pool.
+   - A client release: `PROGON_SOURCE_ROOT=<root with the source store> e2e/run.sh`, once over the pool (the source
+     store rows run on that root, [e2e/README.md](e2e/README.md) "The source store rows").
    - A server release: build the server from that commit (`server/scripts/build-pyz.sh`), install it with
      `server/scripts/install.sh` on the staging root of every VM ([server/docs/install.md](server/docs/install.md)
-     §4, §5), then `PROGON_VM_ROOT=<staging root> e2e/run.sh --each-vm`: the whole set on each VM alone.
+     §4, §5), then `PROGON_VM_ROOT=<staging root> PROGON_SOURCE_ROOT=<root with the source store> e2e/run.sh --each-vm`:
+     the whole set on each VM alone.
 
    Then what the change needs beyond it, as [client/docs/verification.md](client/docs/verification.md) describes.
    A problem found here is fixed by a new release commit, verified again.
