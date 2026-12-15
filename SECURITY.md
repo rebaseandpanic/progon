@@ -24,12 +24,18 @@ untrusted code.
 - The source store, where a root enables it, is shared by every grant of the
   roots that name it: a grant learns from `source-ask` whether the store holds a
   content of a given sha256, so whoever can acquire a grant can tell whether a
-  file with known bytes was sent by another grant, of any project. The contents
-  stay after their grant ends, until eviction or the operator removes the
-  store's directory (with no grant of its roots live). They are never mounted
-  into a container: a tree is copied out of the store, its bytes checked against
-  their sha256, into the grant's own `repo/`; a content that does not match is
-  moved to the store's `quarantine/`. A root that must not share sources keeps
+  file with known bytes was sent by another grant, of any project. Every file
+  of the snapshot goes there, `.progon-run/history.bundle` included (the
+  project's git history, sent when the profile sets `git_history`). The
+  contents stay after their grant ends: up to `source_keep_seconds` after their
+  last use (a day by default), unless evicted sooner, or until the operator
+  removes the store's directory (with no grant of its roots live). The store
+  draws no new confidentiality boundary: its files belong to the server's SSH
+  user, as the roots of that user and their grants' `repo/` do, and whoever can
+  act as that user reads them all. The contents are never mounted into a
+  container: a tree is copied out of the store, its bytes checked against their
+  sha256, into the grant's own `repo/`; a content that does not match is moved
+  to the store's `quarantine/`. A root that must not share sources keeps
   `source_store_enabled` false, its default.
 
 ## What a run is hardened against

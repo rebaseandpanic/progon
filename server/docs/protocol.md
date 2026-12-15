@@ -584,7 +584,8 @@ its line, an input or output error) or the copy out of its time stops the fill o
 as it would without the store, with the same answer, codes and tree, and records one grant event
 `source_store_skipped` (`code`: `unusable`, `ledger`, `line`, `io`, `time`; `details{files_skipped, bytes_skipped}`).
 A later cold `upload` of the same tree adds what was left. Nothing of the fill outlives the command; a root that does
-not enable the store never touches it on `upload`.
+not enable the store adds nothing to it and copies nothing out of it on `upload`; it may still evict from it, as
+every root of this version does when its admission or a write needs the room (§4 "Source store room").
 
 One operation at a time per grant, held in its record: a `source-ask` or `upload` ends the previous one, and so does
 the grant's cleanup: its process, when still writing, is stopped (SIGTERM, then SIGKILL after 5 s, waited for 10 s
