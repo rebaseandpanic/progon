@@ -643,6 +643,39 @@ class RecoveryTest(SourceOpsCase):
                     self.site.ok(self.site.start(self.grant))
                 self.assert_recovered()
 
+    def test_recovery_records_the_upload_of_the_tree_it_finds_and_cancels_any_other(self):
+        ctx = self.ctx(self.site)
+        self.send([("old.txt", "file", b"old\n")])
+        inode = os.lstat(self.repo()).st_ino
+
+        def recovered(source_op, write=store.write_grant):
+            grant = self.record()
+            grant.pop("uploaded", None)
+            grant["source_op"] = dict(source_op, state="publishing")
+            events = len(grant["events"])
+            with mock.patch.object(store, "write_grant", write):
+                sourceops.recover(ctx, grant)
+            return grant, grant["events"][events:]
+        grant, events = recovered({"staging_ino": inode, "files": 3, "bytes": 10})
+        self.assertEqual(grant["source_op"]["state"], "published")
+        self.assertEqual(grant["uploaded"], {"files": 3, "bytes": 10, "at": store.iso(ctx.now()), "via": "source_store",
+                                             "sent_files": 0, "sent_bytes": 0})
+        self.assertEqual([event["kind"] for event in events], ["uploaded"])
+        self.assertEqual(self.record()["source_op"]["state"], "published")  # written at once
+        for label, source_op in (("another tree", {"staging_ino": inode + 1, "files": 3, "bytes": 10}),
+                                 ("no tree and no inode", {"files": 3, "bytes": 10})):
+            with self.subTest(label):
+                if label == "no tree and no inode":
+                    os.rename(self.repo(), self.repo().with_name("repo.aside"))
+                grant, events = recovered(source_op)
+                self.assertEqual((grant["source_op"]["state"], "uploaded" in grant, events), ("cancelled", False, []))
+                self.assertEqual(self.record()["source_op"]["state"], "cancelled")
+
+        def failing(root, grant):
+            raise OSError(errno.ENOSPC, "injected")
+        grant, _ = recovered({"files": 3, "bytes": 10}, write=failing)  # not written now: the next command does it
+        self.assertEqual(grant["source_op"]["state"], "cancelled")
+
     def test_a_publication_cut_before_its_rename_is_cancelled_and_the_previous_tree_stays(self):  # row 41
         self.send([("old.txt", "file", b"old\n")])
         inode = os.lstat(self.repo()).st_ino
