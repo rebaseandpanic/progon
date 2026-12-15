@@ -61,6 +61,7 @@ SHA_PATTERN = re.compile(r"[0-9a-f]{64}")
 OP_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 NAME_PATTERN = re.compile(r"[0-9a-f]{16}-[0-9a-f]{32}-[A-Za-z0-9][A-Za-z0-9-]{0,63}")
 KINDS = ("ask", "fill")
+NO_ROOM = (errno.ENOSPC, errno.EDQUOT)  # a write the full disk or the quota refuses
 ACTIVE, TOMBSTONE = "active", "tombstone"
 SUBDIRECTORIES = ("objects", "ops", "incoming", "pins", "quarantine")
 ESTIMATE_WAIT_SECONDS = 2.0  # how long the estimate waits for the lock; then it is 0
@@ -674,23 +675,27 @@ def _unpin(ctx, path, name):
     directory = path / "pins" / name
     if not os.path.lexists(directory):
         return
-    with _changing(path):
-        freed_bytes = freed_inodes = 0
-        for sha in _names(directory):
-            try:
-                os.unlink(directory / sha)
-            except FileNotFoundError:
-                continue
-            except IsADirectoryError:
-                tree.remove(directory / sha)
-                continue
-            if SHA_PATTERN.fullmatch(sha):
-                info = _lstat(object_path(path, sha))
-                if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
-        os.rmdir(directory)
-        if freed_inodes:
-            _adjust(ctx, path, freed_bytes, freed_inodes, durable=False)
+    # Nothing is made before the links go (a full disk must not stop it): the estimate is put aside instead of
+    # `busy`, so a change that dies meanwhile leaves none and the next reader counts it again.
+    value = _forget_estimate(ctx, path)
+    freed_bytes = freed_inodes = 0
+    for sha in _names(directory):
+        try:
+            os.unlink(directory / sha)
+        except FileNotFoundError:
+            continue
+        except IsADirectoryError:
+            tree.remove(directory / sha)
+            continue
+        if SHA_PATTERN.fullmatch(sha):
+            info = _lstat(object_path(path, sha))
+            if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
+    os.rmdir(directory)
+    if value is not None:
+        with _room_allowing():
+            _write_estimate(ctx, path, Estimate(value.bytes + freed_bytes, value.inodes + freed_inodes),
+                            durable=False)
 
 
 def _link_pin(path, pin_dir, sha):
@@ -751,10 +756,18 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted):
             freed_bytes += _size(info)
         if not chosen:
             return Evicted(0, 0)
-        with _changing(path):
-            _adjust(ctx, path, -freed_bytes, -len(chosen), durable=True)
-            for sha, info in chosen:
-                os.unlink(object_path(path, sha))
+        # Eviction is what a full disk calls for: nothing is made before the first content goes. The estimate is put
+        # aside instead of `busy` (a change that dies meanwhile leaves none, and the next reader counts it again),
+        # and written again, with the count of what was removed, once the contents are gone.
+        value = _forget_estimate(ctx, path)
+        for sha, info in chosen:
+            os.unlink(object_path(path, sha))
+        with _room_allowing():
+            if value is not None:
+                _write_estimate(ctx, path, Estimate(max(0, value.bytes - freed_bytes),
+                                                    max(0, value.inodes - len(chosen))), durable=True)
+            else:
+                _recount(ctx, path)
             evicted = imagestore.read_json(path / "evicted.json")
             files = _count(evicted, "files") + len(chosen)
             total = _count(evicted, "bytes") + freed_bytes
@@ -796,13 +809,39 @@ def _recount(ctx, path):
 
 def _current(ctx, path):
     """Under the lock: the estimate on file, counted again when it is missing, unreadable or of another filesystem."""
+    value = _on_file(ctx, path)
+    return value if value is not None else _recount(ctx, path)
+
+
+def _on_file(ctx, path):
+    """Under the lock: the estimate on file, or None when it is missing, unreadable or of another filesystem."""
     document = imagestore.read_json(path / "evictable.json")
     if isinstance(document, dict) and document.get("format") == ESTIMATE_FORMAT \
             and type(document.get("fs")) is int and document["fs"] == ctx.device(path) \
             and type(document.get("bytes")) is int and document["bytes"] >= 0 \
             and type(document.get("inodes")) is int and document["inodes"] >= 0:
         return Estimate(document["bytes"], document["inodes"])
-    return _recount(ctx, path)
+    return None
+
+
+def _forget_estimate(ctx, path):
+    """Under the lock: the estimate on file (None when there is none to trust), and the file removed, which takes no
+    room: until it is written again, whoever reads the estimate counts it from `objects/`."""
+    value = _on_file(ctx, path)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path / "evictable.json")
+    return value
+
+
+@contextlib.contextmanager
+def _room_allowing():
+    """What is written after contents left: a disk still too full for it leaves the estimate to be counted again
+    (it was put aside) and the count of what was evicted short; any other failure is raised."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno not in NO_ROOM:
+            raise
 
 
 def _adjust(ctx, path, bytes_delta, inodes_delta, durable):
@@ -864,7 +903,12 @@ def _locked(ctx, path, timeout=None):
     held.add(key)
     try:
         if os.path.lexists(path / "busy"):
-            _recount(ctx, path)
+            try:
+                _recount(ctx, path)
+            except OSError as exc:
+                if exc.errno not in NO_ROOM:
+                    raise
+                _forget_estimate(ctx, path)  # no room to write it: the next reader counts it again
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path / "busy")
         yield

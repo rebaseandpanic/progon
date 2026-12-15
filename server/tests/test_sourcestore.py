@@ -457,10 +457,18 @@ class ConservativeOrderTest(StoreTest):
                     arrange()
                     with self.crash(point, disk_call), self.assertRaises(Crash):
                         change()
-                    left, now = recorded_estimate(self.path), fact(self.path)
-                    self.assertLessEqual(left.bytes, now.bytes)
-                    self.assertLessEqual(left.inodes, now.inodes)
-                    self.assertTrue((self.path / "busy").exists())
+                    now = fact(self.path)
+                    if mutation in ("unpin", "evict"):
+                        # these make nothing before they remove: the estimate put aside, or one not above the fact
+                        if (self.path / "evictable.json").exists():
+                            left = recorded_estimate(self.path)
+                            self.assertLessEqual(left.bytes, now.bytes)
+                            self.assertLessEqual(left.inodes, now.inodes)
+                    else:
+                        left = recorded_estimate(self.path)
+                        self.assertLessEqual(left.bytes, now.bytes)
+                        self.assertLessEqual(left.inodes, now.inodes)
+                        self.assertTrue((self.path / "busy").exists())
                     self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), now)
                     self.assertFalse((self.path / "busy").exists())
 
