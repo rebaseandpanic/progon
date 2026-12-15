@@ -176,6 +176,22 @@ class StrictEntriesTest(unittest.TestCase):
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
         self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
 
+    def test_a_grant_record_that_cannot_be_read_makes_the_ledger_incomplete_and_no_write_is_reserved(self):
+        from progon_server import sourceroom
+        self.assertTrue(diskledger.reserve_path(self.store, self.root, self.gid).exists())
+        self.assertTrue(store.open_path(self.root, self.gid).exists())
+        store.grant_path(self.root, self.gid).write_text("{not json")  # damaged from outside, its reserve live
+        with self.assertRaises(diskledger.Unavailable) as caught:
+            diskledger.strict_entries(self.config, self.root)
+        self.assertEqual(caught.exception.reason, "grants")
+        ctx = self.site.context(self.root, self.config)
+        with self.assertRaises(sourceroom.Refused) as refused:
+            with sourceroom.reserve_write(ctx, self.gid, "op1", 4096, 1):
+                self.fail("the write was reserved")
+        self.assertEqual(refused.exception.reason, sourceroom.LEDGER)
+        writes = self.store / diskledger.SOURCE_WRITES
+        self.assertEqual(sorted(writes.glob("*.json")) if writes.is_dir() else [], [])
+
 
 class StrictLineTest(LedgerCase):
     """line_strict = max(L, P) in bytes; the inode floor plus the source store's claims and writes in inodes."""
