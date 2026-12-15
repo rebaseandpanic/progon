@@ -444,7 +444,8 @@ class LocksTest(unittest.TestCase):
         site.control_time()
         with held_lock(site) as fd:
             def let_go(now):
-                if now >= START + 1.5 - 1e-6:
+                # by the sleeps, not the clock: near 1.8e9 s fifteen steps of 0.1 s drift by a few ulp of 2.4e-7
+                if round(sum(site.sleeps), 6) >= 1.5:
                     fcntl.flock(fd, fcntl.LOCK_UN)
             site.on_sleep = let_go
             code, document = announce(site, key_hash=h("waited"))
