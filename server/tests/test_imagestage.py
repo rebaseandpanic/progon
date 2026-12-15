@@ -297,13 +297,13 @@ class ReadyKeyTest(Case):
         self.registry.answers.clear()
         self.site.clock.advance(self.site.context(self.site.root, config.load(self.site.root))
                                 .config.image_check_seconds + 1)
-        self.room = NONE_LEFT
         fd = os.open(preparation.lock_path(self.site.root), os.O_RDWR | os.O_CREAT, 0o600)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
         self.daemon.calls.clear()
         jobs = len(self.builder.jobs)
-        grant = self.grant()
+        grant = self.grant()  # acquire measures the free space again under the ledger lock: before the room goes
+        self.room = NONE_LEFT
         begun = self.begin(grant, CHAIN, "app", send=False)
         self.assertEqual(begun["need"], [])
         self.execute(grant)
