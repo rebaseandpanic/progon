@@ -296,7 +296,7 @@ class WorkTest(FillCase):
     def timed(self, unpack, copy, count=10):
         """An upload of `count` files on a monotonic clock the test moves: `unpack` seconds per file written into
         the staging tree, `copy` per block the copy receives. The contents it stored."""
-        clock = FakeClock(now=0.0)
+        clock = FakeClock(now=1000.0)  # a monotonic clock far from 0: the times are differences
         self.site.elapsed = clock
         real_write, real_commit = repotree._write_file, sourcestore.fill_commit
 
@@ -381,6 +381,7 @@ class WorkTest(FillCase):
             ("a short unpacking, past 2 s", 0.0, 0.7, 3),  # the 3rd copy, 2.1 s, goes past
             ("a long unpacking, below 30 %", 10.0, 2.9, 10),
             ("a long unpacking, past 30 %", 10.0, 3.1, 1),  # 3.1 s of copy past 30 % of 10 s
+            ("600 s from the entry exactly", 60.0, 0.0, 10),
             ("past 600 s from the entry", 601.0, 0.0, 0),
         ]
         for label, unpack, copy, stored in cases:
