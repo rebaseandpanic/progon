@@ -499,9 +499,10 @@ within it.
 
 The run's `state.json` records the way as `upload`: `{"via": "source_store",
 "manifest_files", "sent_files", "sent_bytes"}` (the snapshot's files, and the
-contents the VM received of this run, by the publishing `source-ask` and the
-`source-put` together, and their uncompressed bytes; an offered content the store
-held already is not counted), or `{"via": "archive", "reason"}` with
+contents the operation that published the tree received, by its publishing
+`source-ask` and its `source-put` together, and their uncompressed bytes; an offered
+content the store held already, and what a failed attempt before it sent, are not
+counted), or `{"via": "archive", "reason"}` with
 `reason` `no_feature`, `client_off`, the VM's own (`miss`, `manifest`, `ledger`,
 `line`, `promised`) or `fallback` with its `code` (the failure: an error code of the
 VM, `ssh_failed`, `call_timeout`, `bad_reply`, `client_changed`, `client_io`,
