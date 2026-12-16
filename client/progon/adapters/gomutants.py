@@ -283,10 +283,14 @@ class GomutantsAdapter(MutationAdapter):
         is still the one before, which names a step that is over. From it: the coverage run after `Resolving
         packages... done`, kept by go test's lines it prints; the baseline after the coverage's ` done (...)` (on a
         line of its own after go test's output, or after `Collecting coverage...` when go test printed nothing); the
-        per-test coverage map after `Discovering mutants... N found`. Any other line ends it."""
+        per-test coverage map after `Discovering mutants... N found`. Any other line ends it, and so does another stage
+        than those that run gomutants. The live reads see the last line every few seconds, not each: a coverage run is
+        also known by go test's lines it prints (a package's result), when the line before it was not seen."""
         if activity is None:
             return current
-        _, _, line = activity.partition(": ")
+        stage, _, line = activity.partition(": ")
+        if stage not in TOOL_STAGES:
+            return None
         if QUIET_BASELINE_RE.search(line):
             return QUIET_BASELINE
         if QUIET_COVERAGE_RE.search(line) or (current == QUIET_COVERAGE and not QUIET_STEP_RE.search(line)):
@@ -779,7 +783,9 @@ def read_counter(path, problems):
 
 
 # quiet_phase: the step running after the activity's line, and that line
-QUIET_COVERAGE, QUIET_COVERAGE_RE = "gomutants' coverage run", re.compile(r"^Resolving packages\.\.\. done \(")
+TOOL_STAGES = ("test", "baseline")  # the runner's stages that run gomutants
+QUIET_COVERAGE, QUIET_COVERAGE_RE = "gomutants' coverage run", re.compile(
+    r"^(?:Resolving packages\.\.\. done \(|Collecting coverage\.\.\.(?!.*done \()|(?:ok|FAIL|\?)\s+\S+\t)")
 QUIET_BASELINE, QUIET_BASELINE_RE = "gomutants' baseline test run", re.compile(
     r"^(?:\s*|Collecting coverage\.\.\..*)done \([^()]*\)\s*$")
 QUIET_MAP, QUIET_MAP_RE = "gomutants' per-test coverage map", re.compile(r"^Discovering mutants\.\.\. \d+ found")

@@ -90,6 +90,15 @@ class GomutantsTest(unittest.TestCase):
                      "test:   [1/33] KILLED calc.go:5:7 < → >= (324ms)"):
             self.assertIsNone(adapter.quiet_phase(line, "gomutants' baseline test run"), line)
         self.assertEqual(adapter.quiet_phase(None, "gomutants' baseline test run"), "gomutants' baseline test run")
+        # the live reads see a line every few seconds: a coverage run first seen at a package's result is one
+        for line in ("Collecting coverage...ok  \texample.com/mgo/calc\t0.002s\tcoverage: 84.6% of statements",
+                     "ok  \texample.com/mgo/other\t13m1.5s\tcoverage: 10.0% of statements",
+                     "FAIL\texample.com/mgo/calc\t0.002s"):
+            self.assertEqual(adapter.quiet_phase("test: " + line), "gomutants' coverage run", line)
+        # only the stages that run gomutants: a preparation's `done (2s)` is no baseline, and another stage ends one
+        self.assertIsNone(adapter.quiet_phase("prepare: done (2s)"))
+        self.assertIsNone(adapter.quiet_phase("finalize: copying the report", "gomutants' coverage run"))
+        self.assertEqual(adapter.quiet_phase("baseline:  done (1.3s)"), "gomutants' baseline test run")
         # `progon status` names it where it would say no progress
         state = {"phase": "test", "idle_seconds": 1500, "quiet_phase": "gomutants' baseline test run",
                  "activity": "test:  done (13m2s)"}
