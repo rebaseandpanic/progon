@@ -99,6 +99,18 @@ class GomutantsTest(unittest.TestCase):
         self.assertIsNone(adapter.quiet_phase("prepare: done (2s)"))
         self.assertIsNone(adapter.quiet_phase("finalize: copying the report", "gomutants' coverage run"))
         self.assertEqual(adapter.quiet_phase("baseline:  done (1.3s)"), "gomutants' baseline test run")
+        # a package with functions and no tests prints its coverage alone, first seen or not; then the baseline
+        for current in (None, "gomutants' coverage run"):
+            self.assertEqual(adapter.quiet_phase("test: \texample.com/mgo/notests\t\tcoverage: 0.0% of statements",
+                                                 current), "gomutants' coverage run")
+        self.assertEqual(adapter.quiet_phase("test:  done (13m2s)", "gomutants' coverage run"),
+                         "gomutants' baseline test run")
+        # a run with cached outcomes prints the cache's line between the discovery and the per-test map
+        for current in (None, "gomutants' coverage run", "gomutants' per-test coverage map"):
+            self.assertEqual(adapter.quiet_phase("test: Cache: 12 mutant outcomes reused", current),
+                             "gomutants' per-test coverage map", current)
+        self.assertIsNone(adapter.quiet_phase("test:   [13/33] KILLED calc.go:5:7 < → >= (324ms)",
+                                              "gomutants' per-test coverage map"))
         # `progon status` names it where it would say no progress
         state = {"phase": "test", "idle_seconds": 1500, "quiet_phase": "gomutants' baseline test run",
                  "activity": "test:  done (13m2s)"}
