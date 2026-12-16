@@ -398,8 +398,7 @@ def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
             raise sourcestore._stale(name)
         sourcestore.op_writer(ctx, name, op, None, None)
         store.write_json(staging / "need.json", lacking)
-        current.update(extra)
-        store.write_grant(ctx.root, grant)
+        current.update(extra)  # stored as the lock is left
         return _answer(ctx, grant, op=op, action="need", need=lacking, need_bytes=lacking_bytes)
 
 
