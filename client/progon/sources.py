@@ -414,8 +414,8 @@ class _Exchange:
         return reply
 
     def _check(self, lost):
-        """After a `source-put` without an answer: one `source-ask` with the same manifest; `published` goes on with
-        its counts, anything else (or no answer) ends in `upload`."""
+        """After a `source-put` or a publishing `source-ask` without an answer: one plain `source-ask` with the same
+        manifest; `published` goes on with its counts, anything else (or no answer) ends in `upload`."""
         try:
             reply = self._ask()
         except _Fallback:

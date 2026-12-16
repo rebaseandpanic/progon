@@ -42,8 +42,8 @@ a grant (an edit made while the run waits for a grant is not in it; the summary'
 tested), generates the runner script, acquires a grant on the VM
 with the most room, for a kind with `image_build` builds its image there from `.progon/images/<name>/` (or takes
 the one the VM has), uploads the sources (to a VM whose source store is enabled, a manifest and then only the
-contents its store lacks: two calls in the usual case; otherwise, and after any failure of that way, the archive
-with `upload`; the run's `state.json` records the way as `upload`), starts the runner, follows live
+contents its store lacks: one call when it holds all but the runner script and names `source_publish`, else two;
+otherwise, and after any failure of that way, the archive with `upload`; the run's `state.json` records the way as `upload`), starts the runner, follows live
 progress, downloads the results, parses the reports into one normalized model,
 and always releases the grant. The core is project-agnostic: a project describes itself in a
 declarative profile, and each test stack or mutation tool is an adapter:

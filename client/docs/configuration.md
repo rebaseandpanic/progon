@@ -462,8 +462,8 @@ update.
 ## The source store
 
 A VM whose operator enables the source store (server/docs/install.md) names it in its
-answer to `acquire`. A run there sends its sources in two calls instead of the whole
-archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
+answer to `acquire`. A run there sends its sources in at most two calls instead of the
+whole archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
 owner execute bit and sha256), then `source-put` with only the contents the store
 does not hold; the VM builds the run's tree from the store, the same tree `upload`
 would make. A VM that also names `source_publish` takes `source-ask --publish` with
