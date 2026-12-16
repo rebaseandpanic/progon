@@ -3882,6 +3882,18 @@ class SourceStoreRunTest(RunFlowCase):
         self.assertIn("vm1 source-ask: ok", calls)
         self.assertIn("vm1 source-put: ok", calls)
 
+    def test_a_server_that_publishes_with_the_ask_takes_one_call(self):
+        acquired = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d",
+                      features=["token_stdin", "source_store", "source_publish"], activation_seconds=900)
+        fake = self.fake(store_replies(acquire=acquired, **{"source-ask": ok(
+            action="published", op=OP, files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
+            activation_deadline="d")}))
+        code, _ = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask"])
+        self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 0,
+                                                "sent_bytes": 0})
+
     def test_the_calls_of_the_way_take_the_runs_interrupt(self):
         given = {}
 
@@ -3952,23 +3964,27 @@ class SourceStoreRunTest(RunFlowCase):
                     self.assertEqual(self.upload_record()["code"], "activation_deadline")
 
     def test_each_call_begins_only_with_its_timeout_and_60_s_left(self):
+        # the asks give 400 s, so their deadline binds with calls that take less than their timeouts (the client's
+        # 780 s from the first call do not)
         missing = fail("source_missing", 4)
+        short = {"source-ask": ok(action="none", op=OP, activation_seconds=400, activation_deadline="d")}
+        again = dict(short, **{"source-put": [missing, store_replies()["source-put"]]})
         cases = [
-            # (label, replies, hooks, the commands between acquire and start)
-            ("first ask", {}, {"image": later(780)}, ["image", "source-ask", "source-put"]),
-            ("first ask, 1 s less", {}, {"image": later(781)}, ["image", "upload"]),
-            ("put", {}, {("source-ask", 1): later(540)}, ["image", "source-ask", "source-put"]),
-            ("put, 1 s less", {}, {("source-ask", 1): later(541)}, ["image", "source-ask", "upload"]),
-            ("second ask", {"source-put": [missing, store_replies()["source-put"]]},
-             {("source-put", 1): later(780)}, ["image", "source-ask", "source-put", "source-ask", "source-put"]),
-            ("second ask, 1 s less", {"source-put": [missing, store_replies()["source-put"]]},
-             {("source-put", 1): later(781)}, ["image", "source-ask", "source-put", "upload"]),
-            ("second put", {"source-put": [missing, store_replies()["source-put"]]},
-             {("source-ask", 2): later(540)}, ["image", "source-ask", "source-put", "source-ask", "source-put"]),
-            ("second put, 1 s less", {"source-put": [missing, store_replies()["source-put"]]},
-             {("source-ask", 2): later(541)}, ["image", "source-ask", "source-put", "source-ask", "upload"]),
+            # (label, replies, hooks, the commands between acquire and start, the span of the last refreshing call)
+            ("first ask", {}, {"image": later(780)}, ["image", "source-ask", "source-put"], 900),
+            ("first ask, 1 s less", {}, {"image": later(781)}, ["image", "upload"], 900),
+            ("put", short, {("source-ask", 1): later(40)}, ["image", "source-ask", "source-put"], 400),
+            ("put, 1 s less", short, {("source-ask", 1): later(41)}, ["image", "source-ask", "upload"], 400),
+            ("second ask", again, {("source-put", 1): later(280)},
+             ["image", "source-ask", "source-put", "source-ask", "source-put"], 400),
+            ("second ask, 1 s less", again, {("source-put", 1): later(281)},
+             ["image", "source-ask", "source-put", "upload"], 400),
+            ("second put", again, {("source-ask", 2): later(40)},
+             ["image", "source-ask", "source-put", "source-ask", "source-put"], 400),
+            ("second put, 1 s less", again, {("source-ask", 2): later(41)},
+             ["image", "source-ask", "source-put", "source-ask", "upload"], 400),
         ]
-        for label, replies, hooks, between in cases:
+        for label, replies, hooks, between, span in cases:
             with self.subTest(label):
                 fake = self.fake(store_replies(**replies), hooks)
                 code, _ = self.run_with(fake)
@@ -3976,15 +3992,17 @@ class SourceStoreRunTest(RunFlowCase):
                 self.assertEqual(fake.between("acquire", "start"), between)
                 if between[-1] == "upload":
                     self.assertEqual(self.upload_record()["code"], "activation_deadline")
-                    self.assertTrue(self.upload_entry_in_time(fake))
+                    self.assertTrue(self.upload_entry_in_time(fake, span))
 
     def test_the_check_after_a_lost_put_begins_only_with_its_time(self):
-        for seconds, checked in ((780, True), (781, False)):
+        # the ask gives 400 s: the check needs 60 s and 60 s for upload after the put
+        for seconds, checked in ((280, True), (281, False)):
             with self.subTest(seconds=seconds):
                 def put(argv, timeout, interrupt, seconds=seconds):
                     self.clock.now += seconds
                     raise subprocess.TimeoutExpired(argv, timeout)
-                fake = self.fake(store_replies(**{"source-ask": [store_replies()["source-ask"], ok(
+                fake = self.fake(store_replies(**{"source-ask": [ok(
+                    action="none", op=OP, activation_seconds=400, activation_deadline="d"), ok(
                     action="published", files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
                     activation_deadline="d")]}), {"source-put": put})
                 code, _ = self.run_with(fake)
@@ -3998,13 +4016,13 @@ class SourceStoreRunTest(RunFlowCase):
                     self.assertEqual(self.upload_record(), {"via": "archive", "reason": "fallback",
                                                             "code": "call_timeout"})
 
-    def upload_entry_in_time(self, fake):
-        """`upload` was sent at least 60 s before the deadline its last refreshing call gave (900 s from its
+    def upload_entry_in_time(self, fake, span=900):
+        """`upload` was sent at least 60 s before the deadline its last refreshing call gave (`span` from its
         sending)."""
         refreshing = [at for command, at in fake.sent[:[c for c, _ in fake.sent].index("upload")]
                       if command in ("acquire", "image", "source-ask")]
         upload = next(at for command, at in fake.sent if command == "upload")
-        return refreshing[-1] + 900 - upload >= 60
+        return refreshing[-1] + span - upload >= 60
 
     def test_the_deadline_counts_from_the_sending_of_the_last_refreshing_call(self):
         # the acquire answers 300 s after it was sent, the image 500 s after: from the acquire's sending 100 s would be

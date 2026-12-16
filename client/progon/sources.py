@@ -3,17 +3,19 @@
 `prepare` reads the finished `src/` once and makes the manifest of its members as `archive.pack` would write them
 (protocol §3 "Source store operations"): their sha256, no archive. `send` then takes the source store when the grant's
 server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the manifest, `source-put`
-with the contents the store lacks. Whatever ends that way short of a published tree and that `upload` survives ends in
-`upload` of the archive on the same grant; what `upload` would not survive either (the grant ended or started, the
-tree refused, the client outdated, an interrupt) is raised as `upload` would raise it. The archive is packed from
-`src/` only when `upload` goes (`archive.pack`, into a temporary file of the run's directory): a run the store
-serves never packs it.
+with the contents the store lacks. A server that also names `source_publish` takes `source-ask --publish`: when its
+store holds every content, that one call publishes the tree and no `source-put` follows. Whatever ends that way short
+of a published tree and that `upload` survives ends in `upload` of the archive on the same grant; what `upload` would
+not survive either (the grant ended or started, the tree refused, the client outdated, an interrupt) is raised as
+`upload` would raise it. The archive is packed from `src/` only when `upload` goes (`archive.pack`, into a temporary
+file of the run's directory): a run the store serves never packs it.
 
-The attempts are bounded: a `source-ask` takes at most 60 s and a `source-put` 300 s, one more pair only after
-`source_missing` or `source_mismatch`, one more `source-ask` after a `source-put` whose outcome is unknown: at most
-780 s in all, less than one `upload` may take. A call begins only while the grant's activation deadline, as the client
-estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the archive
-to be packed and `upload` to begin; otherwise `upload` goes at once.
+The attempts are bounded: a `source-ask` takes at most 60 s, a `source-put` and a publishing `source-ask` 300 s, one
+more pair only after `source_missing` or `source_mismatch`, one more `source-ask` after a call that may have published
+and whose outcome is unknown. A call begins only while the time since the first call was sent and its own timeout stay
+within 780 s, less than one `upload` may take, and while the grant's activation deadline, as the client estimates it
+from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the archive to be packed
+and `upload` to begin; otherwise `upload` goes at once.
 
 The run records the way in `state.json` as `upload`: {via: source_store | archive | unknown, reason, code,
 manifest_files, sent_files, sent_bytes} (client/README.md).
@@ -44,7 +46,7 @@ NO_TIME = "activation_deadline"  # too little left before the grant's activation
 CLIENT_IO = "client_io"  # the contents to send could not be read from src/ or written into the run's directory
 MANIFEST_FORMAT = 1
 UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for packing and `upload` to begin
-BUDGET_SECONDS = 780  # the most the calls of the new way take in all: 60 + 300 + 60 + 300 + 60
+BUDGET_SECONDS = 780  # the most the new way takes from its first call: 60 + 300 + 60 + 300 + 60
 # The codes `upload` would not survive either: raised as they are, never followed by `upload`.
 FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant",
                    "invalid_credential", "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large",
@@ -176,6 +178,11 @@ def _count(reply, key):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _publishes(reply):
+    """Whether the grant's server takes `source-ask --publish` (its acquire named `source_publish`)."""
+    return server.SOURCE_PUBLISH in ((reply or {}).get("features") or ())
+
+
 def send(grant, prepared, run_dir, interrupt=None, env=None):
     """Send the sources to `grant` by the way `choose` takes, falling back to `upload` as the module says, and record
     the way in the run's state. Returns the record; raises the ServerError of a step `upload` would not survive
@@ -236,34 +243,55 @@ class _Exchange:
         self.prepared = prepared
         self.run_dir = run_dir
         self.interrupt = interrupt
-        self.spent = 0  # the timeouts of the calls begun, in seconds
-        self.unsure = False  # a `source-put` ended without an answer: the tree may be published
+        self.publish = _publishes(getattr(grant, "reply", None))  # `source-ask --publish`
+        self.began = None  # when the first call was sent (the grant's clock)
+        self.unsure = False  # a call that may have published ended without an answer: the tree may be published
 
     def run(self):
         again = True
         while True:
-            reply = self._ask()
+            try:
+                reply = self._ask(publish=self.publish)
+            except server.ServerError as exc:  # of a publishing ask, which may have begun to publish
+                record = self._failed(exc, again)
+                if record is not None:
+                    return record
+                again = False
+                continue
             if reply.get("action") == "published":
                 return self._published(reply)
             op, need = self._next(reply)
             try:
                 answer = self._put(op, need)
             except server.ServerError as exc:
-                if exc.code in FATAL:
-                    raise
-                if exc.transport:
-                    self.unsure = True
-                    return self._check(exc)
-                if exc.code in AGAIN and again:
-                    again = False
-                    continue
-                raise _Fallback(FALLBACK, exc.code) from None
+                record = self._failed(exc, again)
+                if record is not None:
+                    return record
+                again = False
+                continue
             if not _valid_put(answer):  # an answer that does not say what was published: as if none came
-                self.unsure = True
-                return self._check(server.ServerError(getattr(self.grant, "label", ""), "source-put",
-                                                      server.BAD_REPLY, "the answer lacks the published tree's counts"))
+                return self._lost("source-put")
             self.unsure = False
             return self._record(answer["sent_files"], answer["sent_bytes"])
+
+    def _failed(self, exc, again):
+        """After the error `exc` of a call that may publish (`source-put`, a publishing `source-ask`): raised when
+        `upload` would not survive it either; without an answer, the record the check finds; None for one more pair
+        (`again`); else _Fallback."""
+        if exc.code in FATAL:
+            raise exc
+        if exc.transport:
+            self.unsure = True
+            return self._check(exc)
+        if exc.code in AGAIN and again:
+            return None
+        raise _Fallback(FALLBACK, exc.code) from None
+
+    def _lost(self, command):
+        """An answer of `command` that does not say what was published: checked as if none came."""
+        self.unsure = True
+        return self._check(server.ServerError(getattr(self.grant, "label", ""), command, server.BAD_REPLY,
+                                              "the answer lacks the published tree's counts"))
 
     def _record(self, sent_files, sent_bytes):
         return {"via": SOURCE_STORE, "manifest_files": self.prepared.files, "sent_files": sent_files,
@@ -288,29 +316,36 @@ class _Exchange:
             raise _Fallback(FALLBACK, server.BAD_REPLY)
         return op, list(dict.fromkeys(need))
 
-    def _usable(self, command):
-        """Raises _Fallback (`activation_deadline`) unless a call of `command` may still begin now: within the budget,
-        and leaving its timeout and the entry of `upload` before the activation deadline."""
-        timeout = server.TIMEOUTS[command]
+    def _usable(self, timeout):
+        """Raises _Fallback (`activation_deadline`) unless a call that may take `timeout` seconds may still begin now:
+        what has passed since the first call and `timeout` within the budget, and its timeout and the entry of `upload`
+        left before the activation deadline."""
+        now = self.grant.clock()
         deadline = self.grant.activation_deadline
-        if self.spent + timeout > BUDGET_SECONDS or deadline is None \
-                or deadline - self.grant.clock() < timeout + UPLOAD_ENTRY_SECONDS:
+        if (0 if self.began is None else now - self.began) + timeout > BUDGET_SECONDS or deadline is None \
+                or deadline - now < timeout + UPLOAD_ENTRY_SECONDS:
             raise _Fallback(FALLBACK, NO_TIME)
 
-    def _begin(self, command):
-        """A call of `command` begins (`_usable`): its timeout is spent of the budget."""
-        self._usable(command)
-        self.spent += server.TIMEOUTS[command]
+    def _begin(self, timeout):
+        """A call that may take `timeout` seconds begins (`_usable`); the first one starts the budget's time."""
+        self._usable(timeout)
+        if self.began is None:
+            self.began = self.grant.clock()
 
-    def _ask(self):
-        self._begin("source-ask")
+    def _ask(self, publish=False):
+        """A `source-ask`'s valid reply. An error of a plain one that `upload` survives is _Fallback; a publishing one
+        raises its ServerError for `_failed`, an answer without the fields of its action as `bad_reply`."""
+        self._begin(server.TIMEOUTS["source-put" if publish else "source-ask"])
         try:
-            reply = self.grant.source_ask(self.prepared.manifest, interrupt=self.interrupt)
+            reply = self.grant.source_ask(self.prepared.manifest, publish=publish, interrupt=self.interrupt)
         except server.ServerError as exc:
-            if exc.code in FATAL:
+            if exc.code in FATAL or publish:
                 raise
             raise _Fallback(FALLBACK, exc.code) from None
         if not _valid_ask(reply):
+            if publish:  # what it did is not said: as if no answer came
+                raise server.ServerError(getattr(self.grant, "label", ""), "source-ask", server.BAD_REPLY,
+                                         "the answer lacks the fields of its action")
             raise _Fallback(FALLBACK, server.BAD_REPLY)
         return reply
 
@@ -328,8 +363,9 @@ class _Exchange:
     def _put(self, op, need):
         """`source-put` of the contents `need` names. Whether it may still begin is asked before the contents are
         read, between their reads and before it is sent: reading them never takes the time `upload` needs. A local
-        failure on the way (the temporary file made, written, read back; src/ read) is `client_io`: `upload` goes. An error of the call itself, an interrupt and an answer are kept whatever closing the file does."""
-        self._usable("source-put")
+        failure on the way (the temporary file made, written, read back; src/ read) is `client_io`: `upload` goes.
+        An error of the call itself, an interrupt and an answer are kept whatever closing the file does."""
+        self._usable(server.TIMEOUTS["source-put"])
         try:
             contents = tempfile.TemporaryFile(dir=self.run_dir)
         except OSError:
@@ -341,7 +377,7 @@ class _Exchange:
                 contents.seek(0)
             except OSError:  # src/ could not be read, or its copy not written (a full disk): `upload` goes
                 raise _Fallback(FALLBACK, CLIENT_IO) from None
-            self._begin("source-put")
+            self._begin(server.TIMEOUTS["source-put"])
             return self.grant.source_put(op, contents, interrupt=self.interrupt)
         finally:
             try:
@@ -364,7 +400,7 @@ class _Exchange:
                         raise _Fallback(FALLBACK, CLIENT_CHANGED)
                     member = tarfile.TarInfo(digest)
                     member.size, member.mode, member.mtime = size, 0o600, 0
-                    reader = _Hashing(source, lambda: self._usable("source-put"))
+                    reader = _Hashing(source, lambda: self._usable(server.TIMEOUTS["source-put"]))
                     tar.addfile(member, reader)
                     if reader.digest.hexdigest() != digest:
                         raise _Fallback(FALLBACK, CLIENT_CHANGED)

@@ -990,6 +990,84 @@ class SlowPutTest(SourceOpsCase):
         self.assertEqual(published_tree(self.repo()), {"old.txt": ("file", b"old\n", False)})
 
 
+class PublishTest(SourceOpsCase):
+    """`source-ask --publish` (the feature `source_publish`): an operation whose contents the store holds all is
+    published by the ask itself, as `source-put` with nothing to send publishes it."""
+
+    def publish(self, entries, grant=None):
+        return self.site.call("source-ask", *self.site.cred(grant or self.grant), "--publish",
+                              stdin=manifest(entries))
+
+    def test_a_store_that_holds_every_content_publishes_with_the_ask_alone(self):
+        self.warm(BASE)
+        entries = BASE + [("copy.py", "file", b"print(1)\n")]  # a new path of a content the store holds
+        self.site.clock.advance(60)
+        document = self.site.ok(self.publish(entries))
+        files = [payload for _, kind, payload in entries if kind in ("file", "exec")]
+        self.assertEqual(document["action"], "published")
+        self.assertRegex(document["op"], "^[0-9a-f]{16}$")
+        self.assertEqual((document["files"], document["bytes"], document["sent_files"], document["sent_bytes"]),
+                         (len(files), sum(map(len, files)), 0, 0))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        record = self.record()
+        self.assertEqual((record["uploaded"]["via"], record["uploaded"]["sent_files"], record["uploaded"]["files"]),
+                         ("source_store", 0, len(files)))
+        self.assertEqual((record["source_op"]["id"], record["source_op"]["state"]), (document["op"], "published"))
+        self.assertEqual(document["activation_deadline"], record["activation_deadline"])
+        self.assertEqual(self.stagings(), [])  # its staging went with the publication, as a put's does
+        again = self.asked(entries)  # the same manifest, a plain ask: published already, nothing to send
+        self.assertEqual((again["action"], again["op"], again["sent_files"]), ("published", document["op"], 0))
+
+    def test_contents_the_store_lacks_are_asked_for_and_nothing_is_published(self):
+        self.warm(BASE)
+        runner = b"#!/bin/sh\n# run 2\n"
+        second = [(name, kind, runner if name == ".progon-run/runner.sh" else payload) for name, kind, payload in BASE]
+        answer = self.site.ok(self.publish(second))
+        self.assertEqual((answer["action"], answer["need"], answer["need_bytes"]), ("need", [sha(runner)], len(runner)))
+        self.assertFalse(self.repo().exists())
+        self.assertIsNone(self.record().get("uploaded"))
+        self.site.ok(self.put(answer["op"], [runner]))
+        self.assertEqual(published_tree(self.repo()), published(second))
+
+    def test_a_miss_above_the_line_is_answered_with_the_archive_and_begins_nothing(self):
+        self.site.enable_source_store(fallback_bytes=1000)
+        answer = self.site.ok(self.publish([("a.bin", "file", b"a" * 1001)]))
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "miss"))
+        self.assertNotIn("op", answer)
+        self.nothing_begun()
+        self.assertFalse(self.repo().exists())
+
+    def test_a_publication_that_fails_answers_as_the_put_and_leaves_the_tree(self):
+        first, second = b"first content\n", b"second content\n"
+        entries = [("one.txt", "file", first), ("two.txt", "file", second)]
+        self.send(entries)
+        inode = os.lstat(self.repo()).st_ino
+        damaged = self.obj(sha(first))
+        os.chmod(damaged, 0o600)
+        damaged.write_bytes(b"FIRST CONTENT\n")
+        code, document, _ = self.publish(entries + [("three.txt", "file", second)])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_missing"), document)
+        self.assertEqual(document["error"]["details"]["sha256"], sha(first))
+        self.assertEqual(os.lstat(self.repo()).st_ino, inode)
+        self.assertFalse(damaged.exists())
+        answer = self.site.ok(self.publish(entries))  # the next ask needs the content again
+        self.assertEqual((answer["action"], answer["need"]), ("need", [sha(first)]))
+
+    def test_a_root_that_does_not_enable_the_store_refuses_it(self):
+        (self.site.root / "server.toml").write_text(self.site.toml)
+        code, document, _ = self.publish([("a.txt", "file", b"a\n")])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_store_disabled"), document)
+
+    def test_the_feature_is_named_with_the_source_store_only(self):
+        self.assertIn("source_publish", self.grant["features"])
+        self.assertIn("source_store", self.grant["features"])
+        (self.site.root / "server.toml").write_text(self.site.toml)
+        code, document = self.site.acquire(key="turned off", disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertNotIn("source_publish", document["features"])
+        self.assertNotIn("source_store", document["features"])
+
+
 class ActivationTest(SourceOpsCase):
 
     def test_every_answer_carries_the_activation_and_both_commands_refresh_it(self):  # row 44

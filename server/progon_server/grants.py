@@ -45,11 +45,12 @@ def _network_ipv6(ctx):
 
 def features(ctx, grant=None, source_store=False):
     """The optional capabilities `acquire` names: `image_build` for a grant whose acquire passed its check,
-    `source_store` when this root offers the source store (sourceops.available)."""
+    `source_store` and `source_publish` when this root offers the source store (sourceops.available)."""
     from .imageready import FEATURE as IMAGE_BUILD  # imageready imports buildkit, which imports this module
-    from .sourceops import FEATURE as SOURCE_STORE  # sourceops imports this module
+    from .sourceops import FEATURE as SOURCE_STORE, PUBLISH_FEATURE  # sourceops imports this module
     return (list(FEATURES) + ([NETWORK_IPV6] if _network_ipv6(ctx) == "on" else [])
-            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else []) + ([SOURCE_STORE] if source_store else []))
+            + ([IMAGE_BUILD] if (grant or {}).get("image_build") else [])
+            + ([SOURCE_STORE, PUBLISH_FEATURE] if source_store else []))
 
 
 def _source_store(ctx, grant):

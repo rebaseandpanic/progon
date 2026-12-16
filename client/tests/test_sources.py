@@ -57,17 +57,19 @@ class Clock:
 
 class Transport:
     """Answers each command with its scripted steps in turn (the last one repeats): a reply, TIMEOUT, or a callable
-    of no arguments returning one. Records (command, stdin bytes, timeout)."""
+    of no arguments returning one. Records (command, stdin bytes, timeout) and each call's arguments."""
 
     def __init__(self, script):
         self.script = {key: list(value) if isinstance(value, list) else [value] for key, value in script.items()}
         self.calls = []
+        self.arguments = []  # (command, the arguments after it)
         self.interrupts = []  # (command, the interrupt it was given)
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         command = argv[2]
         data = stdin if isinstance(stdin, bytes) else stdin.read() if stdin is not None else None
         self.calls.append((command, data, timeout))
+        self.arguments.append((command, list(argv[3:])))
         self.interrupts.append((command, interrupt))
         queue = self.script[command]
         step = queue.pop(0) if len(queue) > 1 else queue[0]
@@ -484,6 +486,128 @@ class BudgetTest(ExchangeCase):
         self.assertLessEqual(sum(timeout for _, timeout in calls), 780)
         self.assertEqual(self.transport.commands()[-1], "upload")
         self.assertEqual((server.TIMEOUTS["source-ask"], server.TIMEOUTS["source-put"]), (60, 300))
+
+    def test_the_time_the_calls_took_counts_against_the_budget(self):
+        # a put that takes 500 s: one more ask fits (500 + 60 <= 780), one more put does not (560 + 300 > 780)
+        def slow_missing():
+            self.clock.now += 500
+            return fail("source_missing", stream=True)
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": [slow_missing, PUT_DONE]})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask", "upload"])
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
+
+
+PUBLISHING = FEATURES + ["source_publish"]
+PUBLISHED = activation(action="published", op="0123456789abcdef", files=4, bytes=21, sent_files=0, sent_bytes=0)
+
+
+class PublishTest(ExchangeCase):
+    """A server that names `source_publish`: `source-ask --publish` publishes a tree whose contents its store holds
+    all, so one call serves the run; the rest goes on as without it."""
+
+    def asks(self):
+        """(its `--publish`, if any, timeout) of each `source-ask`."""
+        timeouts = [timeout for name, _, timeout in self.transport.calls if name == "source-ask"]
+        flags = [tuple(a for a in args if a == "--publish") for name, args in self.transport.arguments
+                 if name == "source-ask"]
+        return list(zip(flags, timeouts))
+
+    def test_a_store_that_holds_every_content_takes_one_call(self):
+        grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING)
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+        self.assertEqual(self.asks(), [(("--publish",), 300)])
+        expected = {"via": "source_store", "manifest_files": 4, "sent_files": 0, "sent_bytes": 0}
+        self.assertEqual(record, expected)
+        self.assertEqual(self.recorded(), expected)
+        self.assert_not_packed()
+
+    def test_contents_the_store_lacks_still_go_with_a_put(self):
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE}, features=PUBLISHING)
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
+
+    def test_a_server_without_the_feature_gets_the_plain_ask(self):
+        grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
+                            "source-put": activation(files=4, bytes=21, sent_files=0, sent_bytes=0)})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
+        self.assertEqual(self.asks(), [((), 60)])
+        self.assertEqual(record["via"], "source_store")
+
+    def test_a_missing_content_once_is_asked_again(self):
+        for label, second, calls in (("published", PUBLISHED, ["source-ask", "source-ask"]),
+                                     ("then needed", NEED_ALPHA, ["source-ask", "source-ask", "source-put"])):
+            with self.subTest(label):
+                grant = self.grant({"source-ask": [fail("source_missing"), second], "source-put": PUT_DONE},
+                                   features=PUBLISHING)
+                record, _ = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire"] + calls)
+                self.assertEqual(record["via"], "source_store")
+                self.assertEqual([args for args, _ in self.asks()], [("--publish",), ("--publish",)])
+
+    def test_what_upload_survives_ends_in_upload(self):
+        cases = [
+            ("missing twice", {"source-ask": fail("source_missing")}, ["source-ask", "source-ask"],
+             "source_missing"),
+            ("missing, then a put missing", {"source-ask": [fail("source_mismatch"), NEED_ALPHA],
+                                             "source-put": fail("source_missing", stream=True)},
+             ["source-ask", "source-ask", "source-put"], "source_missing"),
+            ("stale", {"source-ask": fail("source_stale")}, ["source-ask"], "source_stale"),
+            ("store unusable", {"source-ask": fail("source_store_unavailable", 12)}, ["source-ask"],
+             "source_store_unavailable"),
+        ]
+        for label, script, calls, code in cases:
+            with self.subTest(label):
+                grant = self.grant(script, features=PUBLISHING)
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire"] + calls + ["upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": code})
+
+    def test_an_ask_without_an_answer_is_checked_with_a_plain_ask(self):
+        lost = [("ssh", SSH_DOWN, "ssh_failed"), ("timeout", TIMEOUT, "call_timeout"),
+                ("unreadable", UNREADABLE, "bad_reply"), ("published without its counts",
+                                                          activation(action="published"), "bad_reply")]
+        published = activation(action="published", files=4, bytes=21, sent_files=0, sent_bytes=0)
+        for label, reply, code in lost:
+            with self.subTest(label, check="published"):
+                grant = self.grant({"source-ask": [reply, published]}, features=PUBLISHING)
+                record, _ = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-ask"])
+                self.assertEqual(self.asks(), [(("--publish",), 300), ((), 60)])
+                self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 0,
+                                          "sent_bytes": 0})
+            with self.subTest(label, check="not published"):
+                grant = self.grant({"source-ask": [reply, NEED_ALPHA]}, features=PUBLISHING)
+                record, data = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-ask", "upload"])
+                self.assert_uploaded(data)
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": code})
+
+    def test_a_fatal_code_is_raised_without_upload(self):
+        for code in FATAL:
+            with self.subTest(code):
+                grant = self.grant({"source-ask": fail(code, 3)}, features=PUBLISHING)
+                with self.assertRaises(ServerError) as caught:
+                    self.send(grant)
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+                self.assertIsNone(self.recorded())
+
+    def test_a_publishing_ask_begins_only_with_the_time_of_a_put_left(self):
+        # 300 s for the ask and 60 s for upload: with 359 s left before the deadline it does not begin
+        for seconds, asked in ((359, False), (360, True)):
+            with self.subTest(seconds=seconds):
+                grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING, activation_seconds=seconds)
+                record, _ = self.send(grant)
+                if asked:
+                    self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+                else:
+                    self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+                    self.assertEqual(record["code"], "activation_deadline")
 
 
 class DeadlineTest(ExchangeCase):

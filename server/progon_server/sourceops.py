@@ -7,6 +7,8 @@ with a reason), or that the same manifest was published already (`published`). F
 operation of the grant: its record in the store (`ops/`), the pins of the contents it found, its manifest in
 `state/uploads/<gid>/source-<op>/`, and `source_op` in the grant record. `source-put` receives the contents of
 `need`, builds the tree from the store (copied, never linked) through repotree.Writer and publishes it as `repo/`.
+`source-ask --publish` (the feature `source_publish`) does that work itself when the answer would be `none`: one call
+instead of two when the store holds every content.
 
 The operation of a grant, `source_op` in its record: {id, manifest_sha, state, staging_ino, files, bytes, sent_files,
 sent_bytes}, changed only under the grant lock. `asked` after `source-ask`; `publishing` written before the rename
@@ -22,6 +24,7 @@ nor `upload`, which end it (its later writes into the store are refused as stale
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import secrets
@@ -35,6 +38,7 @@ from . import diskledger, grants, repotree, sourceroom, sourcestore, store, tree
 from .errors import ProgonError
 
 FEATURE = "source_store"
+PUBLISH_FEATURE = "source_publish"  # `source-ask --publish`, named with FEATURE
 MANIFEST_FORMAT = 1
 MANIFEST_LIMIT = 64 * 1024 * 1024  # bytes of a manifest, uncompressed
 READ_CHUNK = 1024 * 1024
@@ -188,7 +192,18 @@ def _contents(entries):
 
 # ---- source-ask ------------------------------------------------------------------------------------------------------
 
-def source_ask(ctx, gid, token, stream):
+def source_ask(ctx, gid, token, stream, publish=False):
+    """`source-ask`; with `publish` (the feature `source_publish`), an operation whose contents the store holds all
+    (`none`) is built and published at once, as `source-put` with nothing to send does it, and answered `published`
+    with its counts; a failure of that publication is answered as `source-put` answers it."""
+    answer = _source_ask(ctx, gid, token, stream)
+    if not publish or answer.get("action") != "none":
+        return answer
+    put = _put(ctx, gid, answer["op"], io.BytesIO(b""))
+    return {**put, "op": answer["op"], "action": "published"}
+
+
+def _source_ask(ctx, gid, token, stream):
     from . import runs  # runs imports this module
     grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
@@ -290,10 +305,15 @@ def _staging(ctx, gid, op):
 # ---- source-put ------------------------------------------------------------------------------------------------------
 
 def source_put(ctx, gid, token, stream):
-    from . import runs  # runs imports this module
     grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
-    op = _op_line(stream)
+    return _put(ctx, gid, _op_line(stream), stream)
+
+
+def _put(ctx, gid, op, stream):
+    """The contents of operation `op` received from `stream`, its tree built from the store and published as
+    `repo/`: the answer of `source-put`."""
+    from . import runs  # runs imports this module
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)

@@ -104,8 +104,11 @@ def build_parser():
     live = commands.add_parser("live", parents=[common, credential])
     live.add_argument("--file", action="append", default=[])
     live.add_argument("--max-bytes", type=int, required=True)
-    for name in ("upload", "source-ask", "source-put", "start", "stop", "results", "diagnostics"):
+    for name in ("upload", "source-put", "start", "stop", "results", "diagnostics"):
         commands.add_parser(name, parents=[common, credential])
+    ask = commands.add_parser("source-ask", parents=[common, credential])
+    ask.add_argument("--publish", action="store_true",
+                     help="build and publish the tree at once when the store holds every content")
     report = commands.add_parser("report", parents=[common, credential], allow_abbrev=False,
                                  help="the client's outcome of the grant's run (unknown arguments are ignored)")
     report.add_argument("--verdict", required=True)
@@ -257,7 +260,7 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "upload":
         return runs.upload(ctx, gid, token, stdin)
     if command == "source-ask":
-        return sourceops.source_ask(ctx, gid, token, stdin)
+        return sourceops.source_ask(ctx, gid, token, stdin, publish=args.publish)
     if command == "source-put":
         return sourceops.source_put(ctx, gid, token, stdin)
     if command == "secret":

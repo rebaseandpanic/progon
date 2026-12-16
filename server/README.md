@@ -55,7 +55,9 @@ server that names it, so clients and servers of either age work together (protoc
 
 A root that enables the source store (`source_store_enabled`, protocol §2) also takes a grant's sources as a manifest and the
 contents the store lacks: `source-ask` answers what to send, `source-put` receives it, builds the tree from the store
-and publishes it as `repo/` as `upload` does. `acquire` names `source_store` in `features` while the store serves;
+and publishes it as `repo/` as `upload` does; `source-ask --publish` does that itself when the store holds every
+content, one call instead of two. `acquire` names `source_store` and `source_publish` in `features` while the store
+serves;
 one operation per grant, which the next `source-ask`, `upload` or the grant's cleanup ends (protocol §3, "Source store
 operations"). Every `gc` pass of every root, whether it enables the store or not, cleans it by its own
 `source_keep_seconds` and `source_store_max_bytes`: the leftovers of operations that are over, contents unused for

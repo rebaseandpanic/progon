@@ -466,7 +466,9 @@ answer to `acquire`. A run there sends its sources in two calls instead of the w
 archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
 owner execute bit and sha256), then `source-put` with only the contents the store
 does not hold; the VM builds the run's tree from the store, the same tree `upload`
-would make. The manifest is made from the finished snapshot before the first call;
+would make. A VM that also names `source_publish` takes `source-ask --publish`: when
+its store holds every content, that one call builds and publishes the tree and no
+`source-put` follows. The manifest is made from the finished snapshot before the first call;
 the archive is packed only when it goes up with `upload`, so a run the store serves
 never packs it.
 
@@ -481,11 +483,14 @@ more `source-ask` and `source-put`, a file of the snapshot changed since the man
 or too little time left before the grant's activation deadline for the next call
 and the start of `upload` (the client counts that deadline from the sending of its
 calls, not from their answers). A `source-put` without an answer is followed by one
-`source-ask` with the same manifest: a tree it published is used as it is. What
+`source-ask` with the same manifest: a tree it published is used as it is; so is a
+publishing `source-ask` without an answer. What
 `upload` would not survive either (the grant expired, released or started, the
 snapshot refused or over the grant's disk budget, an outdated client, an interrupt)
-ends the run as `upload` would. The calls of the store's way take at most 780 s in
-all (`source-ask` 60 s, `source-put` 300 s each).
+ends the run as `upload` would. The calls of the store's way take at most 780 s from
+the sending of the first: a call begins only while the time since then and its own
+timeout (`source-ask` 60 s, `source-put` and a publishing `source-ask` 300 s) stay
+within it.
 
 The run's `state.json` records the way as `upload`: `{"via": "source_store",
 "manifest_files", "sent_files", "sent_bytes"}` (the snapshot's files, and the

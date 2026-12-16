@@ -216,6 +216,10 @@ REPOSITORY = "repository"
 # The feature of a server that takes the sources through its source store: `source-ask` and `source-put` (protocol §3
 # "Source store operations"); its acquire then also answers `activation_seconds`.
 SOURCE_STORE = "source_store"
+# The feature of a server whose `source-ask` takes `--publish`: an operation whose contents the store holds all is
+# published by that one call (protocol §3 "Source store operations"); it then does the work of a `source-put` and has
+# its time.
+SOURCE_PUBLISH = "source_publish"
 # The grant's calls that move its activation deadline before `start` (protocol §2): a deadline the client keeps itself
 # counts from the moment the last of them that answered was sent.
 REFRESHING = ("image", "image-build", "upload", "secret", "source-ask", "source-put")
@@ -689,9 +693,13 @@ class Grant:
         """`archive` is a binary file holding the tar.gz of the sources."""
         return self._call("upload", stdin=archive, interrupt=interrupt)
 
-    def source_ask(self, manifest, interrupt=None):
+    def source_ask(self, manifest, publish=False, interrupt=None):
         """`source-ask`: `manifest` (bytes) is the gzip of the tree's manifest (protocol §3 "Source store operations").
-        The reply's `action` says what is next."""
+        The reply's `action` says what is next. `publish` (only to a server that names SOURCE_PUBLISH) asks the
+        server to publish the tree at once when it holds every content, within the timeout of a `source-put`."""
+        if publish:
+            return self._call("source-ask", ["--publish"], stdin=manifest, interrupt=interrupt,
+                              timeout=TIMEOUTS["source-put"])
         return self._call("source-ask", stdin=manifest, interrupt=interrupt)
 
     def source_put(self, op, contents, interrupt=None):
