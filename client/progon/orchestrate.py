@@ -1144,10 +1144,10 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         stage = "quota"
         if interrupted():
             raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
-        # the manifest of the finished src/ before the first call; the archive only when `upload` goes (progon.sources)
-        # the runner script names the run, so no store holds it yet: a publishing ask offers it
+        # the manifest of the finished src/ only for the source store, the archive only when `upload` goes; the
+        # runner script names the run, so no store holds it yet: a publishing ask offers it (progon.sources)
         script_path = "%s/%s" % (script.SCRIPT_DIR, script.SCRIPT_NAME)
-        sources.send(grant, sources.prepare(run_dir / "src", offer=[script_path]), run_dir, interrupt=interrupted)
+        sources.send(grant, run_dir / "src", run_dir, interrupt=interrupted, offer=[script_path])
         if netrc is not None:
             grant.secret("netrc", netrc)
         if interrupted():

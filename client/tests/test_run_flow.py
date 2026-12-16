@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import zlib
 from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
@@ -3851,11 +3852,14 @@ class SourceStoreRunTest(RunFlowCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def run_with(self, fake, spec=None):
-        """A run in a run directory of its own, over the reference src/: a test may compare two runs."""
+    def run_with(self, fake, spec=None, runner=None):
+        """A run in a run directory of its own, over the reference src/: a test may compare two runs. `runner`: the
+        bytes of the snapshot's runner script, .progon-run/run.sh (the reference tree has none)."""
         shutil.rmtree(self.run_dir)
         self.run_dir.mkdir(parents=True)
         make_tree(str(self.run_dir / "src"))
+        if runner is not None:
+            (self.run_dir / "src" / ".progon-run" / "run.sh").write_bytes(runner)
         store.write_json(self.run_dir / "plan.json", PLAN)
         store.write_json(self.run_dir / "run.json", SPEC)
         return super().run_with(fake, spec)
@@ -3890,21 +3894,22 @@ class SourceStoreRunTest(RunFlowCase):
         acquired = ok(grant_id="g-1", token="tok-SECRET-1", workdir=ROOT + "/runs/g-1", activation_deadline="d",
                       features=["token_stdin", "source_store", "source_publish"], activation_seconds=900)
         fake = self.fake(store_replies(acquire=acquired, **{"source-ask": ok(
-            action="published", op=OP, files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
+            action="published", op=OP, files=10, bytes=99, sent_files=1, sent_bytes=19, activation_seconds=900,
             activation_deadline="d")}))
-        real = sources.prepare
-
-        def prepare(src, offer=()):
-            self.offer = list(offer)
-            return real(src, offer=offer)
-        with mock.patch.object(orchestrate.sources, "prepare", prepare):
-            code, _ = self.run_with(fake)
+        runner = b"#!/bin/sh\n# run demo-unit-1\n"
+        code, _ = self.run_with(fake, runner=runner)
         self.assertEqual(code, EXIT_GREEN)
         self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask"])
-        self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 0,
-                                                "sent_bytes": 0})
-        # the runner script, which names the run, is the content a publishing ask offers
-        self.assertEqual(self.offer, [".progon-run/run.sh"])
+        self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 10, "sent_files": 1,
+                                                "sent_bytes": 19})
+        # after the token line, the manifest, then the runner script, which names the run, as the one offered content
+        _, body = fake.stdin["source-ask"].split(b"\n", 1)
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        entries = json.loads(decompressor.decompress(body))["entries"]
+        digest = sha256(runner)
+        self.assertIn({"p": ".progon-run/run.sh", "t": "f", "s": len(runner), "x": False, "h": digest}, entries)
+        with tarfile.open(fileobj=io.BytesIO(decompressor.unused_data), mode="r:gz") as tar:
+            self.assertEqual([(member.name, tar.extractfile(member).read()) for member in tar], [(digest, runner)])
 
     def test_the_calls_of_the_way_take_the_runs_interrupt(self):
         given = {}

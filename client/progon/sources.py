@@ -1,16 +1,17 @@
 """How a run's sources go up to its grant: through the VM's source store, or as the archive of `upload`.
 
-`prepare` reads the finished `src/` once and makes the manifest of its members as `archive.pack` would write them
-(protocol §3 "Source store operations"): their sha256, no archive. `send` then takes the source store when the grant's
-server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the manifest, `source-put`
-with the contents the store lacks. A server that also names `source_publish` takes `source-ask --publish` with the
-contents the store cannot hold yet offered after the manifest (`prepare`'s `offer`: the runner script, which names
-the run): when its store holds every other content, that one call publishes the tree and no `source-put` follows.
-Whatever ends that way short of a published tree and that `upload` survives ends in `upload` of the archive on the
-same grant; what `upload` would
-not survive either (the grant ended or started, the tree refused, the client outdated, an interrupt) is raised as
-`upload` would raise it. The archive is packed from `src/` only when `upload` goes (`archive.pack`, into a temporary
-file of the run's directory): a run the store serves never packs it.
+`send` takes the source store when the grant's server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`;
+only then does `prepare` read the finished `src/` once and make the manifest of its members as `archive.pack` would
+write them (protocol §3 "Source store operations"): their sha256, no archive. Then `source-ask` with the manifest,
+`source-put` with the contents the store lacks. A server that also names `source_publish` takes `source-ask --publish`
+with the contents the store cannot hold yet offered after the manifest (`prepare`'s `offer`: the runner script, which
+names the run): when its store holds every other content, that one call publishes the tree and no `source-put` follows.
+Whatever ends that way short of a published tree and that `upload` survives ends in `upload` of the archive on the same
+grant; what `upload` would not survive either (the grant ended or started, the tree refused, the client outdated, an
+interrupt) is raised as `upload` would raise it. The archive is packed from `src/` only when `upload` goes (into a
+temporary file of the run's directory): a run the store serves never packs it. After a manifest was made, the archive is
+checked against it as it is packed: `src/` that is no longer the tree the manifest names (a changed, added or removed
+member) fails the stage with archive.ArchiveError rather than send other sources than the run's.
 
 The attempts are bounded: a `source-ask` takes at most 60 s, a `source-put` and a publishing `source-ask` 300 s, one
 more pair only after `source_missing` or `source_mismatch`, one more `source-ask` after a call that may have published
@@ -62,11 +63,13 @@ monotonic = time.monotonic  # the clock of the budget's elapsed time
 
 class Prepared:
     """The snapshot of `src/` as the source store's way sends it: `manifest` (the gzip of its manifest), `files` (its
-    regular files), `contents` {sha256: (path parts, size)} and `offered` (the sha256 of the contents a publishing
-    `source-ask` offers); `src`, the tree `upload` packs when it goes."""
+    regular files), `contents` {sha256: (path parts, size)}, `offered` (the sha256 of the contents a publishing
+    `source-ask` offers) and `entries` (the manifest's entries, which the archive is checked against); `src`, the tree
+    `upload` packs when it goes."""
 
-    def __init__(self, src, manifest, files, contents, offered=()):
+    def __init__(self, src, manifest, files, contents, offered=(), entries=()):
         self.src = src
+        self.entries = list(entries)
         self.manifest = manifest
         self.files = files
         self.contents = contents
@@ -84,6 +87,19 @@ class _Hashing:
 
     def read(self, size=-1):
         self.tick()
+        data = self.source.read(size)
+        self.digest.update(data)
+        return data
+
+
+class _Digest:
+    """A reader of a member's bytes for the checked archive that takes their sha256 as they pass."""
+
+    def __init__(self, source):
+        self.source = source
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
         data = self.source.read(size)
         self.digest.update(data)
         return data
@@ -119,22 +135,47 @@ def prepare(src, offer=()):
     entries, contents, offered = [], {}, []
     offer = set(offer)
     for info, source in archive.entries(src):
-        entry = {}
-        _name(entry, "p", info.name)
-        if info.type == tarfile.DIRTYPE:
-            entry["t"] = "d"
-        elif info.type == tarfile.SYMTYPE:
-            entry["t"] = "l"
-            _name(entry, "l", info.linkname)
-        else:
-            entry.update(t="f", s=info.size, x=bool(info.mode & 0o100), h=_digest(info, source))
+        entry = _member(info)
+        if entry["t"] == "f":
+            entry["h"] = _digest(info, source)
             contents.setdefault(entry["h"], (tuple(info.name.split("/")), entry["s"]))
             if info.name in offer and entry["h"] not in offered:
                 offered.append(entry["h"])
         entries.append(entry)
     document = json.dumps({"format": MANIFEST_FORMAT, "entries": entries}, separators=(",", ":"), ensure_ascii=False)
     manifest = gzip.compress(document.encode("utf-8"), mtime=0)
-    return Prepared(src, manifest, sum(1 for e in entries if e["t"] == "f"), contents, offered)
+    return Prepared(src, manifest, sum(1 for e in entries if e["t"] == "f"), contents, offered, entries)
+
+
+def _member(info):
+    """The manifest entry of the member `info`, without a file's sha256."""
+    entry = {}
+    _name(entry, "p", info.name)
+    if info.type == tarfile.DIRTYPE:
+        entry["t"] = "d"
+    elif info.type == tarfile.SYMTYPE:
+        entry["t"] = "l"
+        _name(entry, "l", info.linkname)
+    else:
+        entry.update(t="f", s=info.size, x=bool(info.mode & 0o100))
+    return entry
+
+
+def _pack_checked(src, output, expected):
+    """archive.pack of `src` into `output`, each member checked as it is written against the manifest's `expected`
+    entries, in order; a tree that is not theirs any more is archive.ArchiveError."""
+    left = iter(expected)
+    with tarfile.open(fileobj=output, mode="w:gz") as tar:
+        for info, source in archive.entries(src):
+            entry = _member(info)
+            reader = None if source is None else _Digest(source)
+            tar.addfile(info, reader)
+            if reader is not None:
+                entry["h"] = reader.digest.hexdigest()
+            if entry != next(left, None):
+                raise archive.ArchiveError("%s: changed since the manifest of src/ was made" % info.name)
+    if next(left, None) is not None:
+        raise archive.ArchiveError("src/: a member of its manifest is gone")
 
 
 def choose(reply, env):
@@ -194,13 +235,15 @@ def _publishes(reply):
     return server.SOURCE_PUBLISH in ((reply or {}).get("features") or ())
 
 
-def send(grant, prepared, run_dir, interrupt=None, env=None):
-    """Send the sources to `grant` by the way `choose` takes, falling back to `upload` as the module says, and record
-    the way in the run's state. Returns the record; raises the ServerError of a step `upload` would not survive
-    either, or of `upload` itself, and Interrupted."""
+def send(grant, src, run_dir, interrupt=None, env=None, offer=()):
+    """Send the tree `src` to `grant` by the way `choose` takes, falling back to `upload` as the module says, and
+    record the way in the run's state; `offer` as `prepare` takes it. Returns the record; raises the ServerError of a
+    step `upload` would not survive either, or of `upload` itself, Interrupted, and archive.ArchiveError of the
+    manifest or the archive."""
     via, reason = choose(getattr(grant, "reply", None), os.environ if env is None else env)
     if via == ARCHIVE:
-        return _upload(grant, prepared, run_dir, interrupt, {"via": ARCHIVE, "reason": reason})
+        return _upload(grant, src, run_dir, interrupt, {"via": ARCHIVE, "reason": reason})
+    prepared = prepare(src, offer)  # before the first call: its time is the client's, not the grant's
     exchange = _Exchange(grant, prepared, run_dir, interrupt)
     try:
         record = exchange.run()
@@ -208,7 +251,7 @@ def send(grant, prepared, run_dir, interrupt=None, env=None):
         record = {"via": ARCHIVE, "reason": fallback.reason}
         if fallback.code is not None:
             record["code"] = fallback.code
-        return _upload(grant, prepared, run_dir, interrupt, record, unsure=exchange.unsure)
+        return _upload(grant, src, run_dir, interrupt, record, unsure=exchange.unsure, expected=prepared.entries)
     except server.ServerError as exc:
         # what `upload` would not survive either ends the stage as `upload` would: its reason names `upload`, as a
         # run by the archive says it (the call log keeps the call it came from)
@@ -218,13 +261,17 @@ def send(grant, prepared, run_dir, interrupt=None, env=None):
     return record
 
 
-def _upload(grant, prepared, run_dir, interrupt, record, unsure=False):
-    """`upload` of the archive, packed from `src/` now into a temporary file of the run's directory (on the cache's
-    disk, which ensure_room asked room of); archive.ArchiveError and OSError of the packing are raised as they are.
+def _upload(grant, src, run_dir, interrupt, record, unsure=False, expected=None):
+    """`upload` of the archive, packed from `src` now into a temporary file of the run's directory (on the cache's
+    disk, which ensure_room asked room of), checked against the manifest's `expected` entries when there are;
+    archive.ArchiveError and OSError of the packing are raised as they are.
     When `upload` fails after a `source-put` whose outcome stayed unknown, the grant's `diagnostics` says how its tree
     was published, if it was (`uploaded.via`), else the record says `unknown`."""
     with tempfile.TemporaryFile(dir=run_dir) as packed:
-        archive.pack(prepared.src, packed)
+        if expected is None:
+            archive.pack(src, packed)
+        else:
+            _pack_checked(src, packed, expected)
         packed.seek(0)
         try:
             grant.upload(packed, interrupt=interrupt)

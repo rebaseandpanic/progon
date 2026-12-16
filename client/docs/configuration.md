@@ -469,9 +469,12 @@ does not hold; the VM builds the run's tree from the store, the same tree `uploa
 would make. A VM that also names `source_publish` takes `source-ask --publish` with
 the runner script after the manifest (it names the run, so no store holds it yet):
 when its store holds every other content, that one call builds and publishes the
-tree and no `source-put` follows. The manifest is made from the finished snapshot before the first call;
-the archive is packed only when it goes up with `upload`, so a run the store serves
-never packs it.
+tree and no `source-put` follows. The manifest is made from the finished snapshot
+before the first call, and only for the store's way; the archive is packed only when
+it goes up with `upload`, so a run the store serves never packs it. After a manifest
+was made, the archive is checked against it as it is packed: a snapshot that changed
+since (a file changed, added or removed under the run's `src/`) fails the run's
+snapshot stage instead of sending other sources than the run's.
 
 `PROGON_NO_SOURCE_STORE=1` (only the value `1`) sends the archive with `upload`, as
 to a VM without the store; nothing else changes, and the VM still fills its store
@@ -480,8 +483,8 @@ from that archive.
 The archive goes up with `upload` on the same grant, and the run goes on as it would
 have, when the store's way fails in a way `upload` survives: no answer or one the
 client cannot read, the store refused or unusable, a content still missing after one
-more `source-ask` and `source-put`, a file of the snapshot changed since the manifest,
-or too little time left before the grant's activation deadline for the next call
+more `source-ask` and `source-put`, or too little time left before the grant's
+activation deadline for the next call
 and the start of `upload` (the client counts that deadline from the sending of its
 calls, not from their answers). A `source-put` without an answer is followed by one
 `source-ask` with the same manifest: a tree it published is used as it is; so is a

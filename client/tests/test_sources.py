@@ -266,14 +266,21 @@ class ExchangeCase(Case):
         return srv.acquire(REQUEST)
 
     def send(self, grant, env=None, between=None, interrupt=None, offer=()):
-        """(record, the members of src/ as `upload` is to send them) of one sending, `offer` the paths prepare
-        offers; src/ is not changed after `between`."""
-        prepared = sources.prepare(self.src, offer=offer)
-        if between is not None:
-            between()
-        with mock.patch.object(sources.archive, "pack", wraps=archive.pack) as self.pack:
-            record = sources.send(grant, prepared, self.run_dir, interrupt=interrupt, env={} if env is None else env)
-        return record, members(self.src)
+        """(record, the members of src/ as the manifest was made of it) of one sending, `offer` the paths prepare
+        offers; `between` runs once the manifest is made, before the first call."""
+        expected, real = members(self.src), sources.prepare
+
+        def prepare(src, offer=()):
+            self.prepared = real(src, offer)
+            if between is not None:
+                between()
+            return self.prepared
+        with mock.patch.object(sources, "prepare", prepare), \
+                mock.patch.object(sources.archive, "pack", wraps=archive.pack) as self.pack, \
+                mock.patch.object(sources, "_pack_checked", wraps=sources._pack_checked) as self.checked:
+            record = sources.send(grant, self.src, self.run_dir, interrupt=interrupt, env={} if env is None else env,
+                                  offer=offer)
+        return record, expected
 
     def recorded(self):
         return store.read_state(self.run_dir).get("upload")
@@ -284,11 +291,12 @@ class ExchangeCase(Case):
         token, body = self.transport.data("upload").split(b"\n", 1)
         self.assertEqual(token, b"tok")
         self.assertEqual(members(io.BytesIO(body)), expected)
-        self.assertEqual(self.pack.call_count, 1)
+        self.assertEqual(self.pack.call_count + self.checked.call_count, 1)
 
     def assert_not_packed(self):
         """No archive was packed: the store served the run."""
         self.pack.assert_not_called()
+        self.checked.assert_not_called()
 
 
 class ExchangeTest(ExchangeCase):
@@ -312,9 +320,8 @@ class ExchangeTest(ExchangeCase):
     def test_the_manifest_goes_on_stdin_after_the_token(self):
         grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
                             "source-put": activation(files=4, bytes=21, sent_files=0, sent_bytes=0)})
-        prepared = sources.prepare(self.src)
-        sources.send(grant, prepared, self.run_dir, env={})
-        self.assertEqual(self.transport.data("source-ask"), b"tok\n" + prepared.manifest)
+        sources.send(grant, self.src, self.run_dir, env={})
+        self.assertEqual(self.transport.data("source-ask"), b"tok\n" + sources.prepare(self.src).manifest)
 
     def test_nothing_needed_sends_an_empty_put(self):
         grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
@@ -393,7 +400,16 @@ class FallbackTest(ExchangeCase):
                                                      "source-put"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
 
-    def test_a_directory_made_a_link_after_the_manifest_ends_in_upload(self):
+    def assert_refused_changed(self, grant, change, calls):
+        """src/ changed by `change` once the manifest was made: the snapshot stage fails, no archive of the changed
+        tree goes up, the calls sent are `calls`."""
+        refused = "changed since the manifest|a member of its manifest is gone"
+        with self.assertRaisesRegex(archive.ArchiveError, refused):
+            self.send(grant, between=change)
+        self.assertEqual(self.transport.commands(), ["acquire"] + calls)
+        self.assertIsNone(self.recorded())
+
+    def test_a_directory_made_a_link_after_the_manifest_fails_the_snapshot(self):
         # d/ replaced by a link to a copy of itself: the content is the same, but it is no longer the tree's path
         def relink():
             shutil.copytree(self.src / "d", self.src / "d-copy")
@@ -401,20 +417,35 @@ class FallbackTest(ExchangeCase):
             os.symlink("d-copy", self.src / "d")
         grant = self.grant({"source-ask": activation(action="need", op="0123456789abcdef", need=[sha(b"echo\n")],
                                                      need_bytes=5), "source-put": PUT_DONE})
-        record, archived = self.send(grant, between=relink)
-        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
-        self.assert_uploaded(archived)
-        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
+        self.assert_refused_changed(grant, relink, ["source-ask"])
 
-    def test_a_file_changed_after_the_manifest_ends_in_upload(self):
+    def test_a_file_changed_after_the_manifest_fails_the_snapshot(self):
         for label, data in (("same size", b"ALPHA\n"), ("another size", b"alpha!\n")):
             with self.subTest(label):
                 grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
-                record, archived = self.send(grant, between=lambda: (self.src / "a.txt").write_bytes(data))
-                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
-                self.assert_uploaded(archived)
-                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
+                self.assert_refused_changed(grant, lambda: (self.src / "a.txt").write_bytes(data), ["source-ask"])
                 (self.src / "a.txt").write_bytes(b"alpha\n")
+
+    def test_a_tree_changed_where_no_call_reads_it_fails_the_snapshot_when_upload_goes(self):
+        # the store fails for a reason of its own; src/ changed meanwhile in a file the put does not read (b.txt), or
+        # lost one, or gained one: the archive is checked against the manifest as it is packed
+        unusable = {"source-ask": fail("source_store_unavailable", 12)}
+        for label, change in (("changed", lambda: (self.src / "b.txt").write_bytes(b"BETA\n")),
+                              ("removed", lambda: os.unlink(self.src / "b.txt")),
+                              ("added", lambda: (self.src / "z.txt").write_bytes(b"new\n"))):
+            with self.subTest(label):
+                self.assert_refused_changed(self.grant(unusable), change, ["source-ask"])
+                (self.src / "b.txt").write_bytes(b"beta\n")
+                if (self.src / "z.txt").exists():
+                    os.unlink(self.src / "z.txt")
+
+    def test_an_unchanged_tree_goes_up_whole_after_the_store_fails(self):
+        grant = self.grant({"source-ask": fail("source_store_unavailable", 12)})
+        record, data = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "upload"])
+        self.assert_uploaded(data)
+        self.assertEqual(self.checked.call_count, 1)  # checked against the manifest as it was packed
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "source_store_unavailable"})
 
 
 FATAL = ["grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant", "invalid_credential",
@@ -588,13 +619,11 @@ class PublishTest(ExchangeCase):
                 self.assertEqual(record["via"], "source_store")
                 self.assertEqual(self.ask_input()[1], [])
 
-    def test_an_offered_file_changed_since_the_manifest_ends_in_upload(self):
+    def test_an_offered_file_changed_since_the_manifest_fails_the_snapshot(self):
         grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING)
-        record, data = self.send(grant, offer=["d/e.txt"],
-                                 between=lambda: (self.src / "d/e.txt").write_bytes(b"ECHO\n"))
-        self.assertEqual(self.transport.commands(), ["acquire", "upload"])
-        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
-        self.assert_uploaded(data)
+        with self.assertRaisesRegex(archive.ArchiveError, "d/e.txt: changed since the manifest"):
+            self.send(grant, offer=["d/e.txt"], between=lambda: (self.src / "d/e.txt").write_bytes(b"ECHO\n"))
+        self.assertEqual(self.transport.commands(), ["acquire"])
 
     def test_an_offer_that_cannot_be_read_ends_in_upload(self):
         grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING)

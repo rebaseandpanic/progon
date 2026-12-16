@@ -8,7 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Faster: a run whose sources go through the VM's source store no longer packs the archive of its snapshot before `source-ask`; it only hashes the files for the manifest (0.13 s instead of 0.9–3.2 s for the packing on trees of 10 and 95 MiB) and packs the archive only when it goes up with `upload`. (progon-347)
+- Faster: a run whose sources go through the VM's source store no longer packs the archive of its snapshot before `source-ask`; it only hashes the files for the manifest (0.13 s instead of 0.9–3.2 s for the packing on trees of 10 and 95 MiB) and packs the archive only when it goes up with `upload`; a run that sends the archive makes no manifest at all. (progon-347)
+- A run whose source store's way falls back to `upload` after the manifest was made checks the archive against the manifest as it packs it: a snapshot changed meanwhile (a file changed, added or removed under the run's `src/`) fails the snapshot stage instead of sending other sources than the ones the run was asked for. (progon-347)
 - Faster: a VM that names `source_publish` gets `source-ask --publish` with the run's runner script after the manifest, so a run whose other contents its store holds all sends its sources in one call instead of `source-ask` and `source-put`; contents it lacks still go with `source-put`, and a VM without the feature gets the two calls as before. The 780 s the store's way may take now count from its first call: a call begins only while the time spent and its own timeout stay within them. (progon-347)
 
 ### 0.28.1 - 2026-12-16
