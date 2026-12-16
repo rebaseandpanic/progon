@@ -594,8 +594,7 @@ class _Selector:
 def _show_running(config, run_dir, selector, as_json):
     """`show --failed` / `--survived` while the run is going: what the last live snapshot holds."""
     from .summary import live_survivor_line
-    path = run_dir / "live-state.json"
-    state = store.read_json(path) if path.is_file() else {}
+    state = store.read_live(run_dir / "live-state.json")
     if selector.only("--infra"):
         from .live import status_text
         run_state = store.read_state(run_dir)
@@ -1358,9 +1357,9 @@ def cmd_status(config, args):
     line = _source_line(run_dir)
     if line:
         _emit(line)
-    live = run_dir / "live-state.json"
-    if live.is_file():
-        _emit(status_text(store.read_json(live)))
+    live = store.read_live(run_dir / "live-state.json")
+    if live:
+        _emit(status_text(live))
         return 0
     log = run_dir / "progress.log"
     if log.is_file():
@@ -1556,12 +1555,12 @@ def cmd_cancel(config, args):
         return EXIT_INFRASTRUCTURE
     if result == "sent":
         from .live import status_text
-        live = run_dir / "live-state.json"
+        live = store.read_live(run_dir / "live-state.json")
         _emit("cancelling %s%s; progon stops the runner and releases the grant; the summary (`progon wait %s`) "
               "names the stage and its last log lines" % (run_dir.name, _where_text(store.read_state(run_dir)),
                                                           run_dir.name))
-        if live.is_file():
-            _emit("at cancel: " + status_text(store.read_json(live)))
+        if live:
+            _emit("at cancel: " + status_text(live))
         return 0
     _emit("run %s is not running" % run_dir.name)
     return 0
@@ -1926,9 +1925,9 @@ def _run_line(run_dir):
         fields.append(status if state.get("exit") is None else "%s exit=%s" % (status, state["exit"]))
         if state.get("started") and status in ("running", "starting"):
             fields.append("%ds" % (time.time() - state["started"]))
-        live = run_dir / "live-state.json"
-        if live.is_file():
-            fields.append("stage %s" % (store.read_json(live).get("phase") or "starting"))
+        live = store.read_live(run_dir / "live-state.json")
+        if live:
+            fields.append("stage %s" % (live.get("phase") or "starting"))
     if state.get("vm"):
         fields.append(state["vm"])
     return "  ".join(fields)

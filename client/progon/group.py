@@ -140,8 +140,7 @@ class Part:
         return []
 
     def live(self):
-        path = self.run_dir / "live-state.json"
-        return store.read_json(path) if path.is_file() else {}
+        return store.read_live(self.run_dir / "live-state.json")
 
     def snapshot(self):
         """The part's snapshot meta: its report's when that records a source state, else its plan's (both from when it

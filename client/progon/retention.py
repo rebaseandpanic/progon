@@ -541,6 +541,11 @@ def removed_line(result):
     return "progon: run cache: removed %s (keep_days, keep_results_days: progon help configuration)" % result.text()
 
 
+def free_bytes(path):
+    """The bytes free on the disk of `path` (a file or a directory, made or not); raises OSError."""
+    return _free_bytes(path)
+
+
 def _free_bytes(path):
     path = Path(path)
     while not path.exists() and path != path.parent:

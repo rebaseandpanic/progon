@@ -245,7 +245,7 @@ went on with its work): `progon status <run>` prints `run <id>: running[ on <vm>
 `...; mutants: 6746/12240, 680 survived, ~2m left`, with `; broker refused N
 request(s) so far: ...` once the broker has refused a request. During the image stage of a kind with `image_build`
 it says `building image <folder> (step <i>/<n>, <elapsed>)`, `waiting for image <folder>: built by another run on
-this VM (<elapsed>)`, `freeing disk for image <folder> (<elapsed>)` or `image <folder>: present`. A run that has made no progress for 5 minutes or
+this VM (<elapsed>)`, `freeing disk for image <folder> (<elapsed>)` or `image <folder>: present`. Results that find the client's disk full wait on the VM, and the line says `...; waiting for room on the client's disk (<free> free on <run directory>; they need more than <size>), fetched again as it grows, until HH:MM UTC; progon cancel <run> gives them up` ([docs/configuration.md](docs/configuration.md), free space). A run that has made no progress for 5 minutes or
 more (nothing it writes live changed: stage, phase, activity line or the size of its log, counters) says so after
 its stage, `...: stage test; no progress for 49m; test: Running clean tests`, as do its heartbeat lines
 (`running: test, 14404s, no progress for 49m; ...`) and a `TIMEOUT` reason; `stall_timeout_seconds` in the profile

@@ -540,13 +540,13 @@ class RunFlowTest(RunFlowCase):
 
         def failing(run_dir, **fields):
             if "grant_id" in fields:
-                raise OSError(28, "No space left on device")
+                raise OSError(5, "Input/output error")  # a full disk is not one: the run goes on (progon-343)
             return update(run_dir, **fields)
 
         with mock.patch("progon.orchestrate.store.update_state", side_effect=failing):
             code, report = self.run_with(fake)
-        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "collection"))
-        self.assertRegex(self.failed(report)["reason"], r"^during the run: no space left on the disk of ")
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "server"))
+        self.assertRegex(self.failed(report)["reason"], r"^progon internal error during the run: OSError: ")
         self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
         self.assertNotIn("image", fake.commands())
 
@@ -4122,6 +4122,149 @@ class SourceStoreRunTest(RunFlowCase):
                 self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9,
                                                         "sent_files": len(second_put),
                                                         "sent_bytes": sum(len(data) for _, data in second_put)})
+
+
+NO_SPACE = OSError(28, "No space left on device")
+
+
+def live_file(text):
+    return {"size": len(text), "tail_b64": base64.b64encode(text.encode()).decode()}
+
+
+class ClientDiskFullTest(RunFlowCase):
+    """(progon-343) The client's disk full for a while does not end the run on the VM, nor lose what it measured: the
+    run's own records are dropped meanwhile, and its results wait on the VM until the disk has room again."""
+
+    def replies(self):
+        replies = default_replies()
+        # the lease the VM gives: the run's timeout (60 s) and a grace of 600 s from the container's start
+        replies["start"] = ok(container_id="c-1", started_at="2026-12-16T10:00:00Z",
+                              lease_deadline="2026-12-16T10:11:00Z")
+        replies["wait"] = [ok(state="running"), ok(state="running"),
+                           ok(state="exited", exit_code=0, oom_killed=False, finished_at="f")]
+        replies["live"] = ok(state={}, files={live.PHASE_FILE: live_file("test\n")})
+        return replies
+
+    def supervise_with(self, fake, emit):
+        code = supervise(self.config, self.run_dir, emit, transport=fake, clock=self.clock)
+        return code, model.read_report(self.run_dir / "report.json")
+
+    def test_a_full_disk_while_the_run_goes_on_drops_its_progress_and_live_state_and_the_run_ends_green(self):
+        real, update = store.write_json, store.update_state
+
+        def write_json(path, data):
+            if Path(path).name == "live-state.json":
+                raise NO_SPACE
+            return real(path, data)
+
+        def emit(line, final=False):
+            if not final:
+                raise NO_SPACE  # a background run's progress.log
+            self.lines.append(line)
+        def update_state(run_dir, **fields):
+            if "grant_id" in fields:  # the VM and grant `progon status` names, right after the acquire
+                raise NO_SPACE
+            return update(run_dir, **fields)
+        fake = FakeServer(self.clock, self.replies())
+        with mock.patch.object(orchestrate.store, "write_json", side_effect=write_json), \
+                mock.patch.object(orchestrate.store, "update_state", side_effect=update_state):
+            code, report = self.supervise_with(fake, emit)
+        self.assertEqual(code, EXIT_GREEN, report["stages"])
+        self.assertEqual([c for c in fake.commands() if c in ("results", "release")], ["results", "release"])
+        self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
+        dropped = [w for w in report["meta"].get("warnings", []) if w.startswith("the client's disk was full during")]
+        self.assertEqual(len(dropped), 1, report["meta"].get("warnings"))
+        self.assertRegex(dropped[0], r"^the client's disk was full during the run: [1-9]\d* of its progress lines")
+
+    def test_results_that_find_the_disk_full_wait_on_the_vm_and_are_collected_once_it_has_room(self):
+        disk = {"full": False}
+        seen = []
+        real_unpack, real_write, real_pause = archive.unpack, store.write_json, orchestrate.server.pause
+
+        def unpack(tar, dest):
+            if disk["full"]:
+                raise NO_SPACE
+            return real_unpack(tar, dest)
+
+        def write_json(path, data):
+            if disk["full"] and Path(path).name == "live-state.json":
+                raise NO_SPACE  # no new file on a full disk: the waiting line goes over the old live state
+            return real_write(path, data)
+
+        def pause(seconds, interrupted, clock):
+            # `progon status` while the results wait, then the disk gets room again
+            seen.append(cli_status_text(self.run_dir))
+            disk["full"] = False
+            free["bytes"] = 50 * 1024 * 1024
+            return real_pause(seconds, interrupted, clock)
+        free = {"bytes": 0}
+        fake = FakeServer(self.clock, self.replies())
+        fake.on_wait = lambda: disk.update(full=fake.commands().count("wait") == 3)  # full as the run ends
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=unpack), \
+                mock.patch.object(orchestrate.store, "write_json", side_effect=write_json), \
+                mock.patch.object(orchestrate.server, "pause", side_effect=pause), \
+                mock.patch.object(orchestrate.retention, "free_bytes", side_effect=lambda path: free["bytes"]):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN, report["stages"])
+        self.assertEqual([c for c in fake.commands() if c in ("results", "release")], ["results", "results", "release"])
+        self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
+        self.assertEqual(len(seen), 1)
+        self.assertIn("stage test; waiting for room on the client's disk (0 KiB free on %s; they need more than "
+                      % self.run_dir, seen[0])
+        self.assertIn("progon cancel demo-unit-1 gives them up", seen[0])
+        said = [line for line in self.lines if line.startswith("results: no room on the client's disk; they stay on "
+                                                               "the VM, waiting for room")]
+        self.assertEqual(len(said), 1, self.lines)
+        self.assertIn("results: collected after 30s waiting for room on the client's disk", self.lines)
+        self.assertIn("the client's disk was full when the results came: they stayed on the VM and were collected "
+                      "after 30s", report["meta"]["warnings"])
+        self.assertFalse((self.run_dir / "live-state.json").exists())  # the run has ended: nothing live to show
+
+    def test_results_whose_disk_stays_full_are_given_up_at_the_grant_s_lease_and_not_fetched_again_meanwhile(self):
+        fake = FakeServer(self.clock, self.replies())
+        released = []
+        real_run = fake.run
+
+        def run(host, argv, **kwargs):
+            if argv[2] == "release":
+                released.append(self.clock.now)
+            return real_run(host, argv, **kwargs)
+        fake.run = run
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=NO_SPACE), \
+                mock.patch.object(orchestrate.retention, "free_bytes", return_value=0):
+            started = self.clock.now
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(fake.commands().count("results"), 1)  # the free space never grew: nothing fetched again
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "collection")
+        self.assertRegex(failed["reason"], r"^results: no space left on the disk of ")
+        self.assertIn("; waited ", failed["reason"])
+        # held until the lease (660 s from the start the VM answered) less its margin, within one look at the disk
+        until = 660 - orchestrate.LEASE_MARGIN_SECONDS
+        self.assertGreater(released[0] - started, until - orchestrate.RESULTS_ROOM_PAUSE)
+        self.assertLessEqual(released[0] - started, until)
+
+    def test_a_cancel_while_the_results_wait_for_room_ends_the_wait(self):
+        fake = FakeServer(self.clock, self.replies())
+        self.clock = CancelInPauseClock()
+        self.clock.fake = fake
+        fake.clock = self.clock
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=NO_SPACE), \
+                mock.patch.object(orchestrate.retention, "free_bytes", return_value=0):
+            code, report = self.run_with(fake)
+        self.assertNotEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.commands().count("results"), 1)
+        self.assertEqual(fake.commands()[-2:], ["release", "diagnostics"])
+        self.assertLess(self.clock.now - 5000.0, 120)  # not held until the lease
+        self.assertTrue(any(s["name"] == "collection" and "no space left" in s["reason"]
+                            for s in report["stages"]) or
+                        any("no space left" in w for w in report["meta"].get("warnings", [])), report)
+
+
+def cli_status_text(run_dir):
+    """What `progon status` says of a running run from its live state, as cmd_status shows it."""
+    return live.status_text(store.read_live(run_dir / "live-state.json"))
 
 
 if __name__ == "__main__":

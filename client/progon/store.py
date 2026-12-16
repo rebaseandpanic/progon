@@ -118,6 +118,16 @@ def read_json(path):
         return json.load(handle)
 
 
+def read_live(path):
+    """A run's live state at `path` for a reader: {} when there is none, or it cannot be read just now (removed as
+    the run ends, or written in place over itself on a full disk)."""
+    try:
+        state = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
 # The order a run's status moves in; a status never goes back.
 STATUSES = ("prepared", "starting", "running", "finished")
 

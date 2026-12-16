@@ -1179,6 +1179,15 @@ class SourceLineTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("run %s: running" % run_dir.name), lines)
         self.assertEqual(lines[1], "source: %s + uncommitted changes" % self.head(self.repo))
 
+    def test_status_of_a_run_whose_live_state_is_being_written_in_place_shows_its_progress_lines(self):
+        # (progon-343) on a full disk the supervisor writes the live state over itself: a read may find it half-way
+        run_dir = self.prepare()
+        store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))
+        (run_dir / "live-state.json").write_text('{"updated": "13:24:54", "phase": "te')
+        (run_dir / "progress.log").write_text("stage: test\nrunning: test, 60s\n")
+        lines = self.command("status", run_dir.name)
+        self.assertEqual(lines[-2:], ["  stage: test", "  running: test, 60s"])
+
     def test_status_of_a_run_still_going_without_a_readable_plan_shows_the_rest(self):
         run_dir = self.prepare()
         store.update_state(run_dir, status="running", pid=os.getpid(), pid_identity=store.process_identity(os.getpid()))

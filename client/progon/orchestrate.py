@@ -8,6 +8,8 @@ background run is `supervise` in a detached process.
 """
 
 import base64
+import errno
+import json
 import math
 import re
 import os
@@ -54,6 +56,12 @@ DROPPED_WARNING = ("older container records were dropped; an OOM kill among them
 RUNNER_CONTAINER = "run"  # the runner's name in the grant diagnostics (progon-server's run container)
 # How long the end of a run waits for the reclaim of a grant a silent VM may hold, after the run's own release.
 RECLAIM_WAIT_SECONDS = 30
+# Results that found the client's disk full stay on the VM while the grant is held (_collect_results): the free space
+# is looked at this often, and they are fetched again once it has grown by this much since the failed attempt, while
+# the grant's lease has this much left.
+RESULTS_ROOM_PAUSE = 30
+RESULTS_ROOM_GROWTH = 1024 * 1024
+LEASE_MARGIN_SECONDS = 60
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
 
@@ -437,6 +445,30 @@ def new_outcome():
             "stop_confirmed": False, "finished_at": None}
 
 
+class LocalWrites:
+    """The records a run writes on the client's disk while it holds a grant: its progress lines, its live state and
+    live errors, the VM and grant in its state. A full disk drops such a write, counted in `dropped`, and the run goes
+    on: the run on the VM and its results do not depend on them. Any other failure is raised."""
+
+    def __init__(self):
+        self.dropped = 0
+
+    def spare(self, write, *args, **kwargs):
+        """`write(*args, **kwargs)`; whether it was written."""
+        try:
+            write(*args, **kwargs)
+        except OSError as exc:
+            if not retention.no_space(exc):
+                raise
+            self.dropped += 1
+            return False
+        return True
+
+    def emitter(self, emit):
+        """`emit` whose line a full disk drops (a background run's progress.log)."""
+        return lambda line, final=False: self.spare(emit, line, final=final)
+
+
 def _error(stage, reason):
     return {"stage": stage, "reason": reason}
 
@@ -474,6 +506,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     netrc = read_netrc(spec["netrc_file"]) if spec.get("netrc_file") else None
     (run_dir / SERVER_DIR).mkdir(exist_ok=True)
     calls = run_dir / CALLS_LOG
+    writes = LocalWrites()
+    emit = writes.emitter(emit)
 
     def log(line):
         # A record only: a failed write (a full disk) must not end the run between an acquire and its release.
@@ -554,11 +588,13 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             reclaims = _start_reclaims(choice, request, log, hold)
             outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
             emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
-            store.update_state(run_dir, vm=chosen.label, grant_id=grant.grant_id)
+            writes.spare(store.update_state, run_dir, vm=chosen.label, grant_id=grant.grant_id)
             printer.activity = "grant ready; preparing the runner (image, sources)"
             outcome["broker"] = bool(spec["runner"].get("broker"))
-            _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc)
+            _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc,
+                       writes)
         finally:
+            outcome["local_writes_dropped"] = writes.dropped
             outcome["cleanup"] = _release(grant, emit, clock)
             if outcome["cleanup"].startswith(RELEASE_FAILED):
                 record = debt.owe() if debt is not None else None
@@ -1070,13 +1106,16 @@ def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
     return kept
 
 
-def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None):
+def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None,
+               writes=None):
     """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
 
     The image of a kind with image_build comes from the image stage, before the sources go up; the tests' own
     timeout_seconds is the runner's as it was, whatever the stage took. `netrc` (bytes) goes to the server with
-    `secret` and nowhere else: it is not logged or written locally.
+    `secret` and nowhere else: it is not logged or written locally. `writes` (LocalWrites): the run's records on the
+    client's disk, which a full disk drops.
     """
+    writes = writes or LocalWrites()
     stage = "image"
     try:
         runner = spec["runner"]
@@ -1120,7 +1159,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
             runner = dict(runner, export_paths=files.export_patterns(spec.get("export_paths") or [],
                                                                      declared.get("patterns") or [],
                                                                      declared.get("workdir") or "."))
-        grant.start(runner)
+        asked = clock.monotonic()
+        outcome["lease_end"] = _lease_end(grant.start(runner), asked, runner["timeout_seconds"])
     except server.Interrupted:
         outcome["run_state"] = "interrupted"
         return
@@ -1133,36 +1173,178 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         outcome["error"] = _error("snapshot", "cannot pack the snapshot: %s" % exc)
         return
     printer.activity = "runner started; waiting for its first stage"
-    _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock)
     try:
-        with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
-            grant.results(tar)
-            tar.seek(0)
-            archive.unpack(tar, run_dir / "results")
-        outcome["results_whole"] = True  # fetched and unpacked to the end: the only results state is kept from
-    except server.ServerError as exc:
-        outcome["error"] = outcome["error"] or _server_error("collection", exc)
+        _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
+        _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
+    finally:
+        # the live state is for `progon status` while the run goes on, its results' collection included
+        state_path = run_dir / LIVE_STATE
+        if state_path.exists():
+            state_path.unlink()
+
+
+def _lease_end(reply, asked, timeout_seconds):
+    """When the grant's lease ends on this run's monotonic clock, less LEASE_MARGIN_SECONDS: the span from the run's
+    start to the lease deadline as the VM's `start` answered them (asked at `asked`); without them (an older or odd
+    reply), the run's own timeout."""
+    reply = reply if isinstance(reply, dict) else {}
+    lease, began = diagnostics.epoch(reply.get("lease_deadline")), diagnostics.epoch(reply.get("started_at"))
+    span = lease - began if lease is not None and began is not None and lease > began else timeout_seconds
+    return asked + span - LEASE_MARGIN_SECONDS
+
+
+def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes):
+    """Fetch and unpack results/ of the run that ended. Fetched and unpacked to the end is `results_whole`.
+
+    A full disk of the client does not lose them: they stay on the VM while its grant is held, so the grant is kept
+    and they are fetched again once the free space has grown, until the grant's lease (`lease_end`) or a cancel. The
+    wait is said in the progress and in `progon status` (the live state's activity); the time it took is a warning of
+    the report. Past it, they are lost as before: `results_no_space`.
+    """
+    waited = None  # when the first attempt found the disk full
+    while True:
+        need = None
+        try:
+            with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
+                try:
+                    grant.results(tar)
+                    tar.seek(0)
+                    archive.unpack(tar, run_dir / "results")
+                except OSError:
+                    need = _file_bytes(tar)  # what the archive had reached: the results need more than that
+                    raise
+            outcome["results_whole"] = True  # fetched and unpacked to the end: the only results state is kept from
+            if waited is not None:
+                outcome["results_waited"] = int(clock.monotonic() - waited)
+                emit("results: collected after %s waiting for room on the client's disk"
+                     % elapsed_text(outcome["results_waited"]))
+            return
+        except server.ServerError as exc:
+            outcome["error"] = outcome["error"] or _server_error("collection", exc)
+            return
+        except archive.ArchiveError as exc:
+            outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
+            return
+        except OSError as exc:
+            if not retention.no_space(exc):
+                raise
+            lost = "results: %s" % retention.no_space_text(run_dir)
+            floor = _free(run_dir)
+            if waited is None:
+                waited = clock.monotonic()
+            until = outcome.get("lease_end")
+            if until is None or interrupted() or clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+                outcome["results_no_space"] = lost
+                outcome["error"] = outcome["error"] or _error("collection", lost)
+                return
+            text = _room_text(run_dir, plan, floor, need, until, clock)
+            emit("results: no room on the client's disk; they stay on the VM, %s; free space, or remove older runs "
+                 "with %s" % (text, retention.CLEAN_ADVICE))
+            if not _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
+                outcome["results_no_space"] = lost
+                outcome["error"] = outcome["error"] or _error(
+                    "collection", "%s; waited %s for room until the grant's lease or a cancel"
+                    % (lost, elapsed_text(int(clock.monotonic() - waited))))
+                return
+
+
+def _file_bytes(handle):
+    try:
+        return os.fstat(handle.fileno()).st_size
+    except (OSError, ValueError):
+        return None
+
+
+def _free(path):
+    try:
+        return retention.free_bytes(path)
+    except OSError:
+        return None
+
+
+def _room_text(run_dir, plan, free, need, until, clock):
+    """The activity of results that wait for room on the client's disk."""
+    left = max(0, int(until - clock.monotonic()))
+    return ("waiting for room on the client's disk (%s free on %s%s), fetched again as it grows, until %s UTC; "
+            "progon cancel %s gives them up"
+            % (retention.size_text(free) if free is not None else "an unknown amount", run_dir,
+               "; they need more than %s" % retention.size_text(need) if need else "",
+               time.strftime("%H:%M", time.gmtime(time.time() + left)), plan["run_id"]))
+
+
+def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
+    """Wait until the free space on the run's disk has grown by RESULTS_ROOM_GROWTH past `floor` (what was free when
+    the last attempt failed; unknown: at the next look). False at the lease's end (`until`) or on a cancel."""
+    while True:
+        if interrupted() or clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+            return False
+        free = _free(run_dir)
+        text = _room_text(run_dir, plan, free, need, until, clock)
+        printer.activity = text
+        _waiting_state(run_dir, text, writes)
+        printer.heartbeat(int(clock.monotonic() - started))
+        try:
+            server.pause(RESULTS_ROOM_PAUSE, interrupted, clock)
+        except server.Interrupted:
+            return False
+        free = _free(run_dir)
+        if floor is None or (free is not None and free >= floor + RESULTS_ROOM_GROWTH):
+            return True
+
+
+def _waiting_state(run_dir, activity, writes):
+    """The live state of the last live read (or none), with `activity` and the time, for `progon status`.
+
+    On a full disk a new file cannot be made: then the text is written over the old live state in place, in the
+    blocks the file already has, when it fits in them; else the write is dropped as LocalWrites drops one.
+    """
+    path = run_dir / LIVE_STATE
+    try:
+        state = store.read_json(path)
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    state.update({"updated": time.strftime("%H:%M:%S", time.gmtime()), "activity": activity})
+    state.pop("idle_seconds", None)  # the runner has ended: no quiet to count
+    try:
+        store.write_json(path, state)
+        return
     except OSError as exc:
         if not retention.no_space(exc):
             raise
-        outcome["results_no_space"] = "results: %s" % retention.no_space_text(run_dir)
-        outcome["error"] = outcome["error"] or _error("collection", outcome["results_no_space"])
-    except archive.ArchiveError as exc:
-        outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
+    data = (json.dumps(state, indent=1, sort_keys=True) + "\n").encode()
+    try:
+        info = os.stat(path)
+        if len(data) > info.st_blocks * 512:  # more than the blocks it holds: the write would need a new one
+            raise OSError(errno.ENOSPC, "no room in place")
+        with open(path, "r+b") as handle:
+            handle.write(data)
+            handle.truncate()
+    except OSError:
+        writes.dropped += 1
 
 
-def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock):
+def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes=None):
     """The `wait` loop: each short wait is followed by a live read; ends on exit, timeout or cancel.
 
     With `broker_refusal = "fail"`, the first reported broker refusal a diagnostics read sees ends it too; with
-    `stall_timeout_seconds`, a run whose live files have not changed for that long (live.Quiet) too.
+    `stall_timeout_seconds`, a run whose live files have not changed for that long (live.Quiet) too. The live state
+    and live errors it writes go through `writes` (LocalWrites): a full disk of the client drops them, the run goes on.
     """
+    writes = writes or LocalWrites()
     interval = plan["interval"]
     stop_on_refusal = plan.get("broker_refusal") == "fail"
     stall_limit = plan.get("stall_timeout_seconds") or 0
     adapter = get_adapter(plan["adapter"])
     deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
     quiet = Quiet(clock.monotonic())
+    # the live state from the start: `progon status` shows it, and a disk that fills later still has its blocks for
+    # the line of results that wait for room (_waiting_state)
+    writes.spare(store.write_json, run_dir / LIVE_STATE, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
+                                                          "phase": None, "activity": printer.activity,
+                                                          "failures": [], "survivors": [], "vm": outcome["vm"],
+                                                          "grant_id": outcome["grant_id"], "idle_seconds": 0})
     next_diagnostics = clock.monotonic()
     ask_diagnostics = True
     failures = 0
@@ -1191,7 +1373,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             if isinstance(exc, server.ClientOutdated) or not passing or failures >= WAIT_FAILURES_MAX:
                 outcome["error"] = _server_error("collection", exc)
                 break
-            _live_errors(run_dir, [exc.line()])
+            writes.spare(_live_errors, run_dir, [exc.line()])
             try:
                 server.pause(interval, interrupted, clock)
             except server.Interrupted:
@@ -1240,8 +1422,8 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
         if live is not None:
             if printer.broker:
                 live["broker"] = printer.broker
-            store.write_json(run_dir / LIVE_STATE, live)
-        _live_errors(run_dir, problems)
+            writes.spare(store.write_json, run_dir / LIVE_STATE, live)
+        writes.spare(_live_errors, run_dir, problems)
         if stalled_now:
             if interrupted() or deadline - clock.monotonic() <= 0:
                 continue  # a cancel or the run's timeout that came during the reads goes first: the loop's top
@@ -1256,9 +1438,6 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 outcome["run_state"] = "exited"
             break
         printer.heartbeat(int(clock.monotonic() - started))
-    state_path = run_dir / LIVE_STATE
-    if state_path.exists():
-        state_path.unlink()
 
 
 def _final_diagnostics(grant, run_dir, outcome, log):
@@ -1454,6 +1633,14 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     if lost and not any(lost in stage["reason"] for stage in report["stages"] if stage["status"] == "fail"):
         # a timeout, a cancel or an earlier error is the run's cause: the full disk is said beside it
         report["meta"].setdefault("warnings", []).append(lost)
+    if (outcome or {}).get("results_waited") is not None:
+        report["meta"].setdefault("warnings", []).append(
+            "the client's disk was full when the results came: they stayed on the VM and were collected after %s"
+            % elapsed_text(outcome["results_waited"]))
+    if (outcome or {}).get("local_writes_dropped"):
+        report["meta"].setdefault("warnings", []).append(
+            "the client's disk was full during the run: %d of its progress lines and live records were not written "
+            "(the run went on)" % outcome["local_writes_dropped"])
     _died_without_results(report, run_dir / "results", adapter)
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)

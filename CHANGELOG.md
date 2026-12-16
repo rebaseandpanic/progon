@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a client's disk that is full for a while no longer ends a run on the VM and loses what it measured: while the run goes on, its progress lines and live records are dropped (counted in a warning) instead of ending it with `during the run: no space left ...`; results whose archive or unpacking finds the disk full stay on the VM, and the client keeps the grant and fetches them again once the free space grows, until the grant's lease or a cancel, saying so in the progress and in `progon status` (`waiting for room on the client's disk ...`). (progon-343)
+
 ### 0.28.0 - 2026-12-16
 
 - A run waiting for quota announces its wait from the second round on, with the same `status` of each round, to the VMs whose last `status` named `wait_announce` (owner, project, kind, the hash of the request key, the budget, the seconds waited, a TTL of at most 300 s), asks a VM that refuses the announcement the same `status` without it in that round and announces to it no more, and withdraws the announcement in parallel when the wait ends; the VM chosen, the seconds waited, the outcome and the exit code do not change. (progon-311)
