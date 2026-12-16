@@ -593,6 +593,15 @@ class BoundaryTest(RegistryCase):
         self.assertFalse((self.repo / "nowhere").exists())
         self.assertIn(str(self.repo / "nowhere"), self.refused(self.repo / "nowhere" / "demo.toml"))  # with its path
 
+    def test_a_link_at_the_profile_s_name_is_not_followed_to_choose_the_registry(self):
+        # (progon-344) the repository's profile named for a temporary one's run need not be there: a link in its
+        # place must not move the write away from the `accepted/` the reads use (registry.path)
+        os.symlink("conf/demo.toml", self.repo / "linked.toml")
+        result = registry.apply(self.repo / "linked.toml", "demo", add=[entry(1)], cwd=self.repo)
+        self.assertEqual(result["path"], registry.path(self.repo / "linked.toml", "demo"))
+        self.assertEqual(result["path"], str(self.repo / "accepted" / "demo.json"))
+        self.assertFalse(self.accepted.exists())
+
     def test_accepted_is_a_link_out(self):
         os.symlink(self.outside, self.accepted)
         self.assertIn(str(self.accepted), self.refused())

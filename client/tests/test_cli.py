@@ -1789,9 +1789,10 @@ class TemporaryProfileTest(ShowSurvivedCase):
     limits, maybe removed since): its registry is the repository's `.progon/accepted/<project>.json`, and its mutants
     match the entries of runs of the repository's own profile, either way."""
 
-    def temporary(self, repo_of=None):
+    def temporary(self, repo_of=None, prepared=True):
         """The context changes of a run made with `<root>/tmp/demo.toml` (not there) over the sources of the
-        repository's profile; `repo_of` replaces the tree of source 0."""
+        repository's profile; `repo_of` replaces the tree of source 0. `prepared`: the registry's profile as this
+        client records it when it prepares the run; False: a plan of an older client, which has none."""
         directory = self.runs.root / "tmp"
         sources = []
         for source in self.context()["sources"]:
@@ -1799,7 +1800,10 @@ class TemporaryProfileTest(ShowSurvivedCase):
             if repo_of is not None and source["index"] == 0:
                 tree = str(repo_of)
             sources.append(dict(source, repo=Path(os.path.relpath(tree, directory)).as_posix()))
-        return {"profile": str(directory / "demo.toml"), "sources": sources}
+        changes = {"profile": str(directory / "demo.toml"), "sources": sources}
+        if prepared:
+            changes["registry_profile"] = str(Path(repo_of or self.repo) / ".progon" / "demo.toml")
+        return changes
 
     def test_accept_writes_the_repository_s_registry_with_the_digest_of_the_repository_s_profile(self):
         self.add_run("demo-t", [self.mutant(1), self.mutant(2)], **self.temporary())
@@ -1864,9 +1868,31 @@ class TemporaryProfileTest(ShowSurvivedCase):
         self.assertEqual(registry.owner(context), (str(self.profile), None))
         self.assertIs(registry.owned(context), context)
 
+    def test_a_workspace_profile_whose_directory_is_gone_never_writes_its_sibling_s_registry(self):
+        # a plan of an older client: the profile's directory removed or renamed since, the sibling still there; as
+        # likely a workspace's as a temporary one, so its own (gone) profile: refused, and no registry changes
+        sibling = self.runs.root / "sibling"
+        sibling.mkdir()
+        subprocess.run(["git", "init", "-q", str(sibling)], check=True)
+        before = self.registry.read_bytes()
+        self.add_run("demo-w", [self.mutant(1)], **self.temporary(repo_of=sibling, prepared=False))
+        for cwd in (sibling, None):
+            with self.subTest(cwd=cwd):
+                self.refused(["demo-w", literal_handle(None, 1), "--reason", "x"], [("profile", "no-profile")],
+                             cwd=cwd)
+        self.assertFalse((sibling / ".progon").exists())
+        self.assertEqual(self.registry.read_bytes(), before)
+
+    def test_the_owner_recorded_when_the_run_was_prepared_is_kept_whatever_became_of_the_directories(self):
+        from progon import registry
+        recorded = str(self.runs.root / "elsewhere" / ".progon" / "demo.toml")
+        context = self.context(profile=str(self.runs.root / "tmp" / "demo.toml"), registry_profile=recorded)
+        self.assertEqual(registry.owner(context), (recorded, None))
+
     def test_a_repository_that_is_no_git_working_tree_now_is_refused_with_the_fix(self):
         gone = self.runs.root / "gone"
-        self.add_run("demo-g", [self.mutant(1)], **self.temporary(repo_of=gone))
+        (self.runs.root / "tmp").mkdir()  # an older plan whose temporary profile's directory is still there
+        self.add_run("demo-g", [self.mutant(1)], **self.temporary(repo_of=gone, prepared=False))
         err = self.refused(["demo-g", literal_handle(None, 1), "--reason", "x"], [("profile", "outside-repository")])
         why = why_of(err, "profile")
         self.assertIn(str(gone), why)

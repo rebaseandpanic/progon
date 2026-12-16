@@ -6,6 +6,7 @@ file and the key. See docs/profiles.md for the reference.
 """
 
 import math
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -380,14 +381,16 @@ def load_profile(file, kind):
         dests.add(dest)
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
         source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
+        sources.append(source)
+    owner = _registry().prepared_owner(file, file.stem, sources)
+    for source in sources:
         reserved = reserved_paths(file.parent, source["repo"])
-        if dest == "." and _registry().outside_trees(file.parent):
-            # a temporary profile in no working tree: its registry is the repository's (registry.owner), never taken
-            found = _registry().reserved(source["repo"] / _registry().PROFILES, source["repo"])
+        if owner != os.fspath(file):
+            # a temporary profile in no working tree: its registry is the repository's (registry.prepared_owner)
+            found = _registry().reserved(os.path.dirname(owner), source["repo"])
             reserved = sorted(set(reserved) | {found}) if found and "." not in reserved else reserved
         if reserved:
             source["reserved"] = reserved  # progon's own directories: never in a snapshot nor a diff
-        sources.append(source)
 
     snapshot = check.table(data.get("snapshot", {}), "snapshot")
     check.keys(snapshot, {"max_mib"}, "snapshot")
@@ -487,6 +490,7 @@ def load_profile(file, kind):
 
     project = file.stem
     profile = KindProfile(project, kind, file, root, sources, max_mib, limits, values)
+    profile.registry_profile = owner  # the profile whose registry the run's accepting uses (registry.prepared_owner)
     from .adapters import get_adapter  # local import: adapters import this module's errors only
     adapter = get_adapter(profile.adapter, file)
     profile.options = adapter.validate_options(profile.options, lambda key, msg: check.fail(where + ".options." + key, msg))

@@ -607,6 +607,25 @@ class RegistryOutOfTheSnapshotTest(unittest.TestCase):
         sources = self.sources(profile)
         self.assertIn(".progon/accepted/demo.json", snapshot_files(sources))
 
+    def test_a_temporary_profile_leaves_out_its_repository_s_registry_in_every_source_and_only_there(self):
+        # the owner is the git root of the source with dest "." (written "./" too); a subdirectory of the repository
+        # keeps its own `.progon/accepted/`, a second mapping of the repository loses the registry as well
+        from progon.profile import load_profile
+        from progon.snapshot import excluded_files, snapshot_files
+        repo = self.make_repo("plain", {"client/a.py": "a", "client/.progon/accepted/demo.json": "{}",
+                                        ".progon/accepted/demo.json": "{}"})
+        profile = self.directory / "tmp" / "demo.toml"
+        profile.parent.mkdir()
+        profile.write_text(REGISTRY_PROFILE.replace("[defaults]", '[[source]]\nrepo = "../plain/client"\ndest = "./"\n'
+                                                    '[[source]]\nrepo = "../plain"\ndest = "mirror"\n[defaults]')
+                           .replace('root = "%s"\n', ""))
+        loaded = load_profile(profile, "unit")
+        self.assertEqual(loaded.registry_profile, os.path.join(os.path.realpath(repo), ".progon", "demo.toml"))
+        files = snapshot_files(loaded.sources)
+        self.assertIn("./.progon/accepted/demo.json", files)  # the subdirectory's own, not the registry
+        self.assertNotIn("mirror/.progon/accepted/demo.json", files)
+        self.assertEqual(excluded_files(loaded.sources), {"mirror/.progon/accepted/demo.json"})
+
 
 if __name__ == "__main__":
     unittest.main()

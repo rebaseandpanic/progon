@@ -236,7 +236,8 @@ def run_context(profile, adapter, selection, group=None):
                for index, source in enumerate(profile.sources)]
     return {"format": CONTEXT_FORMAT, "project": profile.project, "kind": profile.kind, "profile": str(profile_file),
             "workdir": profile.workdir_as_written, "mode": selection.get("mode"), "tool": adapter.name, "sources": sources,
-            "group": group["id"] if group else None}
+            "group": group["id"] if group else None,
+            "registry_profile": str(getattr(profile, "registry_profile", None) or profile_file)}
 
 
 def build_spec(config, profile, run_id):

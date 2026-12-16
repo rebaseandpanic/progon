@@ -390,13 +390,17 @@ profile as it is later. `plan.json` of the run has `context`:
 | `tool` | the mutation adapter |
 | `sources` | the profile's sources: `[{index, dest, repo, exclude}]`, `repo` relative to the profile's directory (never an absolute path or a URL) |
 | `group` | the split group's id for a part, else `null` |
+| `registry_profile` | the absolute path of the profile whose registry the run's accepting uses, told as the run was prepared: `profile` itself, or for a temporary profile the repository's (below) |
 
 A run made with a profile in no git working tree (a temporary copy with other limits or arguments, maybe removed
 since) is read as a run of the profile `.progon/<project>.toml` at the root of the repository it snapshotted (its
 source with `dest` `.`), whether that file is there or not: its `profile` is that one and each `repo` is relative to
 its directory, so the run's mutants have the fingerprints the same mutants have in a run of the repository's profile,
-`accept` writes that repository's registry and `show` hides what it accepts. `plan.json` keeps what the run was made
-with. A profile inside the repository, or inside another working tree, is read as it is.
+`accept` writes that repository's registry and `show` and the history of later runs read it so. `plan.json` keeps
+what the run was made with. A profile inside the repository, or inside another working tree, is read as it is. Which
+of the two a run is was told when it was prepared (`registry_profile`), whatever became of the directories since; a
+run of an earlier client, which has no `registry_profile`, is told now, and one whose profile's directory is gone
+keeps its own profile (it may have been a workspace's: its sibling repository's registry is not its own).
 
 `snapshot-files.json` in the run's directory is the snapshot's content: for each entry (a file or a link), by its path
 from the snapshot's root (POSIX, with its source's `dest`), the list of `[index of the source, name inside that

@@ -83,21 +83,47 @@ def path(profile_file, project):
 PROFILES = ".progon"  # where a repository keeps its own profiles, at its root (`progon help setup`)
 
 
+def prepared_owner(profile_file, project, sources, memo=None):
+    """The profile beside which the registry of a run of the profile `profile_file` over `sources` (each with an
+    absolute `repo` and its `dest`) is, told as the run is prepared (`registry_profile` of the run context).
+
+    The registry belongs to the repository the run snapshots (its source with `dest` "."), not to the place the profile
+    file comes from. A profile inside a git working tree (that repository's own, or a workspace's over its
+    repositories), a run without such a source, or one whose repository is no working tree, keeps its own. A profile in
+    no working tree (a temporary copy with other limits or arguments) has the repository's: `.progon/<project>.toml`
+    at its root, the profile whose registry a run of the repository's own profile reads, whether that file is there
+    or not."""
+    profile = os.fspath(profile_file)
+    profile_dir = os.path.dirname(os.path.realpath(profile))
+    if _tree_root(profile_dir, memo) is not None:
+        return profile
+    repo = next((s["repo"] for s in sources if isinstance(s.get("dest"), str)
+                 and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
+    if repo is None:
+        return profile
+    tree = os.path.realpath(os.fspath(repo))
+    if os.path.commonpath([profile_dir, tree]) == tree:
+        return profile
+    root = _tree_root(tree, memo)
+    return profile if root is None else os.path.join(root, PROFILES, project + ".toml")
+
+
 def owner(context, memo=None):
     """The profile beside which the registry of a run with `context` (its plan's run context) is:
     (profile file, None), or (None, why) when it cannot be told.
 
-    The registry belongs to the repository the run snapshotted (its source with `dest` "."), not to the place the
-    profile file came from. A profile inside that repository or inside another git working tree (a workspace's
-    profile over its repositories), or a run without such a source, keeps its own: the context's profile. A profile in
-    no working tree (a temporary copy with other limits or arguments, maybe removed since) has the repository's:
-    `.progon/<project>.toml` at its root, the profile whose registry a run of the repository's own profile reads,
-    whether that file is there or not. Outside, and the repository's directory is no git working tree now (moved,
-    removed): (None, why)."""
+    A run prepared by this client names it: `registry_profile` (`prepared_owner`), whatever became of the directories
+    since. An older run's is told now the same way, where it still can be: a profile whose directory is gone keeps its
+    own (it may have been a workspace's, whose sibling repository's registry is not its own: then its absence refuses
+    the accept); one in no working tree over a repository that is no git working tree now (moved, removed) is
+    (None, why)."""
     profile = context["profile"]
+    prepared = context.get("registry_profile")
+    if isinstance(prepared, str) and os.path.isabs(prepared) and prepared.endswith(".toml"):
+        return prepared, None
     profile_dir = os.path.dirname(os.path.realpath(profile))
-    if _tree_root(profile_dir, memo) is not None:
-        return profile, None  # in a working tree: the repository's own, or a workspace's over its repositories
+    if not os.path.isdir(profile_dir) or _tree_root(profile_dir, memo) is not None:
+        return profile, None  # gone, or in a working tree: the repository's own, or a workspace's
     source = next((s for s in context.get("sources") or () if isinstance(s, dict) and isinstance(s.get("dest"), str)
                    and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
     if source is None or not isinstance(source.get("repo"), str):
@@ -110,11 +136,6 @@ def owner(context, memo=None):
         return None, ("the run's profile %s is outside the repository it snapshotted (%s), which is no git working "
                       "tree now" % (profile, tree))
     return os.path.join(root, PROFILES, context["project"] + ".toml"), None
-
-
-def outside_trees(directory):
-    """Whether `directory` is in no git working tree (where git cannot tell, as for a directory that is not there)."""
-    return _tree_root(os.path.realpath(os.fspath(directory)), None) is None
 
 
 def _tree_root(path, memo):
@@ -314,7 +335,7 @@ def boundary(profile_file, project, cwd=None):
         raise RegistryError(problem)
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     root = repository_root(cwd)
-    profile_dir = os.path.dirname(os.path.realpath(os.fspath(profile_file)))
+    profile_dir = os.path.realpath(os.path.dirname(os.fspath(profile_file)))  # the file's own name is not followed
     registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
     if os.path.dirname(registry) != os.path.join(profile_dir, DIRECTORY):
         raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))

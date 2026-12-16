@@ -140,8 +140,8 @@ among the inputs of `--since` (its changed
 files, targets and patch): a change of the registry alone is nothing to mutate.
 A run of a temporary profile in no git working tree (a copy with other limits) has the registry of the repository it
 snapshotted, `.progon/accepted/<project>.json` at its root, as a run of that repository's own profile does
-(`progon help setup`, "Accepting survivors"); that `.progon/accepted/` of its source with `dest` `.` is left out of
-its snapshot and of the inputs of `--since` as the profile's own would be.
+(`progon help setup`, "Accepting survivors"); that repository's `.progon/accepted/` is left out of its snapshot and
+of the inputs of `--since`, in every source that holds it, as the profile's own would be.
 The history bundle (`git_history`) carries the committed history as it is, the
 registry's commits included. A
 symlink of a source is taken as a link, with its own text, when it points inside

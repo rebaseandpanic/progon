@@ -547,7 +547,10 @@ class RunThroughTheCommandLineTest(ModeCase):
         self.feature("gomutants")
         expected = {"format": 1, "project": "demo", "kind": "mutation", "profile": str(self.profile.resolve()),
                     "workdir": ".", "tool": "gomutants", "group": None,
-                    "sources": [{"index": 0, "dest": ".", "repo": "repo", "exclude": []}]}
+                    "sources": [{"index": 0, "dest": ".", "repo": "repo", "exclude": []}],
+                    # (progon-344) the profile whose registry its accepting uses: a profile in no working tree over a
+                    # repository has the repository's, `.progon/<project>.toml` at its root
+                    "registry_profile": str(self.profile.resolve().parent / "repo" / ".progon" / "demo.toml")}
         for args, mode in (((), "diff"), (("--full",), "full"), (("./calc",), "targets")):
             with self.subTest(mode=mode):
                 _, plan, _ = self.run_plan(*args)
