@@ -232,7 +232,8 @@ A run command also says on stderr, once per command, each agent session variable
    a build that had not started its steps, a log that did not arrive; a group's, part by part.
    `progon show <run>` of a finished run or of a part ends, after the summary, with the way its sources reached
    the VM, as its `state.json` recorded it: `upload: source store, <N> files, <k> sent (<size>)` (the files of the
-   manifest, and the contents the successful `source-put` sent, uncompressed), `upload: archive (<reason>[ <code>])`
+   manifest, and the contents the VM received of this run, by the publishing `source-ask` and the `source-put`
+   together, uncompressed), `upload: archive (<reason>[ <code>])`
    (`no_feature`, `client_off`, the server's reason such as `miss`, or `fallback` with the error code of the way
    that failed) or `upload: unknown`; `--json` of that form adds the same record as the top-level key `upload`, and
    `report.json` stays as it is. A run recorded by an earlier client has no such line; no other form of `show`,

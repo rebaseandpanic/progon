@@ -602,8 +602,8 @@ store (every file copied, never linked, its bytes checked) and published as `rep
 errors; a later `start` runs on it. `uploaded` of the grant (`diagnostics`) is then `{files, bytes, at, via:
 "source_store", sent_files, sent_bytes}`; an `upload` on a root that enables the store, or of a grant that had an
 operation, records `via: "archive"`. The client records the way on its side as the run's `upload`
-(`progon show <run>` and its `--json`); after a `source-put` without an answer and a failed `upload` it takes the
-way from this `uploaded.via`.
+(`progon show <run>` and its `--json`); after a `source-put` or a publishing `source-ask` without an answer and a
+failed `upload` it takes the way from this `uploaded.via`.
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is

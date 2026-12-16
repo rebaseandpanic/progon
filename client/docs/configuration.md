@@ -499,12 +499,15 @@ within it.
 
 The run's `state.json` records the way as `upload`: `{"via": "source_store",
 "manifest_files", "sent_files", "sent_bytes"}` (the snapshot's files, and the
-contents sent and their uncompressed bytes), or `{"via": "archive", "reason"}` with
+contents the VM received of this run, by the publishing `source-ask` and the
+`source-put` together, and their uncompressed bytes; an offered content the store
+held already is not counted), or `{"via": "archive", "reason"}` with
 `reason` `no_feature`, `client_off`, the VM's own (`miss`, `manifest`, `ledger`,
 `line`, `promised`) or `fallback` with its `code` (the failure: an error code of the
 VM, `ssh_failed`, `call_timeout`, `bad_reply`, `client_changed`, `client_io`,
-`activation_deadline`). When a `source-put` and its check got no answer and `upload`
-then failed, the VM's diagnostics of the grant names how its tree was published,
+`activation_deadline`). When a `source-put` or a publishing `source-ask` and its check
+got no answer and `upload` then failed, the VM's diagnostics of the grant names how
+its tree was published,
 `{"via": "source_store"}` or `"archive"`, else `{"via": "unknown"}`. `progon show <run>`
 (a part's id too) ends with it as one line, `upload: ...`, and its `--json` has it as
 the key `upload`; `progon status <run> --json` leaves it out.

@@ -292,14 +292,14 @@ by hand is recorded as such, with why.
      released, and so they are when a step fails on the way.
 2. A cold miss. A tree whose missing contents are over `source_fallback_bytes`, run with an image the VM already has
    and no `image_setup` (so nothing but the sources is timed), with `--keep` (a green run's cleanup removes its
-   `server/` otherwise): the run's `server/calls.log` has exactly `source-ask`
-   and `upload` between `acquire` and `start`, and `progon show <run>` says `upload: archive (miss)`. That log writes
-   each call's line when the call ends, to the second: the upload phase runs from the line of the call before the
-   first `source-ask` (or `upload`) to the line of the last `upload` or `source-put` before `start`, give or take
-   1 s. Write it down three times each with the fill and with the store off. Also write down the share of the files
-   the fill left out (the grant's `source_store_skipped` event in `diagnostics`). The next run of the same tree on
-   that VM, after a whole fill, is warm (`upload: source store`, no file of the project sent). A tree whose own
-   `.progon-run/` contents are over the line goes by the archive again.
+   `server/` otherwise): the run's `server/calls.log` has exactly `source-ask` and `upload` between `acquire` and
+   `start`, and `progon show <run>` says `upload: archive (miss)`. That log writes each call's line when the call
+   ends, to the second: the upload phase runs from the line of the call before the first `source-ask` (or `upload`)
+   to the line of the last `upload` or `source-put` before `start` (of the last `source-ask` when a publishing one
+   was the only call), give or take 1 s. Write it down three times each with the fill and with the store off. Also
+   write down the share of the files the fill left out (the grant's `source_store_skipped` event in `diagnostics`).
+   The next run of the same tree on that VM, after a whole fill, is warm (`upload: source store`, no file of the
+   project sent). A tree whose own `.progon-run/` contents are over the line goes by the archive again.
 3. An older client and the switch. A client without the store, and this client with `PROGON_NO_SOURCE_STORE=1`, on a
    root that enables it: `upload` answers as on a root without the store, the fill takes place, the verdict is the
    same.
@@ -324,6 +324,7 @@ by hand is recorded as such, with why.
 6. Many files. A tree of about 2000 small files (say 8 KiB each, all new, under `source_fallback_bytes` together) on
    a root that keeps thousands of grant records, as a pool's roots do (grants are kept until their retention ends),
    timed as in 2 with the archive (`PROGON_NO_SOURCE_STORE=1`) on the same VM. Expected: the cold run's upload phase,
-   `source-ask` with `source-put` of every file, is at most a few seconds longer than the archive's; the warm run's,
-   the same tree again, is shorter than the archive's (one `source-ask --publish`, no archive packed). Write down the three times and the root's number of grant
-   records (`find <root>/state/grants -maxdepth 1 -type f -name '*.json' | wc -l`).
+   `source-ask` (with the runner script) and `source-put` of every other file, is at most a few seconds longer than
+   the archive's; the warm run's, the same tree again, is shorter than the archive's (one `source-ask --publish`, no
+   archive packed). Write down the three times and the root's number of grant records (`find <root>/state/grants
+   -maxdepth 1 -type f -name '*.json' | wc -l`).

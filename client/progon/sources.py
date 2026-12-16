@@ -265,7 +265,8 @@ def _upload(grant, src, run_dir, interrupt, record, unsure=False, expected=None)
     """`upload` of the archive, packed from `src` now into a temporary file of the run's directory (on the cache's
     disk, which ensure_room asked room of), checked against the manifest's `expected` entries when there are;
     archive.ArchiveError and OSError of the packing are raised as they are.
-    When `upload` fails after a `source-put` whose outcome stayed unknown, the grant's `diagnostics` says how its tree
+    When `upload` fails after a `source-put` or a publishing `source-ask` whose outcome stayed unknown, the grant's
+    `diagnostics` says how its tree
     was published, if it was (`uploaded.via`), else the record says `unknown`."""
     with tempfile.TemporaryFile(dir=run_dir) as packed:
         if expected is None:
