@@ -390,11 +390,13 @@ def _put(ctx, gid, op, stream, offered=False):
 
 def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
     """After the offered contents of a publishing `source-ask`: operation `op` asks for `lacking` alone, with the
-    counts of what it received so far; the answer `need`."""
+    counts of what it received so far; the answer `need`. The operation has no writer again, as after a plain ask:
+    this command ends, and an operation whose writer is gone is over to the store (its pins dropped)."""
     with grants.locked_grant(ctx, gid) as grant:
         current = grant.get("source_op") or {}
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
+        sourcestore.op_writer(ctx, name, op, None, None)
         store.write_json(staging / "need.json", lacking)
         current.update(extra)
         store.write_grant(ctx.root, grant)

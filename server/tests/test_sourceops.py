@@ -1035,6 +1035,12 @@ class PublishTest(SourceOpsCase):
                          ("need", [sha(other)], len(other)))
         self.assertIsNone(self.record().get("uploaded"))
         self.assertFalse(self.repo().exists())
+        # the ask's process ends: the operation waits for its put with no writer, as after a plain ask, so the store
+        # does not take it for over (and drop its pins) once that process is gone
+        [(_, record)] = self.operations()
+        self.assertEqual((record["pid"], record["start_ticks"]), (None, None))
+        self.warm([("elsewhere.txt", "file", b"another grant's tree\n")])  # another operation begins: dead pins go
+        self.assertIn(sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"]), self.pins())
         put = self.site.ok(self.put(answer["op"], [other]))
         self.assertEqual((put["sent_files"], put["sent_bytes"]), (2, len(self.RUNNER) + len(other)))
         self.assertEqual(published_tree(self.repo()), published(entries))
