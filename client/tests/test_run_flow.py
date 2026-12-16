@@ -3929,11 +3929,11 @@ class SourceStoreRunTest(RunFlowCase):
         self.assertNotIn("start", fake.commands())
         self.assertIn("release", fake.commands())
 
-    def test_the_archive_is_ready_before_the_first_ask_and_its_time_counts(self):
+    def test_the_manifest_is_ready_before_the_first_ask_and_its_time_counts(self):
         events, real = [], sources.prepare
 
         def prepare(*arguments):
-            self.clock.now += 80  # the packing takes the clock's time before the first call is sent
+            self.clock.now += 80  # the manifest takes the clock's time before the first call is sent
             prepared = real(*arguments)
             events.append("source-ask" in self.current.commands())  # whether an ask went before it was ready
             return prepared

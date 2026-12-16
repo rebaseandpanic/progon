@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Faster: a run whose sources go through the VM's source store no longer packs the archive of its snapshot before `source-ask`; it only hashes the files for the manifest (0.13 s instead of 0.9–3.2 s for the packing on trees of 10 and 95 MiB) and packs the archive only when it goes up with `upload`. (progon-347)
+
 ### 0.28.1 - 2026-12-16
 
 - Fixed: a client's disk that is full for a while no longer ends a run on the VM and loses what it measured: while the run goes on, its progress lines and live records are dropped (counted in a warning) instead of ending it with `during the run: no space left ...`; results whose archive or unpacking finds the disk full stay on the VM, and the client keeps the grant and fetches them again once the free space grows (and at least every 5 minutes), until the grant's lease or a cancel, saying so in the progress and in `progon status` (`waiting for room on the client's disk ...`). (progon-343)

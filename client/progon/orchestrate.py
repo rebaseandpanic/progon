@@ -1144,10 +1144,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         stage = "quota"
         if interrupted():
             raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
-        with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
-            # the archive and the manifest of the finished src/, before the first call: a fallback to upload waits for
-            # nothing (progon.sources)
-            sources.send(grant, sources.prepare(run_dir / "src", tar), run_dir, interrupt=interrupted)
+        # the manifest of the finished src/ before the first call; the archive only when `upload` goes (progon.sources)
+        sources.send(grant, sources.prepare(run_dir / "src"), run_dir, interrupt=interrupted)
         if netrc is not None:
             grant.secret("netrc", netrc)
         if interrupted():

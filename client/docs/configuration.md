@@ -466,8 +466,9 @@ answer to `acquire`. A run there sends its sources in two calls instead of the w
 archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
 owner execute bit and sha256), then `source-put` with only the contents the store
 does not hold; the VM builds the run's tree from the store, the same tree `upload`
-would make. Both the archive and the manifest are made from the finished snapshot in
-one pass before the first call.
+would make. The manifest is made from the finished snapshot before the first call;
+the archive is packed only when it goes up with `upload`, so a run the store serves
+never packs it.
 
 `PROGON_NO_SOURCE_STORE=1` (only the value `1`) sends the archive with `upload`, as
 to a VM without the store; nothing else changes, and the VM still fills its store

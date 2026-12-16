@@ -114,8 +114,8 @@ per-grant Docker API proxy through which a run starts its own containers.
   store. Without it, with `PROGON_NO_SOURCE_STORE=1` or after any failure of that
   way that the archive survives, the whole archive goes up as before, on the
   same grant ([configuration](client/docs/configuration.md#the-source-store)).
-- **Locally** progon only reads git, packs the snapshot, talks ssh and parses
-  the downloaded reports. Its run cache cleans itself: raw results go after 2
+- **Locally** progon only reads git, hashes the snapshot (and packs it when the
+  archive goes up), talks ssh and parses the downloaded reports. Its run cache cleans itself: raw results go after 2
   days, a run after 14, the 5 newest of each project and kind stay; `progon clean` does it now
   ([configuration](client/docs/configuration.md#run-cache)).
 

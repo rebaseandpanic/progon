@@ -1,17 +1,19 @@
 """How a run's sources go up to its grant: through the VM's source store, or as the archive of `upload`.
 
-`prepare` reads the finished `src/` once: it writes the archive `upload` takes, byte for byte as `archive.pack` writes
-it, and the manifest of the same members (protocol §3 "Source store operations"). `send` then takes the source store
-when the grant's server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the
-manifest, `source-put` with the contents the store lacks. Whatever ends that way short of a published tree and that
-`upload` survives ends in `upload` of the archive on the same grant; what `upload` would not survive either (the
-grant ended or started, the tree refused, the client outdated, an interrupt) is raised as `upload` would raise it.
+`prepare` reads the finished `src/` once and makes the manifest of its members as `archive.pack` would write them
+(protocol §3 "Source store operations"): their sha256, no archive. `send` then takes the source store when the grant's
+server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the manifest, `source-put`
+with the contents the store lacks. Whatever ends that way short of a published tree and that `upload` survives ends in
+`upload` of the archive on the same grant; what `upload` would not survive either (the grant ended or started, the
+tree refused, the client outdated, an interrupt) is raised as `upload` would raise it. The archive is packed from
+`src/` only when `upload` goes (`archive.pack`, into a temporary file of the run's directory): a run the store
+serves never packs it.
 
 The attempts are bounded: a `source-ask` takes at most 60 s and a `source-put` 300 s, one more pair only after
 `source_missing` or `source_mismatch`, one more `source-ask` after a `source-put` whose outcome is unknown: at most
 780 s in all, less than one `upload` may take. A call begins only while the grant's activation deadline, as the client
-estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for `upload`;
-otherwise `upload` goes at once, its archive already written.
+estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the archive
+to be packed and `upload` to begin; otherwise `upload` goes at once.
 
 The run records the way in `state.json` as `upload`: {via: source_store | archive | unknown, reason, code,
 manifest_files, sent_files, sent_bytes} (client/README.md).
@@ -41,7 +43,7 @@ CLIENT_CHANGED = "client_changed"  # a file of src/ is no longer what the manife
 NO_TIME = "activation_deadline"  # too little left before the grant's activation deadline for the next call
 CLIENT_IO = "client_io"  # the contents to send could not be read from src/ or written into the run's directory
 MANIFEST_FORMAT = 1
-UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for `upload` to begin
+UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for packing and `upload` to begin
 BUDGET_SECONDS = 780  # the most the calls of the new way take in all: 60 + 300 + 60 + 300 + 60
 # The codes `upload` would not survive either: raised as they are, never followed by `upload`.
 FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant",
@@ -52,12 +54,11 @@ READ_CHUNK = 1 << 16
 
 
 class Prepared:
-    """The snapshot of `src/` as both ways send it: `archive` (the binary file holding the tar.gz of `upload`),
-    `manifest` (the gzip of its manifest), `files` (its regular files) and `contents` {sha256: (path parts, size)}."""
+    """The snapshot of `src/` as the source store's way sends it: `manifest` (the gzip of its manifest), `files` (its
+    regular files) and `contents` {sha256: (path parts, size)}; `src`, the tree `upload` packs when it goes."""
 
-    def __init__(self, src, archive_file, manifest, files, contents):
+    def __init__(self, src, manifest, files, contents):
         self.src = src
-        self.archive = archive_file
         self.manifest = manifest
         self.files = files
         self.contents = contents
@@ -89,12 +90,24 @@ def _name(entry, key, text):
         entry[key + "b"] = base64.b64encode(raw).decode("ascii")
 
 
-def prepare(src, output):
-    """Write the archive of the tree `src` to the binary file `output` as archive.pack writes it, and make its
-    manifest in the same pass: each member read once. Raises archive.ArchiveError as pack does."""
-    entries, contents, pending = [], {}, []
+def _digest(info, source):
+    """The sha256 (hex) of the `info.size` bytes of a member's `source`, read as the archive reads them; a file
+    shorter than its member is archive.ArchiveError, as pack fails on it."""
+    digest, left = hashlib.sha256(), info.size
+    while left:
+        data = source.read(min(left, READ_CHUNK))
+        if not data:
+            raise archive.ArchiveError("%s: changed while it was read" % info.name)
+        digest.update(data)
+        left -= len(data)
+    return digest.hexdigest()
 
-    def member(info, source):
+
+def prepare(src):
+    """The manifest of the tree `src`: its members as archive.pack would write them, each file read once for its
+    sha256 (no archive is written). Raises archive.ArchiveError as pack does."""
+    entries, contents = [], {}
+    for info, source in archive.entries(src):
         entry = {}
         _name(entry, "p", info.name)
         if info.type == tarfile.DIRTYPE:
@@ -103,27 +116,12 @@ def prepare(src, output):
             entry["t"] = "l"
             _name(entry, "l", info.linkname)
         else:
-            entry.update(t="f", s=info.size, x=bool(info.mode & 0o100))
-            source = _Hashing(source)
-            pending.append((entry, source, tuple(info.name.split("/"))))
+            entry.update(t="f", s=info.size, x=bool(info.mode & 0o100), h=_digest(info, source))
+            contents.setdefault(entry["h"], (tuple(info.name.split("/")), entry["s"]))
         entries.append(entry)
-        return source
-
-    def settle():
-        """The sha256 of the files the archive has read whole."""
-        for entry, source, parts in pending:
-            entry["h"] = source.digest.hexdigest()
-            contents.setdefault(entry["h"], (parts, entry["s"]))
-        pending.clear()
-
-    with tarfile.open(fileobj=output, mode="w:gz") as tar:
-        for info, source in archive.entries(src):
-            tar.addfile(info, member(info, source))
-            settle()
-    output.seek(0)
     document = json.dumps({"format": MANIFEST_FORMAT, "entries": entries}, separators=(",", ":"), ensure_ascii=False)
     manifest = gzip.compress(document.encode("utf-8"), mtime=0)
-    return Prepared(src, output, manifest, sum(1 for e in entries if e["t"] == "f"), contents)
+    return Prepared(src, manifest, sum(1 for e in entries if e["t"] == "f"), contents)
 
 
 def choose(reply, env):
@@ -203,15 +201,19 @@ def send(grant, prepared, run_dir, interrupt=None, env=None):
 
 
 def _upload(grant, prepared, run_dir, interrupt, record, unsure=False):
-    """`upload` of the archive. When it fails after a `source-put` whose outcome stayed unknown, the grant's
-    `diagnostics` says how its tree was published, if it was (`uploaded.via`), else the record says `unknown`."""
-    prepared.archive.seek(0)
-    try:
-        grant.upload(prepared.archive, interrupt=interrupt)
-    except server.ServerError:
-        if unsure:
-            store.update_state(run_dir, upload={"via": _published_via(grant)})
-        raise
+    """`upload` of the archive, packed from `src/` now into a temporary file of the run's directory (on the cache's
+    disk, which ensure_room asked room of); archive.ArchiveError and OSError of the packing are raised as they are.
+    When `upload` fails after a `source-put` whose outcome stayed unknown, the grant's `diagnostics` says how its tree
+    was published, if it was (`uploaded.via`), else the record says `unknown`."""
+    with tempfile.TemporaryFile(dir=run_dir) as packed:
+        archive.pack(prepared.src, packed)
+        packed.seek(0)
+        try:
+            grant.upload(packed, interrupt=interrupt)
+        except server.ServerError:
+            if unsure:
+                store.update_state(run_dir, upload={"via": _published_via(grant)})
+            raise
     store.update_state(run_dir, upload=record)
     return record
 
@@ -326,8 +328,7 @@ class _Exchange:
     def _put(self, op, need):
         """`source-put` of the contents `need` names. Whether it may still begin is asked before the contents are
         read, between their reads and before it is sent: reading them never takes the time `upload` needs. A local
-        failure on the way (the temporary file made, written, read back; src/ read) is `client_io`: the archive is
-        ready. An error of the call itself, an interrupt and an answer are kept whatever closing the file does."""
+        failure on the way (the temporary file made, written, read back; src/ read) is `client_io`: `upload` goes. An error of the call itself, an interrupt and an answer are kept whatever closing the file does."""
         self._usable("source-put")
         try:
             contents = tempfile.TemporaryFile(dir=self.run_dir)
@@ -338,7 +339,7 @@ class _Exchange:
                 self._contents(need, contents)
                 contents.flush()
                 contents.seek(0)
-            except OSError:  # src/ could not be read, or its copy not written (a full disk): the archive is ready
+            except OSError:  # src/ could not be read, or its copy not written (a full disk): `upload` goes
                 raise _Fallback(FALLBACK, CLIENT_IO) from None
             self._begin("source-put")
             return self.grant.source_put(op, contents, interrupt=self.interrupt)

@@ -283,7 +283,7 @@ by hand is recorded as such, with why.
    - The snapshot: a directory with what the runs put there, `.progon-run/history.bundle` (`git bundle create`), a
      mutation kind's `.progon-run/state/`, `.progon-run/baseline.patch`, the folders of several `[[source]]`, a name
      and a link text that are not UTF-8, links, empty directories and owner execute bits. From a checkout,
-     `sources.prepare` (`client/progon/sources.py`) writes its archive and its manifest in one pass.
+     `sources.prepare` (`client/progon/sources.py`) makes its manifest and `archive.pack` its archive.
    - Two grants on the VM's staging root, with `acquire` of progon-server (protocol §3) and two request keys. Grant A
      takes the archive with `upload`. Grant B takes the manifest with `source-ask`, then with `source-put` the
      contents its `need` names (a store warmed by an earlier `upload` of the same tree, so the way is taken).

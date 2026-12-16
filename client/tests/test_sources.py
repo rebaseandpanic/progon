@@ -1,6 +1,6 @@
-"""How the sources go up (progon.sources): the archive and the manifest of one pass over src/, the choice of the way,
-the exchange of `source-ask` and `source-put` with its fallbacks to `upload`, the activation deadline the client
-keeps, and the run's record of the way (protocol §3 "Source store operations")."""
+"""How the sources go up (progon.sources): the manifest of one pass over src/, the choice of the way, the exchange of
+`source-ask` and `source-put` with its fallbacks to `upload` (the archive packed only then), the activation deadline
+the client keeps, and the run's record of the way (protocol §3 "Source store operations")."""
 
 import gzip
 import hashlib
@@ -23,7 +23,6 @@ ROOT = "/srv/progon"
 REQUEST = {"owner": "agent", "request_key": "run-1", "project": "demo", "task": "progon unit run-1",
            "cpu": 2, "memory_mib": 2048, "disk_mib": 4096}
 MTIME = 1700000000
-GZIP_MTIME = 1700000500
 SSH_DOWN = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out")
 UNREADABLE = (0, b"not a reply", b"")
 TIMEOUT = "timeout"
@@ -140,17 +139,14 @@ class Case(unittest.TestCase):
 
 
 class PrepareTest(Case):
-    """The manifest and the archive of one pass over src/."""
+    """The manifest of one pass over src/."""
 
     def prepared(self):
         make_tree(str(self.tmp / "src"))
-        output = io.BytesIO()
-        with mock.patch.object(gzip, "time", types.SimpleNamespace(time=lambda: GZIP_MTIME)):
-            prepared = sources.prepare(self.tmp / "src", output)
-        return prepared, output.getvalue()
+        return sources.prepare(self.tmp / "src")
 
     def test_the_manifest_lists_each_member_as_the_archive_holds_it(self):
-        prepared, _ = self.prepared()
+        prepared = self.prepared()
         document = json.loads(gzip.decompress(prepared.manifest))
         self.assertEqual(document["format"], 1)
 
@@ -176,42 +172,18 @@ class PrepareTest(Case):
         ])
         self.assertEqual(prepared.files, 9)
 
-    def test_the_archive_holds_the_members_pack_wrote_with_their_metadata(self):
-        _, data = self.prepared()
-        self.assertEqual(data[:4], b"\x1f\x8b\x08\x00")  # gzip, deflate, no file name
-        self.assertEqual(int.from_bytes(data[4:8], "little"), GZIP_MTIME)
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
-            members = [(m.name, m.type, m.mode, m.uid, m.gid, m.uname, m.gname, m.mtime, m.linkname,
-                        tar.extractfile(m).read() if m.isfile() else None) for m in tar]
-        d, f, l = tarfile.DIRTYPE, tarfile.REGTYPE, tarfile.SYMTYPE
-        self.assertEqual(members, [
-            (".progon-run", d, 0o755, 0, 0, "", "", MTIME, "", None),
-            (".progon-run/history.bundle", f, 0o644, 0, 0, "", "", MTIME, "", b"# v2 git bundle\n"),
-            (".progon-run/runner.sh", f, 0o700, 0, 0, "", "", MTIME, "", b"#!/bin/sh\n# runner\n"),
-            (".progon-run/since.patch", f, 0o644, 0, 0, "", "", MTIME, "", b"--- a/a.txt\n+++ b/a.txt\n"),
-            (".progon-run/state", d, 0o700, 0, 0, "", "", MTIME, "", None),
-            (".progon-run/state/mutants.json", f, 0o600, 0, 0, "", "", MTIME, "", b"{}\n"),
-            ("a.txt", f, 0o644, 0, 0, "", "", MTIME, "", b"alpha\n"),
-            ("bin", d, 0o755, 0, 0, "", "", MTIME, "", None),
-            ("bin/run.sh", f, 0o755, 0, 0, "", "", MTIME, "", b"#!/bin/sh\necho run\n"),
-            (os.fsdecode(b"caf\xe9.txt"), f, 0o600, 0, 0, "", "", MTIME, "", b"cafe\n"),
-            ("empty", d, 0o700, 0, 0, "", "", MTIME, "", None),
-            ("lib", d, 0o755, 0, 0, "", "", MTIME, "", None),
-            ("lib/copy.py", f, 0o644, 0, 0, "", "", MTIME, "", b"x = 1\n"),
-            ("lib/util.py", f, 0o640, 0, 0, "", "", MTIME, "", b"x = 1\n"),
-            ("link", l, 0o777, 0, 0, "", "", MTIME, "a.txt", None),
-            ("link-to-cafe", l, 0o777, 0, 0, "", "", MTIME, os.fsdecode(b"caf\xe9.txt"), None),
-        ])
+    def test_a_file_shorter_than_its_member_is_refused_as_pack_refuses_it(self):
+        make_tree(str(self.tmp / "src"))
+        real = archive.entries
 
-    def test_the_archive_is_byte_for_byte_the_one_pack_writes(self):
-        # Agreement with archive.pack as it is now, nothing more: both walk archive.entries, so a change there moves
-        # both. What an older server takes is held by the literal members above and the literal upload body of the
-        # run tests.
-        _, data = self.prepared()
-        packed = io.BytesIO()
-        with mock.patch.object(gzip, "time", types.SimpleNamespace(time=lambda: GZIP_MTIME)):
-            archive.pack(self.tmp / "src", packed)
-        self.assertEqual(data, packed.getvalue())
+        def grown(src):  # the member says one byte more than the file holds when it is read
+            for info, source in real(src):
+                if info.name == "a.txt":
+                    info.size += 1
+                yield info, source
+        with mock.patch.object(archive, "entries", grown), self.assertRaises(archive.ArchiveError) as caught:
+            sources.prepare(self.tmp / "src")
+        self.assertIn("a.txt", str(caught.exception))
 
 
 class ExecuteBitTest(Case):
@@ -223,8 +195,7 @@ class ExecuteBitTest(Case):
         for name, mode in (("others-x", 0o605), ("group-x", 0o610), ("owner-x", 0o700), ("all-x", 0o755)):
             (src / name).write_bytes(name.encode())
             (src / name).chmod(mode)
-        with tempfile.TemporaryFile(dir=self.tmp) as tar:
-            prepared = sources.prepare(src, tar)
+        prepared = sources.prepare(src)
         entries = json.loads(gzip.decompress(prepared.manifest))["entries"]
         self.assertEqual({entry["p"]: entry["x"] for entry in entries if entry["t"] == "f"},
                          {"others-x": False, "group-x": False, "owner-x": True, "all-x": True})
@@ -250,6 +221,17 @@ class ChooseTest(unittest.TestCase):
 
 
 FILES = {"a.txt": b"alpha\n", "b.txt": b"beta\n", "c.txt": b"alpha\n", "d/e.txt": b"echo\n"}
+
+
+def members(source):
+    """[(name, type, bytes or None)] of an archive (a binary file) or, packed by archive.pack, of a tree (a path)."""
+    if isinstance(source, Path):
+        packed = io.BytesIO()
+        archive.pack(source, packed)
+        packed.seek(0)
+        source = packed
+    with tarfile.open(fileobj=source, mode="r:gz") as tar:
+        return [(m.name, m.type, tar.extractfile(m).read() if m.isfile() else None) for m in tar]
 FEATURES = ["token_stdin", "source_store"]
 
 
@@ -277,24 +259,29 @@ class ExchangeCase(Case):
         return srv.acquire(REQUEST)
 
     def send(self, grant, env=None, between=None, interrupt=None):
-        """(record, the archive's bytes) of one sending."""
-        tar = tempfile.TemporaryFile(dir=self.run_dir)
-        self.addCleanup(tar.close)
-        prepared = sources.prepare(self.src, tar)
-        data = prepared.archive.read()
-        prepared.archive.seek(0)
+        """(record, the members of src/ as `upload` is to send them) of one sending; src/ is not changed after
+        `between`."""
+        prepared = sources.prepare(self.src)
         if between is not None:
             between()
-        return sources.send(grant, prepared, self.run_dir, interrupt=interrupt,
-                            env={} if env is None else env), data
+        with mock.patch.object(sources.archive, "pack", wraps=archive.pack) as self.pack:
+            record = sources.send(grant, prepared, self.run_dir, interrupt=interrupt, env={} if env is None else env)
+        return record, members(self.src)
 
     def recorded(self):
         return store.read_state(self.run_dir).get("upload")
 
-    def assert_uploaded(self, data):
-        """`upload` went once, with the archive prepare wrote."""
+    def assert_uploaded(self, expected):
+        """`upload` went once, with the archive of src/ packed for it."""
         self.assertEqual(self.transport.commands().count("upload"), 1)
-        self.assertEqual(self.transport.data("upload"), b"tok\n" + data)
+        token, body = self.transport.data("upload").split(b"\n", 1)
+        self.assertEqual(token, b"tok")
+        self.assertEqual(members(io.BytesIO(body)), expected)
+        self.assertEqual(self.pack.call_count, 1)
+
+    def assert_not_packed(self):
+        """No archive was packed: the store served the run."""
+        self.pack.assert_not_called()
 
 
 class ExchangeTest(ExchangeCase):
@@ -313,13 +300,12 @@ class ExchangeTest(ExchangeCase):
         expected = {"via": "source_store", "manifest_files": 4, "sent_files": 2, "sent_bytes": 11}
         self.assertEqual(record, expected)
         self.assertEqual(self.recorded(), expected)
+        self.assert_not_packed()
 
     def test_the_manifest_goes_on_stdin_after_the_token(self):
         grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),
                             "source-put": activation(files=4, bytes=21, sent_files=0, sent_bytes=0)})
-        tar = tempfile.TemporaryFile(dir=self.run_dir)
-        self.addCleanup(tar.close)
-        prepared = sources.prepare(self.src, tar)
+        prepared = sources.prepare(self.src)
         sources.send(grant, prepared, self.run_dir, env={})
         self.assertEqual(self.transport.data("source-ask"), b"tok\n" + prepared.manifest)
 
@@ -330,6 +316,7 @@ class ExchangeTest(ExchangeCase):
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
         self.assertEqual(put_members(self.transport.data("source-put"))[2], [])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 0, "sent_bytes": 0})
+        self.assert_not_packed()
 
     def test_a_tree_published_already_needs_no_put(self):
         grant = self.grant({"source-ask": activation(action="published", files=4, bytes=21, sent_files=1,
@@ -337,6 +324,7 @@ class ExchangeTest(ExchangeCase):
         record, _ = self.send(grant)
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 5})
+        self.assert_not_packed()
 
     def test_without_the_feature_or_with_the_switch_only_upload_goes(self):
         for label, features, env, reason in (("no feature", ["token_stdin"], {}, "no_feature"),
@@ -652,13 +640,23 @@ class LocalFile:
         self.close()
 
 
+def first_then_real(factory):
+    """A stand-in for TemporaryFile whose first call is `factory`'s (the contents of the `source-put`) and every later
+    one the real file (the archive of `upload`)."""
+    real, calls = tempfile.TemporaryFile, []
+
+    def make(**kwargs):
+        calls.append(kwargs)
+        return factory(**kwargs) if len(calls) == 1 else real(**kwargs)
+    return make
+
+
 class LocalFailureTest(ExchangeCase):
-    """A local failure while the contents of a `source-put` are put together: the archive is ready, so one `upload`
-    of it on the same grant, recorded `client_io`; closing the file loses no answer."""
+    """A local failure while the contents of a `source-put` are put together: one `upload` of the archive on the same
+    grant, recorded `client_io`; closing the file loses no answer."""
 
     def send_with(self, grant, factory):
-        """`send` with `factory` in place of TemporaryFile from after the archive is prepared until the send ends
-        (tempfile is one module: the test's own archive is made by the real one)."""
+        """`send` with `factory` in place of TemporaryFile from after the manifest is prepared until the send ends."""
         patcher = mock.patch.object(sources.tempfile, "TemporaryFile", factory)
         try:
             return self.send(grant, between=patcher.start)
@@ -667,9 +665,12 @@ class LocalFailureTest(ExchangeCase):
 
     def test_a_temporary_file_that_cannot_be_made_or_written_ends_in_upload(self):
         real = tempfile.TemporaryFile
-        cases = [("made", mock.Mock(side_effect=OSError(28, "No space left on device"))),
-                 ("flushed", lambda **kwargs: LocalFile(real(**kwargs), "flush")),
-                 ("read back", lambda **kwargs: LocalFile(real(**kwargs), "seek"))]
+
+        def unmade(**kwargs):
+            raise OSError(28, "No space left on device")
+        cases = [("made", first_then_real(unmade)),
+                 ("flushed", first_then_real(lambda **kwargs: LocalFile(real(**kwargs), "flush"))),
+                 ("read back", first_then_real(lambda **kwargs: LocalFile(real(**kwargs), "seek")))]
         for label, factory in cases:
             with self.subTest(label):
                 grant = self.grant({"source-ask": NEED_ALPHA, "source-put": PUT_DONE})
