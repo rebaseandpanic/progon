@@ -62,6 +62,7 @@ RECLAIM_WAIT_SECONDS = 30
 RESULTS_ROOM_PAUSE = 30
 RESULTS_ROOM_GROWTH = 1024 * 1024
 RESULTS_ROOM_RETRY = 300  # results waiting for room are fetched again at least this often, grown or not
+RESULTS_LAST_FETCH = 120  # the last fetch of results waiting for room starts this long before the lease's end
 LEASE_MARGIN_SECONDS = 60
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -1229,6 +1230,11 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
             outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
             return
         except server.ServerError as exc:
+            if waited is not None:  # a fetch after a wait that failed otherwise: the wait is still the story
+                outcome["results_no_space"] = lost
+                outcome["error"] = outcome["error"] or _error("collection", "%s; then the fetch failed: %s" % (
+                    _gave_up(lost, waited, clock), _server_error("collection", exc)["reason"]))
+                return
             outcome["error"] = outcome["error"] or _server_error("collection", exc)
             return
         except archive.ArchiveError as exc:
@@ -1239,7 +1245,7 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 raise
             lost = "results: %s" % retention.no_space_text(run_dir)
             floor = _free(run_dir)
-            if until is None or interrupted() or clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+            if until is None or interrupted() or clock.monotonic() >= until - RESULTS_LAST_FETCH:
                 outcome["results_no_space"] = lost
                 outcome["error"] = outcome["error"] or _error(
                     "collection", lost if waited is None else _gave_up(lost, waited, clock))
@@ -1288,12 +1294,13 @@ def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started
     """Wait until the results are worth fetching again: the free space on the run's disk has grown by
     RESULTS_ROOM_GROWTH past `floor` (what was free when the last attempt failed; unknown: at the next look), or
     RESULTS_ROOM_RETRY has passed (room freed before `floor` was taken, or a little room that is enough), or the
-    lease's end (`until`) is a pause away: one last fetch. False on a cancel."""
+    lease's end (`until`) is RESULTS_LAST_FETCH away: one last fetch, with that long to fetch. False on a cancel."""
     since = clock.monotonic()
+    last = until - RESULTS_LAST_FETCH
     while True:
         if interrupted():
             return False
-        if clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+        if clock.monotonic() >= last:
             return True  # the last fetch before the lease ends; its failure gives them up
         free = _free(run_dir)
         text = _room_text(run_dir, plan, free, need, until, clock)
@@ -1301,7 +1308,7 @@ def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started
         _waiting_state(run_dir, text, writes)
         printer.heartbeat(int(clock.monotonic() - started))
         try:
-            server.pause(RESULTS_ROOM_PAUSE, interrupted, clock)
+            server.pause(max(1, min(RESULTS_ROOM_PAUSE, int(last - clock.monotonic()))), interrupted, clock)
         except server.Interrupted:
             return False
         free = _free(run_dir)

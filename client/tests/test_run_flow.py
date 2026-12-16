@@ -4268,12 +4268,14 @@ class ClientDiskFullTest(RunFlowCase):
 
     def test_results_whose_disk_stays_full_are_given_up_at_the_grant_s_lease(self):
         fake = FakeServer(self.clock, self.replies())
-        released = []
+        released, fetched = [], []
         real_run = fake.run
 
         def run(host, argv, **kwargs):
             if argv[2] == "release":
                 released.append(self.clock.now)
+            if argv[2] == "results":
+                fetched.append((self.clock.now, kwargs.get("timeout")))
             return real_run(host, argv, **kwargs)
         fake.run = run
         with mock.patch.object(orchestrate.archive, "unpack", side_effect=NO_SPACE), \
@@ -4281,16 +4283,45 @@ class ClientDiskFullTest(RunFlowCase):
             started = self.clock.now
             code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        # the free space never grew: fetched again only every RESULTS_ROOM_RETRY, and once more as the lease ends
+        # the free space never grew: fetched again only every RESULTS_ROOM_RETRY, and once more RESULTS_LAST_FETCH
+        # before the lease ends, with that long to fetch
         until = 660 - orchestrate.LEASE_MARGIN_SECONDS
-        self.assertEqual(fake.commands().count("results"), 2 + until // orchestrate.RESULTS_ROOM_RETRY - 1)
+        times = [when - started for when, _ in fetched]
+        self.assertGreaterEqual(len(times), 3, times)
+        for earlier, later in zip(times[1:], times[2:-1]):
+            self.assertAlmostEqual(later - earlier, orchestrate.RESULTS_ROOM_RETRY, delta=orchestrate.RESULTS_ROOM_PAUSE)
+        last = until - orchestrate.RESULTS_LAST_FETCH
+        self.assertGreaterEqual(times[-1], last - 1, times)
+        self.assertLess(times[-1], last + orchestrate.RESULTS_ROOM_PAUSE, times)
+        self.assertGreaterEqual(fetched[-1][1], orchestrate.RESULTS_LAST_FETCH - orchestrate.RESULTS_ROOM_PAUSE)
         failed = self.failed(report)
         self.assertEqual(failed["name"], "collection")
         self.assertRegex(failed["reason"], r"^results: no space left on the disk of ")
         self.assertIn("; waited ", failed["reason"])
-        # held until the lease (660 s from the start the VM answered) less its margin, within one look at the disk
-        self.assertGreater(released[0] - started, until - orchestrate.RESULTS_ROOM_PAUSE)
+        # held up to the last fetch before the lease (660 s from the start the VM answered) less its margin
+        self.assertGreaterEqual(released[0] - started, times[-1])
         self.assertLessEqual(released[0] - started, until)
+
+    def test_a_fetch_after_a_wait_that_fails_otherwise_still_says_the_wait(self):
+        fake = FakeServer(self.clock, self.replies())
+        real_run = fake.run
+        calls = []
+
+        def run(host, argv, **kwargs):
+            if argv[2] == "results":
+                calls.append(kwargs)
+                if len(calls) == 2:
+                    raise orchestrate.server.ServerError("vm", "results", "transport", "the results call timed out")
+            return real_run(host, argv, **kwargs)
+        fake.run = run
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=NO_SPACE), \
+                mock.patch.object(orchestrate.retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024] * 10):
+            code, report = self.run_with(fake)
+        self.assertNotEqual(code, EXIT_GREEN)
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "collection")
+        self.assertRegex(failed["reason"], r"^results: no space left on the disk of .*; waited .*; then the fetch "
+                                           r"failed: ")
 
     def test_a_cancel_while_the_results_wait_for_room_ends_the_wait(self):
         fake = FakeServer(self.clock, self.replies())
