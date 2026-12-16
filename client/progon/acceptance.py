@@ -260,7 +260,7 @@ def contexts(decision):
     A run made with a profile outside the repository it snapshotted is read as a run of that repository's profile
     (registry.owned): its registry is the repository's, and its mutants match the entries of the repository's runs."""
     from . import registry  # local import: registry reads this module
-    found, seen = {}, {}
+    found, seen, memo = {}, {}, {}
     for _, run_dir in decision.parts:
         plan_path = run_dir / "plan.json"
         plan = store.read_json(plan_path) if plan_path.is_file() else {}
@@ -270,7 +270,7 @@ def contexts(decision):
             continue
         key = json.dumps(context, sort_keys=True)  # the parts of a group share one: its owner is asked once
         if key not in seen:
-            seen[key] = registry.owned(context)
+            seen[key] = registry.owned(context, memo)
         found[run_dir] = seen[key]
     return found
 
@@ -500,10 +500,13 @@ def _files_of(report):
 Evidence = namedtuple("Evidence", "id finished measured files unreadable")
 
 
-def _part_evidence(run_dir, status):
+def _part_evidence(run_dir, status, memo=None):
     """(measured, files, unreadable) of one run of a counted run or group, `status` its _history_status: a finished
     one with its plan's context is read mutant by mutant; one whose state is broken, or whose plan cannot be read, only
-    tells the files of its report; a report missing or unreadable tells nothing that can be read."""
+    tells the files of its report; a report missing or unreadable tells nothing that can be read. The context is read
+    as `contexts` reads it (registry.owned; `memo` its answers over many runs), so a run of a temporary profile has the
+    digests the same mutants have in the runs of the repository's profile."""
+    from . import registry  # local import: registry reads this module
     report_state, report = _report_state(run_dir)
     if report_state != "ok":
         return [], set(), True
@@ -516,6 +519,7 @@ def _part_evidence(run_dir, status):
     except (OSError, ValueError):
         return [], _files_of(report), False
     mutants = model.outcomes((report.get("mutation") or {}).get("mutants") or [])
+    context = registry.owned(context, memo)
     return [(mutant, digest(mutant, context, origins)) for mutant in mutants], set(), False
 
 
@@ -530,7 +534,7 @@ def _parts_of_groups(groups_dir):
     return found
 
 
-def _run_evidence(run_dir, parts_of_groups, want=None, since=None):
+def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
     """(project, kind, Evidence) of a run that is no part of a group, or None when it is not one of the history: not
     of `want` (project, kind) when given, not finished in a second after `since` when given, or not counted at all.
 
@@ -558,11 +562,11 @@ def _run_evidence(run_dir, parts_of_groups, want=None, since=None):
         return None
     if status == BROKEN and _report_state(run_dir)[0] == "missing":
         return None
-    measured, files, unreadable = _part_evidence(run_dir, status)
+    measured, files, unreadable = _part_evidence(run_dir, status, memo)
     return project, kind, Evidence(run_dir.name, finished, measured, files, unreadable)
 
 
-def _group_evidence(directory, runs_dir, want=None, since=None):
+def _group_evidence(directory, runs_dir, want=None, since=None, memo=None):
     """(project, kind, Evidence) of a group whose parts are all finished (when its last part finished), or None: not
     of `want`, not finished after `since` (each when given), a group.json that cannot be read (not known to be of
     any project and kind), or a part not finished. A part without a readable report leaves the rest read."""
@@ -587,7 +591,7 @@ def _group_evidence(directory, runs_dir, want=None, since=None):
         return None
     measured, files, unreadable = [], set(), False
     for run_dir, status, _ in statuses:
-        found, its_files, its_unreadable = _part_evidence(run_dir, status)
+        found, its_files, its_unreadable = _part_evidence(run_dir, status, memo)
         measured += found
         files |= its_files
         unreadable = unreadable or its_unreadable
@@ -601,16 +605,17 @@ def _evidence(config, project, kind, since, skip):
     while it was read is left out: the cleanup kept its evidence before (kept_evidence, read after this)."""
     runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
     parts_of_groups = _parts_of_groups(groups_dir)
+    memo = {}  # registry.owned's working trees, asked once for all the runs
     for run_dir in sorted(runs_dir.iterdir()) if runs_dir.is_dir() else ():
         if run_dir in skip or not run_dir.is_dir():
             continue
-        found = _run_evidence(run_dir, parts_of_groups, (project, kind), since)
+        found = _run_evidence(run_dir, parts_of_groups, (project, kind), since, memo)
         if found is not None and run_dir.is_dir():
             yield found[2]
     for directory in sorted(groups_dir.iterdir()) if groups_dir.is_dir() else ():
         if directory in skip:
             continue
-        found = _group_evidence(directory, runs_dir, (project, kind), since)
+        found = _group_evidence(directory, runs_dir, (project, kind), since, memo)
         if found is not None and (directory / group_module.GROUP_FILE).is_file():
             yield found[2]
 

@@ -1660,9 +1660,9 @@ def _accept_args(args):
 
 
 def _accept_registry(decision, cwd):
-    """(profile file, project, registry path, the registry's entries, problems) of the run's context: the registry is
-    the one beside the profile registry.owner names (the run's own, or for a profile outside the repository the run
-    snapshotted, that repository's), written only inside the repository of `cwd`."""
+    """(profile file, project, registry path, the registry's entries, problems, owned) of the run's context: the
+    registry is the one beside the profile registry.owner names (the run's own, or for a profile outside the repository
+    the run snapshotted, that repository's: `owned`), written only inside the repository of `cwd`."""
     from . import acceptance, registry
     problems = []
     found = acceptance.contexts(decision)
@@ -1672,40 +1672,41 @@ def _accept_registry(decision, cwd):
     if lacking:
         problems.append(("run", NO_CONTEXT, "%s recorded no context of its run (a client before accepting): its "
                                             "survivors cannot be accepted" % ", ".join(lacking)))
-        return None, None, None, {}, problems
+        return None, None, None, {}, problems, False
     owners = sorted({(context["profile"], context["project"]) for context in found.values()})
     if len(owners) != 1:
         problems.append(("run", NO_CONTEXT, "the parts name different profiles: %s"
                          % ", ".join("%s (%s)" % owner for owner in owners)))
-        return None, None, None, {}, problems
+        return None, None, None, {}, problems, False
     profile_file, project = owners[0]
     problem = registry.project_problem(project)
     if problem:
         problems.append(("run", NO_CONTEXT, "the run's context: %s" % problem))
-        return None, None, None, {}, problems
+        return None, None, None, {}, problems, False
     first = next(iter(found.values()))
     own, why = registry.owner(first)
     if own is None:
         problems.append(("profile", OUTSIDE_REPOSITORY, "%s: its registry cannot be told; run the kind again from the "
                                                         "repository and accept from that run" % why))
-        return profile_file, project, None, {}, problems
+        return profile_file, project, None, {}, problems, False
     path = registry.path(own, project)
-    if "profile_used" not in first and not os.path.isfile(profile_file):
+    owned = "profile_used" in first
+    if not owned and not os.path.isfile(profile_file):
         # the run's own profile holds its registry; a temporary one outside the repository (acceptance.contexts read
         # the run as one of the repository's profile) may be gone
         problems.append(("profile", NO_PROFILE, "the run's profile %s is not there" % profile_file))
-        return profile_file, project, path, {}, problems
+        return profile_file, project, path, {}, problems, owned
     profile_file = own
     try:
         path = registry.boundary(profile_file, project, cwd)[2]
     except registry.RegistryError as exc:
         problems.append(("profile", OUTSIDE_REPOSITORY, str(exc)))
-        return profile_file, project, path, {}, problems
+        return profile_file, project, path, {}, problems, owned
     status, entries = registry.load(path)
     if status not in registry.USABLE:
         problems.append(("registry", REGISTRY_UNUSABLE, "%s is %s: it is not written over; repair or remove it"
                          % (path, status)))
-    return profile_file, project, path, {entry["id"]: entry for entry in entries}, problems
+    return profile_file, project, path, {entry["id"]: entry for entry in entries}, problems, owned
 
 
 def _accept_candidates(decision, observed):
@@ -1743,9 +1744,9 @@ def cmd_accept(config, args, cwd=None):
     if not finished:
         raise AcceptRefused([("run", NOT_FINISHED, "%s: decisions are taken only on a finished run" % why)],
                             drop=drop)
-    profile_file, project, path, held, problems = _accept_registry(decision, cwd)
+    profile_file, project, path, held, problems, owned = _accept_registry(decision, cwd)
     if drop:
-        return _accept_drop(decision, observed, handles, profile_file, project, path, held, problems, cwd)
+        return _accept_drop(decision, observed, handles, profile_file, project, path, held, problems, cwd, owned)
     if reason is None or not reason.strip():
         problems.append(("--reason", NO_REASON, "why the mutant cannot or need not be killed, for whoever reads "
                                                 "the registry"))
@@ -1787,7 +1788,7 @@ def cmd_accept(config, args, cwd=None):
     if problems:
         raise AcceptRefused(problems, path)
     try:
-        written = registry.apply(profile_file, project, add=[entry for _, entry in entries], cwd=cwd)
+        written = registry.apply(profile_file, project, add=[entry for _, entry in entries], cwd=cwd, owned=owned)
     except registry.RegistryError as exc:
         arguments = {}
         for handle, entry in entries:
@@ -1826,7 +1827,7 @@ def _drop_target(target, candidates, counts, held, path, decision):
     return entry_id
 
 
-def _accept_drop(decision, observed, targets, profile_file, project, path, held, problems, cwd):
+def _accept_drop(decision, observed, targets, profile_file, project, path, held, problems, cwd, owned=False):
     """`accept <run> --drop <handle|entry id>...`: a handle names the entry of its mutant's fingerprint (in the run, a
     part's in its group), an entry id the registry's entry; each entry is named once. Only when no argument is refused
     are the entries dropped, in one `registry.apply`, which checks again under its lock that each is there."""
@@ -1855,7 +1856,7 @@ def _accept_drop(decision, observed, targets, profile_file, project, path, held,
     if problems:
         raise AcceptRefused(problems, path, drop=True)
     try:
-        written = registry.apply(profile_file, project, drop=list(named), cwd=cwd)
+        written = registry.apply(profile_file, project, drop=list(named), cwd=cwd, owned=owned)
     except registry.RegistryError as exc:
         raise _registry_refusal(exc, path, named, drop=True) from None
     _emit("dropped %d entr%s of %s: %s" % (len(named), "y" if len(named) == 1 else "ies", decision.id,

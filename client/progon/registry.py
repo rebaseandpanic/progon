@@ -83,7 +83,7 @@ def path(profile_file, project):
 PROFILES = ".progon"  # where a repository keeps its own profiles, at its root (`progon help setup`)
 
 
-def owner(context):
+def owner(context, memo=None):
     """The profile beside which the registry of a run with `context` (its plan's run context) is:
     (profile file, None), or (None, why) when it cannot be told.
 
@@ -96,29 +96,42 @@ def owner(context):
     removed): (None, why)."""
     profile = context["profile"]
     profile_dir = os.path.dirname(os.path.realpath(profile))
+    if _tree_root(profile_dir, memo) is not None:
+        return profile, None  # in a working tree: the repository's own, or a workspace's over its repositories
     source = next((s for s in context.get("sources") or () if isinstance(s, dict) and isinstance(s.get("dest"), str)
                    and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
     if source is None or not isinstance(source.get("repo"), str):
         return profile, None
     tree = os.path.normpath(os.path.join(profile_dir, *PurePosixPath(source["repo"]).parts))
-    try:
-        root = repository_root(tree)
-    except (RegistryError, OSError):
-        if os.path.commonpath([profile_dir, tree]) == tree:
-            return profile, None  # the profile's own place, whatever became of the repository
+    if os.path.commonpath([profile_dir, tree]) == tree:
+        return profile, None  # the profile's own place in the tree it snapshotted, whatever became of that tree
+    root = _tree_root(tree, memo)
+    if root is None:
         return None, ("the run's profile %s is outside the repository it snapshotted (%s), which is no git working "
                       "tree now" % (profile, tree))
-    if os.path.commonpath([profile_dir, root]) == root:
-        return profile, None
-    try:
-        repository_root(profile_dir)
-        return profile, None  # a profile of another working tree (a workspace's over its repositories) keeps its own
-    except (RegistryError, OSError):
-        pass
     return os.path.join(root, PROFILES, context["project"] + ".toml"), None
 
 
-def owned(context):
+def outside_trees(directory):
+    """Whether `directory` is in no git working tree (where git cannot tell, as for a directory that is not there)."""
+    return _tree_root(os.path.realpath(os.fspath(directory)), None) is None
+
+
+def _tree_root(path, memo):
+    """repository_root(path), None outside a working tree (or where git cannot tell); `memo` (a dict, or None) keeps
+    the answers of one reading of many runs."""
+    if memo is not None and path in memo:
+        return memo[path]
+    try:
+        found = repository_root(path)
+    except (RegistryError, OSError):
+        found = None
+    if memo is not None:
+        memo[path] = found
+    return found
+
+
+def owned(context, memo=None):
     """`context` as the profile `owner` names sees the run: unchanged for a run of its own profile (or one whose owner
     cannot be told); for a profile outside the repository the run snapshotted, a copy with `profile` that repository's
     profile and each source's `repo` relative to that profile's directory, so its mutants have the fingerprints the
@@ -126,7 +139,7 @@ def owned(context):
     if not isinstance(context, dict) or not isinstance(context.get("profile"), str) \
             or not isinstance(context.get("project"), str) or project_problem(context["project"]):
         return context
-    own, _ = owner(context)
+    own, _ = owner(context, memo)
     if own is None or own == context["profile"]:
         return context
     used, base = os.path.dirname(os.path.realpath(context["profile"])), os.path.dirname(own)
@@ -312,9 +325,11 @@ def boundary(profile_file, project, cwd=None):
     return root, profile_dir, registry
 
 
-def apply(profile_file, project, add=(), drop=(), cwd=None):
+def apply(profile_file, project, add=(), drop=(), cwd=None, owned=False):
     """Merge `add` (entries) and `drop` (entry ids) into the registry of `project` next to `profile_file`, as one
     write under the registry directory's lock. Returns {"path": the registry's path, "written": whether it changed}.
+    `owned`: `profile_file` is the repository's profile `owner` named for a run of a temporary one, whose
+    `.progon/` at the repository's root is made when it is not there yet (a project run only by temporary profiles).
 
     An entry whose id is there with the same reason is a repeat and changes nothing; with another reason it is a
     RegistryError carrying the registry's entry. Dropping an id the registry does not hold (read under the lock) is
@@ -340,6 +355,11 @@ def apply(profile_file, project, add=(), drop=(), cwd=None):
         try:
             way = _Way(anchor, root, parts, registry, where)
             try:
+                if owned and parts == (PROFILES,):
+                    try:
+                        os.mkdir(PROFILES, 0o777, dir_fd=anchor)
+                    except FileExistsError:
+                        pass
                 parent = _walk(anchor, root, parts, where)
             except FileNotFoundError:
                 raise RegistryError("the profile's directory %s is not there" % profile_dir, code=NO_PROFILE) from None

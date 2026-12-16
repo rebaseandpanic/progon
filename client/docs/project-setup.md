@@ -445,7 +445,7 @@ classes over every survivor as before, then lists the new ones and those with no
 ones, and a known one only when the history marks it (killed or timed out by a later run, or `history
 unverifiable`). A broken earlier run or group is passed over in choosing the one compared with. Until every part of a split run is finished,
 nothing is hidden and one line names the part that is not. A run of a client before accepting, a registry that cannot be read and a profile that
-is gone hide nothing: a line before the counters says why, with the path.
+is gone (not a temporary one, whose registry is the repository's) hide nothing: a line before the counters says why, with the path.
 
 A handle names one mutant of the run: at least six hex digits of the sha256 of its part number (empty for a run
 that is no part of a group), a NUL byte and its id, longer where two mutants of the run or group (`Ignored` ones

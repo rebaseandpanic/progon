@@ -591,6 +591,22 @@ class RegistryOutOfTheSnapshotTest(unittest.TestCase):
                          ["a.py", "accepted/demo.json", CONFIG + "/accepted/demo.json"])
         self.assertEqual(excluded_files(sources), set())
 
+    def test_a_temporary_profile_in_no_working_tree_leaves_the_repository_s_registry_out(self):
+        # (progon-344) its registry is the repository's `.progon/accepted/`: never in its snapshot nor its diff
+        from progon.snapshot import excluded_files, snapshot_files
+        self.make_repo("plain", {"a.py": "a", "accepted/demo.json": "{}", ".progon/accepted/demo.json": "{}",
+                                 ".progon/demo.toml": "schema = 1\n"})
+        profile = self.directory / "tmp" / "demo.toml"
+        profile.parent.mkdir()
+        profile.write_text(REGISTRY_PROFILE % "../plain")
+        sources = self.sources(profile)
+        self.assertEqual(sorted(snapshot_files(sources)), [".progon/demo.toml", "a.py", "accepted/demo.json"])
+        self.assertEqual(excluded_files(sources), {".progon/accepted/demo.json"})
+        # a profile of another working tree keeps the repository's registry as a file like any other
+        git(self.directory / "tmp", "init", "-q")
+        sources = self.sources(profile)
+        self.assertIn(".progon/accepted/demo.json", snapshot_files(sources))
+
 
 if __name__ == "__main__":
     unittest.main()

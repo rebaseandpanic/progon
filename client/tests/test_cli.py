@@ -1829,6 +1829,41 @@ class TemporaryProfileTest(ShowSurvivedCase):
         lines = self.lines("demo-t", "--survived")
         self.assertEqual(lines[-3], "survived 3: to review 0 · accepted 3 · ambiguous 0 · nothing to review")
 
+    def test_a_later_kill_in_a_run_of_the_temporary_profile_shows_the_accepted_survivor_again(self):
+        # the history reads the temporary profile's run as the survivors view does: the kill disproves the entry
+        self.add_run("demo-r", [self.mutant(1)])
+        code, _, err = self.accept("demo-r", literal_handle(None, 1), "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        later = time.time() + 3600  # after the entry's date
+        self.finish_at(self.add_run("demo-k", [self.mutant(1, "Killed")], **self.temporary()), later)
+        self.finish_at(self.add_run("demo-b", [self.mutant(1)]), later + 60)
+        handle = literal_handle(None, 1)
+        self.assertEqual(self.line_of(self.lines("demo-b", "--survived"), handle),
+                         "  %s 3 Boundary [killed demo-k]" % handle)
+
+    def test_the_first_accept_in_a_repository_without_its_progon_directory_makes_it(self):
+        # a project run only by temporary profiles: no `.progon/` in its repository yet
+        bare = self.runs.root / "bare"
+        bare.mkdir()
+        subprocess.run(["git", "init", "-q", str(bare)], check=True)
+        self.add_run("demo-t", [self.mutant(1)], **self.temporary(repo_of=bare))
+        code, out, err = self.accept("demo-t", literal_handle(None, 1), "--reason", "equivalent", cwd=bare)
+        self.assertEqual((code, err), (0, ""))
+        written = bare / ".progon" / "accepted" / "demo.json"
+        self.assertIn("registry: %s" % written, out.splitlines())
+        self.assertEqual(len(json.loads(written.read_text())["entries"]), 1)
+        self.assertFalse((bare / ".progon" / "demo.toml").exists())  # no profile is made, only the registry's place
+
+    def test_a_profile_in_a_working_tree_keeps_its_registry_whatever_became_of_its_sources(self):
+        # a workspace's profile over a sibling checkout that is gone since: still the workspace's own registry
+        from progon import registry
+        gone = self.runs.root / "sibling"
+        sources = [dict(s, repo=Path(os.path.relpath(gone, self.profile.parent)).as_posix()) if s["index"] == 0 else s
+                   for s in self.context()["sources"]]
+        context = self.context(sources=sources)
+        self.assertEqual(registry.owner(context), (str(self.profile), None))
+        self.assertIs(registry.owned(context), context)
+
     def test_a_repository_that_is_no_git_working_tree_now_is_refused_with_the_fix(self):
         gone = self.runs.root / "gone"
         self.add_run("demo-g", [self.mutant(1)], **self.temporary(repo_of=gone))
@@ -3762,11 +3797,11 @@ class UnderTheLockTest(DropCase):
         from progon import registry
         real = registry.apply
 
-        def apply(profile, project, add=(), drop=(), cwd=None):
+        def apply(profile, project, add=(), drop=(), cwd=None, owned=False):
             other_add, other_drop = change["change"](list(add), list(drop))
-            real(profile, project, add=other_add, drop=other_drop, cwd=cwd)
+            real(profile, project, add=other_add, drop=other_drop, cwd=cwd, owned=owned)
             self.before = self.registry.read_bytes()
-            return real(profile, project, add=add, drop=drop, cwd=cwd)
+            return real(profile, project, add=add, drop=drop, cwd=cwd, owned=owned)
         return mock.patch.object(registry, "apply", apply)
 
     def test_an_accept_of_the_same_mutants_with_another_reason(self):

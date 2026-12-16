@@ -381,6 +381,10 @@ def load_profile(file, kind):
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
         source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
         reserved = reserved_paths(file.parent, source["repo"])
+        if dest == "." and _registry().outside_trees(file.parent):
+            # a temporary profile in no working tree: its registry is the repository's (registry.owner), never taken
+            found = _registry().reserved(source["repo"] / _registry().PROFILES, source["repo"])
+            reserved = sorted(set(reserved) | {found}) if found and "." not in reserved else reserved
         if reserved:
             source["reserved"] = reserved  # progon's own directories: never in a snapshot nor a diff
         sources.append(source)
@@ -567,3 +571,8 @@ def apply_overrides(profile, cpu=None, memory_mib=None, timeout_seconds=None, te
         fail("--memory-mib", "runner, fixtures and broker room (%s) exceed limits.max_memory_mib=%s"
              % (total_memory, profile.limits["max_memory_mib"]))
     return profile
+
+
+def _registry():
+    from . import registry  # local import: registry reads modules that read this one
+    return registry

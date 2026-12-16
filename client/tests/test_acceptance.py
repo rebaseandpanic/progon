@@ -1154,8 +1154,8 @@ class KeptEvidenceTest(HistoryCase):
         bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
         real = acceptance._part_evidence
 
-        def read_then_removed(run_dir, status):
-            real(run_dir, status)
+        def read_then_removed(run_dir, status, memo=None):
+            real(run_dir, status, memo)
             shutil.rmtree(run_dir)
             return [], set(), True  # what a read that lost the files meanwhile sees
 

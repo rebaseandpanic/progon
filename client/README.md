@@ -187,14 +187,15 @@ A run command also says on stderr, once per command, each agent session variable
    For a finished run or group (a part's id: the group's view of that part),
    `--survived` puts each mutant's handle first (the one
    `progon accept` takes), hides the survivors the registry beside the run's
-   profile accepts, marks `[ambiguous]` and the history's `[killed <run>]`,
+   profile accepts (for a temporary profile in no git working tree, the registry of the
+   repository the run snapshotted, `.progon/accepted/<project>.json`), marks `[ambiguous]` and the history's `[killed <run>]`,
    `[timeout <run>]`, `[history unverifiable]`, and ends with the counters
    `survived N: to review K · accepted A · ambiguous U[ · no coverage C]`
    (` · nothing to review` when K, U and C are 0), the stale entries when there
    are any, `A accepted — reasons: progon show <run> --accepted` and the command
    to accept one; `--all` lists the accepted ones too, each with its state. A run
    without a context, a registry that cannot be used or a profile that is gone
-   hides nothing and says why, with the path, before the counters. While the
+   (not a temporary one: its registry is the repository's) hides nothing and says why, with the path, before the counters. While the
    run or a part of the group is running, `lost` or `unknown`, the view is as
    before, unfiltered, and ends with one line saying accepted survivors are
    hidden once it is finished (in JSON, `warnings`).
@@ -310,7 +311,8 @@ same time; when it does not, one run with more workers (`--cpu`,
 
 **Accepted survivors.** `progon accept <run|group> <handle>... --reason TEXT` accepts survivors of a
 finished run (a group: every part `finished`; a part's id resolves handles in its group) into the registry beside
-the run's profile, `accepted/<project>.json`, written only inside the git repository of the working directory under
+the run's profile, `accepted/<project>.json` (a temporary profile in no git working tree: the registry of the
+repository the run snapshotted, `.progon/accepted/<project>.json`, its `.progon/` made when missing), written only inside the git repository of the working directory under
 the lock of its directory. It prints the registry's absolute path and the reminder to commit it. Every argument is
 checked first: any refused one refuses the command, the registry is left as it was, and each is named with its code
 ([docs/model.md](docs/model.md), "Accepting survivors"). `--drop <handle|entry id>...` drops entries the same

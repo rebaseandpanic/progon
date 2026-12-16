@@ -461,7 +461,8 @@ that no readable run marks killed or timed out.
 
 The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,
 in this order: the warnings about the registry (with its path: it cannot be read, is no registry or of an unknown
-format, or the run's profile is gone; nothing is hidden then), the counters `survived N: to review K · accepted A ·
+format, or the run's profile is gone, unless it was a temporary one read as the repository's: "Run context"; nothing
+is hidden then), the counters `survived N: to review K · accepted A ·
 ambiguous U[ · no coverage C][ · nothing to review]`, `S stale — progon show <run> --accepted` when S > 0, and the
 two hints `A accepted — reasons: progon show <run> --accepted` and `to accept a survivor: progon accept <run>
 <handle>... --reason "..."`. It lists no survivor. A run, or the group or part shown, whose mutations never ran
