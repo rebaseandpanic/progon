@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: a client's disk that is full for a while no longer ends a run on the VM and loses what it measured: while the run goes on, its progress lines and live records are dropped (counted in a warning) instead of ending it with `during the run: no space left ...`; results whose archive or unpacking finds the disk full stay on the VM, and the client keeps the grant and fetches them again once the free space grows, until the grant's lease or a cancel, saying so in the progress and in `progon status` (`waiting for room on the client's disk ...`). (progon-343)
+- Fixed: `progon accept` of a run made with a temporary profile outside any git working tree (`--profile /tmp/x.toml`) is no longer refused: the run belongs to the repository it snapshotted, so `accept` writes that repository's `.progon/accepted/<project>.json` and its entries match the runs of the repository's own profile and back (`show` hides them in both); a repository that is no working tree any more is refused with the fix named. (progon-344)
 
 ### 0.28.0 - 2026-12-16
 

@@ -679,14 +679,16 @@ class RunThroughTheCommandLineTest(ModeCase):
 
         first, plan, origins = finished_run()
         self.assertEqual(origins["lib/x/m.py"], [[2, "m.py"]])
-        form = acceptance.canonical(survivor, plan["context"], acceptance.origins_of(first))
+        # the profile is in no working tree: the run is one of the repository's profile (progon-344, registry.owned)
+        form = acceptance.canonical(survivor, registry.owned(plan["context"]), acceptance.origins_of(first))
         self.assertIsNotNone(form)
         digest = acceptance.digest_of(form)
         entry = {"id": acceptance.entry_id(digest), "digest": digest, "fingerprint": form,
                  "readable": {"file": "lib/x/m.py", "line": 1, "source": form["place"]["fragment"],
                               "replacement": form["place"]["replacement"], "mutator": "Boundary"},
                  "reason": "equivalent", "run": first.name, "date": "2020-01-01T00:00:00Z"}
-        target = Path(registry.path(self.profile, "demo"))
+        target = Path(registry.path(registry.owner(plan["context"])[0], "demo"))
+        self.assertEqual(target, self.repo / ".progon" / "accepted" / "demo.json")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(registry.dump([entry]))
         self.assertEqual(counters(first), "survived 1: to review 0 · accepted 1 · ambiguous 0 · nothing to review")

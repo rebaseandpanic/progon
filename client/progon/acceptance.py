@@ -255,13 +255,23 @@ def observed_parts(parts):
 
 
 def contexts(decision):
-    """{run directory: its plan's context, or None for a run without one (it is never matched nor accepted)}."""
-    found = {}
+    """{run directory: its plan's context, or None for a run without one (it is never matched nor accepted)}.
+
+    A run made with a profile outside the repository it snapshotted is read as a run of that repository's profile
+    (registry.owned): its registry is the repository's, and its mutants match the entries of the repository's runs."""
+    from . import registry  # local import: registry reads this module
+    found, seen = {}, {}
     for _, run_dir in decision.parts:
         plan_path = run_dir / "plan.json"
         plan = store.read_json(plan_path) if plan_path.is_file() else {}
         context = plan.get("context")
-        found[run_dir] = context if isinstance(context, dict) else None
+        if not isinstance(context, dict):
+            found[run_dir] = None
+            continue
+        key = json.dumps(context, sort_keys=True)  # the parts of a group share one: its owner is asked once
+        if key not in seen:
+            seen[key] = registry.owned(context)
+        found[run_dir] = seen[key]
     return found
 
 
@@ -891,7 +901,9 @@ def run_mutants(decision, reports, found=None):
 
 
 def _registry_of(found):
-    """(registry path or None, entries, warnings) of the registry beside the profile of the runs' contexts."""
+    """(registry path or None, entries, warnings) of the registry of the runs' contexts: beside the profile
+    registry.owner names (the run's own, or for a profile outside the repository the run snapshotted, that
+    repository's)."""
     from . import registry
     missing = [run_dir.name for run_dir, context in found.items() if context is None]
     if missing:
@@ -905,9 +917,12 @@ def _registry_of(found):
     if not isinstance(profile, str) or problem:
         return None, [], ["the run's context names no usable profile and project (%s): accepted survivors are not "
                           "hidden" % (problem or "no profile")]
-    if not Path(profile).is_file():
+    own, why = registry.owner(first)
+    if own is None:
+        return None, [], ["%s: accepted survivors are not hidden" % why]
+    if "profile_used" not in first and not Path(profile).is_file():
         return None, [], ["the run's profile %s is not there: accepted survivors are not hidden" % profile]
-    path = registry.path(profile, project)
+    path = registry.path(own, project)
     status, entries = registry.load(path)
     if status not in registry.USABLE:
         return path, [], ["the registry %s is %s: accepted survivors are not hidden; repair or remove it"

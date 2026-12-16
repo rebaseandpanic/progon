@@ -1784,6 +1784,70 @@ class ShowSurvivedAcceptTest(ShowSurvivedCase):
         self.assertEqual(after[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0")
 
 
+class TemporaryProfileTest(ShowSurvivedCase):
+    """(progon-344) A run made with a profile outside the repository it snapshotted (a temporary copy with other
+    limits, maybe removed since): its registry is the repository's `.progon/accepted/<project>.json`, and its mutants
+    match the entries of runs of the repository's own profile, either way."""
+
+    def temporary(self, repo_of=None):
+        """The context changes of a run made with `<root>/tmp/demo.toml` (not there) over the sources of the
+        repository's profile; `repo_of` replaces the tree of source 0."""
+        directory = self.runs.root / "tmp"
+        sources = []
+        for source in self.context()["sources"]:
+            tree = os.path.normpath(os.path.join(self.profile.parent, source["repo"]))
+            if repo_of is not None and source["index"] == 0:
+                tree = str(repo_of)
+            sources.append(dict(source, repo=Path(os.path.relpath(tree, directory)).as_posix()))
+        return {"profile": str(directory / "demo.toml"), "sources": sources}
+
+    def test_accept_writes_the_repository_s_registry_with_the_digest_of_the_repository_s_profile(self):
+        self.add_run("demo-t", [self.mutant(1), self.mutant(2)], **self.temporary())
+        code, out, err = self.accept("demo-t", literal_handle(None, 1), "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("registry: %s" % self.registry, out.splitlines())
+        ids = {entry["id"] for entry in self.entries()}
+        self.assertEqual(ids, {self.seed["id"], "r" + literal_digest(1).split(":")[1]})
+        self.assertFalse((self.runs.root / "tmp").exists())  # nothing written where the profile was
+
+    def test_an_entry_accepted_from_either_kind_of_run_hides_the_mutant_in_the_other(self):
+        self.add_run("demo-t", [self.mutant(1), self.mutant(99), self.mutant(2)], **self.temporary())
+        self.add_run("demo-r", [self.mutant(1), self.mutant(2)])
+        h = {n: literal_handle(None, n) for n in (1, 2, 99)}
+        # the repository's entry (the seed, mutant 99) is hidden in the temporary profile's run
+        lines = self.lines("demo-t", "--survived")
+        self.assertFalse([line for line in lines if h[99] in line], lines)
+        # accepted from the temporary profile's run: hidden in the run of the repository's profile
+        code, _, err = self.accept("demo-t", h[1], "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        lines = self.lines("demo-r", "--survived")
+        self.assertFalse([line for line in lines if h[1] in line], lines)
+        self.line_of(lines, h[2])
+        # accepted from the run of the repository's profile: hidden in the temporary profile's run
+        code, _, err = self.accept("demo-r", h[2], "--reason", "equivalent")
+        self.assertEqual((code, err), (0, ""))
+        lines = self.lines("demo-t", "--survived")
+        self.assertEqual(lines[-3], "survived 3: to review 0 · accepted 3 · ambiguous 0 · nothing to review")
+
+    def test_a_repository_that_is_no_git_working_tree_now_is_refused_with_the_fix(self):
+        gone = self.runs.root / "gone"
+        self.add_run("demo-g", [self.mutant(1)], **self.temporary(repo_of=gone))
+        err = self.refused(["demo-g", literal_handle(None, 1), "--reason", "x"], [("profile", "outside-repository")])
+        why = why_of(err, "profile")
+        self.assertIn(str(gone), why)
+        self.assertIn("run the kind again from the repository and accept from that run", why)
+
+    def test_from_another_repository_the_refusal_names_the_repository_s_profile(self):
+        other = self.runs.root / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.add_run("demo-t", [self.mutant(1)], **self.temporary())
+        err = self.refused(["demo-t", literal_handle(None, 1), "--reason", "x"], [("profile", "outside-repository")],
+                           cwd=other)
+        self.assertIn("the profile %s is not in the repository" % (self.repo / ".progon" / "demo.toml"),
+                      why_of(err, "profile"))
+
+
 class ShowAndAcceptOnePopulationTest(ShowSurvivedCase):
     """`show` and `accept` stand on one population, every mutant of the run Ignored included: the same handles and
     the same count of a fingerprint; only then is a status filtered."""

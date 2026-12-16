@@ -138,6 +138,9 @@ an `accepted/` elsewhere in the tree is a file like any other, and a link in its
 place is left out itself; a source whose `repo` is that directory or lies below it is left out whole. Nor is it
 among the inputs of `--since` (its changed
 files, targets and patch): a change of the registry alone is nothing to mutate.
+A run of a temporary profile in no git working tree (a copy with other limits) has the registry of the repository it
+snapshotted, `.progon/accepted/<project>.json` at its root, as a run of that repository's own profile does
+(`progon help setup`, "Accepting survivors").
 The history bundle (`git_history`) carries the committed history as it is, the
 registry's commits included. A
 symlink of a source is taken as a link, with its own text, when it points inside

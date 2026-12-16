@@ -391,6 +391,13 @@ profile as it is later. `plan.json` of the run has `context`:
 | `sources` | the profile's sources: `[{index, dest, repo, exclude}]`, `repo` relative to the profile's directory (never an absolute path or a URL) |
 | `group` | the split group's id for a part, else `null` |
 
+A run made with a profile in no git working tree (a temporary copy with other limits or arguments, maybe removed
+since) is read as a run of the profile `.progon/<project>.toml` at the root of the repository it snapshotted (its
+source with `dest` `.`), whether that file is there or not: its `profile` is that one and each `repo` is relative to
+its directory, so the run's mutants have the fingerprints the same mutants have in a run of the repository's profile,
+`accept` writes that repository's registry and `show` hides what it accepts. `plan.json` keeps what the run was made
+with. A profile inside the repository, or inside another working tree, is read as it is.
+
 `snapshot-files.json` in the run's directory is the snapshot's content: for each entry (a file or a link), by its path
 from the snapshot's root (POSIX, with its source's `dest`), the list of `[index of the source, name inside that
 source]` that put it there, in the order of copying; two items or more are a path a later source wrote over. The
@@ -414,8 +421,8 @@ handle, or `run`, `profile`, `registry` or `--reason` for what the whole command
 | `not-finished` | `run`: the run, or a part of the group, is running, lost or unknown, or finished without a readable report (missing or broken); each such one is named |
 | `no-context` | `run`: a run (or part) of a client that recorded no run context, parts with different profiles, or a context whose project is no file name (`/`, `.`, `..`, empty) |
 | `no-reason` | `--reason`: missing or blank |
-| `no-profile` | `profile`: the run's profile is not there |
-| `outside-repository` | `profile`: the profile is not in the git repository of the working directory |
+| `no-profile` | `profile`: the run's profile is not there (not for a temporary profile, read as the repository's: "Run context") |
+| `outside-repository` | `profile`: the profile is not in the git repository of the working directory; or a run of a temporary profile whose repository is no git working tree now (run the kind again from the repository and accept from that run) |
 | `registry-unusable` | `registry`: the registry cannot be read, is no registry, or is of an unknown format |
 | `registry-changed` | `registry`: the registry or its directory changed under the write, by something that does not take its lock; run again |
 

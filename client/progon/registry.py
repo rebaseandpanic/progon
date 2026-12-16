@@ -80,6 +80,65 @@ def path(profile_file, project):
     return os.path.join(os.path.dirname(os.fspath(profile_file)), DIRECTORY, project + ".json")
 
 
+PROFILES = ".progon"  # where a repository keeps its own profiles, at its root (`progon help setup`)
+
+
+def owner(context):
+    """The profile beside which the registry of a run with `context` (its plan's run context) is:
+    (profile file, None), or (None, why) when it cannot be told.
+
+    The registry belongs to the repository the run snapshotted (its source with `dest` "."), not to the place the
+    profile file came from. A profile inside that repository or inside another git working tree (a workspace's
+    profile over its repositories), or a run without such a source, keeps its own: the context's profile. A profile in
+    no working tree (a temporary copy with other limits or arguments, maybe removed since) has the repository's:
+    `.progon/<project>.toml` at its root, the profile whose registry a run of the repository's own profile reads,
+    whether that file is there or not. Outside, and the repository's directory is no git working tree now (moved,
+    removed): (None, why)."""
+    profile = context["profile"]
+    profile_dir = os.path.dirname(os.path.realpath(profile))
+    source = next((s for s in context.get("sources") or () if isinstance(s, dict) and isinstance(s.get("dest"), str)
+                   and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
+    if source is None or not isinstance(source.get("repo"), str):
+        return profile, None
+    tree = os.path.normpath(os.path.join(profile_dir, *PurePosixPath(source["repo"]).parts))
+    try:
+        root = repository_root(tree)
+    except (RegistryError, OSError):
+        if os.path.commonpath([profile_dir, tree]) == tree:
+            return profile, None  # the profile's own place, whatever became of the repository
+        return None, ("the run's profile %s is outside the repository it snapshotted (%s), which is no git working "
+                      "tree now" % (profile, tree))
+    if os.path.commonpath([profile_dir, root]) == root:
+        return profile, None
+    try:
+        repository_root(profile_dir)
+        return profile, None  # a profile of another working tree (a workspace's over its repositories) keeps its own
+    except (RegistryError, OSError):
+        pass
+    return os.path.join(root, PROFILES, context["project"] + ".toml"), None
+
+
+def owned(context):
+    """`context` as the profile `owner` names sees the run: unchanged for a run of its own profile (or one whose owner
+    cannot be told); for a profile outside the repository the run snapshotted, a copy with `profile` that repository's
+    profile and each source's `repo` relative to that profile's directory, so its mutants have the fingerprints the
+    same mutants have in a run of the repository's profile, and `profile_used` the profile the run was made with."""
+    if not isinstance(context, dict) or not isinstance(context.get("profile"), str) \
+            or not isinstance(context.get("project"), str) or project_problem(context["project"]):
+        return context
+    own, _ = owner(context)
+    if own is None or own == context["profile"]:
+        return context
+    used, base = os.path.dirname(os.path.realpath(context["profile"])), os.path.dirname(own)
+    sources = []
+    for source in context.get("sources") or ():
+        if isinstance(source, dict) and isinstance(source.get("repo"), str):
+            tree = os.path.normpath(os.path.join(used, *PurePosixPath(source["repo"]).parts))
+            source = dict(source, repo=PurePosixPath(*os.path.relpath(tree, base).split(os.sep)).as_posix())
+        sources.append(source)
+    return dict(context, profile=own, sources=sources, profile_used=context["profile"])
+
+
 def reserved(profile_dir, repo, name=DIRECTORY):
     """The literal path of the directory `name` next to the profile (the registry's by default) in the tree of the
     source `repo` (POSIX, relative to the tree): "." when the tree is that directory or lies below it (the whole source
@@ -248,7 +307,8 @@ def boundary(profile_file, project, cwd=None):
         raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))
     if os.path.commonpath([profile_dir, root]) != root:
         raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
-                            "is not written" % (profile_file, root, cwd, registry), code=OUTSIDE)
+                            "is not written; run progon accept from the repository of %s"
+                            % (profile_file, root, cwd, registry, profile_dir), code=OUTSIDE)
     return root, profile_dir, registry
 
 

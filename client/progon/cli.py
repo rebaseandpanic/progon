@@ -1661,7 +1661,8 @@ def _accept_args(args):
 
 def _accept_registry(decision, cwd):
     """(profile file, project, registry path, the registry's entries, problems) of the run's context: the registry is
-    the one beside the run's profile, written only inside the repository of `cwd`."""
+    the one beside the profile registry.owner names (the run's own, or for a profile outside the repository the run
+    snapshotted, that repository's), written only inside the repository of `cwd`."""
     from . import acceptance, registry
     problems = []
     found = acceptance.contexts(decision)
@@ -1682,10 +1683,19 @@ def _accept_registry(decision, cwd):
     if problem:
         problems.append(("run", NO_CONTEXT, "the run's context: %s" % problem))
         return None, None, None, {}, problems
-    path = registry.path(profile_file, project)
-    if not os.path.isfile(profile_file):
+    first = next(iter(found.values()))
+    own, why = registry.owner(first)
+    if own is None:
+        problems.append(("profile", OUTSIDE_REPOSITORY, "%s: its registry cannot be told; run the kind again from the "
+                                                        "repository and accept from that run" % why))
+        return profile_file, project, None, {}, problems
+    path = registry.path(own, project)
+    if "profile_used" not in first and not os.path.isfile(profile_file):
+        # the run's own profile holds its registry; a temporary one outside the repository (acceptance.contexts read
+        # the run as one of the repository's profile) may be gone
         problems.append(("profile", NO_PROFILE, "the run's profile %s is not there" % profile_file))
         return profile_file, project, path, {}, problems
+    profile_file = own
     try:
         path = registry.boundary(profile_file, project, cwd)[2]
     except registry.RegistryError as exc:
