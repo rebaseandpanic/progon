@@ -466,9 +466,10 @@ answer to `acquire`. A run there sends its sources in two calls instead of the w
 archive: `source-ask` with a manifest of the snapshot (each file's path, type, size,
 owner execute bit and sha256), then `source-put` with only the contents the store
 does not hold; the VM builds the run's tree from the store, the same tree `upload`
-would make. A VM that also names `source_publish` takes `source-ask --publish`: when
-its store holds every content, that one call builds and publishes the tree and no
-`source-put` follows. The manifest is made from the finished snapshot before the first call;
+would make. A VM that also names `source_publish` takes `source-ask --publish` with
+the runner script after the manifest (it names the run, so no store holds it yet):
+when its store holds every other content, that one call builds and publishes the
+tree and no `source-put` follows. The manifest is made from the finished snapshot before the first call;
 the archive is packed only when it goes up with `upload`, so a run the store serves
 never packs it.
 

@@ -991,12 +991,86 @@ class SlowPutTest(SourceOpsCase):
 
 
 class PublishTest(SourceOpsCase):
-    """`source-ask --publish` (the feature `source_publish`): an operation whose contents the store holds all is
-    published by the ask itself, as `source-put` with nothing to send publishes it."""
+    """`source-ask --publish` (the feature `source_publish`): the contents the client offers after the manifest are
+    received, and an operation that then lacks nothing is published by the ask itself, as `source-put` publishes
+    it."""
 
-    def publish(self, entries, grant=None):
-        return self.site.call("source-ask", *self.site.cred(grant or self.grant), "--publish",
-                              stdin=manifest(entries))
+    RUNNER = b"#!/bin/sh\n# run 2\n"
+
+    def publish(self, entries, offered=(), grant=None):
+        stdin = manifest(entries) + (contents_tar(offered) if offered else b"")
+        return self.site.call("source-ask", *self.site.cred(grant or self.grant), "--publish", stdin=stdin)
+
+    def second(self):
+        """BASE with a new runner script, the content a run cannot find in the store."""
+        return [(name, kind, self.RUNNER if name == ".progon-run/runner.sh" else payload)
+                for name, kind, payload in BASE]
+
+    def test_the_offered_runner_is_received_and_the_tree_published_with_the_ask_alone(self):
+        self.warm(BASE)
+        entries = self.second()
+        document = self.site.ok(self.publish(entries, [self.RUNNER]))
+        self.assertEqual((document["action"], document["sent_files"], document["sent_bytes"]),
+                         ("published", 1, len(self.RUNNER)))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        record = self.record()
+        self.assertEqual((record["uploaded"]["via"], record["uploaded"]["sent_files"]), ("source_store", 1))
+        self.assertEqual(self.stagings(), [])
+
+    def test_an_offered_content_the_store_holds_is_read_past(self):
+        self.warm(BASE)
+        main = b"print(1)\n"  # held since the warm grant
+        document = self.site.ok(self.publish(self.second(), [main, self.RUNNER]))
+        self.assertEqual((document["action"], document["sent_files"], document["sent_bytes"]),
+                         ("published", 1, len(self.RUNNER)))
+        again = self.site.ok(self.publish(BASE + [("more.txt", "file", main)], [main]))  # all held, one offered
+        self.assertEqual((again["action"], again["sent_files"]), ("published", 0))
+
+    def test_what_the_offer_leaves_lacking_is_asked_for_and_the_put_counts_both(self):
+        self.warm(BASE)
+        other = b"a new file\n"
+        entries = self.second() + [("new.txt", "file", other)]
+        answer = self.site.ok(self.publish(entries, [self.RUNNER]))
+        self.assertEqual((answer["action"], answer["need"], answer["need_bytes"]),
+                         ("need", [sha(other)], len(other)))
+        self.assertIsNone(self.record().get("uploaded"))
+        self.assertFalse(self.repo().exists())
+        put = self.site.ok(self.put(answer["op"], [other]))
+        self.assertEqual((put["sent_files"], put["sent_bytes"]), (2, len(self.RUNNER) + len(other)))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        self.assertEqual(self.record()["uploaded"]["sent_files"], 2)
+
+    def test_a_put_that_resends_an_offered_content_is_refused(self):
+        self.warm(BASE)
+        other = b"a new file\n"
+        answer = self.site.ok(self.publish(self.second() + [("new.txt", "file", other)], [self.RUNNER]))
+        code, document, _ = self.put(answer["op"], [other, self.RUNNER])
+        self.assertEqual((code, document["error"]["code"]), (4, "source_mismatch"), document)
+
+    def test_an_offer_outside_the_manifest_is_refused_and_nothing_published(self):
+        self.warm(BASE)
+        for label, offered in (("not in the manifest", [b"stranger\n"]),
+                               ("another size", [(sha(self.RUNNER), self.RUNNER + b"x")]),
+                               ("bytes that do not match", [(sha(self.RUNNER), b"#!/bin/sh\n# run 3\n")]),
+                               ("twice", [self.RUNNER, self.RUNNER])):  # last: the first copy is received
+            with self.subTest(label):
+                code, document, _ = self.publish(self.second(), offered)
+                self.assertEqual((code, document["error"]["code"]), (4, "source_mismatch"), document)
+                self.assertFalse(self.repo().exists())
+
+    def test_an_answer_without_an_operation_reads_nothing_of_the_offer(self):
+        self.site.enable_source_store(fallback_bytes=1000)
+        big = [("a.bin", "file", b"a" * 1001)]
+        answer = self.site.ok(self.publish(big, [b"a" * 1001]))
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "miss"))
+        self.nothing_begun()
+
+    def test_a_manifest_followed_by_bytes_is_unusable_without_publish(self):
+        answer = self.asked_raw(manifest(BASE) + contents_tar([b"print(1)\n"]))
+        self.assertEqual((answer["action"], answer["reason"]), ("archive", "manifest"))
+
+    def asked_raw(self, raw):
+        return self.site.ok(self.ask(raw=raw))
 
     def test_a_store_that_holds_every_content_publishes_with_the_ask_alone(self):
         self.warm(BASE)
@@ -1018,10 +1092,10 @@ class PublishTest(SourceOpsCase):
         again = self.asked(entries)  # the same manifest, a plain ask: published already, nothing to send
         self.assertEqual((again["action"], again["op"], again["sent_files"]), ("published", document["op"], 0))
 
-    def test_contents_the_store_lacks_are_asked_for_and_nothing_is_published(self):
+    def test_contents_the_store_lacks_without_an_offer_are_asked_for_and_nothing_is_published(self):
         self.warm(BASE)
-        runner = b"#!/bin/sh\n# run 2\n"
-        second = [(name, kind, runner if name == ".progon-run/runner.sh" else payload) for name, kind, payload in BASE]
+        runner = self.RUNNER
+        second = self.second()
         answer = self.site.ok(self.publish(second))
         self.assertEqual((answer["action"], answer["need"], answer["need_bytes"]), ("need", [sha(runner)], len(runner)))
         self.assertFalse(self.repo().exists())

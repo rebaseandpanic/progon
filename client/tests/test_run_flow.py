@@ -3888,11 +3888,19 @@ class SourceStoreRunTest(RunFlowCase):
         fake = self.fake(store_replies(acquire=acquired, **{"source-ask": ok(
             action="published", op=OP, files=9, bytes=80, sent_files=0, sent_bytes=0, activation_seconds=900,
             activation_deadline="d")}))
-        code, _ = self.run_with(fake)
+        real = sources.prepare
+
+        def prepare(src, offer=()):
+            self.offer = list(offer)
+            return real(src, offer=offer)
+        with mock.patch.object(orchestrate.sources, "prepare", prepare):
+            code, _ = self.run_with(fake)
         self.assertEqual(code, EXIT_GREEN)
         self.assertEqual(fake.between("acquire", "start"), ["image", "source-ask"])
         self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 0,
                                                 "sent_bytes": 0})
+        # the runner script, which names the run, is the content a publishing ask offers
+        self.assertEqual(self.offer, [".progon-run/run.sh"])
 
     def test_the_calls_of_the_way_take_the_runs_interrupt(self):
         given = {}
@@ -3944,9 +3952,9 @@ class SourceStoreRunTest(RunFlowCase):
     def test_the_manifest_is_ready_before_the_first_ask_and_its_time_counts(self):
         events, real = [], sources.prepare
 
-        def prepare(*arguments):
+        def prepare(*arguments, **keywords):
             self.clock.now += 80  # the manifest takes the clock's time before the first call is sent
-            prepared = real(*arguments)
+            prepared = real(*arguments, **keywords)
             events.append("source-ask" in self.current.commands())  # whether an ask went before it was ready
             return prepared
         for image_seconds, asked in ((700, True), (701, False)):  # 900 - 700 - 80 = 120 = 60 + 60; one second less

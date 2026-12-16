@@ -7,8 +7,9 @@ with a reason), or that the same manifest was published already (`published`). F
 operation of the grant: its record in the store (`ops/`), the pins of the contents it found, its manifest in
 `state/uploads/<gid>/source-<op>/`, and `source_op` in the grant record. `source-put` receives the contents of
 `need`, builds the tree from the store (copied, never linked) through repotree.Writer and publishes it as `repo/`.
-`source-ask --publish` (the feature `source_publish`) does that work itself when the answer would be `none`: one call
-instead of two when the store holds every content.
+`source-ask --publish` (the feature `source_publish`) takes after its manifest the contents the client offers (the
+gzip tar of `source-put`), receives those the store lacks and does that work itself when nothing else is lacking: one
+call instead of two when the store holds every content but the offered ones.
 
 The operation of a grant, `source_op` in its record: {id, manifest_sha, state, staging_ino, files, bytes, sent_files,
 sent_bytes}, changed only under the grant lock. `asked` after `source-ask`; `publishing` written before the rename
@@ -24,7 +25,6 @@ nor `upload`, which end it (its later writes into the store are refused as stale
 import base64
 import contextlib
 import hashlib
-import io
 import json
 import os
 import secrets
@@ -84,44 +84,54 @@ def _require_enabled(ctx):
 def read_manifest(stream):
     """The manifest on `stream` (gzip of the JSON `{"format": 1, "entries": [...]}`), or None when it cannot be used:
     larger than MANIFEST_LIMIT uncompressed (the reading stops there), not gzip, not JSON, another format, an entry
-    without its fields. An entry: `p` (UTF-8) or `pb` (base64 of the name's bytes), `t` (`f`, `d`, `l`; any other
-    is a member of a type `upload` refuses); a file has `h` (sha256), `s` (size), `x` (its owner's execute bit); a
-    link `l` or `lb`, its text."""
+    without its fields, anything after it. An entry: `p` (UTF-8) or `pb` (base64 of the name's bytes), `t` (`f`,
+    `d`, `l`; any other is a member of a type `upload` refuses); a file has `h` (sha256), `s` (size), `x` (its
+    owner's execute bit); a link `l` or `lb`, its text."""
+    manifest, rest = _read_manifest(stream, False)
+    return manifest
+
+
+def _read_manifest(stream, followed):
+    """(the manifest on `stream` as read_manifest reads it, the bytes after it already read); with `followed`, what
+    comes after the manifest is left to the caller, else it makes the manifest unusable."""
     decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
     raw, data, total = [], [], 0
     try:
         while not decompressor.eof:
             chunk = stream.read(READ_CHUNK)
             if not chunk:
-                return None
+                return None, b""
             raw.append(chunk)
             pending = chunk
             while pending and not decompressor.eof:
                 part = decompressor.decompress(pending, MANIFEST_LIMIT + 1 - total)
                 total += len(part)
                 if total > MANIFEST_LIMIT:
-                    return None
+                    return None, b""
                 data.append(part)
                 pending = decompressor.unconsumed_tail
-            if decompressor.eof and (decompressor.unused_data or stream.read(1)):
-                return None
+            if decompressor.eof and not followed and (decompressor.unused_data or stream.read(1)):
+                return None, b""
     except zlib.error:
-        return None
+        return None, b""
+    rest = decompressor.unused_data
+    if rest:
+        raw[-1] = raw[-1][:len(raw[-1]) - len(rest)]
     text = b"".join(data)
     try:
         document = json.loads(text)
     except ValueError:
-        return None
+        return None, b""
     if not isinstance(document, dict) or document.get("format") != MANIFEST_FORMAT \
             or not isinstance(document.get("entries"), list):
-        return None
+        return None, b""
     entries = []
     for item in document["entries"]:
         entry = _entry(item)
         if entry is None:
-            return None
+            return None, b""
         entries.append(entry)
-    return Manifest(hashlib.sha256(text).hexdigest(), b"".join(raw), entries)
+    return Manifest(hashlib.sha256(text).hexdigest(), b"".join(raw), entries), rest
 
 
 def _entry(item):
@@ -193,21 +203,28 @@ def _contents(entries):
 # ---- source-ask ------------------------------------------------------------------------------------------------------
 
 def source_ask(ctx, gid, token, stream, publish=False):
-    """`source-ask`; with `publish` (the feature `source_publish`), an operation whose contents the store holds all
-    (`none`) is built and published at once, as `source-put` with nothing to send does it, and answered `published`
-    with its counts; a failure of that publication is answered as `source-put` answers it."""
-    answer = _source_ask(ctx, gid, token, stream)
-    if not publish or answer.get("action") != "none":
+    """`source-ask`; with `publish` (the feature `source_publish`), the input goes on after the manifest with the
+    contents the client offers, the gzip tar of `source-put` (or nothing). For `need` and `none` they are received
+    as `source-put` receives them, those the store holds already read past; when nothing is lacking then, the tree is
+    built and published at once, answered `published` with its counts, and a failure of that is answered as
+    `source-put` answers it; else `need` names what is still lacking. Any other answer reads nothing of them."""
+    grants.open_grant(ctx, gid, token)
+    _require_enabled(ctx)
+    manifest, rest = _read_manifest(stream, publish)
+    answer = _source_ask(ctx, gid, manifest)
+    if not publish or answer.get("action") not in ("none", "need"):
         return answer
-    put = _put(ctx, gid, answer["op"], io.BytesIO(b""))
+    first = rest or stream.read(1)
+    if answer["action"] == "need" and not first:
+        return answer  # nothing offered: the put sends it
+    put = _put(ctx, gid, answer["op"], _Prefixed(first, stream), offered=True)
+    if put.get("action") == "need":
+        return put
     return {**put, "op": answer["op"], "action": "published"}
 
 
-def _source_ask(ctx, gid, token, stream):
+def _source_ask(ctx, gid, manifest):
     from . import runs  # runs imports this module
-    grants.open_grant(ctx, gid, token)
-    _require_enabled(ctx)
-    manifest = read_manifest(stream)
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
@@ -310,9 +327,11 @@ def source_put(ctx, gid, token, stream):
     return _put(ctx, gid, _op_line(stream), stream)
 
 
-def _put(ctx, gid, op, stream):
+def _put(ctx, gid, op, stream, offered=False):
     """The contents of operation `op` received from `stream`, its tree built from the store and published as
-    `repo/`: the answer of `source-put`."""
+    `repo/`: the answer of `source-put`. With `offered` (those of a publishing `source-ask`), the contents the store
+    holds already are read past, and what is still lacking after them is answered as `need` of the same operation,
+    nothing built; its counts of sent contents go on with the put that follows."""
     from . import runs  # runs imports this module
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
@@ -322,6 +341,7 @@ def _put(ctx, gid, op, stream):
         name = sourcestore.op_name(ctx.root, gid, op)
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
+        earlier = (current.get("sent_files", 0), current.get("sent_bytes", 0))  # of the contents an ask received
         grants.refresh_activation(ctx, grant)
         pid = os.getpid()
         runs.workdir_path(ctx, grant)
@@ -338,11 +358,16 @@ def _put(ctx, gid, op, stream):
     if sizes is None or not isinstance(need, list) or any(sha not in sizes for sha in need):
         raise sourcestore._stale(name)
     room = runs._source_room(ctx, snapshot)  # the grant's promise made free before its first member, as `upload`
-    sent_files, sent_bytes = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need})
+    received = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need},
+                        sizes if offered else None)
+    extra = {"sent_files": earlier[0] + len(received),
+             "sent_bytes": earlier[1] + sum(sizes[sha] for sha in received)}
+    lacking = [sha for sha in need if sha not in received]
+    if lacking:  # only of offered contents: `_receive` refuses a put that lacks any
+        return _still_needed(ctx, gid, name, op, staging, lacking, sum(sizes[sha] for sha in lacking), extra)
     tree_path = staging / "repo"
     counters = _build(ctx, snapshot, name, manifest, tree_path, room)
     sourcestore.touch(ctx, list(sizes))
-    extra = {"sent_files": sent_files, "sent_bytes": sent_bytes}
 
     def before(locked):
         current = locked.get("source_op") or {}
@@ -363,6 +388,19 @@ def _put(ctx, gid, op, stream):
             "activation_deadline": fresh["activation_deadline"]}
 
 
+def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
+    """After the offered contents of a publishing `source-ask`: operation `op` asks for `lacking` alone, with the
+    counts of what it received so far; the answer `need`."""
+    with grants.locked_grant(ctx, gid) as grant:
+        current = grant.get("source_op") or {}
+        if current.get("id") != op or current.get("state") != ASKED:
+            raise sourcestore._stale(name)
+        store.write_json(staging / "need.json", lacking)
+        current.update(extra)
+        store.write_grant(ctx.root, grant)
+        return _answer(ctx, grant, op=op, action="need", need=lacking, need_bytes=lacking_bytes)
+
+
 def _op_line(stream):
     line = stream.readline(OP_LINE_LIMIT + 1)
     if not line.endswith(b"\n"):
@@ -373,13 +411,15 @@ def _op_line(stream):
     return op
 
 
-def _receive(ctx, gid, name, op, stream, need):
+def _receive(ctx, gid, name, op, stream, need, offered=None):
     """Receive the contents `need` ({sha: size}) from the gzip tar on `stream`, each member named by its sha256, into
-    the store, pinned by the operation; (files, bytes) received. An empty input sends nothing. A member not in
-    `need`, one sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content
-    of `need` not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`. The writes
-    are reserved a portion at a time (Portions), never more ahead than what is still to come."""
-    received, counted = set(), set()
+    the store, pinned by the operation; the set received. An empty input sends nothing. A member not in `need`, one
+    sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content of `need`
+    not sent is `source_missing`; a write the line does not allow is `source_store_unavailable`. With `offered` (the
+    {sha: size} of the manifest's contents) a member of the manifest that is not in `need` is read past, and a
+    content of `need` not sent is left to the caller. The writes are reserved a portion at a time (Portions), never
+    more ahead than what is still to come."""
+    received, counted, seen = set(), set(), set()
     first = stream.read(1)
     portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES))
     try:
@@ -393,6 +433,10 @@ def _receive(ctx, gid, name, op, stream, need):
         with portions, archive or contextlib.nullcontext([]) as members:
             for member in members:
                 sha = member.name
+                if offered is not None and sha not in need and sha not in seen and member.isfile() \
+                        and offered.get(sha) == member.size:
+                    seen.add(sha)
+                    continue  # offered, and the store holds it: its bytes are read past
                 if sha not in need or sha in received or not member.isfile() or member.size != need[sha]:
                     raise ProgonError(sourcestore.MISMATCH, "the member was not asked for as it is",
                                       {"member": sha[:80]})
@@ -408,10 +452,10 @@ def _receive(ctx, gid, name, op, stream, need):
         raise ProgonError(sourcestore.UNAVAILABLE, "the source store has no room for the contents",
                           {"reason": exc.reason, **exc.details}) from None
     absent = [sha for sha in need if sha not in received]
-    if absent:
+    if absent and offered is None:
         raise ProgonError(sourcestore.MISSING, "contents asked for were not sent",
                           {"sha256": absent[0], "missing": len(absent)})
-    return len(received), sum(need[sha] for sha in received)
+    return received
 
 
 def _has_directory(path, sha):

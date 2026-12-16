@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import types
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -260,10 +261,10 @@ class ExchangeCase(Case):
         srv = Server(self.transport, "h1", ROOT, "vm1", clock=self.clock.time)
         return srv.acquire(REQUEST)
 
-    def send(self, grant, env=None, between=None, interrupt=None):
-        """(record, the members of src/ as `upload` is to send them) of one sending; src/ is not changed after
-        `between`."""
-        prepared = sources.prepare(self.src)
+    def send(self, grant, env=None, between=None, interrupt=None, offer=()):
+        """(record, the members of src/ as `upload` is to send them) of one sending, `offer` the paths prepare
+        offers; src/ is not changed after `between`."""
+        prepared = sources.prepare(self.src, offer=offer)
         if between is not None:
             between()
         with mock.patch.object(sources.archive, "pack", wraps=archive.pack) as self.pack:
@@ -528,6 +529,70 @@ class PublishTest(ExchangeCase):
         record, _ = self.send(grant)
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put"])
         self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 6})
+
+    def ask_input(self, index=-1):
+        """(manifest bytes, the offered [(name, bytes)]) of a `source-ask`'s stdin after its token line."""
+        token, body = self.transport.data("source-ask", index).split(b"\n", 1)
+        self.assertEqual(token, b"tok")
+        decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        decompressor.decompress(body)
+        rest = decompressor.unused_data
+        manifest = body[:len(body) - len(rest)]
+        if not rest:
+            return manifest, []
+        with tarfile.open(fileobj=io.BytesIO(rest), mode="r:gz") as tar:
+            return manifest, [(member.name, tar.extractfile(member).read()) for member in tar]
+
+    def test_the_offered_contents_follow_the_manifest_of_a_publishing_ask(self):
+        grant = self.grant({"source-ask": activation(action="published", op="0123456789abcdef", files=4, bytes=21,
+                                                     sent_files=1, sent_bytes=5)}, features=PUBLISHING)
+        record, _ = self.send(grant, offer=["d/e.txt", "a.txt", "c.txt", "absent.txt"])
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask"])
+        manifest, offered = self.ask_input()
+        self.assertEqual(manifest, sources.prepare(self.src).manifest)
+        # one member per content (a.txt and c.txt hold one), in the order of the tree, a path not in it left out
+        self.assertEqual(offered, [(sha(b"alpha\n"), b"alpha\n"), (sha(b"echo\n"), b"echo\n")])
+        self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1, "sent_bytes": 5})
+        self.assert_not_packed()
+
+    def test_a_plain_ask_offers_nothing(self):
+        for label, features, script in (
+                ("no feature", FEATURES, {"source-ask": activation(action="none", op="0123456789abcdef"),
+                                          "source-put": PUT_DONE}),
+                ("the check after a lost put", PUBLISHING, {"source-ask": [NEED_ALPHA, PUBLISHED],
+                                                            "source-put": TIMEOUT})):
+            with self.subTest(label):
+                grant = self.grant(script, features=features)
+                record, _ = self.send(grant, offer=["d/e.txt"])
+                self.assertEqual(record["via"], "source_store")
+                self.assertEqual(self.ask_input()[1], [])
+
+    def test_an_offered_file_changed_since_the_manifest_ends_in_upload(self):
+        grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING)
+        record, data = self.send(grant, offer=["d/e.txt"],
+                                 between=lambda: (self.src / "d/e.txt").write_bytes(b"ECHO\n"))
+        self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_changed"})
+        self.assert_uploaded(data)
+
+    def test_an_offer_that_cannot_be_read_ends_in_upload(self):
+        grant = self.grant({"source-ask": PUBLISHED}, features=PUBLISHING)
+        real, opened = sources.links.Tree.open, []
+
+        def once(tree, parts):  # the first file opened after the manifest: the offered one
+            opened.append(parts)
+            if len(opened) == 1:
+                raise PermissionError(13, "denied")
+            return real(tree, parts)
+        denied = mock.patch.object(sources.links.Tree, "open", autospec=True, side_effect=once)
+        try:
+            record, data = self.send(grant, offer=["d/e.txt"], between=denied.start)
+        finally:
+            denied.stop()
+        self.assertEqual(opened[0], ("d", "e.txt"))
+        self.assertEqual(self.transport.commands(), ["acquire", "upload"])
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "client_io"})
+        self.assert_uploaded(data)
 
     def test_a_server_without_the_feature_gets_the_plain_ask(self):
         grant = self.grant({"source-ask": activation(action="none", op="0123456789abcdef"),

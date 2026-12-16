@@ -3,9 +3,11 @@
 `prepare` reads the finished `src/` once and makes the manifest of its members as `archive.pack` would write them
 (protocol §3 "Source store operations"): their sha256, no archive. `send` then takes the source store when the grant's
 server names it in `features` and `PROGON_NO_SOURCE_STORE` is not `1`: `source-ask` with the manifest, `source-put`
-with the contents the store lacks. A server that also names `source_publish` takes `source-ask --publish`: when its
-store holds every content, that one call publishes the tree and no `source-put` follows. Whatever ends that way short
-of a published tree and that `upload` survives ends in `upload` of the archive on the same grant; what `upload` would
+with the contents the store lacks. A server that also names `source_publish` takes `source-ask --publish` with the
+contents the store cannot hold yet offered after the manifest (`prepare`'s `offer`: the runner script, which names
+the run): when its store holds every other content, that one call publishes the tree and no `source-put` follows.
+Whatever ends that way short of a published tree and that `upload` survives ends in `upload` of the archive on the
+same grant; what `upload` would
 not survive either (the grant ended or started, the tree refused, the client outdated, an interrupt) is raised as
 `upload` would raise it. The archive is packed from `src/` only when `upload` goes (`archive.pack`, into a temporary
 file of the run's directory): a run the store serves never packs it.
@@ -24,6 +26,7 @@ manifest_files, sent_files, sent_bytes} (client/README.md).
 import base64
 import gzip
 import hashlib
+import io
 import json
 import os
 import tarfile
@@ -57,13 +60,15 @@ READ_CHUNK = 1 << 16
 
 class Prepared:
     """The snapshot of `src/` as the source store's way sends it: `manifest` (the gzip of its manifest), `files` (its
-    regular files) and `contents` {sha256: (path parts, size)}; `src`, the tree `upload` packs when it goes."""
+    regular files), `contents` {sha256: (path parts, size)} and `offered` (the sha256 of the contents a publishing
+    `source-ask` offers); `src`, the tree `upload` packs when it goes."""
 
-    def __init__(self, src, manifest, files, contents):
+    def __init__(self, src, manifest, files, contents, offered=()):
         self.src = src
         self.manifest = manifest
         self.files = files
         self.contents = contents
+        self.offered = list(offered)
 
 
 class _Hashing:
@@ -105,10 +110,12 @@ def _digest(info, source):
     return digest.hexdigest()
 
 
-def prepare(src):
+def prepare(src, offer=()):
     """The manifest of the tree `src`: its members as archive.pack would write them, each file read once for its
-    sha256 (no archive is written). Raises archive.ArchiveError as pack does."""
-    entries, contents = [], {}
+    sha256 (no archive is written). `offer`: the paths (relative, `/`-separated) of files whose contents a publishing
+    `source-ask` sends with the manifest. Raises archive.ArchiveError as pack does."""
+    entries, contents, offered = [], {}, []
+    offer = set(offer)
     for info, source in archive.entries(src):
         entry = {}
         _name(entry, "p", info.name)
@@ -120,10 +127,12 @@ def prepare(src):
         else:
             entry.update(t="f", s=info.size, x=bool(info.mode & 0o100), h=_digest(info, source))
             contents.setdefault(entry["h"], (tuple(info.name.split("/")), entry["s"]))
+            if info.name in offer and entry["h"] not in offered:
+                offered.append(entry["h"])
         entries.append(entry)
     document = json.dumps({"format": MANIFEST_FORMAT, "entries": entries}, separators=(",", ":"), ensure_ascii=False)
     manifest = gzip.compress(document.encode("utf-8"), mtime=0)
-    return Prepared(src, manifest, sum(1 for e in entries if e["t"] == "f"), contents)
+    return Prepared(src, manifest, sum(1 for e in entries if e["t"] == "f"), contents, offered)
 
 
 def choose(reply, env):
@@ -334,10 +343,15 @@ class _Exchange:
 
     def _ask(self, publish=False):
         """A `source-ask`'s valid reply. An error of a plain one that `upload` survives is _Fallback; a publishing one
-        raises its ServerError for `_failed`, an answer without the fields of its action as `bad_reply`."""
-        self._begin(server.TIMEOUTS["source-put" if publish else "source-ask"])
+        raises its ServerError for `_failed`, an answer without the fields of its action as `bad_reply`. A publishing
+        one sends the offered contents after the manifest, read as those of `source-put` are."""
+        timeout = server.TIMEOUTS["source-put" if publish else "source-ask"]
+        self._usable(timeout)
+        offer = self._offer() if publish else b""
+        self._begin(timeout)
         try:
-            reply = self.grant.source_ask(self.prepared.manifest, publish=publish, interrupt=self.interrupt)
+            reply = self.grant.source_ask(self.prepared.manifest, publish=publish, offer=offer,
+                                          interrupt=self.interrupt)
         except server.ServerError as exc:
             if exc.code in FATAL or publish:
                 raise
@@ -359,6 +373,17 @@ class _Exchange:
         if reply.get("action") != "published":
             raise _Fallback(FALLBACK, lost.code)
         return self._published(reply)
+
+    def _offer(self):
+        """The gzip tar of the offered contents (b"" for none); a local failure reading them is `client_io`."""
+        if not self.prepared.offered:
+            return b""
+        output = io.BytesIO()
+        try:
+            self._contents(self.prepared.offered, output)
+        except OSError:
+            raise _Fallback(FALLBACK, CLIENT_IO) from None
+        return output.getvalue()
 
     def _put(self, op, need):
         """`source-put` of the contents `need` names. Whether it may still begin is asked before the contents are

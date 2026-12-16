@@ -693,12 +693,13 @@ class Grant:
         """`archive` is a binary file holding the tar.gz of the sources."""
         return self._call("upload", stdin=archive, interrupt=interrupt)
 
-    def source_ask(self, manifest, publish=False, interrupt=None):
+    def source_ask(self, manifest, publish=False, offer=b"", interrupt=None):
         """`source-ask`: `manifest` (bytes) is the gzip of the tree's manifest (protocol §3 "Source store operations").
         The reply's `action` says what is next. `publish` (only to a server that names SOURCE_PUBLISH) asks the
-        server to publish the tree at once when it holds every content, within the timeout of a `source-put`."""
+        server to publish the tree at once when it holds every content but those of `offer` (bytes, the gzip tar of
+        contents sent after the manifest, as those of `source-put`), within the timeout of a `source-put`."""
         if publish:
-            return self._call("source-ask", ["--publish"], stdin=manifest, interrupt=interrupt,
+            return self._call("source-ask", ["--publish"], stdin=manifest + offer, interrupt=interrupt,
                               timeout=TIMEOUTS["source-put"])
         return self._call("source-ask", stdin=manifest, interrupt=interrupt)
 
