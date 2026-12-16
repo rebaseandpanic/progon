@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.29.0 - 2026-12-16
 
 - Faster: a run whose sources go through the VM's source store no longer packs the archive of its snapshot before `source-ask`; it only hashes the files for the manifest (0.13 s instead of 0.9–3.2 s for the packing on trees of 10 and 95 MiB) and packs the archive only when it goes up with `upload`; a run that sends the archive at once (a VM without the store, or `PROGON_NO_SOURCE_STORE=1`) makes no manifest at all. (progon-347)
 - A run whose source store's way falls back to `upload` after the manifest was made checks the archive against the manifest as it packs it: a snapshot changed meanwhile (a file changed, added or removed under the run's `src/`) fails the snapshot stage instead of sending other sources than the ones the run was asked for. (progon-347)
@@ -387,7 +387,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.17.0 - 2026-12-16
 
 - `source-ask --publish`, named `source_publish` in `acquire`'s `features` beside `source_store`: the manifest may be followed by contents the client offers (the gzip tar of `source-put`), received as a put receives them, those the store holds read past; an operation that then lacks nothing is built and published within the ask, answered `published` with its `op`, the tree's counts and what it received, with the errors of `source-put`; otherwise `need` names what is still lacking, and the put that follows counts both. `archive` and an earlier `published` are answered as before. A client without the argument, and a server without the feature, work as before. (progon-347)
 
