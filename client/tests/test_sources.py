@@ -251,6 +251,10 @@ class ExchangeCase(Case):
         self.run_dir = self.tmp / "run"
         self.run_dir.mkdir()
         self.clock = Clock()
+        # the budget's elapsed time on the same clock as the grant's, unless a test splits them
+        patcher = mock.patch.object(sources, "monotonic", lambda: self.clock.time())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def grant(self, script, features=FEATURES, activation_seconds=900, acquire=None):
         acquired = ok(grant_id="g-1", token="tok", workdir=ROOT + "/runs/g-1",
@@ -494,6 +498,23 @@ class BudgetTest(ExchangeCase):
             self.clock.now += 500
             return fail("source_missing", stream=True)
         grant = self.grant({"source-ask": NEED_ALPHA, "source-put": [slow_missing, PUT_DONE]})
+        record, _ = self.send(grant)
+        self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask", "upload"])
+        self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})
+
+    def test_the_budget_counts_monotonic_time_whatever_the_wall_clock_does(self):
+        # the put takes 500 s while the wall clock is set back 60 s: 440 s of wall time pass, 500 s of monotonic
+        # time; one more ask fits (500 + 60), one more put does not (560 + 300 > 780) though the wall clock says 500
+        steady = Clock()
+        patcher = mock.patch.object(sources, "monotonic", steady.time)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        def slow_missing():
+            steady.now += 500
+            self.clock.now += 440
+            return fail("source_missing", stream=True)
+        grant = self.grant({"source-ask": NEED_ALPHA, "source-put": [slow_missing, PUT_DONE]}, activation_seconds=3600)
         record, _ = self.send(grant)
         self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask", "upload"])
         self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "activation_deadline"})

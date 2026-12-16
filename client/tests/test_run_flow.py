@@ -3846,6 +3846,10 @@ class SourceStoreRunTest(RunFlowCase):
     def setUp(self):
         super().setUp()
         self.clock = TimedClock()
+        # the budget's clock: the same time
+        patcher = mock.patch.object(sources, "monotonic", lambda: self.clock.time())
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def run_with(self, fake, spec=None):
         """A run in a run directory of its own, over the reference src/: a test may compare two runs."""

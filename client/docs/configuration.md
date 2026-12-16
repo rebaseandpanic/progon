@@ -489,7 +489,8 @@ publishing `source-ask` without an answer. What
 `upload` would not survive either (the grant expired, released or started, the
 snapshot refused or over the grant's disk budget, an outdated client, an interrupt)
 ends the run as `upload` would. The calls of the store's way take at most 780 s from
-the sending of the first: a call begins only while the time since then and its own
+the sending of the first (on a monotonic clock, whatever the wall clock does): a call
+begins only while the time since then and its own
 timeout (`source-ask` 60 s, `source-put` and a publishing `source-ask` 300 s) stay
 within it.
 

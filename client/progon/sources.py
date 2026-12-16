@@ -14,10 +14,10 @@ file of the run's directory): a run the store serves never packs it.
 
 The attempts are bounded: a `source-ask` takes at most 60 s, a `source-put` and a publishing `source-ask` 300 s, one
 more pair only after `source_missing` or `source_mismatch`, one more `source-ask` after a call that may have published
-and whose outcome is unknown. A call begins only while the time since the first call was sent and its own timeout stay
-within 780 s, less than one `upload` may take, and while the grant's activation deadline, as the client estimates it
-from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the archive to be packed
-and `upload` to begin; otherwise `upload` goes at once.
+and whose outcome is unknown. A call begins only while the time since the first call was sent (on a monotonic clock) and
+its own timeout stay within 780 s, less than one `upload` may take, and while the grant's activation deadline, as the
+client estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the
+archive to be packed and `upload` to begin; otherwise `upload` goes at once.
 
 The run records the way in `state.json` as `upload`: {via: source_store | archive | unknown, reason, code,
 manifest_files, sent_files, sent_bytes} (client/README.md).
@@ -31,6 +31,7 @@ import json
 import os
 import tarfile
 import tempfile
+import time
 
 from . import archive, links, server, store
 
@@ -56,6 +57,7 @@ FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_
                    server.CLIENT_OUTDATED))
 AGAIN = ("source_missing", "source_mismatch")  # one more `source-ask` and `source-put` after these
 READ_CHUNK = 1 << 16
+monotonic = time.monotonic  # the clock of the budget's elapsed time
 
 
 class Prepared:
@@ -253,7 +255,7 @@ class _Exchange:
         self.run_dir = run_dir
         self.interrupt = interrupt
         self.publish = _publishes(getattr(grant, "reply", None))  # `source-ask --publish`
-        self.began = None  # when the first call was sent (the grant's clock)
+        self.began = None  # when the first call was sent (`monotonic`)
         self.unsure = False  # a call that may have published ended without an answer: the tree may be published
 
     def run(self):
@@ -331,7 +333,7 @@ class _Exchange:
         left before the activation deadline."""
         now = self.grant.clock()
         deadline = self.grant.activation_deadline
-        if (0 if self.began is None else now - self.began) + timeout > BUDGET_SECONDS or deadline is None \
+        if (0 if self.began is None else monotonic() - self.began) + timeout > BUDGET_SECONDS or deadline is None \
                 or deadline - now < timeout + UPLOAD_ENTRY_SECONDS:
             raise _Fallback(FALLBACK, NO_TIME)
 
@@ -339,7 +341,7 @@ class _Exchange:
         """A call that may take `timeout` seconds begins (`_usable`); the first one starts the budget's time."""
         self._usable(timeout)
         if self.began is None:
-            self.began = self.grant.clock()
+            self.began = monotonic()
 
     def _ask(self, publish=False):
         """A `source-ask`'s valid reply. An error of a plain one that `upload` survives is _Fallback; a publishing one
