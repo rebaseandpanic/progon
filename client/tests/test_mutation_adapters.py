@@ -25,7 +25,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import model, summary
+from progon import live, model, summary
 from progon.adapters.gomutants import GomutantsAdapter, no_space_line
 from progon.adapters.mutmut import SUPPORTED_VERSIONS, MutmutAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
@@ -59,6 +59,41 @@ class GomutantsTest(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         self.assertIsNone(GomutantsAdapter().collect(directory, {}, {})[2])
+
+    def test_the_steps_announced_by_an_unended_line_are_phases_that_log_nothing(self):
+        # (progon-345) gomutants writes `Measuring baseline...` and ends that line when the baseline is over; the
+        # progress filter passes whole lines, so the activity line is the one before. Each real console is read as the
+        # live reads see it, line after line: wherever the console stops inside a step, the phase is that step.
+        steps = {"Collecting coverage...": "gomutants' coverage run", "Measuring baseline...":
+                 "gomutants' baseline test run", "Building per-test coverage map...": "gomutants' per-test coverage map"}
+        adapter = GomutantsAdapter()
+        seen = set()
+        for sample in ("gomutants", "gomutants-acts", "gomutants-baseline", "initial-run/gomutants"):
+            text = (FIXTURES / sample / "stream.log").read_text()
+            text = text.replace("\tcoverage: 86.7% of statements\n", "\tcoverage: 86.7% of statements\n"
+                                "ok  \texample.com/mgo/other\t13m1.5s\tcoverage: 10.0% of statements\n")
+            current, whole = None, 0  # the phase, and the end of the whole lines read so far
+            for end in range(1, len(text) + 1):
+                if text[end - 1] == "\n":
+                    line = text[whole:end - 1]
+                    whole = end
+                    current = adapter.quiet_phase("test: " + line, current)
+                    continue
+                unended = text[whole:end]
+                if unended in steps:
+                    self.assertEqual(current, steps[unended], "%s, before %r" % (sample, unended))
+                    seen.add((sample, unended))
+            self.assertIsNone(current, sample)  # the console's end: no step runs
+        self.assertEqual(len(seen), 9, sorted(seen))  # each sample's steps up to the one it failed in
+        # gomutants' error, a mutant or another stage ends a phase; no line keeps it
+        for line in ("test: gomutants: baseline test failed: exit status 1", "finalize: copying the report",
+                     "test:   [1/33] KILLED calc.go:5:7 < → >= (324ms)"):
+            self.assertIsNone(adapter.quiet_phase(line, "gomutants' baseline test run"), line)
+        self.assertEqual(adapter.quiet_phase(None, "gomutants' baseline test run"), "gomutants' baseline test run")
+        # `progon status` names it where it would say no progress
+        state = {"phase": "test", "idle_seconds": 1500, "quiet_phase": "gomutants' baseline test run",
+                 "activity": "test:  done (13m2s)"}
+        self.assertIn("in gomutants' baseline test run for 25m, which logs no progress", live.status_text(state))
 
 
 GOMUTANTS_SIGTERM = FIXTURES / "gomutants-sigterm"  # gomutants v0.7.4, SIGTERM after 18 of 41 mutants were tested

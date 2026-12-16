@@ -277,6 +277,24 @@ class GomutantsAdapter(MutationAdapter):
     def progress_awk(self):
         return resource_text("gomutants_progress.awk")
 
+    def quiet_phase(self, activity, current=None):
+        """The steps gomutants announces with a line it ends only when the step is over (`Measuring baseline...`,
+        then ` done (2.6s, ...)`): the console passes through the progress filter line by line, so the activity line
+        is still the one before, which names a step that is over. From it: the coverage run after `Resolving
+        packages... done`, kept by go test's lines it prints; the baseline after the coverage's ` done (...)` (on a
+        line of its own after go test's output, or after `Collecting coverage...` when go test printed nothing); the
+        per-test coverage map after `Discovering mutants... N found`. Any other line ends it."""
+        if activity is None:
+            return current
+        _, _, line = activity.partition(": ")
+        if QUIET_BASELINE_RE.search(line):
+            return QUIET_BASELINE
+        if QUIET_COVERAGE_RE.search(line) or (current == QUIET_COVERAGE and not QUIET_STEP_RE.search(line)):
+            return QUIET_COVERAGE
+        if QUIET_MAP_RE.search(line):
+            return QUIET_MAP
+        return None
+
     def tool_version(self, report_dir):
         # `gomutants v0.7.4 (commit: none, built: unknown)`: the version is the word after the name
         line = recorded_version(Path(report_dir) / VERSION_FILE, prefix="gomutants ")
@@ -759,6 +777,14 @@ def read_counter(path, problems):
                               incomplete_reason="; ".join(problems) or "the run ended before gomutants' reports: only "
                                                                        "its counter is left")
 
+
+# quiet_phase: the step running after the activity's line, and that line
+QUIET_COVERAGE, QUIET_COVERAGE_RE = "gomutants' coverage run", re.compile(r"^Resolving packages\.\.\. done \(")
+QUIET_BASELINE, QUIET_BASELINE_RE = "gomutants' baseline test run", re.compile(
+    r"^(?:\s*|Collecting coverage\.\.\..*)done \([^()]*\)\s*$")
+QUIET_MAP, QUIET_MAP_RE = "gomutants' per-test coverage map", re.compile(r"^Discovering mutants\.\.\. \d+ found")
+# a later step, gomutants' error or a mutant: the coverage run is over (its own `Collecting coverage...` is not)
+QUIET_STEP_RE = re.compile(r"^(?:(?!Collecting coverage)[A-Z][a-z]+ [a-z -]+\.\.\.|gomutants: |\s*\[\d+/\d+\] )")
 
 BASELINE_FAILED = "gomutants: baseline test failed"
 RERUN_LOG = "baseline-rerun.log"  # progon's rerun of the go test of a failed baseline: its output

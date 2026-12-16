@@ -500,7 +500,8 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
 - one short summary: verdict, counters, failed tests with place and cause, and what was tested,
   `source: <commit>[ + uncommitted changes]` (also in `progon show <run>` and `progon status <run>`);
 - `progon status <run>` — live progress, with `no progress for Nm` once nothing has changed for 5 minutes (in a
-  phase the tool logs nothing in, such as Stryker.NET's per-test coverage capture, that phase instead, and no stall);
+  phase the tool logs nothing in, such as Stryker.NET's per-test coverage capture or gomutants' baseline, that phase
+  instead, and no stall);
   `progon wait <run> <run>...` (or `--all`): several background runs in one command, no polling loop;
   `--background`; `progon <command> --help`;
 - `stall_timeout_seconds = N` (default 0, off): stop a run with no progress for N s as a `TIMEOUT`; above the

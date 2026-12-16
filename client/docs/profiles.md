@@ -1363,6 +1363,13 @@ Notes per tool:
   being none (gomutants' baseline scope then is
   one progon does not reproduce). A test that passes once and fails when run again usually depends on what its
   first run left (a database, a file).
+- gomutants, its steps before the mutants: it writes `Collecting coverage...`, `Measuring baseline...` and
+  `Building per-test coverage map...` and ends each line only when the step is over, with nothing in between (a
+  baseline with `-integration` can take most of an hour). The console reaches progon line by line, so its last line
+  names the step before; progon names the step instead: `progon status` and the heartbeat say `in gomutants' coverage
+  run` (`baseline test run`, `per-test coverage map`) `for 25m, which logs no progress` in place of `no progress`,
+  `stall_timeout_seconds` does not stop the run there, and a run its timeout stops there says `stopped during
+  gomutants' baseline test run; give the run a larger --timeout or narrow it`.
 - gomutants, a test process killed: gomutants reports `INFRA ERROR` (a RuntimeError without a reason) for a mutant
   whose `go test` died of a SIGKILL it did not send; with that console line at the mutant's place progon makes it
   `Pending`, `signal`, and the run `NOT GREEN (incomplete mutants)`. A kill for memory looks the same: no mutant is
