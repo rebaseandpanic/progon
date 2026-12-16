@@ -726,9 +726,9 @@ class Grant:
     def stop(self):
         return self._call("stop")
 
-    def results(self, output):
+    def results(self, output, timeout=None, interrupt=None):
         """Write the tar.gz of results/ to the binary file `output`."""
-        return self._call("results", stdout=output)
+        return self._call("results", stdout=output, timeout=timeout, interrupt=interrupt)
 
     def diagnostics(self):
         return self._call("diagnostics")

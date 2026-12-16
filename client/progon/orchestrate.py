@@ -61,6 +61,7 @@ RECLAIM_WAIT_SECONDS = 30
 # the grant's lease has this much left.
 RESULTS_ROOM_PAUSE = 30
 RESULTS_ROOM_GROWTH = 1024 * 1024
+RESULTS_ROOM_RETRY = 300  # results waiting for room are fetched again at least this often, grown or not
 LEASE_MARGIN_SECONDS = 60
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -1201,13 +1202,17 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
     wait is said in the progress and in `progon status` (the live state's activity); the time it took is a warning of
     the report. Past it, they are lost as before: `results_no_space`.
     """
-    waited = None  # when the first attempt found the disk full
+    waited, lost = None, None  # when the first attempt found the disk full, and what it lost
     while True:
         need = None
+        until = outcome.get("lease_end")
+        # a fetch after a wait stops at a cancel and at the lease's end; the first is as it always was
+        retry = {} if waited is None or until is None else {
+            "interrupt": interrupted, "timeout": max(1, int(until - clock.monotonic()))}
         try:
             with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
                 try:
-                    grant.results(tar)
+                    grant.results(tar, **retry)
                     tar.seek(0)
                     archive.unpack(tar, run_dir / "results")
                 except OSError:
@@ -1218,6 +1223,10 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 outcome["results_waited"] = int(clock.monotonic() - waited)
                 emit("results: collected after %s waiting for room on the client's disk"
                      % elapsed_text(outcome["results_waited"]))
+            return
+        except server.Interrupted:  # a cancel during a fetch after a wait: they are given up
+            outcome["results_no_space"] = lost
+            outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
             return
         except server.ServerError as exc:
             outcome["error"] = outcome["error"] or _server_error("collection", exc)
@@ -1230,22 +1239,25 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 raise
             lost = "results: %s" % retention.no_space_text(run_dir)
             floor = _free(run_dir)
-            if waited is None:
-                waited = clock.monotonic()
-            until = outcome.get("lease_end")
             if until is None or interrupted() or clock.monotonic() + RESULTS_ROOM_PAUSE > until:
                 outcome["results_no_space"] = lost
-                outcome["error"] = outcome["error"] or _error("collection", lost)
+                outcome["error"] = outcome["error"] or _error(
+                    "collection", lost if waited is None else _gave_up(lost, waited, clock))
                 return
+            if waited is None:
+                waited = clock.monotonic()
             text = _room_text(run_dir, plan, floor, need, until, clock)
             emit("results: no room on the client's disk; they stay on the VM, %s; free space, or remove older runs "
                  "with %s" % (text, retention.CLEAN_ADVICE))
             if not _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
                 outcome["results_no_space"] = lost
-                outcome["error"] = outcome["error"] or _error(
-                    "collection", "%s; waited %s for room until the grant's lease or a cancel"
-                    % (lost, elapsed_text(int(clock.monotonic() - waited))))
+                outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
                 return
+
+
+def _gave_up(lost, waited, clock):
+    return "%s; waited %s for room until the grant's lease or a cancel" % (
+        lost, elapsed_text(int(clock.monotonic() - waited)))
 
 
 def _file_bytes(handle):
@@ -1273,11 +1285,16 @@ def _room_text(run_dir, plan, free, need, until, clock):
 
 
 def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
-    """Wait until the free space on the run's disk has grown by RESULTS_ROOM_GROWTH past `floor` (what was free when
-    the last attempt failed; unknown: at the next look). False at the lease's end (`until`) or on a cancel."""
+    """Wait until the results are worth fetching again: the free space on the run's disk has grown by
+    RESULTS_ROOM_GROWTH past `floor` (what was free when the last attempt failed; unknown: at the next look), or
+    RESULTS_ROOM_RETRY has passed (room freed before `floor` was taken, or a little room that is enough), or the
+    lease's end (`until`) is a pause away: one last fetch. False on a cancel."""
+    since = clock.monotonic()
     while True:
-        if interrupted() or clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+        if interrupted():
             return False
+        if clock.monotonic() + RESULTS_ROOM_PAUSE > until:
+            return True  # the last fetch before the lease ends; its failure gives them up
         free = _free(run_dir)
         text = _room_text(run_dir, plan, free, need, until, clock)
         printer.activity = text
@@ -1288,7 +1305,8 @@ def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started
         except server.Interrupted:
             return False
         free = _free(run_dir)
-        if floor is None or (free is not None and free >= floor + RESULTS_ROOM_GROWTH):
+        if floor is None or (free is not None and free >= floor + RESULTS_ROOM_GROWTH) \
+                or clock.monotonic() - since >= RESULTS_ROOM_RETRY:
             return True
 
 
@@ -1316,7 +1334,10 @@ def _waiting_state(run_dir, activity, writes):
     data = (json.dumps(state, indent=1, sort_keys=True) + "\n").encode()
     try:
         info = os.stat(path)
-        if len(data) > info.st_blocks * 512:  # more than the blocks it holds: the write would need a new one
+        if len(data) > info.st_blocks * 512:  # more than its blocks hold: the line alone, without the previews
+            data = (json.dumps({key: state.get(key) for key in ("updated", "phase", "activity", "vm", "grant_id")},
+                               indent=1, sort_keys=True) + "\n").encode()
+        if len(data) > info.st_blocks * 512:  # still more: the write would need a new block
             raise OSError(errno.ENOSPC, "no room in place")
         with open(path, "r+b") as handle:
             handle.write(data)

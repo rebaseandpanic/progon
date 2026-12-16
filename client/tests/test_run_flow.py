@@ -4220,7 +4220,53 @@ class ClientDiskFullTest(RunFlowCase):
                       "after 30s", report["meta"]["warnings"])
         self.assertFalse((self.run_dir / "live-state.json").exists())  # the run has ended: nothing live to show
 
-    def test_results_whose_disk_stays_full_are_given_up_at_the_grant_s_lease_and_not_fetched_again_meanwhile(self):
+    def test_results_that_find_room_freed_before_the_disk_was_looked_at_are_fetched_again_in_a_while(self):
+        # room enough came back between the failure and the look at the free space: it never grows past that floor
+        fake = FakeServer(self.clock, self.replies())
+        disk = {"full": True}
+        real_unpack = archive.unpack
+        started = []
+
+        def unpack(tar, dest):
+            if disk["full"]:
+                disk["full"] = False  # freed at once, before the floor is taken
+                started.append(self.clock.now)
+                raise NO_SPACE
+            return real_unpack(tar, dest)
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=unpack), \
+                mock.patch.object(orchestrate.retention, "free_bytes", return_value=10 * 1024 * 1024):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN, report["stages"])
+        self.assertEqual([c for c in fake.commands() if c in ("results", "release")], ["results", "results", "release"])
+        [said] = [line for line in self.lines if line.startswith("results: collected after ")]
+        self.assertRegex(said, r"^results: collected after 5m 0\ds waiting for room on the client's disk$")
+
+    def test_a_cancel_during_a_fetch_after_a_wait_gives_the_results_up(self):
+        fake = FakeServer(self.clock, self.replies())
+        real_run = fake.run
+        calls = []
+
+        def run(host, argv, **kwargs):
+            if argv[2] == "results":
+                calls.append(kwargs)
+                if len(calls) == 2:
+                    self.assertIsNotNone(kwargs.get("interrupt"))  # a fetch after a wait stops at a cancel
+                    self.assertLessEqual(kwargs["timeout"], 660)  # and at the lease's end
+                    raise orchestrate.server.Interrupted()
+            return real_run(host, argv, **kwargs)
+        fake.run = run
+        with mock.patch.object(orchestrate.archive, "unpack", side_effect=NO_SPACE), \
+                mock.patch.object(orchestrate.retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024] * 10):
+            code, report = self.run_with(fake)
+        self.assertNotEqual(code, EXIT_GREEN)
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(calls[0].get("interrupt"))  # the first fetch is as it always was
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "collection")
+        self.assertIn("; waited ", failed["reason"])
+        self.assertEqual(fake.commands().count("release"), 1)
+
+    def test_results_whose_disk_stays_full_are_given_up_at_the_grant_s_lease(self):
         fake = FakeServer(self.clock, self.replies())
         released = []
         real_run = fake.run
@@ -4235,13 +4281,14 @@ class ClientDiskFullTest(RunFlowCase):
             started = self.clock.now
             code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertEqual(fake.commands().count("results"), 1)  # the free space never grew: nothing fetched again
+        # the free space never grew: fetched again only every RESULTS_ROOM_RETRY, and once more as the lease ends
+        until = 660 - orchestrate.LEASE_MARGIN_SECONDS
+        self.assertEqual(fake.commands().count("results"), 2 + until // orchestrate.RESULTS_ROOM_RETRY - 1)
         failed = self.failed(report)
         self.assertEqual(failed["name"], "collection")
         self.assertRegex(failed["reason"], r"^results: no space left on the disk of ")
         self.assertIn("; waited ", failed["reason"])
         # held until the lease (660 s from the start the VM answered) less its margin, within one look at the disk
-        until = 660 - orchestrate.LEASE_MARGIN_SECONDS
         self.assertGreater(released[0] - started, until - orchestrate.RESULTS_ROOM_PAUSE)
         self.assertLessEqual(released[0] - started, until)
 

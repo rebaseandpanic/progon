@@ -599,11 +599,14 @@ The estimate can fall short. A disk that fills later neither ends the run on the
   client's disk was full during the run: N of its progress lines and live records were not written (the run went
   on)`.
 - Results whose archive or unpacking finds the disk full stay on the VM: the client keeps the grant, looks at the
-  free space every 30 s and fetches them again once it has grown, until the grant's lease ends (the run's
-  `timeout_seconds` and the VM's lease grace from its start, less a minute) or the run is cancelled. Meanwhile the
+  free space every 30 s and fetches them again once it has grown by a MiB, and at least every 5 minutes and once more
+  as the lease nears its end, until the grant's lease ends (the run's `timeout_seconds` and the VM's lease grace from
+  its start, less a minute) or the run is cancelled; a fetch after a wait stops at a cancel and at the lease's end.
+  Meanwhile the
   progress and `progon status` say `waiting for room on the client's disk (<free> free on <run directory>; they need
   more than <size>), fetched again as it grows, until HH:MM UTC; progon cancel <run> gives them up`; on a disk
-  that has no room even for a new live state, the line is written over the old one in place. Collected after the
+  that has no room even for a new live state, the line is written over the old one in place (without its previews of
+  failures and survivors when it would not fit otherwise). Collected after the
   wait, the run ends as its tests say, with the warning `the client's disk was full when the results came: they
   stayed on the VM and were collected after <time>`.
 - Results still without room at the lease's end or a cancel fail the run's `collection` stage with `results: no
