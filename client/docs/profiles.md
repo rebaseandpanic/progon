@@ -1356,16 +1356,18 @@ Notes per tool:
   infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was
   given is the earlier run's then, not read as this run's).
 - gomutants, a failed baseline: before any mutant gomutants runs the tests twice, for coverage and then for its
-  baseline (`go test -count=1 [-tags=T] <targets> <test flags>`), whose output it discards: the console has only
-  `gomutants: baseline test failed: <error>`. progon makes it a failed test of the initial run, `gomutants` `baseline
-  test run` (`FAILED`, exit 1, `mutation: not run`), and the runner then runs the same go test once more, in the
-  run's time, into `results/gomutants/baseline-rerun.log`: its failed tests are listed too (`initial-run`, their
-  package, `file:line` and message); its message says when that run passed (the failure did not repeat), failed
-  without a test progon can name (its last lines), or was skipped and why: with `--integration` or `--config` in
-  `args`, or a `.gomutants.yml` with a top-level key `tags`, `test-flags` or `integration`, plain or quoted, a comment
-  being none (gomutants' baseline scope then is
-  one progon does not reproduce). A test that passes once and fails when run again usually depends on what its
-  first run left (a database, a file).
+  baseline (`go test -count=1 [-tags=T] <targets> <test flags>`): the console has `gomutants: baseline test failed:
+  <error>`. progon makes it a failed test of the initial run, `gomutants` `baseline test run` (`FAILED`, exit 1,
+  `mutation: not run`), and lists the tests that failed in that go test too (`initial-run`, their package,
+  `file:line` and message). gomutants v0.8.0 and later print its output after the error line (its first and last
+  MiB): progon takes them from there, and its message says when that output names no test progon can name (its last
+  lines) or gomutants left out its middle. Earlier versions discard it: the runner then runs the same go test once
+  more, in the run's time, into `results/gomutants/baseline-rerun.log`, and the message says when that run passed (the
+  failure did not repeat), failed without a test progon can name (its last lines), or was skipped and why: with
+  `--integration` or `--config` in `args`, or a `.gomutants.yml` with a top-level key `tags`, `test-flags` or
+  `integration`, plain or quoted, a comment being none (gomutants' baseline scope then is one progon does not
+  reproduce). A test that passes once and fails when run again usually depends on what its first run left (a
+  database, a file).
 - gomutants, its steps before the mutants: it writes `Collecting coverage...`, `Measuring baseline...` and
   `Building per-test coverage map...` and ends each line only when the step is over, with nothing in between (a
   baseline with `-integration` can take most of an hour). The console reaches progon line by line, so its last line

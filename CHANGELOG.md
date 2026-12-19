@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: gomutants v0.8.0 (its latest release, which progon installs by default) and any later release keep a run's results on the way again: progon reads gomutants' cache by its format (the fields it reads, with their types, and statuses it knows), not by a list of versions, so a new release no longer turns the cache off until a client knows it; a cache of another format is not read, with one line that names the version and what does not fit, and a kept one is not reused; the note before a run whose `options.version` pins a version is gone (progon-356)
+- Changed: a failed gomutants baseline under v0.8.0 or later names its failed tests from the go test output gomutants itself prints, and progon no longer runs that go test again; an earlier version, or one whose number progon cannot read, keeps the rerun into `results/gomutants/baseline-rerun.log` (progon-356)
 
 ### 0.29.0 - 2026-12-16
 

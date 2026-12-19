@@ -1088,7 +1088,8 @@ class GomutantsChannelTest(unittest.TestCase):
 
 
 class GomutantsBaselineRerunTest(unittest.TestCase):
-    """A failed baseline: the runner runs gomutants' go test again, as gomutants ran it, into baseline-rerun.log."""
+    """A failed baseline of a gomutants before v0.8.0: the runner runs gomutants' go test again, as gomutants ran it,
+    into baseline-rerun.log; from v0.8.0, which shows its output, it does not."""
 
     GOMUTANTS = textwrap.dedent("""\
         #!/bin/sh
@@ -1104,7 +1105,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         exit 1
         """)
 
-    def run_fragment(self, args=(), config=None, failed=True):
+    def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5"):
         """The fragment over targets ./a and ./b/...: (go's argv or None when it did not run, its cwd, the status)."""
         from progon import script
         from progon.adapters import gomutants
@@ -1112,8 +1113,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
-        for name, text in (("gomutants", self.GOMUTANTS if failed else self.GOMUTANTS.replace("baseline", "other")),
-                           ("go", self.GO)):
+        stub = self.GOMUTANTS.replace("gomutants v0.7.5", version)
+        for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")), ("go", self.GO)):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
         if config is not None:
@@ -1146,6 +1147,23 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                                 "-v"])
         self.assertEqual(cwd, str((directory / "repo").resolve()))  # where gomutants ran
         self.assertEqual((status, log), ("exit 1", "--- FAIL: TestSaveOnce (0.00s)\n"))
+
+    def test_a_gomutants_that_shows_its_baseline_s_output_is_not_run_again(self):
+        # (progon-356) from v0.8.0 gomutants prints the output of its failed baseline: no second go test; an earlier
+        # version, or one whose number the runner cannot read, is run again
+        for version in ("gomutants v0.8.0 (commit: none, built: unknown)", "gomutants v0.8.1", "gomutants v0.10.0",
+                        "gomutants v1.0.0", "gomutants v0.8.1-0.20270101000000-abcdef123456"):
+            with self.subTest(version=version):
+                argv, _, status, _, _ = self.run_fragment(version=version)
+                self.assertEqual((argv, status), (None, "shown"))
+        for version in ("gomutants v0.7.5", "gomutants v0.7.10", "gomutants v0.7.6-0.20261218000000-abcdef123456",
+                        "gomutants (devel)", ""):
+            with self.subTest(version=version):
+                argv, _, status, _, _ = self.run_fragment(version=version)
+                self.assertEqual((argv, status), (["test", "-count=1", "./a", "./b/..."], "exit 1"))
+        # its scope progon does not reproduce matters only to a rerun
+        argv, _, status, _, _ = self.run_fragment(["--integration"], version="gomutants v0.8.0")
+        self.assertEqual((argv, status), (None, "shown"))
 
     def test_no_rerun_without_a_failed_baseline(self):
         argv, _, status, _, _ = self.run_fragment(failed=False)
@@ -5877,6 +5895,10 @@ class ToolPipelineTest(unittest.TestCase):
                     self.assertEqual(self.run_fragment(adapter, raw_options, mode), outcome)
 
 
+# the same under gomutants v0.8.0, which shows the failed baseline's output: the runner did not run it again
+GOMUTANTS_BASELINE_SHOWN = FIXTURES / "gomutants-baseline-shown"
+
+
 class InitialTestRunTest(unittest.TestCase):
     """Real output of each tool when a test fails before any mutant runs (the samples plus a failing test).
 
@@ -5937,6 +5959,42 @@ class InitialTestRunTest(unittest.TestCase):
                 tests, _, mutation = GomutantsAdapter().collect(directory, {}, {"targets": []})
                 self.assertIsNone(mutation)
                 self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+                self.assertIn(carried, tests[0]["message"])
+
+    def test_gomutants_v0_8_baseline_failure_names_the_tests_of_its_own_output(self):
+        # (progon-356) tests/fixtures/mutation/gomutants-baseline-shown: the same sample under gomutants v0.8.0, which
+        # prints its failed baseline's go test output; the runner ran nothing again (`shown`)
+        tests, _, mutation = GomutantsAdapter().collect(GOMUTANTS_BASELINE_SHOWN, {}, {"targets": []})
+        self.assertIsNone(mutation)
+        self.assertEqual([(t["suite"], t["name"], t["status"], t["rawStatus"], t.get("filePath"), t.get("line"))
+                          for t in tests],
+                         [(["gomutants"], "baseline test run", "failed", "initial-run", None, None),
+                          (["example.com/mgo/calc"], "TestSaveOnce", "failed", "initial-run", "store_test.go", 14)])
+        self.assertEqual(tests[1]["message"], "store_test.go:14: save: record record.saved already exists")
+        first, *rest = tests[0]["message"].splitlines()
+        self.assertIn("exit status 1", first)
+        self.assertIn("results/gomutants/stream.log", rest[0])
+        self.assertNotIn("baseline-rerun.log", tests[0]["message"])
+        self.assertNotIn("--- FAIL", tests[0]["message"])  # its tests are listed, not quoted
+
+    def test_gomutants_v0_8_baseline_failure_says_what_its_output_gave(self):
+        head = "Measuring baseline...gomutants: baseline test failed: exit status 1\n"
+        build = "# example.com/mgo/calc\ncalc/x.go:3:1: syntax error\nFAIL\texample.com/mgo/calc [build failed]\n"
+        failed = "--- FAIL: TestA (0.00s)\n    a_test.go:3: boom\nFAIL\texample.com/mgo/a\t0.1s\n"
+        cases = {  # the output after the error line: the tests named, what the message must carry
+            "no test named": (build, [], "calc/x.go:3:1: syntax error"),
+            "no output": ("", [], "showed no output"),
+            "its middle left out": ("[... 4096 bytes of output omitted ...]\n" + failed, ["TestA"], "middle"),
+        }
+        for case, (output, named, carried) in cases.items():
+            with self.subTest(case=case):
+                directory = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, directory)
+                (directory / "baseline-rerun.status").write_text("shown\n")
+                (directory / "stream.log").write_text(head + output)
+                tests, _, mutation = GomutantsAdapter().collect(directory, {}, {"targets": []})
+                self.assertIsNone(mutation)
+                self.assertEqual([t["name"] for t in tests], ["baseline test run"] + named)
                 self.assertIn(carried, tests[0]["message"])
 
     def test_stryker_net_goes_on_but_the_failed_test_is_reported(self):

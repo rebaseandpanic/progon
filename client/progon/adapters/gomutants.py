@@ -21,9 +21,10 @@ From the cache a `[N/M] STATUS file:line:col` line of the console with no cache 
 other mutants, whose identity is not known, are `unlisted`.
 
 Before any mutant gomutants runs the tests twice: for coverage (a failure prints go test's output) and for its
-baseline, whose output it discards. A failed baseline is a failed test of the initial run, `baseline test run`; the
-runner then runs the same go test again into `baseline-rerun.log` (baseline_scope: skipped where gomutants' scope is
-one progon does not reproduce), and its failed tests are listed too.
+baseline, whose output it prints from v0.8.0 on and discards before. A failed baseline is a failed test of the initial
+run, `baseline test run`, and the tests that failed in that output are listed too; before v0.8.0 the runner runs the
+same go test again into `baseline-rerun.log` for them (baseline_scope: skipped where gomutants' scope is one progon
+does not reproduce).
 
 gomutants keys report files by base name (`calc.go`); the mutant id starts
 with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
@@ -829,27 +830,42 @@ CONFIG_FILE = ".gomutants.yml"  # gomutants' config file, read from its working 
 CONFIG_SCOPE_RE = r"""^["']?(tags|test-flags|integration)["']?[[:space:]]*:"""
 
 
+SHOWN_STATUS = "shown"  # RERUN_STATUS of a gomutants that prints its failed baseline's output: no rerun
+SHOWS_BASELINE = (0, 8, 0)  # the first gomutants release that prints the output of its failed baseline
+# `gomutants vX.Y.Z...` (the first line of --version): prints `yes` for a release from SHOWS_BASELINE on
+SHOWS_BASELINE_AWK = ("{ v = $2; if (v !~ /^v[0-9]+[.][0-9]+[.][0-9]+/) exit; sub(/^v/, \"\", v); split(v, p, \".\"); "
+                      "if (p[1] + 0 > %d || (p[1] + 0 == %d && (p[2] + 0 > %d || (p[2] + 0 == %d && p[3] + 0 >= %d)))) "
+                      "print \"yes\" }" % (SHOWS_BASELINE[0], SHOWS_BASELINE[0], SHOWS_BASELINE[1], SHOWS_BASELINE[1],
+                                           SHOWS_BASELINE[2]))
+
+
 def _baseline_rerun(args, targets, report_dir):
     """The runner's lines that run the go test of a failed gomutants baseline again, as gomutants ran it (`go test
-    -count=1 [-tags=T] <targets> <test flags>` in its working directory), into RERUN_LOG: gomutants discards its
-    output. Skipped, the reason in RERUN_STATUS, where the scope of gomutants' baseline is one progon does not
-    reproduce: --integration (the packages that import the targets) or a config file that may set it."""
+    -count=1 [-tags=T] <targets> <test flags>` in its working directory), into RERUN_LOG: gomutants before
+    SHOWS_BASELINE discards its output. A later one prints it after its error line: no rerun, RERUN_STATUS is
+    SHOWN_STATUS (by the version the runner recorded; one it cannot read is run again). Skipped, the reason in
+    RERUN_STATUS, where the scope of gomutants' baseline is one progon does not reproduce: --integration (the packages
+    that import the targets) or a config file that may set it."""
     status = report_dir + "/" + RERUN_STATUS
     tags, flags, skip = baseline_scope(args)
     if skip:
-        body = ["  printf '%%s\\n' %s > \"%s\"" % (quote(["skipped: " + skip]), status)]
+        rerun = ["    printf '%%s\\n' %s > \"%s\"" % (quote(["skipped: " + skip]), status)]
     else:
         command = ["go", "test", "-count=1"] + (["-tags=" + tags] if tags else []) + list(targets) + flags
         config = quote(["skipped: its %s may set tags, test flags or --integration, which progon does not read"
                         % CONFIG_FILE])
-        body = ["  if [ -f %s ] && grep -Eq %s %s; then" % (CONFIG_FILE, quote([CONFIG_SCOPE_RE]), CONFIG_FILE),
-                "    printf '%%s\\n' %s > \"%s\"" % (config, status),
-                "  else",
-                "    %s > \"%s/%s\" 2>&1" % (quote(command), report_dir, RERUN_LOG),
-                "    printf 'exit %%s\\n' \"$?\" > \"%s\"" % status,
-                "  fi"]
-    return (["if grep -q %s \"%s/%s\" 2>/dev/null; then" % (quote([BASELINE_FAILED]), report_dir, STREAM)]
-            + body + ["fi"])
+        rerun = ["    if [ -f %s ] && grep -Eq %s %s; then" % (CONFIG_FILE, quote([CONFIG_SCOPE_RE]), CONFIG_FILE),
+                 "      printf '%%s\\n' %s > \"%s\"" % (config, status),
+                 "    else",
+                 "      %s > \"%s/%s\" 2>&1" % (quote(command), report_dir, RERUN_LOG),
+                 "      printf 'exit %%s\\n' \"$?\" > \"%s\"" % status,
+                 "    fi"]
+    shows = "printf '%%s\\n' \"$progon_gm_version\" | awk %s" % quote([SHOWS_BASELINE_AWK])
+    return (["if grep -q %s \"%s/%s\" 2>/dev/null; then" % (quote([BASELINE_FAILED]), report_dir, STREAM),
+             '  if [ "$(%s)" = yes ]; then' % shows,
+             "    printf '%%s\\n' %s > \"%s\"" % (SHOWN_STATUS, status),
+             "  else"]
+            + rerun + ["  fi", "fi"])
 
 
 TRUE_WORDS = ("1", "t", "T", "TRUE", "true", "True")  # Go's strconv.ParseBool
@@ -934,22 +950,25 @@ SHOWN_RERUN_LINES = 10
 
 
 def baseline_failures(text, report_dir):
-    """gomutants runs `go test` a second time before any mutant, its baseline, and discards its output: when it fails,
-    the console has only `gomutants: baseline test failed: <error>`. That is a failed test of the initial run,
-    `baseline test run`, whose message says what progon's rerun of the same go test showed (RERUN_LOG, RERUN_STATUS):
-    the tests that failed in it follow as failed tests of their packages."""
+    """gomutants runs `go test` a second time before any mutant, its baseline: when it fails, the console has
+    `gomutants: baseline test failed: <error>`, then what gomutants shows of its output (from SHOWS_BASELINE on, go
+    test's output, its first and last MiB; before, nothing or its standard error). That is a failed test of the initial
+    run, `baseline test run`; the tests that failed in that output follow as failed tests of their packages. Before
+    SHOWS_BASELINE the message says what progon's rerun of the same go test showed (RERUN_LOG, RERUN_STATUS)."""
     if BASELINE_FAILED not in text:
         return []
     report_dir = Path(report_dir)
     error = [l for l in text[text.index(BASELINE_FAILED) + len(BASELINE_FAILED):].lstrip(": ").splitlines()
              if l.strip()]
-    message = ["gomutants' baseline, its second run of the tests after the coverage run, failed, and gomutants does "
-               "not show its output: %s" % (error[0] if error else "no error given")]
-    message += error[1:]
     try:
         status = (report_dir / RERUN_STATUS).read_text(errors="replace").strip()
     except OSError:
         status = ""
+    if status == SHOWN_STATUS:
+        return _shown_baseline(error)
+    message = ["gomutants' baseline, its second run of the tests after the coverage run, failed, and gomutants does "
+               "not show its output: %s" % (error[0] if error else "no error given")]
+    message += error[1:]
     try:
         log = (report_dir / RERUN_LOG).read_text(errors="replace")
     except OSError:
@@ -971,6 +990,31 @@ def baseline_failures(text, report_dir):
                                                                                                       status))
         message += [l for l in log.splitlines() if l.strip()][-SHOWN_RERUN_LINES:]
     return [initial_failure("baseline test run", "gomutants", "\n".join(message))] + named
+
+
+def _shown_baseline(error):
+    """The failed baseline of a gomutants that shows its output (`error`: the error line, then that output's non-empty
+    lines): `baseline test run` and the tests that failed in that output."""
+    output = error[1:]
+    named = go_failures("\n".join(output))
+    message = ["gomutants' baseline, its second run of the tests after the coverage run, failed: %s"
+               % (error[0] if error else "no error given")]
+    where = "gomutants showed its output (results/gomutants/%s)" % STREAM
+    if named:
+        message.append("%s: %d test(s) failed in it, listed with this one. A test that passes once and fails when run "
+                       "again depends on what an earlier run left (a database, a file)." % (where, len(named)))
+    elif output:
+        message.append("%s without a failed test progon can name; its last lines:" % where)
+        message += output[-SHOWN_RERUN_LINES:]
+    else:
+        message.append("gomutants showed no output of it.")
+    if any(OMITTED_RE.match(line) for line in output):
+        message.append("gomutants left out the middle of a long output: a failed test there is not named.")
+    return [initial_failure("baseline test run", "gomutants", "\n".join(message))] + named
+
+
+# gomutants' mark where it left out the middle of a long go test output (its first and last MiB kept)
+OMITTED_RE = re.compile(r"^\[\.\.\. \d+ bytes of output omitted \.\.\.\]$")
 
 
 def go_failures(text):
