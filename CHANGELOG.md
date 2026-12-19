@@ -387,7 +387,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.17.1 - 2026-12-19
 
 - Fixed: every directory the server makes on its state paths (the root's state, the image store, the source store, the NuGet caches; package trees copied into a grant's NuGet cache keep the modes they have in the shared cache) is made 0700 whatever the umask, and so is each missing directory above it: a disk reserve written before the first image build made the image store's directory with the default mode, writable by the group on a host with umask 0002, and the store then refused it for good (`image_store_unusable`). A store an earlier server left so stays refused until the operator runs `chmod 700 <image_store>`, once it holds only progon's files (`server/docs/install.md` §3). (progon-354)
 
