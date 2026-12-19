@@ -316,11 +316,12 @@ class GomutantsAdapter(MutationAdapter):
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
         baseline = bool((selection or {}).get("baseline"))
-        if decision == ENABLED:
-            # the decision to read the cache stands by its format, whatever gomutants' version
+        if decision != DISABLED:
+            # the decision to read the cache stands by its format, whatever gomutants' version (a run without the
+            # runner's decision included)
             reason = cache_not_read(report_dir.parent / STATE_RESULTS / CACHE if baseline else report_dir / RUN_CACHE,
                                     self.tool_version(report_dir))
-            decision = DISABLED if reason else ENABLED
+            decision = DISABLED if reason else decision
         if decision == DISABLED:
             notes.append("gomutants: no result of a mutant is kept on the way (%s): a run that dies before its "
                          "reports leaves only the counter" % reason)
@@ -713,8 +714,10 @@ def own_places(path):
     except (OSError, ValueError):
         return {}
     places = {}
-    for entry in (document.get("files") if isinstance(document, dict) else None) or []:
-        for item in (entry.get("mutations") if isinstance(entry, dict) else None) or []:
+    files = document.get("files") if isinstance(document, dict) else None
+    for entry in files if isinstance(files, list) else []:
+        mutations = entry.get("mutations") if isinstance(entry, dict) else None
+        for item in mutations if isinstance(mutations, list) else []:
             if isinstance(item, dict) and isinstance(item.get("id"), str) and all(
                     isinstance(item.get(k), int) and not isinstance(item.get(k), bool) for k in ("line", "column")):
                 places[item["id"]] = (item["line"], item["column"])

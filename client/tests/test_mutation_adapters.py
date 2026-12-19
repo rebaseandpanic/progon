@@ -3123,6 +3123,30 @@ class GomutantsIdiomaticTest(unittest.TestCase):
         self.assertEqual(sorted((e["type"], e["line"], e["col"]) for e in cache["entries"] if e not in kept),
                          [("GOROUTINE_REMOVE", 21, 3), ("SELECT_CASE_REMOVE", 34, 3)])
 
+    def test_a_cache_of_another_format_is_not_read_without_the_runner_s_decision(self):
+        # a run that died before the runner wrote its decision: the cache is still read only in a format progon reads
+        report = self.copy(without=["mutation.json", "gomutants.json", "progon-channel.txt"])
+        self.assertEqual(len(GomutantsAdapter().collect(report, {}, {"targets": []})[2]["mutants"]), 35)  # its entries
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        cache["entries"][0]["status"] = "SKIPPED"
+        (report / "gomutants-run-cache.json").write_text(json.dumps(cache))
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertFalse([m for m in mutation["mutants"] if m["status"] != "Pending"])
+        said = mutation.get("notes", []) + [mutation.get("incomplete_reason") or ""]
+        self.assertTrue([n for n in said if "gomutants v0.8.0" in n and "'SKIPPED'" in n], said)
+
+    def test_an_own_report_of_another_shape_leaves_the_stryker_report_s_places(self):
+        from progon.adapters.gomutants import own_places
+        for files in ({"x": 1}, 7, [{"mutations": 3}], [{"mutations": [{"id": "a", "line": True, "column": 1}]}]):
+            with self.subTest(files=files):
+                report = self.copy()
+                (report / "gomutants.json").write_text(json.dumps({"files": files}))
+                self.assertEqual(own_places(report / "gomutants.json"), {})
+                mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+                self.assertEqual(len(mutation["mutants"]), 38)
+                [select] = [m for m in mutation["mutants"] if m["id"] == "flow/flow.go:Poll:SELECT_CASE_REMOVE#1"]
+                self.assertEqual(select["location"]["start"], {"line": 33, "column": 2})
+
 
 class GomutantsFingerprintTest(unittest.TestCase):
     """Every survivor of gomutants' Stryker report has a fingerprint of workdir + the module path its id names, the
