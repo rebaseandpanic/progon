@@ -3052,8 +3052,10 @@ class GomutantsIdiomaticTest(unittest.TestCase):
                                                                       .read_text())["files"] for m in f["mutations"]}
         self.assertEqual({m["id"]: (m["location"]["start"]["line"], m["location"]["start"]["column"])
                           for m in mutation["mutants"]}, own)  # RANGE_BREAK too, which the Stryker report puts at 19:28
-        GomutantsAdapter().fingerprint(mutation, place.Snapshot(str(root), "."))
         text = (root / "flow" / "flow.go").read_text().splitlines()
+        for mutant in mutation["mutants"]:  # the source line shown with a mutant is the one of its place
+            self.assertEqual(mutant["sourceLine"], text[mutant["location"]["start"]["line"] - 1].strip(), mutant["id"])
+        GomutantsAdapter().fingerprint(mutation, place.Snapshot(str(root), "."))
         for mutant in new:
             with self.subTest(mutant=mutant["id"]):
                 found = mutant["fingerprint"]  # a killed mutant's too: the select clauses
@@ -3134,6 +3136,15 @@ class GomutantsIdiomaticTest(unittest.TestCase):
         self.assertFalse([m for m in mutation["mutants"] if m["status"] != "Pending"])
         said = mutation.get("notes", []) + [mutation.get("incomplete_reason") or ""]
         self.assertTrue([n for n in said if "gomutants v0.8.0" in n and "'SKIPPED'" in n], said)
+
+    def test_an_own_report_that_changed_while_read_makes_the_result_partial(self):
+        # its places are read with the Stryker report: what changed while the server read it is not known to be whole
+        from progon.adapters.base import Export
+        marker = {"declared": [], "exported": 0, "skipped": [], "limit_hit": None, "failed": None,
+                  "changed": ["results/gomutants/gomutants.json"]}
+        mutation = GomutantsAdapter().collect(self.copy(), {}, {"targets": []}, Export(sent=True, marker=marker))[2]
+        self.assertEqual(mutation["completeness"], "partial")
+        self.assertIn("gomutants.json", mutation["incomplete_reason"])
 
     def test_an_own_report_of_another_shape_leaves_the_stryker_report_s_places(self):
         from progon.adapters.gomutants import own_places

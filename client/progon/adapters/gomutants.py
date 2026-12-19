@@ -337,7 +337,8 @@ class GomutantsAdapter(MutationAdapter):
         if mutants is not None:
             used.append(REPORT)
             empty_replacements(mutants)
-            own_located(mutants, own_places(report_dir / OWN_REPORT))
+            if own_located(mutants, own_places(report_dir / OWN_REPORT)):
+                used.append(OWN_REPORT)  # its places are read: its change while read makes the result incomplete too
             # the whole plan, M what it lists, checked against the console's `N found`
             # a record that cannot be read: its mutant's result lost, or, of no id, a mutant of the plan not listed
             pending_lost(mutants)
@@ -728,13 +729,25 @@ def own_located(mutants, places):
     """Each mutant of the Stryker report at the place gomutants' own report gives it (`places`, own_places), which its
     console and cache name too: from v0.8.0 the Stryker report starts a mutant where its replaced span starts, which
     for a removed select clause is its `case` or `default`, not its first statement, and for RANGE_BREAK one column
-    on. The span itself, the mutant's fingerprint (`_place`), stays the Stryker report's; a mutant the own report does
-    not name keeps its place."""
+    on. The span itself, the mutant's fingerprint (`_place`), stays the Stryker report's; its source line is the one
+    of its new place (from the file the report carries). A mutant the own report does not name keeps its place. True
+    when a place was taken from the own report."""
+    taken = False
     for mutant in mutants:
         place = places.get(mutant.get("id"))
         location = mutant.get("location")
-        if place and isinstance(location, dict):
-            mutant["location"] = dict(location, start={"line": place[0], "column": place[1]})
+        if not place or not isinstance(location, dict):
+            continue
+        taken = True
+        if (location.get("start") or {}).get("line") != place[0]:
+            source = (mutant.get("_place") or {}).get("source")
+            lines = source.splitlines() if isinstance(source, str) else []
+            if 0 < place[0] <= len(lines):
+                mutant["sourceLine"] = lines[place[0] - 1].strip()
+            else:
+                mutant.pop("sourceLine", None)  # the line of another place is not this one's
+        mutant["location"] = dict(location, start={"line": place[0], "column": place[1]})
+    return taken
 
 
 def bind_kills(mutants, stream):
