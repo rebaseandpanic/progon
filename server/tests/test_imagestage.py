@@ -1034,6 +1034,16 @@ class PrivateStoreTest(Case):
         self.site.image_store = self.deep
         self.addCleanup(os.umask, os.umask(0o002))
 
+    def modes(self):
+        return {str(path.relative_to(self.base)): stat.S_IMODE(os.stat(path).st_mode)
+                for path in (self.deep.parent.parent, self.deep.parent, self.deep)}
+
+    def test_a_first_acquire_makes_the_store_and_the_directories_above_it_private_and_the_build_succeeds(self):
+        self.image(ALPINE)
+        answer = self.run_stage(self.grant(), CHAIN, "app")  # the acquire's reserve is the store's first writer
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual(self.modes(), {"home": 0o700, "home/state": 0o700, "home/state/progon-image-store": 0o700})
+
     def test_a_reserve_written_before_the_first_image_build_leaves_the_store_private_and_the_build_succeeds(self):
         from progon_server import diskledger
         from tests.broker_fakes import GID, MIB
