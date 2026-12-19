@@ -1,0 +1,26 @@
+# gomutants over client/tests/samples/go-mutation-idiomatic (flow/flow.go): the Go constructs its Go-specific mutators
+# (v0.8.0) change. TestPoll and TestWait need every select clause, so removing one (SELECT_CASE_REMOVE,
+# SELECT_DEFAULT_REMOVE, placed at the clause's `case` or `default`: lines 33, 35, 43, 45) is killed; TestFetch's error
+# path needs `err == nil` (ERROR_GUARD, line 56). No test ends the context before Fetch (`ctx.Err() != nil` as false,
+# line 52; its block, line 53, never runs), looks at the context get is given (CONTEXT_NIL, line 55) or at the 0 of an
+# error return (lines 46, 59); whether running the job without a goroutine (GOROUTINE_REMOVE, line 21) or calling Done
+# at once (DEFER_REMOVE, line 22) is seen depends on scheduling. Undetected mutants anywhere else are mutants the tests
+# should kill.
+project = "gomutants-idiomatic"
+
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "GREEN"
+exit = 0
+versions = ["go", "gomutants"]
+scope = ["flow/flow.go"]
+killed_lines = ["flow/flow.go:33", "flow/flow.go:35", "flow/flow.go:43", "flow/flow.go:45", "flow/flow.go:56"]
+survived_lines = ["flow/flow.go:52", "flow/flow.go:55"]
+survived_allowed = ["flow/flow.go:21", "flow/flow.go:22", "flow/flow.go:46", "flow/flow.go:52", "flow/flow.go:53", "flow/flow.go:55", "flow/flow.go:59"]
+fingerprinted = { survived = { min = 2 } }
+[row.statuses]
+Killed = { min = 5 }
+Survived = { min = 2 }
+RuntimeError = { max = 0 }
+Pending = { max = 0 }

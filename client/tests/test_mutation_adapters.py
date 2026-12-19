@@ -3004,6 +3004,105 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
         self.assertEqual([m["id"] for m in mutation["mutants"] if "_place" in m], [])  # the events carry no source
 
 
+GOMUTANTS_IDIOMATIC = FIXTURES / "gomutants-idiomatic"  # gomutants v0.8.0 over tests/samples/go-mutation-idiomatic
+# its Go-specific mutators (v0.8.0), at the places of the sample's flow/flow.go their edits start: the go and defer
+# keywords, the select clauses' case and default keywords, the context argument of get(ctx), the error checks
+NEW_MUTANTS = {("GOROUTINE_REMOVE", 21, 3), ("DEFER_REMOVE", 22, 4), ("SELECT_CASE_REMOVE", 33, 2),
+               ("SELECT_DEFAULT_REMOVE", 35, 2), ("SELECT_CASE_REMOVE", 43, 2), ("SELECT_CASE_REMOVE", 45, 2),
+               ("CONTEXT_NIL", 55, 16), ("ERROR_GUARD", 52, 5), ("ERROR_GUARD", 56, 5)}
+
+
+class GomutantsIdiomaticTest(unittest.TestCase):
+    """(progon-356) The mutators gomutants v0.8.0 added are read from each of its outputs: their names, places and
+    fingerprints from the Stryker report; their console lines, whose edit may have an empty side (`go → `), tie to
+    their cache entries and a kill to its mutant, also where a select clause's place differs between the outputs."""
+
+    def copy(self, without=()):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        shutil.copytree(GOMUTANTS_IDIOMATIC, directory / "results" / "gomutants")
+        for name in without:
+            (directory / "results" / "gomutants" / name).unlink()
+        return directory / "results" / "gomutants"
+
+    def test_the_new_mutators_have_their_names_places_and_fingerprints(self):
+        from progon.adapters import place
+        _, _, mutation = GomutantsAdapter().collect(self.copy(), {}, {"targets": []})
+        new = [m for m in mutation["mutants"] if m["mutatorName"] in {t for t, _, _ in NEW_MUTANTS}]
+        self.assertEqual(sorted((m["mutatorName"], m["location"]["start"]["line"], m["location"]["start"]["column"])
+                                for m in new), sorted(NEW_MUTANTS))
+        self.assertTrue(all(m["file"] == "flow/flow.go" for m in new))
+        statuses = {(m["mutatorName"], m["location"]["start"]["line"]): m["status"] for m in new}
+        # TestPoll and TestWait need every select clause; TestFetch's error path needs `err == nil`; no test ends the
+        # context before Fetch, nor looks at the context get is given
+        self.assertEqual([statuses[k] for k in (("SELECT_CASE_REMOVE", 33), ("SELECT_DEFAULT_REMOVE", 35),
+                                                ("SELECT_CASE_REMOVE", 43), ("SELECT_CASE_REMOVE", 45),
+                                                ("ERROR_GUARD", 56))], ["Killed"] * 5)
+        self.assertEqual([statuses[k] for k in (("ERROR_GUARD", 52), ("CONTEXT_NIL", 55))], ["Survived"] * 2)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        (root / "flow").mkdir()
+        shutil.copyfile(Path(__file__).parent / "samples" / "go-mutation-idiomatic" / "flow" / "flow.go",
+                        root / "flow" / "flow.go")
+        GomutantsAdapter().fingerprint(mutation, place.Snapshot(str(root), "."))
+        for mutant in new:
+            with self.subTest(mutant=mutant["id"]):
+                found = mutant.get("fingerprint")
+                if mutant["status"] != "Survived":
+                    continue
+                self.assertEqual((found["tree"], found["scope"]), ("flow/flow.go", mutant["id"].split(":")[1]))
+                self.assertTrue(found["fragment"])
+
+    def test_a_run_that_died_ties_each_console_line_to_its_cache_entry(self):
+        # no report: the cache holds every mutant the console shows measured, an empty original (RANGE_BREAK's
+        # ` → break;`) or replacement (`go → `, `defer → `, a select clause's) included: none is lost
+        report = self.copy(without=["mutation.json", "gomutants.json"])
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertEqual([m["id"] for m in mutation["mutants"] if m["status"] == "Pending"], [])
+        cache = json.loads((GOMUTANTS_IDIOMATIC / "gomutants-run-cache.json").read_text())
+        self.assertEqual(len(mutation["mutants"]), len(cache["entries"]))
+        places = {(m["mutatorName"], m["location"]["start"]["line"]) for m in mutation["mutants"]}
+        # the cache's place of a select clause is where gomutants reports it: its first statement
+        self.assertTrue({("GOROUTINE_REMOVE", 21), ("DEFER_REMOVE", 22), ("SELECT_CASE_REMOVE", 34),
+                         ("SELECT_DEFAULT_REMOVE", 36), ("RANGE_BREAK", 19)} <= places, places)
+
+    def test_a_baseline_run_tells_the_entries_it_tested_from_those_it_was_given(self):
+        # the run was given the entries of the go and defer mutants and tested them again (their console lines): they
+        # are this run's, not reused, so R = 0 holds and the results are listed
+        report = self.copy(without=["mutation.json", "gomutants.json"])
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        state = report.parent / "progon" / "state"
+        state.mkdir(parents=True)
+        (state / "gomutants-cache.json").write_text(json.dumps(cache))
+        given = report.parent.parent / "src" / ".progon-run" / "state"
+        given.mkdir(parents=True)
+        (given / "gomutants-cache.json").write_text(json.dumps(dict(cache, entries=[
+            e for e in cache["entries"] if e["type"] in ("GOROUTINE_REMOVE", "DEFER_REMOVE", "RANGE_BREAK")])))
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        self.assertEqual(len(mutation["mutants"]), len(cache["entries"]))
+        self.assertEqual(mutation["reused"], None)  # the console names none: `reused` is not known, as before
+
+    def test_a_kill_binds_to_its_mutant_where_the_stryker_report_places_it_elsewhere(self):
+        # go test killed by a signal gomutants did not send, for the select clause at 34:3 (the Stryker report places
+        # it at its `case`, 33:2) and for the go statement (`go → `): each kill binds its own mutant
+        report = self.copy()
+        stream = (report / "stream.log").read_text()
+        for line in ("[10/35] KILLED flow.go:34:3 case v := <-ch:", "[5/35] LIVED flow.go:21:3 go →  (292ms)"):
+            self.assertIn(line, stream)
+            stream = stream.replace(line, line.replace("KILLED", "INFRA ERROR").replace("LIVED", "INFRA ERROR"))
+        (report / "stream.log").write_text(stream)
+        killed = ("flow/flow.go:Poll:SELECT_CASE_REMOVE#1", "flow/flow.go:Collect:GOROUTINE_REMOVE#1")
+        document = json.loads((report / "mutation.json").read_text())
+        for mutant in document["files"]["flow.go"]["mutants"]:
+            if mutant["id"] in killed:
+                mutant["status"] = "RuntimeError"
+        (report / "mutation.json").write_text(json.dumps(document))
+        mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
+        self.assertEqual(sorted((m["id"], m["status"], m.get("pendingReason")) for m in mutation["mutants"]
+                                if m["id"] in killed), sorted((k, "Pending", "signal") for k in killed))
+        self.assertFalse(mutation["unbound_signal"])
+
+
 class GomutantsFingerprintTest(unittest.TestCase):
     """Every survivor of gomutants' Stryker report has a fingerprint of workdir + the module path its id names, the
     function of its id as its scope and the whole file as its area; a mutant of the own report or of the cache has

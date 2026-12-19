@@ -335,6 +335,7 @@ class GomutantsAdapter(MutationAdapter):
         used = []  # the inputs the result was read from: only their change while read makes it incomplete
         if mutants is not None:
             used.append(REPORT)
+            empty_replacements(mutants)
             # the whole plan, M what it lists, checked against the console's `N found`
             # a record that cannot be read: its mutant's result lost, or, of no id, a mutant of the plan not listed
             pending_lost(mutants)
@@ -380,7 +381,7 @@ class GomutantsAdapter(MutationAdapter):
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
             result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not baseline
                                                                     else None)
-            result["unbound_signal"] = bind_kills(result["mutants"], stream)
+            result["unbound_signal"] = bind_kills(result["mutants"], stream, own_places(report_dir / OWN_REPORT))
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
         full = no_space_line(stream)
@@ -435,6 +436,17 @@ def _whole(mutants, source, plan, **extra):
     pending = any(m["status"] == "Pending" for m in mutants)
     return model.new_mutation("gomutants", mutants, model.PARTIAL if pending else model.COMPLETE, source,
                               plan_size=plan, **extra)
+
+
+def empty_replacements(mutants):
+    """gomutants writes its Stryker report from Go, which leaves an empty `replacement` out (`omitempty`): a mutant
+    without one deletes its span (v0.8.0's removed `go`, `defer` or select clause), its replacement "", as its cache
+    and console have it, also for its fingerprint (`_place`)."""
+    for mutant in mutants:
+        if mutant.get("replacement") is None:
+            mutant["replacement"] = ""
+            if isinstance(mutant.get("_place"), dict) and mutant["_place"].get("replacement") is None:
+                mutant["_place"]["replacement"] = ""
 
 
 def pending_lost(mutants):
@@ -607,7 +619,7 @@ def read_cache(path, stream, restored=None, reused=None):
         if not match:
             continue
         rel, line, column = match.group(4), int(match.group(5)), int(match.group(6))
-        change = (match.group(7) or "").strip()
+        change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
         # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
         # is never cached, so no entry is its
@@ -661,7 +673,7 @@ def _console_entries(entries, stream):
         if not match or match.group(3) == INFRA_ERROR:
             continue
         place = (match.group(4), int(match.group(5)), int(match.group(6)))
-        change = (match.group(7) or "").strip()
+        change = console_change(match)
         fits = [i for i, e in enumerate(entries) if i not in taken and isinstance(e, dict)
                 and (e.get("rel_file"), e.get("line"), e.get("col")) == place
                 and _change_fits(change, e.get("original"), e.get("replacement"))]
@@ -675,24 +687,52 @@ def _change_fits(change, original, replacement):
     gomutants prints `<original> → <replacement>`; of an original of several lines only its first line, alone."""
     if ARROW not in change:
         return original is None or (isinstance(original, str) and "\n" in original
-                                    and original.splitlines()[0].strip() == change)
+                                    and original.splitlines()[0].strip() == change.strip())
     before, after = change.split(ARROW, 1)
     return (replacement is None or after == replacement) and (original is None or before == original)
 
 
-def _mutant_fits(mutant, rel, line, column, change):
+def console_change(match):
+    """The change of a console `[N/M]` line (PROGRESS_RE): `<original> → <replacement>` as gomutants printed it, an
+    empty original or replacement included (` → break;`, `go → `), or a multi-line original's first line alone."""
+    return match.group(7) or ""
+
+
+def _mutant_fits(mutant, rel, line, column, change, places):
+    if places.get(mutant.get("id")):
+        # the place gomutants' own report gives the mutant, the console's (its Stryker report may give another: from
+        # v0.8.0 the start of the replaced span, which for a select clause is not where gomutants reports it)
+        mutant = dict(mutant, location={"start": dict(zip(("line", "column"), places[mutant["id"]]))})
     if "consoleChange" in mutant:  # a mutant made from a console line: that line's change, exactly
         return _same_place(mutant, rel, line, column) and mutant["consoleChange"] == change
     return _same_place(mutant, rel, line, column) and _change_fits(change, None, mutant.get("replacement"))
 
 
-def bind_kills(mutants, stream):
+def own_places(path):
+    """{mutant id: (line, column)} of gomutants' own report (`-o`) at `path`: the place its console and cache name;
+    {} when there is none or it cannot be read."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    places = {}
+    for entry in (document.get("files") if isinstance(document, dict) else None) or []:
+        for item in (entry.get("mutations") if isinstance(entry, dict) else None) or []:
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and all(
+                    isinstance(item.get(k), int) and not isinstance(item.get(k), bool) for k in ("line", "column")):
+                places[item["id"]] = (item["line"], item["column"])
+    return places
+
+
+def bind_kills(mutants, stream, places=None):
     """gomutants reports `INFRA ERROR` (a RuntimeError, with no reason) for a mutant whose `go test` was killed by a
     SIGKILL it did not send (its own memory limit and deadline give TIMED OUT): the console line names the mutant's
     place, which binds the kill to that mutant's own test run. Such a mutant is Pending, `signal`; a kill for memory
     looks the same (no kill is proven the kernel's for memory, so none is `memory`). A RuntimeError without its console
-    line keeps its status, and the run says signal kills may have affected it: returns True then."""
-    lines = [(m.group(4), int(m.group(5)), int(m.group(6)), (m.group(7) or "").strip())
+    line keeps its status, and the run says signal kills may have affected it: returns True then. `places`: the place
+    of each mutant id in gomutants' own report (own_places), which the console names, where it is known."""
+    places = places or {}
+    lines = [(m.group(4), int(m.group(5)), int(m.group(6)), console_change(m))
              for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
     errors = [m for m in mutants if m["status"] == "RuntimeError"]
     bound = []
@@ -700,7 +740,7 @@ def bind_kills(mutants, stream):
     for line in lines:
         # the line binds the one RuntimeError of its place and edit; two that fit it (an edit of several lines, whose
         # replacement the console does not show) or none leave the kill unbound
-        fits = [m for m in errors if m not in bound and _mutant_fits(m, *line)]
+        fits = [m for m in errors if m not in bound and _mutant_fits(m, *line, places)]
         if len(fits) == 1:
             bound.append(fits[0])
         else:

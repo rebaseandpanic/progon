@@ -1,0 +1,68 @@
+gomutants v0.8.0
+
+Target: [./...]
+Workers: 2 | Mutations: 34 types enabled
+
+Resolving packages... done (1 packages)
+Collecting coverage...ok  	example.com/mgoi/flow	0.002s	coverage: 95.2% of statements
+ done (1.7s)
+Measuring baseline... done (200ms, ceiling: 2s)
+Discovering mutants... 38 found (3 not covered, 35 to test)
+Building per-test coverage map... done
+  [1/35] KILLED flow.go:19:27  →  break; (277ms)
+  [2/35] KILLED flow.go:20:3 wg.Add(1) → _ = 0 (301ms)
+  [3/35] KILLED flow.go:20:10 1 → 2 (295ms)
+  [4/35] KILLED flow.go:20:10 1 → 0 (320ms)
+  [5/35] LIVED flow.go:21:3 go →  (292ms)
+  [6/35] LIVED flow.go:22:4 defer →  (291ms)
+  [7/35] KILLED flow.go:26:2 wg.Wait() → _ = 0 (372ms)
+  [8/35] KILLED flow.go:23:4 out[i] = job() → _ = job() (372ms)
+  [9/35] KILLED flow.go:27:9 out → nil (299ms)
+  [10/35] KILLED flow.go:34:3 case v := <-ch:
+		return v →  (308ms)
+  [11/35] KILLED flow.go:34:10 v → 0 (311ms)
+  [12/35] KILLED flow.go:36:3 default:
+		return fallback →  (303ms)
+  [13/35] KILLED flow.go:36:10 fallback → 0 (307ms)
+  [14/35] KILLED flow.go:44:3 case v := <-ch:
+		return v, nil →  (321ms)
+  [15/35] KILLED flow.go:44:10 v → 0 (314ms)
+  [16/35] KILLED flow.go:46:3 case <-ctx.Done():
+		return 0, ErrStopped →  (366ms)
+  [17/35] NOT VIABLE flow.go:45:7 <-ctx.Done() → _ = 0 (87ms)
+  [18/35] LIVED flow.go:46:10 0 → -1 (335ms)
+  [19/35] LIVED flow.go:46:10 0 → 1 (371ms)
+  [20/35] KILLED flow.go:46:13 ErrStopped → nil (299ms)
+  [21/35] LIVED flow.go:52:5 ctx.Err() != nil → false (315ms)
+  [22/35] KILLED flow.go:52:15 != → == (364ms)
+  [23/35] LIVED flow.go:52:22 {
+		return 0, ctx.Err()
+	} → { _ = 0 } (322ms)
+  [24/35] LIVED flow.go:55:16 ctx → nil (332ms)
+  [25/35] KILLED flow.go:56:5 err == nil → true (379ms)
+  [26/35] KILLED flow.go:56:9 == → != (379ms)
+  [27/35] KILLED flow.go:56:16 {
+		return v * 2, nil
+	} → { _ = 0 } (385ms)
+  [28/35] KILLED flow.go:57:10 v * 2 → 0 (380ms)
+  [29/35] KILLED flow.go:57:12 * → / (318ms)
+  [30/35] KILLED flow.go:57:14 2 → 1 (309ms)
+  [31/35] KILLED flow.go:57:14 2 → 3 (369ms)
+  [32/35] LIVED flow.go:59:9 0 → -1 (325ms)
+  [33/35] LIVED flow.go:59:9 0 → 1 (319ms)
+  [34/35] KILLED flow.go:59:12 fmt.Errorf("fetch: %w", err) → nil (372ms)
+  [35/35] KILLED flow.go:59:31 %w → %v (317ms)
+
+  Killed:       25  (73.5%)
+  Lived:        9  (26.5%)
+  Not covered:  3
+  Not viable:   1
+  Timed out:    0
+  Re-checked:   9  (0 killed by tests the coverage map missed)
+  Efficacy:     73.53%
+
+Re-check a survivor: re-run the same command, adding before the packages
+  --run-mutant-id '<id>' --threshold-efficacy 100
+
+Report: /work/results/gomutants/gomutants.json
+Stryker report: /work/results/gomutants/mutation.json
