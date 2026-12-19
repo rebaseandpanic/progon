@@ -336,6 +336,7 @@ class GomutantsAdapter(MutationAdapter):
         if mutants is not None:
             used.append(REPORT)
             empty_replacements(mutants)
+            own_located(mutants, own_places(report_dir / OWN_REPORT))
             # the whole plan, M what it lists, checked against the console's `N found`
             # a record that cannot be read: its mutant's result lost, or, of no id, a mutant of the plan not listed
             pending_lost(mutants)
@@ -381,7 +382,7 @@ class GomutantsAdapter(MutationAdapter):
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
             result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not baseline
                                                                     else None)
-            result["unbound_signal"] = bind_kills(result["mutants"], stream, own_places(report_dir / OWN_REPORT))
+            result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):
                 result["completeness"] = model.PARTIAL
         full = no_space_line(stream)
@@ -698,11 +699,7 @@ def console_change(match):
     return match.group(7) or ""
 
 
-def _mutant_fits(mutant, rel, line, column, change, places):
-    if places.get(mutant.get("id")):
-        # the place gomutants' own report gives the mutant, the console's (its Stryker report may give another: from
-        # v0.8.0 the start of the replaced span, which for a select clause is not where gomutants reports it)
-        mutant = dict(mutant, location={"start": dict(zip(("line", "column"), places[mutant["id"]]))})
+def _mutant_fits(mutant, rel, line, column, change):
     if "consoleChange" in mutant:  # a mutant made from a console line: that line's change, exactly
         return _same_place(mutant, rel, line, column) and mutant["consoleChange"] == change
     return _same_place(mutant, rel, line, column) and _change_fits(change, None, mutant.get("replacement"))
@@ -724,14 +721,25 @@ def own_places(path):
     return places
 
 
-def bind_kills(mutants, stream, places=None):
+def own_located(mutants, places):
+    """Each mutant of the Stryker report at the place gomutants' own report gives it (`places`, own_places), which its
+    console and cache name too: from v0.8.0 the Stryker report starts a mutant where its replaced span starts, which
+    for a removed select clause is its `case` or `default`, not its first statement, and for RANGE_BREAK one column
+    on. The span itself, the mutant's fingerprint (`_place`), stays the Stryker report's; a mutant the own report does
+    not name keeps its place."""
+    for mutant in mutants:
+        place = places.get(mutant.get("id"))
+        location = mutant.get("location")
+        if place and isinstance(location, dict):
+            mutant["location"] = dict(location, start={"line": place[0], "column": place[1]})
+
+
+def bind_kills(mutants, stream):
     """gomutants reports `INFRA ERROR` (a RuntimeError, with no reason) for a mutant whose `go test` was killed by a
     SIGKILL it did not send (its own memory limit and deadline give TIMED OUT): the console line names the mutant's
     place, which binds the kill to that mutant's own test run. Such a mutant is Pending, `signal`; a kill for memory
     looks the same (no kill is proven the kernel's for memory, so none is `memory`). A RuntimeError without its console
-    line keeps its status, and the run says signal kills may have affected it: returns True then. `places`: the place
-    of each mutant id in gomutants' own report (own_places), which the console names, where it is known."""
-    places = places or {}
+    line keeps its status, and the run says signal kills may have affected it: returns True then."""
     lines = [(m.group(4), int(m.group(5)), int(m.group(6)), console_change(m))
              for m in map(PROGRESS_RE.match, stream.splitlines()) if m and m.group(3) == INFRA_ERROR]
     errors = [m for m in mutants if m["status"] == "RuntimeError"]
@@ -740,7 +748,7 @@ def bind_kills(mutants, stream, places=None):
     for line in lines:
         # the line binds the one RuntimeError of its place and edit; two that fit it (an edit of several lines, whose
         # replacement the console does not show) or none leave the kill unbound
-        fits = [m for m in errors if m not in bound and _mutant_fits(m, *line, places)]
+        fits = [m for m in errors if m not in bound and _mutant_fits(m, *line)]
         if len(fits) == 1:
             bound.append(fits[0])
         else:

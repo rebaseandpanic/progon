@@ -3005,17 +3005,21 @@ class StrykerJsFingerprintTest(StrykerJsEventsCase):
 
 
 GOMUTANTS_IDIOMATIC = FIXTURES / "gomutants-idiomatic"  # gomutants v0.8.0 over tests/samples/go-mutation-idiomatic
-# its Go-specific mutators (v0.8.0), at the places of the sample's flow/flow.go their edits start: the go and defer
-# keywords, the select clauses' case and default keywords, the context argument of get(ctx), the error checks
-NEW_MUTANTS = {("GOROUTINE_REMOVE", 21, 3), ("DEFER_REMOVE", 22, 4), ("SELECT_CASE_REMOVE", 33, 2),
-               ("SELECT_DEFAULT_REMOVE", 35, 2), ("SELECT_CASE_REMOVE", 43, 2), ("SELECT_CASE_REMOVE", 45, 2),
+# its Go-specific mutators (v0.8.0), at the places of the sample's flow/flow.go gomutants reports them (its console,
+# cache and own report): the go and defer keywords, a removed select clause's first statement, the context argument of
+# get(ctx), the error checks
+NEW_MUTANTS = {("GOROUTINE_REMOVE", 21, 3), ("DEFER_REMOVE", 22, 4), ("SELECT_CASE_REMOVE", 34, 3),
+               ("SELECT_DEFAULT_REMOVE", 36, 3), ("SELECT_CASE_REMOVE", 44, 3), ("SELECT_CASE_REMOVE", 46, 3),
                ("CONTEXT_NIL", 55, 16), ("ERROR_GUARD", 52, 5), ("ERROR_GUARD", 56, 5)}
+# where the Stryker report starts a removed select clause's span: its `case` or `default`
+SELECT_SPANS = {"flow/flow.go:Poll:SELECT_CASE_REMOVE#1": (33, 2), "flow/flow.go:Poll:SELECT_DEFAULT_REMOVE#1": (35, 2),
+                "flow/flow.go:Wait:SELECT_CASE_REMOVE#1": (43, 2), "flow/flow.go:Wait:SELECT_CASE_REMOVE#2": (45, 2)}
 
 
 class GomutantsIdiomaticTest(unittest.TestCase):
     """(progon-356) The mutators gomutants v0.8.0 added are read from each of its outputs: their names, places and
-    fingerprints from the Stryker report; their console lines, whose edit may have an empty side (`go → `), tie to
-    their cache entries and a kill to its mutant, also where a select clause's place differs between the outputs."""
+    fingerprints from the Stryker report, each at the place gomutants' own report, console and cache give it; their
+    console lines, whose edit may have an empty side (`go → `), tie to their cache entries and a kill to its mutant."""
 
     def copy(self, without=()):
         directory = Path(tempfile.mkdtemp())
@@ -3035,8 +3039,8 @@ class GomutantsIdiomaticTest(unittest.TestCase):
         statuses = {(m["mutatorName"], m["location"]["start"]["line"]): m["status"] for m in new}
         # TestPoll and TestWait need every select clause; TestFetch's error path needs `err == nil`; no test ends the
         # context before Fetch, nor looks at the context get is given
-        self.assertEqual([statuses[k] for k in (("SELECT_CASE_REMOVE", 33), ("SELECT_DEFAULT_REMOVE", 35),
-                                                ("SELECT_CASE_REMOVE", 43), ("SELECT_CASE_REMOVE", 45),
+        self.assertEqual([statuses[k] for k in (("SELECT_CASE_REMOVE", 34), ("SELECT_DEFAULT_REMOVE", 36),
+                                                ("SELECT_CASE_REMOVE", 44), ("SELECT_CASE_REMOVE", 46),
                                                 ("ERROR_GUARD", 56))], ["Killed"] * 5)
         self.assertEqual([statuses[k] for k in (("ERROR_GUARD", 52), ("CONTEXT_NIL", 55))], ["Survived"] * 2)
         root = Path(tempfile.mkdtemp())
@@ -3044,14 +3048,23 @@ class GomutantsIdiomaticTest(unittest.TestCase):
         (root / "flow").mkdir()
         shutil.copyfile(Path(__file__).parent / "samples" / "go-mutation-idiomatic" / "flow" / "flow.go",
                         root / "flow" / "flow.go")
+        own = {m["id"]: (m["line"], m["column"]) for f in json.loads((GOMUTANTS_IDIOMATIC / "gomutants.json")
+                                                                      .read_text())["files"] for m in f["mutations"]}
+        self.assertEqual({m["id"]: (m["location"]["start"]["line"], m["location"]["start"]["column"])
+                          for m in mutation["mutants"]}, own)  # RANGE_BREAK too, which the Stryker report puts at 19:28
         GomutantsAdapter().fingerprint(mutation, place.Snapshot(str(root), "."))
+        text = (root / "flow" / "flow.go").read_text().splitlines()
         for mutant in new:
             with self.subTest(mutant=mutant["id"]):
-                found = mutant.get("fingerprint")
-                if mutant["status"] != "Survived":
-                    continue
+                found = mutant["fingerprint"]  # a killed mutant's too: the select clauses
                 self.assertEqual((found["tree"], found["scope"]), ("flow/flow.go", mutant["id"].split(":")[1]))
                 self.assertTrue(found["fragment"])
+                if mutant["id"] in SELECT_SPANS:
+                    # the span the Stryker report gives: the whole clause, from its keyword
+                    line, column = SELECT_SPANS[mutant["id"]]
+                    keyword = text[line - 1][column - 1:].split()[0].rstrip(":")
+                    self.assertIn(keyword, ("case", "default"))
+                    self.assertTrue(found["fragment"].startswith(keyword), found["fragment"])
 
     def test_a_run_that_died_ties_each_console_line_to_its_cache_entry(self):
         # no report: the cache holds every mutant the console shows measured, an empty original (RANGE_BREAK's
@@ -3101,6 +3114,14 @@ class GomutantsIdiomaticTest(unittest.TestCase):
         self.assertEqual(sorted((m["id"], m["status"], m.get("pendingReason")) for m in mutation["mutants"]
                                 if m["id"] in killed), sorted((k, "Pending", "signal") for k in killed))
         self.assertFalse(mutation["unbound_signal"])
+        # the kept cache loses the entries of exactly those two, the select clause's at 34:3 included
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        state = GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", report / "gomutants-run-cache.json",
+                                                         mutation["mutants"])
+        kept = json.loads((report / "gomutants-run-cache.json").read_text())["entries"]
+        self.assertEqual(state, "ok")
+        self.assertEqual(sorted((e["type"], e["line"], e["col"]) for e in cache["entries"] if e not in kept),
+                         [("GOROUTINE_REMOVE", 21, 3), ("SELECT_CASE_REMOVE", 34, 3)])
 
 
 class GomutantsFingerprintTest(unittest.TestCase):

@@ -1334,7 +1334,9 @@ and the summary says why. The version the run used is in the summary, `tool: mut
 
 Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
-  path from the mutant id. A `--full --baseline` run keeps its incremental cache (below); every other run writes
+  path from the mutant id. A mutant's place is the one gomutants reports (its console, cache and own report, the line
+  `--lines` and `--since` select by): from v0.8.0 its Stryker report starts a removed select clause at its `case` or
+  `default` and RANGE_BREAK one column on, and progon keeps that span only for the fingerprint. A `--full --baseline` run keeps its incremental cache (below); every other run writes
   a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, whatever gomutants' version. progon
   reads a cache by its format, not by the version that wrote it: the fields it reads (`entries`, each entry's `rel_file`, `line`,
   `col`, `type`, `original`, `replacement` and a `status` it knows, `go_module` and `coverage_profile` text where the
