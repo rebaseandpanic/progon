@@ -231,7 +231,7 @@ def _require_floor(fs, path, floor_bytes, statvfs, room=None):
 
 def _archive_path(image_store):
     directory = Path(image_store.path) / "externals" / "incoming"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(directory)
     return directory / (secrets.token_hex(8) + ".tar")
 
 

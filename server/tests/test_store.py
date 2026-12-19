@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import stat
 import tempfile
 import threading
 import unittest
@@ -139,6 +140,38 @@ class StoreTest(unittest.TestCase):
 
     def test_names_use_the_first_12_hex_digits(self):
         self.assertEqual(store.network_name(GID), "pg-0123456789ab-net")
+
+
+class PrivateDirsTest(unittest.TestCase):
+    """make_private_dirs: the server's state directories are its own whatever the umask of the host."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix="progon-private-dirs-test-")).resolve()
+        self.addCleanup(force_remove, self.base)
+        self.addCleanup(os.umask, os.umask(0o002))
+
+    def modes(self, *names):
+        return {name: stat.S_IMODE(os.stat(self.base / name).st_mode) for name in names}
+
+    def test_every_directory_it_makes_is_0700_under_a_umask_that_lets_the_group_write(self):
+        store.make_private_dirs(self.base / "a" / "b" / "c")
+        self.assertEqual(self.modes("a", "a/b", "a/b/c"), {"a": 0o700, "a/b": 0o700, "a/b/c": 0o700})
+
+    def test_a_directory_that_is_there_is_left_as_it_is(self):
+        (self.base / "shared").mkdir()
+        os.chmod(self.base / "shared", 0o775)
+        store.make_private_dirs(self.base / "shared" / "mine")
+        store.make_private_dirs(self.base / "shared")
+        self.assertEqual(self.modes("shared", "shared/mine"), {"shared": 0o775, "shared/mine": 0o700})
+
+    def test_a_path_that_is_there_is_refused_without_exist_ok_and_a_file_always(self):
+        store.make_private_dirs(self.base / "made")
+        with self.assertRaises(FileExistsError):
+            store.make_private_dirs(self.base / "made", exist_ok=False)
+        (self.base / "file").write_text("")
+        for path in (self.base / "file", self.base / "file" / "below"):
+            with self.subTest(path=path.name), self.assertRaises(OSError):
+                store.make_private_dirs(path)
 
 
 if __name__ == "__main__":

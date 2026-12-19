@@ -82,7 +82,7 @@ def build(ctx, job):
     failure = None
     try:
         _fence(ctx, job, attempt)
-        directory.mkdir(mode=0o700, parents=True)
+        store.make_private_dirs(directory, exist_ok=False)
         job.store.write_attempt(job.key, attempt)
         own, shared = job.log, imagestage.attempt_log(job.store, job.key, attempt)
 

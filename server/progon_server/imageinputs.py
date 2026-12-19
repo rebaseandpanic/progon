@@ -91,7 +91,7 @@ def digests_of(image_store, resolved, neighbours):
 def write(image_store, key, attempt, inputs):
     """The rewritten Dockerfile and the policy of one attempt: {dockerfile_dir, policy}."""
     directory = Path(image_store.path) / "attempts" / key / attempt
-    (directory / "df").mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(directory / "df")
     (directory / "df" / "Dockerfile").write_text(inputs.dockerfile, encoding="utf-8")
     policy = directory / "policy.json"
     store.write_json(policy, POLICY)

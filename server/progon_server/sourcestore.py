@@ -253,7 +253,7 @@ def create(ctx):
     path = found.path
     temporary = path.with_name("%s.tmp-%s" % (path.name, secrets.token_hex(6)))
     try:
-        _make_parents(path.parent)
+        store.make_private_dirs(path.parent)
         os.mkdir(temporary, 0o700)
         try:
             for name in SUBDIRECTORIES:
@@ -279,18 +279,6 @@ def create(ctx):
     except OSError as exc:
         raise _unavailable(path, exc) from None
     return check(ctx.config, ctx.root)
-
-
-def _make_parents(directory):
-    """Make the missing directories down to `directory`, each 0700."""
-    missing = []
-    for candidate in [directory, *directory.parents]:
-        if os.path.lexists(candidate):
-            break
-        missing.append(candidate)
-    for candidate in reversed(missing):
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(candidate, 0o700)
 
 
 def _write_file(path, data):
@@ -441,7 +429,7 @@ def _quarantine(ctx, path, name, sha, info):
     with _changing(path):
         if stat.S_ISREG(now_info.st_mode) and now_info.st_nlink == 1:
             _adjust(ctx, path, -_size(now_info), -1, durable=True)
-        os.makedirs(path / "quarantine", mode=0o700, exist_ok=True)
+        store.make_private_dirs(path / "quarantine")
         os.rename(target, path / "quarantine" / ("%s-%s" % (name, sha)))
         for pin_name in _names(path / "pins"):
             link = path / "pins" / pin_name / sha
@@ -618,7 +606,7 @@ def incoming_begin(ctx, name, op):
     path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
-        os.makedirs(path / "incoming", mode=0o700, exist_ok=True)
+        store.make_private_dirs(path / "incoming")
         with contextlib.suppress(FileExistsError):
             os.mkdir(path / "incoming" / name, 0o700)
 
@@ -787,7 +775,7 @@ def _store_received(ctx, path, name, sha, temporary, target, pin):
     pin_dir = path / "pins" / name
     if pin and not os.path.isdir(pin_dir):
         raise _stale(name)  # only `source-ask` makes the pin directory of an operation
-    os.makedirs(target.parent, mode=0o700, exist_ok=True)
+    store.make_private_dirs(target.parent)
     existing = _lstat(target)
     with _changing(path):
         created = False
@@ -827,7 +815,7 @@ def pin(ctx, name, op, shas, keep=None):
     with _guard(path), _locked(ctx, path):
         _drop_dead_pins(ctx, path)
         _check_op(path, name, op)
-        os.makedirs(path / "pins", mode=0o700, exist_ok=True)
+        store.make_private_dirs(path / "pins")
         with contextlib.suppress(FileExistsError):
             os.mkdir(pin_dir, 0o700)
         missing, present, taken_bytes, taken = [], [], 0, 0

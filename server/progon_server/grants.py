@@ -433,7 +433,7 @@ def _secure(ctx, gid, requested, sample, grants):
     reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
     with contextlib.ExitStack() as stack:
         if path is not None:
-            path.mkdir(mode=0o700, parents=True, exist_ok=True)  # as the reserve would make it: its lock is in it
+            store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
             stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
         info = ctx.statvfs(ctx.root)
         fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,

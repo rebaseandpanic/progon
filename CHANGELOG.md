@@ -387,6 +387,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: every directory the server makes on its state paths (the root's state, the image store, the source store, the NuGet cache) is made 0700 whatever the umask, and so is each missing directory above it: a disk reserve written before the first image build made the image store's directory with the default mode, writable by the group on a host with umask 0002, and the store then refused it for good (`image_store_unusable`). A store an earlier server left so stays refused until the operator runs `chmod 700 <image_store>`, once it holds only progon's files (`server/docs/install.md` §3). (progon-354)
+
 ### 0.17.0 - 2026-12-16
 
 - `source-ask --publish`, named `source_publish` in `acquire`'s `features` beside `source_store`: the manifest may be followed by contents the client offers (the gzip tar of `source-put`), received as a put receives them, those the store holds read past; an operation that then lacks nothing is built and published within the ask, answered `published` with its `op`, the tree's counts and what it received, with the errors of `source-put`; otherwise `need` names what is still lacking, and the put that follows counts both. `archive` and an earlier `published` are answered as before. A client without the argument, and a server without the feature, work as before. (progon-347)

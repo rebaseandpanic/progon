@@ -13,6 +13,7 @@ import io
 import json
 import os
 import shutil
+import stat
 import tarfile
 import tempfile
 import threading
@@ -1015,6 +1016,37 @@ class ProjectsTest(Case):
             for thread in threads:
                 thread.join(30)
         self.assertEqual(self.store().read_record(key)["projects"], [["p1", "x1"], ["p2", "x2"], ["p3", "x3"]])
+
+
+class PrivateStoreTest(Case):
+    """The image store is made by whatever writes in it first, with the directories above it that are missing. On a
+    host whose umask is 0002 none of them may be left writable by the group: the store refuses such a directory for
+    good (image_store_unusable), and only the operator could put it right."""
+
+    def setUp(self):
+        from tests.support import force_remove
+        base = Path(tempfile.mkdtemp(prefix="progon-image-store-parent-")).resolve()
+        self.addCleanup(force_remove, base)
+        self.base = base
+        self.deep = base / "home" / "state" / "progon-image-store"
+        self.toml = "image_store = %s\n%s" % (json.dumps(str(self.deep)), BUILDKIT_TOML)
+        super().setUp()
+        self.site.image_store = self.deep
+        self.addCleanup(os.umask, os.umask(0o002))
+
+    def test_a_reserve_written_before_the_first_image_build_leaves_the_store_private_and_the_build_succeeds(self):
+        from progon_server import diskledger
+        from tests.broker_fakes import GID, MIB
+        site_config = config.load(self.site.root)
+        diskledger.publish(site_config, self.site.root, GID, MIB)  # the store does not exist yet: the reserve makes it
+        self.image(ALPINE)
+        answer = self.run_stage(self.grant(), CHAIN, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual([item["result"] for item in answer["outcome"]["images"]], ["built", "built"])
+        self.assertEqual({str(path.relative_to(self.base)): stat.S_IMODE(os.stat(path).st_mode)
+                          for path in (self.deep.parent.parent, self.deep.parent, self.deep, self.deep / "reserves")},
+                         {"home": 0o700, "home/state": 0o700, "home/state/progon-image-store": 0o700,
+                          "home/state/progon-image-store/reserves": 0o700})
 
 
 @contextlib.contextmanager

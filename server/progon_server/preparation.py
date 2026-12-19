@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import imageid
+from progon_server import imageid, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -130,7 +130,7 @@ def _job_path(root, job_id):
 
 
 def _write_job(root, job):
-    _jobs_dir(root).mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(_jobs_dir(root))
     atomic_write_json(_job_path(root, job["job_id"]), job)
 
 
@@ -315,7 +315,7 @@ def _publish(root, grant, job):
 @contextlib.contextmanager
 def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS):
     """Hold the VM-wide preparation flock. Waits a bounded time; re-checks the grant (if any) while waiting."""
-    _state_dir(root).mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(_state_dir(root))
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         deadline = time.monotonic() + wait_seconds
@@ -442,7 +442,7 @@ def _recover_locked(root, ticks_of, unwritten=None, now=None):
 
 def recover(root, *, ticks_of=process_start_ticks, unwritten=None, now=None):
     """Run recovery if the preparation flock is free right now; None when another process holds it."""
-    _state_dir(root).mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(_state_dir(root))
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         try:
@@ -896,7 +896,7 @@ def _read_check(root, reference):
 
 def _write_check(root, record):
     path = _check_path(root, record["reference"])
-    path.parent.mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(path.parent)
     atomic_write_json(path, record)
 
 

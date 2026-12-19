@@ -139,7 +139,7 @@ def _writer(oci, writer):
     """A writer's flock (its liveness), claim and temporary directory, made under `oci.lock`. They go when it ends,
     and stay behind only when its process dies: the next holder of `oci.lock` then removes them."""
     incoming = oci / "incoming"
-    incoming.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(incoming)
     lock = incoming / (writer + ".lock")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
@@ -191,7 +191,7 @@ def _write_blob(oci, incoming, tar, members, digest, size, stop=imagestore.never
         os.unlink(temporary)
         raise LayoutError("blob %s of the archive does not match its digest or size" % digest)
     target = _blob_path(oci, digest)
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(target.parent)
     try:
         os.link(temporary, target)  # an existing blob is the same content: it stays
     except FileExistsError:
@@ -503,7 +503,7 @@ def _children(document):
 # ---- the layout's files -------------------------------------------------------------------------------------------------
 
 def _ensure_layout(oci):
-    (oci / "blobs" / "sha256").mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(oci / "blobs" / "sha256")
     if not (oci / "oci-layout").exists():
         store.write_json(oci / "oci-layout", {"imageLayoutVersion": "1.0.0"})
 

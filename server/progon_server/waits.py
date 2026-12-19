@@ -123,7 +123,7 @@ def validate(arguments):
 
 def _directory(root):
     directory = waits_dir(root)
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(directory)
     if directory.is_symlink():
         raise OSError("state/waits is a symlink")
     return directory

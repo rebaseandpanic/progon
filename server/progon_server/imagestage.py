@@ -515,7 +515,7 @@ def execute(ctx, gid):
     """`image-stage --grant G`: run the grant's stage to its outcome. One executor at a time: a second one, or one of
     a stage that has ended, does nothing."""
     path = _run_lock_path(ctx.root, gid)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(path.parent)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         try:
@@ -1039,7 +1039,7 @@ class Log:
     def write(self, data):
         if not data:
             return
-        self.base.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        store.make_private_dirs(self.base.parent)
         head = self._part(".head")
         size = head.stat().st_size if head.exists() else 0
         if size < LOG_HEAD:

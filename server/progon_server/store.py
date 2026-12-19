@@ -136,9 +136,33 @@ def grant_path(root, gid):
     return grants_dir(root) / (gid + ".json")
 
 
+def make_private_dirs(path, exist_ok=True):
+    """Make the directory `path` and every missing directory above it, each 0700 whatever the umask, as
+    `Path.mkdir(parents=True)` would otherwise (FileExistsError for a `path` that is there, unless `exist_ok` and it
+    is a directory). A directory that is there is left as it is.
+
+    `Path.mkdir(mode=0o700, parents=True)` and `os.makedirs` give only the last level that mode: the missing parents
+    get 0777 less the umask, which a umask of 0002 leaves writable by the group."""
+    path = Path(path)
+    try:
+        os.mkdir(path, 0o700)
+    except FileNotFoundError:
+        if path.parent == path:
+            raise
+        make_private_dirs(path.parent)
+        try:
+            os.mkdir(path, 0o700)
+        except OSError:
+            if not exist_ok or not path.is_dir():
+                raise
+    except OSError:
+        if not exist_ok or not path.is_dir():
+            raise
+
+
 def ensure_layout(root):
     for directory in (state_dir(root), grants_dir(root), Path(root) / "runs"):
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_dirs(directory)
         if directory.is_symlink():
             raise ProgonError("unsafe_path", "state directory is a symlink", {"path": str(directory)})
 
@@ -157,7 +181,7 @@ def _flock(path):
         finally:
             held[1] -= 1
         return
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_dirs(path.parent)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -203,7 +227,7 @@ def gc_lock_path(root):
 
 def open_gc_lock(root):
     path = gc_lock_path(root)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_dirs(path.parent)
     return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
 
 
@@ -357,7 +381,7 @@ def write_grant(root, grant):
 def write_json(path, document):
     """Write `document` to `path` atomically: tmp + fsync + rename, then fsync of the directory."""
     path = Path(path)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_dirs(path.parent)
     temporary = path.with_name("%s.tmp-%s" % (path.name, secrets.token_hex(6)))
     data = json.dumps(document, sort_keys=True, indent=1).encode()
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)

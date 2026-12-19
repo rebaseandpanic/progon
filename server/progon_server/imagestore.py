@@ -235,7 +235,7 @@ def _read_existing(path, limit):
 
 def _prepare_directory(path):
     try:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        store.make_private_dirs(path)
         info = os.lstat(path)
     except OSError as exc:
         raise _unusable(path, "unavailable", "the image store directory cannot be made: %s" % exc.strerror)
@@ -522,7 +522,7 @@ def attempt(path, shared):
 
 def _open_lock(path):
     path = Path(path)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(path.parent)
     return os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
 
 

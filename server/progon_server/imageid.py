@@ -21,6 +21,7 @@ import threading
 import time
 from pathlib import Path
 
+from progon_server import store
 from progon_server.broker.context import atomic_write_json
 from progon_server.broker.docker_api import quote
 
@@ -52,7 +53,7 @@ def _load(root):
 
 
 def _save(root, state):
-    _state_path(root).parent.mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(_state_path(root).parent)
     atomic_write_json(_state_path(root), state)
 
 
@@ -77,7 +78,7 @@ def resolve(root, docker, ref, *, seconds=SCAN_SECONDS, clock=time.monotonic):
         return found
     deadline = clock() + seconds
     state_dir = Path(root) / "state"
-    state_dir.mkdir(parents=True, exist_ok=True)
+    store.make_private_dirs(state_dir)
     with open(state_dir / LOCK_FILE, "a+") as lock:
         while True:
             try:

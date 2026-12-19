@@ -150,6 +150,9 @@ history_months = 6
 # this daemon shares their records, locks and cached inputs through this directory, so
 # give every root on the daemon the same path (the default is the same for roots of one
 # user). All those roots run as one user, the directory's owner; others may not write it.
+# The server makes it, and every missing directory above it, 0700 whatever its umask; a
+# store an earlier server left writable by the group (a host with umask 0002) is refused
+# (`image_store_unusable`) until `chmod 700 <image_store>`, once it holds only progon's files.
 # One uid per daemon: the disk reserves of every grant of those roots live here too, so
 # each root's image steps leave room for the others' grants (protocol §4 "Disk reserves").
 # A running build, export or import is measured every 2 s: between two measures it may

@@ -24,6 +24,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from . import store
 from .errors import ProgonError
 
 PACKAGE_LIMIT = 512 * 1024 * 1024
@@ -129,7 +130,7 @@ def _completed(version):
 
 
 def _owned_directory(path):
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(path)
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise ProgonError("unsafe_path", "NuGet cache directory is not an owned directory", {"path": str(path)})

@@ -119,7 +119,7 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         raise invalid("tree_mismatch", message="the declared tree is not sha256: and 64 hex digits")
     contexts = Path(image_store.path) / "contexts"
     incoming = contexts / "incoming" / secrets.token_hex(8)
-    incoming.mkdir(mode=0o700, parents=True)
+    store.make_private_dirs(incoming, exist_ok=False)
     pulse = _Pulse(heartbeat, stop, clock)
     try:
         pulse.beat()
@@ -269,7 +269,7 @@ def _require_room(contexts, floor_bytes, size, statvfs, room=None):
 def _write_file(top, path, mode, source, pulse):
     """Write one file below `top` (its directories made on the way, 0700 until the end) with mtime 0."""
     target = top / path
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store.make_private_dirs(target.parent)
     sha = hashlib.sha256()
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:

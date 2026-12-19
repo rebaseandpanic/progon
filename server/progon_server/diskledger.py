@@ -103,7 +103,7 @@ def ensure_directories(store_dir):
     """The ledger's directories, each 0700: made by every reserve a root of this version writes, so the ledger is
     complete for the source store from the first grant on."""
     for name in DIRECTORIES:
-        (Path(store_dir) / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        store.make_private_dirs(Path(store_dir) / name)
 
 
 def store_path(config):
