@@ -326,10 +326,10 @@ same fixtures: a test that fails when run again on what its first run left fails
 without output; progon reports it as a failed initial test run and runs that go test again
 (`results/gomutants/baseline-rerun.log`) to name the failed tests. Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
-used. gomutants v0.7.3, v0.7.4 or v0.7.5 keeps each
-run's results in a cache progon reads when the run dies (`results/gomutants/gomutants-run-cache.json`, never reused);
-another version, or a `--cache` of your own in `args`, runs without it, with one line (`options.version` pinned to
-another version with progon's own install and cache: a note before the run too). A run that measured a mutant quotes
+used. gomutants keeps each run's results in a cache progon reads when the run dies
+(`results/gomutants/gomutants-run-cache.json`, never reused), whatever its version: progon reads the cache by its
+format, and one of another format is not read, with one line; a `--cache` of your own in `args` runs without it, with
+one line. A run that measured a mutant quotes
 the console's `no space left on device` error line. A StrykerJS run that dies keeps the mutants tested so far when its
 config is JSON (or there is none), the command is the default one and @stryker-mutator/core is 10.1.1 (progon reads
 its event-recorder's events); otherwise one line says why not. StrykerJS with Vitest: `vitest: { pool:

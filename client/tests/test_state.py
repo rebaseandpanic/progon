@@ -991,11 +991,10 @@ class AdapterStateTest(unittest.TestCase):
         fragment = adapter.test_fragment(profile, selection, self.ctx(self.STATE))
         run = next(line for line in fragment.splitlines() if "progon_tool" in line)  # not the version probe
         self.assertIn("--cache=%s/gomutants-cache.json" % self.STATE, run)
-        # without state: the run's own cache, or off, as the runner decides by the version (GomutantsChannelTest)
+        # without state: the run's own cache in its results, whatever the version (GomutantsChannelTest)
         fragment = adapter.test_fragment(profile, selection, self.ctx(None))
         run = next(line for line in fragment.splitlines() if "progon_tool" in line)  # not the version probe
-        self.assertIn('"--cache=$progon_gm_cache"', run)
-        self.assertIn("progon_gm_cache=off", fragment)
+        self.assertIn("--cache=/work/results/tool/gomutants-run-cache.json", run)
         self.assertNotIn(self.STATE, fragment)
 
     def test_stryker_js_runs_incrementally_only_with_state(self):

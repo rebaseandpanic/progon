@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: gomutants v0.8.0 (its latest release, which progon installs by default) and any later release keep a run's results on the way again: progon reads gomutants' cache by its format (the fields it reads, with their types, and statuses it knows), not by a list of versions, so a new release no longer turns the cache off until a client knows it; a cache of another format is not read, with one line that names the version and what does not fit, and a kept one is not reused; the note before a run whose `options.version` pins a version is gone (progon-356)
+
 ### 0.29.0 - 2026-12-16
 
 - Faster: a run whose sources go through the VM's source store no longer packs the archive of its snapshot before `source-ask`; it only hashes the files for the manifest (0.13 s instead of 0.9–3.2 s for the packing on trees of 10 and 95 MiB) and packs the archive only when it goes up with `upload`; a run that sends the archive at once (a VM without the store, or `PROGON_NO_SOURCE_STORE=1`) makes no manifest at all. (progon-347)

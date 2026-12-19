@@ -1335,10 +1335,12 @@ and the summary says why. The version the run used is in the summary, `tool: mut
 Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
   path from the mutant id. A `--full --baseline` run keeps its incremental cache (below); every other run writes
-  a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, when `gomutants --version` is
-  one whose cache progon reads (v0.7.3, v0.7.4, v0.7.5), else `--cache=off` with one line in the summary (and, for an
-  `options.version` pinned to another version with progon's own install, a note before the run); a `--cache` in
-  `args` is the project's, and progon adds none (one line too). The first error line of the console that ends in `: no space
+  a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, whatever gomutants' version. progon
+  reads a cache by its format, not by the version that wrote it: the fields it reads (`entries`, each entry's `rel_file`, `line`,
+  `col`, `type`, `original`, `replacement` and a `status` it knows, `go_module` and `coverage_profile` text where the
+  cache has them) with their JSON types; a
+  cache of another format is not read, with one line in the summary that names the version and what does not fit, and
+  a kept one is not reused. A `--cache` in `args` is the project's, and progon adds none (one line too). The first error line of the console that ends in `: no space
   left on device` (not a mutant's own lines) is quoted: in the reason when gomutants' reports are missing and it
   measured a mutant (with none measured, the run is the tool's failure, as any other), else as a note. Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
@@ -1346,7 +1348,7 @@ Notes per tool:
   written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
   cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
   only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why; progon
-  reads either only from a version it knows, v0.7.3, v0.7.4 or v0.7.5) (after a SIGKILL: gomutants writes it
+  reads either only in a format it reads, above) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
   `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own

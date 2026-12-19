@@ -121,6 +121,8 @@ GOMUTANTS_SIGTERM = FIXTURES / "gomutants-sigterm"  # gomutants v0.7.4, SIGTERM 
 GOMUTANTS_ACTS = FIXTURES / "gomutants-acts"  # gomutants v0.7.4: 7 go test processes killed by SIGKILL (INFRA ERROR)
 # gomutants v0.7.5 over client/tests/samples/go-mutation-baseline: its baseline (the second run of the tests) failed
 GOMUTANTS_BASELINE = FIXTURES / "gomutants-baseline"
+# the channel decision of a run whose profile sets a --cache of its own: the only one the runner turns off
+OWN_CACHE_OFF = "disabled: the profile's args set --cache=own.json: the project's cache, not one progon reads"
 
 
 class GomutantsPartialCase(unittest.TestCase):
@@ -293,12 +295,31 @@ class GomutantsSourcesTest(GomutantsPartialCase):
 
     def test_with_nothing_kept_on_the_way_and_nothing_left_the_reason_stays(self):
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
-        (report / "progon-channel.txt").write_text("disabled: gomutants v0.8.0 is not a version whose cache progon "
-                                                   "reads (v0.7.3, v0.7.4)\n")
+        (report / "progon-channel.txt").write_text(OWN_CACHE_OFF + "\n")
         mutation = self.collect(report)
         self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
-        self.assertIn("v0.8.0", mutation["incomplete_reason"])
+        self.assertIn("own.json", mutation["incomplete_reason"])
         self.assertFalse(mutation.get("notes"))  # one line
+
+    def test_a_cache_of_another_format_is_not_read_when_the_run_died_and_the_reason_names_the_version(self):
+        # (progon-356) the runner keeps the cache on for every version; one whose fields are not those progon reads
+        # gives no mutant: its results stay unread, as for a cache that was turned off, and the reason says why
+        report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json"])
+        (report / "progon-channel.txt").write_text("enabled\n")
+        (report / "gomutants-version.txt").write_text("gomutants v9.0.0 (commit: none)\n")
+        cache = json.loads((report / "gomutants-run-cache.json").read_text())
+        self.assertIsNone(self.collect(report).get("notes"))  # the format it reads: its mutants, no note
+        for change, named in ((lambda e: e.update(status="SKIPPED"), "'SKIPPED'"),
+                              (lambda e: e.update(line="7"), "line"), (lambda e: e.pop("replacement"), "replacement")):
+            entries = [dict(e) for e in cache["entries"]]
+            change(entries[0])
+            (report / "gomutants-run-cache.json").write_text(json.dumps(dict(cache, entries=entries)))
+            with self.subTest(named=named):
+                mutation = self.collect(report)
+                self.assertEqual(mutation["mutants"], [])
+                self.assertIn("the cache gomutants v9.0.0 wrote is not in a format progon reads",
+                              mutation["incomplete_reason"])
+                self.assertIn(named, mutation["incomplete_reason"])
 
     def test_a_full_disk_is_named_in_the_reason_beside_the_counter_it_left(self):
         # (progon-271) a run whose disk filled up: no report, no cache kept on the way; what ran out is said in the
@@ -306,15 +327,14 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         full = "go: writing /work/home/.cache/go-build/ab/ab12-d: write /work/home/.cache/go-build/ab/ab12-d: " \
                "no space left on device"
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
-        (report / "progon-channel.txt").write_text("disabled: gomutants v0.7.0 is not a version whose cache progon "
-                                                   "reads (v0.7.3, v0.7.4, v0.7.5)\n")
+        (report / "progon-channel.txt").write_text(OWN_CACHE_OFF + "\n")
         (report / "stream.log").write_text((report / "stream.log").read_text() + full + "\n")
         (report.parent / "progon").mkdir()
         (report.parent / "progon" / "mutants.tsv").write_text("18\t41\t6\n")
         mutation = self.collect(report)
         self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 18, 41))
         self.assertIn("the disk under the run filled up (%s)" % full, mutation["incomplete_reason"])
-        self.assertIn("v0.7.0", mutation["incomplete_reason"])
+        self.assertIn("own.json", mutation["incomplete_reason"])
         # the tool's own report arrived whole: the full disk is a note, and the result stays as it is
         report = self.copy(GOMUTANTS_SIGTERM)
         (report / "stream.log").write_text((report / "stream.log").read_text() + full + "\n")
@@ -333,7 +353,7 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
         # nor after it found them, before it measured one (its coverage map, built first, writes test binaries)
         (report / "stream.log").write_text("Discovering mutants... 41 found\n" + (report / "stream.log").read_text())
-        for channel in ("enabled", "disabled: gomutants v0.7.0 is not a version whose cache progon reads (v0.7.5)"):
+        for channel in ("enabled", OWN_CACHE_OFF):
             with self.subTest(channel=channel):
                 (report / "progon-channel.txt").write_text(channel + "\n")
                 self.assertIsNone(GomutantsAdapter().collect(report, {}, {"targets": []})[2])
@@ -389,11 +409,11 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         self.assertEqual(no_space_line("[3/9] KILLED a.go:1:2 x → y (1ms)\nwrite out: no space left on device\n"),
                          "write out: no space left on device")
 
-    def test_a_fatal_error_before_any_mutant_reads_alike_whatever_the_version(self):
+    def test_a_fatal_error_before_any_mutant_reads_alike_whether_the_cache_is_read_or_not(self):
         # gomutants stopped before its mutants (its baseline failed): nothing could have been kept on the way, so a
-        # version whose cache progon does not read leaves no mutation result either, and the run is the tool's failure
+        # cache progon does not read leaves no mutation result either, and the run is the tool's failure
         collected = []
-        for channel in ("enabled", "disabled: gomutants v0.8.0 is not a version whose cache progon reads (v0.7.5)"):
+        for channel in ("enabled", OWN_CACHE_OFF):
             report = self.copy(GOMUTANTS_BASELINE)
             (report / "progon-channel.txt").write_text(channel + "\n")
             collected.append(GomutantsAdapter().collect(report, {}, {"targets": []}))
@@ -402,10 +422,10 @@ class GomutantsSourcesTest(GomutantsPartialCase):
 
     def test_a_kept_cache_is_no_result_of_a_run_that_stopped_before_its_mutants(self):
         # a --baseline run is given the kept cache before gomutants starts: when gomutants stops before its first
-        # mutant, that cache holds the earlier run's results, not this run's, whatever the version
+        # mutant, that cache holds the earlier run's results, not this run's, whether progon reads the cache or not
         cache = (GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text()
         collected = []
-        for channel in ("enabled", "disabled: gomutants v0.8.0 is not a version whose cache progon reads (v0.7.5)"):
+        for channel in ("enabled", OWN_CACHE_OFF):
             report = self.copy(GOMUTANTS_BASELINE)
             (report / "progon-channel.txt").write_text(channel + "\n")
             for directory in (report.parent / "progon" / "state", report.parent.parent / "src" / ".progon-run" / "state"):
@@ -988,7 +1008,7 @@ class GomutantsCollectSourcesTest(GomutantsPartialCase):
 
 @unittest.skipUnless(shutil.which("sh"), "the fragment runs in sh")
 class GomutantsChannelTest(unittest.TestCase):
-    """The run's own cache only for a gomutants version whose cache progon reads; a --cache of the args is left."""
+    """The run's own cache for every gomutants version, read by its format; a --cache of the args is left."""
 
     STUB = textwrap.dedent("""\
         #!/bin/sh
@@ -1021,8 +1041,11 @@ class GomutantsChannelTest(unittest.TestCase):
         argv = (directory / "args").read_text().splitlines()
         return [a for a in argv if a.startswith("--cache")], (report / "progon-channel.txt").read_text().strip(), report
 
-    def test_a_known_version_writes_the_run_s_cache_into_the_results(self):
-        for version in ("gomutants v0.7.3 (commit: none, built: unknown)", "gomutants v0.7.4", "gomutants v0.7.5"):
+    def test_every_version_writes_the_run_s_cache_into_the_results(self):
+        # (progon-356) a release progon has never seen (v0.8.0 came out after the client) keeps its cache on: whether
+        # progon reads it is its format's question, not its version's
+        for version in ("gomutants v0.7.3 (commit: none, built: unknown)", "gomutants v0.7.5", "gomutants v0.8.0",
+                        "gomutants v1.2.3", ""):
             with self.subTest(version=version):
                 cache, channel, report = self.run_fragment(version)
                 self.assertEqual((cache, channel), (["--cache=%s/gomutants-run-cache.json" % report], "enabled"))
@@ -1036,22 +1059,27 @@ class GomutantsChannelTest(unittest.TestCase):
                 cache, channel, _ = self.run_fragment("gomutants v0.7.4", args)
                 self.assertTrue(channel.startswith("disabled: the profile's args set --cache"), channel)
 
-    def test_another_version_runs_without_a_cache_and_says_so_once(self):
-        cache, channel, report = self.run_fragment("gomutants v0.8.0")
-        self.assertEqual(cache, ["--cache=off"])
-        self.assertTrue(channel.startswith("disabled: gomutants v0.8.0 "))
+    def test_a_cache_of_another_format_is_not_read_and_the_run_says_so_once_with_its_version(self):
+        cache, channel, report = self.run_fragment("gomutants v9.0.0")
+        self.assertEqual(channel, "enabled")
+        document = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
+        for entry in document["entries"]:
+            entry["file"] = entry.pop("rel_file")  # a format progon does not read
+        Path(cache[0].split("=", 1)[1]).write_text(json.dumps(document))
         shutil.copyfile(GOMUTANTS_SIGTERM / "mutation.json", report / "mutation.json")
         shutil.copyfile(GOMUTANTS_SIGTERM / "stream.log", report / "stream.log")
         mutation = GomutantsAdapter().collect(report, {}, {"targets": []})[2]
         self.assertEqual(len(mutation["mutants"]), 44)  # the tool's whole report as before
-        self.assertEqual(len([n for n in mutation["notes"] if "v0.8.0" in n]), 1)
+        notes = [n for n in mutation["notes"] if "v9.0.0" in n]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("rel_file", notes[0])
 
-    def test_a_baseline_run_keeps_its_cache_and_says_whether_progon_reads_it(self):
-        for version, decision in (("gomutants v0.7.4", "enabled"), ("gomutants v0.8.0", "disabled: ")):
+    def test_a_baseline_run_keeps_its_cache_whatever_the_version(self):
+        for version in ("gomutants v0.7.4", "gomutants v0.8.0", "gomutants v9.0.0"):
             with self.subTest(version=version):
                 cache, channel, report = self.run_fragment(version, state="state")
                 self.assertEqual(cache, ["--cache=%s/state/gomutants-cache.json" % report.parent.parent])
-                self.assertTrue(channel.startswith(decision))
+                self.assertEqual(channel, "enabled")
 
     def test_a_cache_of_the_args_is_the_project_s(self):
         cache, channel, _ = self.run_fragment("gomutants v0.7.4", args=["--cache=own.json"])

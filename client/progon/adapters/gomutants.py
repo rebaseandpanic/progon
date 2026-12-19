@@ -10,9 +10,9 @@ A full run with `--baseline` keeps the incremental cache (`--cache <file>`) betw
 gomutants skips mutants whose source package and covering tests are byte-identical to the cached run.
 Before a run the client drops every cached outcome other than KILLED and TIMED OUT (`prune_state`), so
 survivors are tested again. Any other run writes a cache of its own to `results/gomutants/gomutants-run-cache.json`
-(never reused), when the runner finds a gomutants version whose cache progon reads (SUPPORTED_VERSIONS, by
-`gomutants --version`), else `--cache=off`; the decision is `progon-channel.txt`. A `--cache` of the profile's `args`
-is the project's own: progon adds none.
+(never reused). progon reads a cache by its format, whatever gomutants' version (cache_format_problem): a cache of
+another format is not read, the reason with the version that wrote it; the runner's decision is `progon-channel.txt`.
+A `--cache` of the profile's `args` is the project's own: progon adds none.
 
 The results, in order: the tool's Stryker report (`mutation.json`), its own report (`gomutants.json`, both written on
 SIGTERM, with PENDING mutants), the run's cache (what a SIGKILL left: gomutants writes it every
@@ -68,9 +68,7 @@ RUN_CACHE = "gomutants-run-cache.json"  # the cache of a run without --baseline:
 OWN_REPORT = "gomutants.json"
 STATE_RESULTS = "progon/state"  # the state directory under the results (progon.state.RESULTS_DIR)
 SNAPSHOT_STATE = ".progon-run/state"  # the state the run was given, in the local snapshot
-SUPPORTED_VERSIONS = ("v0.7.3", "v0.7.4", "v0.7.5")  # versions whose cache progon reads (gomutants --version)
 VERSION_FILE = "gomutants-version.txt"  # the first line of `gomutants --version`, written by the runner before the run
-CACHE_MARK = "--cache=@PROGON_GM_CACHE@"
 
 
 class GomutantsAdapter(MutationAdapter):
@@ -98,7 +96,7 @@ class GomutantsAdapter(MutationAdapter):
         if lines:
             result.update(lines=lines["lines"], line_targets=lines["written"], line_units=lines["units"],
                           lines_workdir=targets_module.workdir_prefix(profile))
-        return result, notes + pinned_version_notes(profile.options)
+        return result, notes
 
     def apply_since(self, selection, since, profile):
         prefix = targets_module.workdir_prefix(profile)
@@ -214,9 +212,9 @@ class GomutantsAdapter(MutationAdapter):
             return STATE_FAILED  # a mutant without its place: its entry cannot be found to be dropped
         try:
             document = json.loads(Path(path).read_text(encoding="utf-8"))
-            entries = document.get("entries") if isinstance(document, dict) else None
-            if not isinstance(entries, list):
-                return STATE_FAILED
+            if cache_format_problem(document):
+                return STATE_FAILED  # its entries cannot be told apart by what progon reads
+            entries = document["entries"]
             dropped = []
             for mutant in pending:
                 # the entry of this mutant: its place, its replacement and, where the mutant names it, its type; a
@@ -251,26 +249,17 @@ class GomutantsAdapter(MutationAdapter):
                 quote(["disabled: the profile's args set %s: the project's cache, not one progon reads" % own]),
                 channel))
         else:
-            # the run's results on the way only from a version whose cache progon reads: a run's own cache, or with
-            # --baseline the kept one (always given: it is the run's state); the decision for collect
+            # the run's results on the way, whatever the version: a run's own cache, or with --baseline the kept one
+            # (always given: it is the run's state); whether progon reads it is decided by its format when it is read
             kept = ctx.state_dir + "/" + CACHE if ctx.state_dir else None
-            cache = ["--cache=" + kept] if kept else [CACHE_MARK]
-            versions = "|".join('"gomutants %s"|"gomutants %s "*' % (v, v) for v in SUPPORTED_VERSIONS)
-            lines += ['progon_gm_cache=off',
-                      'case "$progon_gm_version" in',
-                      '  %s) progon_gm_cache="%s"; echo enabled > "%s" ;;' % (
-                          versions, kept or ctx.report_dir + "/" + RUN_CACHE, channel),
-                      "  *) printf 'disabled: %%s is not a version whose cache progon reads (%s)\\n' "
-                      '"${progon_gm_version:-gomutants of an unknown version}" > "%s" ;;' % (
-                          ", ".join(SUPPORTED_VERSIONS), channel),
-                      'esac']
+            cache = ["--cache=" + (kept or ctx.report_dir + "/" + RUN_CACHE)]
+            lines.append('echo enabled > "%s"' % channel)
         argv = [BINARY, "-w", workers(profile), "-v"] + cache + ["-o", ctx.report_dir + "/" + OWN_REPORT,
                                                                  "--stryker-output", ctx.report_dir + "/" + REPORT]
         if selection.get("since") or selection.get("lines"):
             argv += ["--changed-since", since_module.BASE_TAG]
         argv += profile.options["args"] + selection["targets"]
-        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
-            CACHE_MARK, '"--cache=$progon_gm_cache"', 1))
+        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM))
         lines += _baseline_rerun(profile.options["args"], selection["targets"], ctx.report_dir)
         return "\n".join(lines)
 
@@ -325,6 +314,12 @@ class GomutantsAdapter(MutationAdapter):
         tests = initial_failures(stream) or baseline_failures(stream, report_dir)
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
+        baseline = bool((selection or {}).get("baseline"))
+        if decision == ENABLED:
+            # the decision to read the cache stands by its format, whatever gomutants' version
+            reason = cache_not_read(report_dir.parent / STATE_RESULTS / CACHE if baseline else report_dir / RUN_CACHE,
+                                    self.tool_version(report_dir))
+            decision = DISABLED if reason else ENABLED
         if decision == DISABLED:
             notes.append("gomutants: no result of a mutant is kept on the way (%s): a run that dies before its "
                          "reports leaves only the counter" % reason)
@@ -355,7 +350,6 @@ class GomutantsAdapter(MutationAdapter):
                 used.append(OWN_REPORT)
             except (OSError, ValueError) as exc:
                 problems.append("its own report cannot be read: %s" % exc)
-        baseline = bool((selection or {}).get("baseline"))
         # a cache is this run's results only when gomutants got to its mutants: before them the kept cache is the
         # one the run was given, and a fatal error is the tool's failure, whatever its version and the run's state
         reached = reached_mutants(stream, report_dir.parent / MUTANTS_FILE)
@@ -369,7 +363,7 @@ class GomutantsAdapter(MutationAdapter):
                 used.append("../" + STATE_RESULTS + "/" + CACHE)
             except (OSError, ValueError) as exc:
                 problems.append("the kept cache cannot be read: %s" % exc)
-        elif result is None and reached:
+        elif result is None and reached and decision != DISABLED:
             try:
                 result = read_cache(report_dir / RUN_CACHE, stream)
                 used.append(RUN_CACHE)
@@ -726,21 +720,49 @@ def install_of(version):
     return "GOBIN=%s go install github.com/gomutants/gomutants@%s" % (str(Path(BINARY).parent), version)
 
 
-def pinned_version_notes(options):
-    """The note, before the run, on a profile that pins (`options.version`) a gomutants version whose cache progon does
-    not read (SUPPORTED_VERSIONS): the runner then turns the run's cache off, and a run that ends before gomutants'
-    reports keeps only its counter. None for the latest release (the runner decides by `gomutants --version`), a
-    project's own `--cache` (args) or an install of the profile's own, whose version progon does not know."""
-    version = options.get("version") or "latest"
-    if version == "latest" or options.get("install") != install_of(version) \
-            or _own_cache(options.get("args") or []):
-        return []
-    tag = "v" + version[1:] if version[:1] in "vV" else "v" + version
-    if tag in SUPPORTED_VERSIONS:
-        return []
-    return ["gomutants: options.version pins %s, whose cache progon does not read (%s): no mutant's result is kept "
-            "on the way, so a run that ends before gomutants' reports (a full disk, its timeout, a kill) keeps only its "
-            "counter; leave options.version out for the latest release" % (version, ", ".join(SUPPORTED_VERSIONS))]
+# The fields of a gomutants cache progon reads (`entries`, each entry's fields with their JSON types, and the texts
+# that give the files' module paths): a cache of another format is not read, whatever gomutants' version
+CACHE_ENTRY_FIELDS = {"rel_file": str, "line": int, "col": int, "type": str, "original": str, "replacement": str,
+                      "status": str}
+CACHE_TEXTS = ("go_module", "coverage_profile")  # read for the files' module paths, where the cache has them
+
+
+def cache_format_problem(document):
+    """Why progon does not read a gomutants cache (`document`, its parsed JSON) by its format, or None when it does:
+    the fields it reads, with their types (`entries` a list, each entry's CACHE_ENTRY_FIELDS, CACHE_TEXTS text where
+    the cache has them), and every entry's status one it knows (STATUSES). A cache without entries has nothing read
+    wrongly."""
+    if not isinstance(document, dict):
+        return "it is not a JSON object"
+    if not isinstance(document.get("entries"), list):
+        return "it has no list of entries"
+    for field in CACHE_TEXTS:
+        if field in document and not isinstance(document[field], str):
+            return "its %s is not text" % field
+    for entry in document["entries"]:
+        if not isinstance(entry, dict):
+            return "an entry is not a JSON object"
+        for field, kind in CACHE_ENTRY_FIELDS.items():
+            value = entry.get(field)
+            if not isinstance(value, kind) or isinstance(value, bool):
+                return "an entry has no %s of the type progon reads" % field
+        if entry["status"] not in STATUSES:
+            return "an entry has the status %r, which progon does not know" % entry["status"][:40]
+    return None
+
+
+def cache_not_read(path, version):
+    """The reason a decision to read gomutants' cache at `path` turns into one not to, by the cache's format
+    (cache_format_problem); None when it is read, or when there is no cache or it is not JSON (reading it says so)."""
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    problem = cache_format_problem(document)
+    if problem is None:
+        return None
+    return "the cache %s wrote is not in a format progon reads: %s" % (
+        "gomutants " + version if version else "gomutants of an unknown version", problem)
 
 
 # ENOSPC as Go, the C library and Python end their error lines with it (`write /x: no space left on device`,
@@ -884,10 +906,12 @@ REUSED_CACHE_STATUSES = ("KILLED", "TIMED OUT")
 
 def _prune_cache(document):
     """Drop the gomutants cache entries whose status is not in REUSED_CACHE_STATUSES; the rest of the file (its
-    schema and tool version, the memoized coverage) is kept as it is. ValueError without a list of entries."""
-    entries = document.get("entries")
-    if not isinstance(entries, list):
-        raise ValueError("not a gomutants cache")
+    schema and tool version, the memoized coverage) is kept as it is. ValueError for a cache whose format progon does
+    not read (cache_format_problem): its statuses are not known to mean what progon keeps."""
+    problem = cache_format_problem(document)
+    if problem:
+        raise ValueError("not a gomutants cache progon reads: %s" % problem)
+    entries = document["entries"]
     kept = [e for e in entries if isinstance(e, dict) and e.get("status") in REUSED_CACHE_STATUSES]
     document["entries"] = kept
     return len(entries) - len(kept)

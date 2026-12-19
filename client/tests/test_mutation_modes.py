@@ -881,31 +881,19 @@ class StrykerJsIncrementalOptionsTest(ModeCase):
 
 
 class GomutantsPinnedVersionTest(ModeCase):
-    """(progon-271) A profile pinned to a gomutants version whose cache progon does not read is told so before the run:
-    nothing is kept on the way then, and a run that dies before gomutants' reports keeps only its counter."""
+    """(progon-356) A profile pinned to any gomutants version gets no note before the run about its cache: the run keeps
+    it on whatever the version, and progon reads it by its format (GomutantsChannelTest)."""
 
-    NOTE = "note: gomutants: options.version pins %s, whose cache progon does not read"
-
-    def check_with(self, options):
-        if self.repo.exists():  # the sample of the subtest before
-            shutil.rmtree(self.repo)
-        self.sample("gomutants", options)
-        self.feature("gomutants")
-        code, out, err = self.check()
-        self.assertEqual(code, 0, err)
-        return out
-
-    def test_a_version_whose_cache_progon_does_not_read_gets_the_note(self):
-        for version in ("v0.7.0", "0.7.0", "v0.8.0"):
-            with self.subTest(version=version):
-                self.assertIn(self.NOTE % version, self.check_with('version = "%s"' % version))
-
-    def test_the_latest_a_version_progon_reads_an_own_install_or_cache_get_none(self):
-        for options in ("", 'version = "v0.7.4"', 'version = "0.7.5"',
-                        'version = "v0.7.0"\ninstall = "go install github.com/gomutants/gomutants@v0.7.0"',
-                        'version = "v0.7.0"\nargs = ["--cache=.gomutants-cache.json"]'):
+    def test_a_pinned_version_gets_no_note_about_its_cache(self):
+        for options in ("", 'version = "v0.7.0"', 'version = "0.7.5"', 'version = "v0.8.0"', 'version = "v9.0.0"'):
             with self.subTest(options=options):
-                self.assertNotIn("options.version pins", self.check_with(options))
+                if self.repo.exists():  # the sample of the subtest before
+                    shutil.rmtree(self.repo)
+                self.sample("gomutants", options)
+                self.feature("gomutants")
+                code, out, err = self.check()
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("cache progon", out)
 
 
 class GoPackagePatternsTest(ModeCase):

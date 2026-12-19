@@ -361,9 +361,10 @@ have their versions resolved from the feed on every run: those rows run without 
 `--no-http-cache --force-evaluate`.
 A test process run out of memory is covered for Cosmic Ray and Stryker.NET only: mutmut and StrykerJS show it as
 the same SIGKILL as any other (no victim of a kernel OOM kill is told), so their rows test a signal, not memory.
-The rows on runs that die pin the tool to the version progon reads on the way (Cosmic Ray 8.9.0, gomutants
-v0.7.5, dotnet-stryker 5.2.0, mutmut 3.10.0 with pytest 8.3.5, StrykerJS 10.1.1 with Vitest 5.1.2): a later release
-runs without that channel, which those rows do not test.
+The rows on runs that die pin the tool to the version progon reads on the way (Cosmic Ray 8.9.0, dotnet-stryker
+5.2.0, mutmut 3.10.0 with pytest 8.3.5, StrykerJS 10.1.1 with Vitest 5.1.2): a later release runs without that
+channel, which those rows do not test. gomutants' rows run its latest release: progon reads its cache by its format,
+not by its version.
 
 ## Expectations
 

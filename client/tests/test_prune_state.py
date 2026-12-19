@@ -61,6 +61,21 @@ class GomutantsCacheTest(PruneCase):
         for key in ("schema_version", "go_module", "tool_version", "go_toolchain", "coverage_key", "coverage_profile"):
             self.assertEqual(after[key], document[key], key)
 
+    def test_a_cache_of_a_format_progon_does_not_read_is_not_reused(self):
+        # (progon-356) its statuses are not known to mean what progon keeps: the run starts without it, and a run's
+        # cache of that format is not kept for the next run either
+        for change in (lambda e: e.update(status="DETECTED"), lambda e: e.pop("rel_file")):
+            document = self.document()
+            change(document["entries"][0])
+            path = self.copy("gomutants-cache.json", document)
+            self.assertEqual(GomutantsAdapter().prune_state("gomutants-cache.json", path), 0)
+            self.assertFalse(path.exists())
+            path = self.copy("gomutants-cache.json", document)
+            pending = [{"status": "Pending", "file": "calc.go", "location": {"start": {"line": 5, "column": 7}},
+                        "replacement": "<="}]
+            self.assertEqual(GomutantsAdapter().drop_unmeasured_state("gomutants-cache.json", path, pending),
+                             "failed")
+
     def test_another_entry_of_the_state_is_left_alone(self):
         path = self.copy("other.json", self.document())
         before = path.read_bytes()
