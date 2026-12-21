@@ -54,13 +54,14 @@ HANG_GUARD_SECONDS = 120
 
 
 def kill_session(process):
-    """Kill what is left of the fragment's session (it was started as its leader): a process of it still running
-    would outlive the test."""
+    """Kill the fragment's session (it was started as its leader) after its hang guard: a process of it still
+    running would outlive the test. Only while the leader is not reaped yet (communicate gave up on it): its number
+    is then still the group's, never another process's."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
-    process.wait()
+    process.communicate()
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
@@ -125,10 +126,10 @@ class ChannelRunnerTest(unittest.TestCase):
             env["STUB_SLEEP"] = real_sleep
         process = subprocess.Popen(["sh", "-c", text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    start_new_session=True)
-        self.addCleanup(kill_session, process)
         try:
             process.communicate(timeout=HANG_GUARD_SECONDS)
         except subprocess.TimeoutExpired:
+            kill_session(process)
             self.fail("the fragment, or a process that holds its output, did not end within %d s"
                       % HANG_GUARD_SECONDS)
         return directory, report
@@ -301,8 +302,9 @@ class ChannelRunnerTest(unittest.TestCase):
             esac
             exec "$STUB_SLEEP" "$@"
             """)
-        wait_marks = ('i=0; until [ -e "$STUB_SEEN/monitor-sleeps" ] && [ -e "$STUB_SEEN/channel-sleeps" ]'
-                      ' || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done\n')
+        # no deadline of its own: the hang guard of run_fragment bounds the wait
+        wait_marks = ('until [ -e "$STUB_SEEN/monitor-sleeps" ] && [ -e "$STUB_SEEN/channel-sleeps" ];'
+                      ' do sleep 0.1; done\n')
         self.assertIn("sleep 0.5\n", DOTNET)
         dotnet = DOTNET.replace("sleep 0.5\n", wait_marks + "sleep 0.5\n", 1)
         curl = '#!/bin/sh\ncat "$STUB_EVENTS"\n'
