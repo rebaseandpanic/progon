@@ -166,7 +166,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
 - `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass (§3 `gc`, `build_cache`).
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
-  images on (its `DockerRootDir`), before the source store's contents. An ordinary step on a VM whose daemon keeps
+  images on (its `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
+  writes, before the watch stops it (`image_disk_full`). An ordinary step on a VM whose daemon keeps
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
   `details{removed, kept, freed_bytes}`.
@@ -1081,7 +1082,8 @@ the line and no further, so what secures the other grants is never taken; still 
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
-ask only for a cancel, a closing grant, a lost session or the time limit). One below the line stops the step with
+ask only for a cancel, a closing grant, a lost session or the time limit). One below the line first gets the root's
+build cache there back (§2 "Build cache"; the watch evicts nothing else) and is measured again; still below, it stops the step with
 `image_disk_full`, `details{fs, available_bytes, required_bytes}` of that filesystem as measured, its partial result
 removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
 publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the
@@ -1159,7 +1161,7 @@ such a claim, `upload` is as before. An ordinary preparation step short of its t
 contents on the root's filesystem first, then the image store's data; so does an image step of the grant short of
 its line on a filesystem that holds the store (its received folder, its build), each eviction of the store making
 the grant's claim in `source-claims/` smaller by what it freed as measured. A step that names no size of its own and
-then writes under the watch, which never evicts (a build, a pull, an import), first makes free what the grant was
+then writes under the watch, which evicts nothing of the store (a build, a pull, an import), first makes free what the grant was
 promised from the store there, as `upload` does: with a live claim of bytes of the grant on that filesystem, the
 store's unpinned contents there are evicted until its line plus the unused part of the grant's budget is free, or
 nothing is left. A root of the previous version sees none of

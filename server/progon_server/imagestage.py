@@ -450,20 +450,24 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     """The grant's room for its image steps (imagedisk.Room); `evicting` is held while its eviction runs. Short of
     room, the root's build cache on that filesystem goes first (preparation.reclaim_build_cache, when the
     preparation flock is free right now), then the source store's contents no pin holds there, before the image
-    store's data."""
+    store's data; a step that writes below its line gets the build cache there back before it is stopped."""
     from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
     source = sourceroom.free_for_image_step(ctx, gid)
 
-    def free(fs, path, required_bytes, evicting):
+    def cache(fs, path, required_bytes, evicting):
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
                                         required_bytes, evicting=evicting)
+
+    def free(fs, path, required_bytes, evicting):
+        cache(fs, path, required_bytes, evicting)
         source(fs, path, required_bytes, evicting)
 
     return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid),
-                          refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()))
+                          refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
+                          cache=cache)
 
 
 def _floor_bytes(ctx):

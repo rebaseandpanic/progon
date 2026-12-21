@@ -602,6 +602,25 @@ class StepsTest(DiskCase):
             "folder": "app"}))
         self.assertEqual(room.watch(lambda: "cancelled", [("image_store", self.bound.path)])(), "cancelled")
 
+    def test_the_watch_gives_the_build_cache_back_before_it_stops_a_step(self):
+        calls, freeing = [], [True]
+
+        def cache(fs, path, required, evicting):
+            calls.append((fs, required))
+            if freeing[0]:
+                self.frees[STORE_FS] = lambda: 3 * CAPACITY  # what the cache gave back there
+
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 0, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0], cache=cache)
+        watched = room.watch(lambda: None, [("image_store", self.bound.path)])
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)  # the store's fs below the line
+        self.assertIsNone(watched())
+        self.assertEqual(calls, [(STORE_FS, 2 * CAPACITY)])
+        self.frees[STORE_FS] = lambda: CAPACITY
+        freeing[0], self.clock[0] = False, 2.0
+        self.assertEqual(watched(), imagedisk.DISK_FULL)
+        self.assertEqual(len(calls), 2)
+
     def executor(self, room):
         executor = object.__new__(imagestage._Executor)
         executor.ctx = SimpleNamespace(root=self.roots[0], docker=self.docker, sleep=quick, now=lambda: 10 ** 6,

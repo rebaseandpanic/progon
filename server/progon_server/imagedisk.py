@@ -276,13 +276,15 @@ class Room:
     import, which then write under the watch): what the grant was promised from the source store there is made free
     (sourceroom.promise_for_image_step). `lives(pid, start_ticks)` says whether the writer of a write into the source
     store, which the line counts, still lives. `refused(code, details)`, when given, is called with every refusal
-    `require` raises and every failure `disk_full` gives (diskrefusal.note)."""
+    `require` raises and every failure `disk_full` gives (diskrefusal.note). `cache(fs, path, required_bytes,
+    evicting)`, when given, is what the watch may give back while a step writes: the root's build cache there
+    (preparation.reclaim_build_cache), the one pool the watch frees."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None):
+                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None, cache=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
-        self.refused = refused
+        self.refused, self.cache = refused, cache
         self.lives, self.promise = lives, promise
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
@@ -346,8 +348,9 @@ class Room:
 
     def watch(self, stop, places):
         """`stop` with a watch on the filesystems of `places` [(fs name, path)]: every WATCH_SECONDS (the first call
-        measures), DISK_FULL when one of them is below the line, its numbers kept in `shortage`. A step is given it
-        only once `require` checked those filesystems: the watch never evicts, so it is no preflight."""
+        measures), DISK_FULL when one of them is below the line once the root's build cache there went (`cache`),
+        its numbers kept in `shortage`. A step is given it only once `require` checked those filesystems: the watch
+        evicts nothing of the image store or the source store, so it is no preflight."""
         measured = []
 
         def watched():
@@ -360,6 +363,9 @@ class Room:
             measured.append(now)
             for fs_name, path in places:
                 have, line = available(self.statvfs, path), self.line(path)
+                if have < line and self.cache is not None and not self.stop():
+                    self.cache(self.device(path), path, line, self.evicting)
+                    have = available(self.statvfs, path)
                 if have < line:
                     self.shortage = {"fs": fs_name, "available_bytes": have, "required_bytes": line}
                     return DISK_FULL
