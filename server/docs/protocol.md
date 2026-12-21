@@ -164,7 +164,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build
   of anyone that reused it), and the entry stays for a later pass. An entry whose image is gone, or that someone
-  named meanwhile, is dropped without a removal.
+  named meanwhile, is dropped without a removal. As at release (§6), a tag someone adds between that inspect and the
+  removal can go with the image: only a user of the daemon tagging an untagged step of the root's builds meets it.
 - `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass (§3 `gc`, `build_cache`).
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its

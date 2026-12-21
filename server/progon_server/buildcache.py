@@ -8,7 +8,7 @@ it (release._remove_images); the steps under them carry no label of progon, so t
 made, by id, and removes them once unused:
 
   state/build-cache.json  {"format": 1, "entries": {<image id>: {"parent": <image id or null>, "created_at": <epoch>,
-                          "used_at": <epoch>}}}
+                          "used_at": <epoch>, "bytes": <estimate>, "fs": <st_dev or null>}}}
 
 An image is the root's when a build of the root made it: it lies on the chain of parents under the build's result
 (or, of a failed build, under the last step the builder reported) and the daemon created it at or after the moment
@@ -21,8 +21,10 @@ Removal (`reclaim`) takes the entries least recently used first, each only while
 parent (the steps above go first), and removes an image by id, unforced and with `--no-prune` once an inspect right
 before shows neither a tag nor a digest reference: the daemon refuses while a container uses it or another image has it
 as its parent, and such an entry stays for a later pass. An entry whose image is gone, or that someone named meanwhile,
-is dropped without a removal. The file is read and written only under the root's preparation flock, which every build
-holds; `gc` and an image step take that flock without waiting, and leave the cache as it is while another holds it.
+is dropped without a removal. The file is written, and its images removed, only under the root's preparation flock,
+which every build holds; `gc`, an image step and an acquire take that flock without waiting (or under the one their
+caller holds), and leave the cache as it is while another holds it. `status` and admission read it without the flock
+for the estimate they count (`estimate`, `present`): it is replaced atomically.
 """
 
 import collections

@@ -37,14 +37,19 @@ filesystem of the root; a separate Docker data filesystem is not measured by the
 
 - admission (`acquire`): the disk budget must be below the static capacity (total
   minus `reserve.disk_mib`) and fit the room now (which counts what the image store
-  could evict on the root's filesystem, and what the source store could evict there, protocol.md §4); fewer
+  could evict on the root's filesystem, what the source store could evict there, and the root's build cache there
+  as its entries estimate it, protocol.md §4; a grant that needs the cache is admitted only once it went and the
+  free space was measured again); fewer
   than 1000 free inodes, counted with the inodes the source store could evict, also refuse. The client's default request is 2 CPUs, 2048 MiB of memory and 4 GiB of disk.
 - ordinary image preparation (a pull of `image` or a build that is not cached, `image_setup`,
   a commit, an image archive a run loads through the broker, before its body is read): the
   root's filesystem must have 5 GiB plus the grant's disk budget free. When it is short,
-  the source store's contents no pin holds on the root's filesystem are evicted first, then
+  the root's build cache (the untagged steps its builds made, protocol.md §2 "Build cache") goes first, then
+  the source store's contents no pin holds on the root's filesystem, then
   the image store's data there (protocol.md §4 "Source store room", "Eviction"); still short, `insufficient_disk` (exit 10,
-  `details{available_bytes, required_bytes, evictable_bytes}`). While a loaded archive
+  `details{available_bytes, required_bytes, evictable_bytes}`), noted in `status` as `disk_refusal`. With a separate
+  Docker data filesystem, the build cache on it also goes until that filesystem has the same threshold free; that
+  filesystem never refuses the step (Docker's own error does when it fills). While a loaded archive
   is spooled the same threshold is watched, and below it the load stops with
   `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default
   budget that is 9 GiB free at the first run of an uncached image.
@@ -468,7 +473,9 @@ untagged images from broker builds and `image_setup` builds; the new server neit
   progon makes images with a `progon.` label, so these are progon's; they free little, since such a step holds no
   layer of its own. With every root of the daemon drained until empty (§7; a build that runs uses its last step),
   remove those that nothing names, neither a tag nor a digest reference. Run it until it lists nothing (removing one
-  can leave the next step of the same build); Docker refuses an image a container uses or another image is built on:
+  can leave the next step of the same build); Docker refuses an image a container uses or another image is built on.
+  The removal by id comes after the inspect: on a daemon shared with others, run it while nobody else tags images
+  there, since a tag added in between can go with the image:
 
   ```sh
   docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image inspect --format '{{if and (not .RepoTags) (not .RepoDigests)}}{{.Id}}{{end}}' | xargs -r docker image rm --no-prune
