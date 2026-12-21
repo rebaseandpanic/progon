@@ -291,6 +291,17 @@ class Room:
         self.evicting, self.source = evicting, source
         self.evicted = _empty()
         self.shortage = None
+        self.preparation_held = False
+
+    @contextlib.contextmanager
+    def holding_preparation(self):
+        """While the caller holds the root's preparation flock (an external image's materialization): `cache` is to
+        reclaim under it, since taking it again would find it held and leave the cache as it is."""
+        before, self.preparation_held = self.preparation_held, True
+        try:
+            yield
+        finally:
+            self.preparation_held = before
 
     def line(self, path):
         return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes, self.lives)

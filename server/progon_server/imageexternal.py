@@ -29,6 +29,7 @@ stop shuts the connection down within POLL_SECONDS, which ends the blocked call,
 the daemon answers after that is never read.
 """
 
+import contextlib
 import http.client
 import json
 import os
@@ -73,6 +74,7 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
         return known
     target = pinned(reference, manifest_digest)
     with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep), \
+            (contextlib.nullcontext() if room is None else room.holding_preparation()), \
             image_store.external_lock(manifest_digest, stop=stop, sleep=sleep):
         known = materialized(image_store, manifest_digest)  # another root of the daemon may have done it
         if known is not None:

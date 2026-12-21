@@ -454,20 +454,21 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
     source = sourceroom.free_for_image_step(ctx, gid)
 
-    def cache(fs, path, required_bytes, evicting):
+    def cache(fs, path, required_bytes, evicting):  # under the flock a materialization holds, or taking it now
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
-                                        required_bytes, evicting=evicting)
+                                        required_bytes, locked=room.preparation_held, evicting=evicting)
 
     def free(fs, path, required_bytes, evicting):
         cache(fs, path, required_bytes, evicting)
         source(fs, path, required_bytes, evicting)
 
-    return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
+    room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
                           cache=cache)
+    return room
 
 
 def _floor_bytes(ctx):

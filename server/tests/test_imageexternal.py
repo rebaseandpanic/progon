@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import imageexternal, imageoci, imagestore, preparation
+from progon_server import imagedisk, imageexternal, imageoci, imagestore, preparation
 from progon_server.broker.docker_api import DaemonTransportError
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import UNAVAILABLE, Registry, resolve
@@ -279,6 +279,35 @@ class MaterializeTest(Case):
             self.materialize(config_digest="sha256:" + "0" * 64)
         self.assertEqual(caught.exception.code, "docker_error")
         self.assertIsNone(self.store.read_manifest(self.image.digest))
+
+    def test_the_grants_room_knows_the_preparation_flock_is_held_through_every_check(self):
+        test = self
+
+        class Room:  # the checks a materialization asks, each noting whether the room was told the flock is held
+            preparation_held = False
+            holding_preparation = imagedisk.Room.holding_preparation
+            seen = []
+
+            def require(self, fs, path):
+                fd = os.open(preparation.lock_path(test.root), os.O_CREAT | os.O_RDWR, 0o600)
+                try:  # the flock is held indeed: another open file cannot take it
+                    with test.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+                self.seen.append(("require", fs, self.preparation_held))
+
+            def watch(self, stop, places):
+                self.seen.append(("watch", self.preparation_held))
+                return stop
+
+            def after(self, places):
+                self.seen.append(("after", self.preparation_held))
+
+        room = Room()
+        self.materialize(room=room)
+        self.assertTrue(room.seen and all(entry[-1] for entry in room.seen), room.seen)
+        self.assertFalse(room.preparation_held)
 
     def test_an_image_already_materialized_is_left_alone(self):
         self.materialize()

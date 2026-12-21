@@ -174,7 +174,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
   `details{removed, kept, freed_bytes}`.
 - Written, and its images removed, only under the root's preparation flock: a build holds it; `gc`, an image step
-  and an `acquire` take it without waiting and leave the cache as it is while another holds it (`gc`:
+  and an `acquire` take it without waiting (an image step that materializes an external image already holds it, §4,
+  and reclaims under it) and leave the cache as it is while another holds it (`gc`:
   `build_cache{skipped: preparation_busy}`). `status` and the first check of an `acquire` read the file without the
   flock (it is replaced atomically) for the estimate they count in disk room (§4).
 

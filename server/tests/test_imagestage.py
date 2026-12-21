@@ -208,6 +208,28 @@ class Case(unittest.TestCase):
         return imagestore.Store(self.site.image_store, self.site.docker.info["ID"])
 
 
+class RoomCacheTest(unittest.TestCase):
+    """The build cache a step's room gives back: under the preparation flock its caller holds, else taking it."""
+
+    def test_the_cache_is_reclaimed_under_the_flock_a_materialization_holds(self):
+        from types import SimpleNamespace
+        asked = []
+        ctx = SimpleNamespace(root=Path("/nonexistent-root"), docker="docker", statvfs=lambda path: None,
+                              device=lambda path: 7, sleep=lambda seconds: None, monotonic=lambda: 0.0,
+                              now=lambda: 0.0, config=SimpleNamespace(reserve=SimpleNamespace(disk_mib=0)))
+        with mock.patch("progon_server.sourceroom.free_for_image_step", lambda ctx, gid: None), \
+                mock.patch("progon_server.sourceroom.lives", lambda ctx: None), \
+                mock.patch("progon_server.sourceroom.promise_for_image_step", lambda ctx, gid: None), \
+                mock.patch.object(preparation, "reclaim_build_cache",
+                                  lambda *args, locked=False, **kwargs: asked.append(locked)):
+            room = imagestage._room(ctx, None, "a" * 32, "demo", lambda: None)
+            room.cache(7, "/x", 1, contextlib.nullcontext)
+            with room.holding_preparation():
+                room.cache(7, "/x", 1, contextlib.nullcontext)
+            room.cache(7, "/x", 1, contextlib.nullcontext)
+        self.assertEqual(asked, [False, True, False])
+
+
 CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\nRUN make\n"}
 
 
