@@ -48,6 +48,8 @@ REFUSAL_CODE = "relay_busy"
 REFUSAL_RECORD_SECONDS = 5
 REFUSAL_PORTS_SHOWN = 8
 LISTENER_PAUSE_SECONDS = 1.0
+# Connections accepted from one listener before the loop serves the others and its timers again.
+ACCEPT_BATCH = 64
 LOOP_TICK_SECONDS = 1.0
 CALL_SECONDS = 10
 SYNC_INTERVAL = 2.0
@@ -134,7 +136,8 @@ class Relay:
         self._calls_lock = threading.Lock()
         # Refused connections not yet recorded; written by the loop, recorded by the sync thread.
         self._refused_lock = threading.Lock()
-        self._refused = {"wait_timeout": 0, "queue_full": 0}
+        self._record_lock = threading.Lock()  # one record at a time: close() waits for one the sync thread holds
+        self._refused = {"wait_timeout": 0, "queue_full": 0, "no_socket": 0}
         self._refused_ports = set()
         self._recorded_at = None
         self._closed = False
@@ -207,6 +210,8 @@ class Relay:
         self.wake.set()
         self._wake_loop()
         self.loop.join(CALL_SECONDS)
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(CALL_SECONDS)
         self.record_refusals(force=True)
 
     # -------------------------------------------------------- refusals
@@ -214,27 +219,31 @@ class Relay:
     def record_refusals(self, force=False):
         """Log and record the connections refused since the last record, at most one event every
         REFUSAL_RECORD_SECONDS unless `force`."""
-        now = time.monotonic()
-        with self._refused_lock:
-            count = sum(self._refused.values())
-            if not count or (not force and self._recorded_at is not None
-                             and now - self._recorded_at < REFUSAL_RECORD_SECONDS):
-                return
-            reasons = dict(self._refused)
-            ports = sorted(self._refused_ports)[:REFUSAL_PORTS_SHOWN]
-            self._refused = {key: 0 for key in self._refused}
-            self._refused_ports = set()
-            self._recorded_at = now
-        log.warning("relay refused connections count=%d wait_timeout=%d queue_full=%d limit=%d waiting=%d ports=%s",
-                    count, reasons["wait_timeout"], reasons["queue_full"], self.connection_limit, self.waiting_limit,
-                    ",".join(str(port) for port in ports))
-        message = (f"relay: {count} connection(s) refused: all {self.connection_limit} relayed connections of the "
-                   f"grant were in use, and a connection over them waits at most {self.wait_seconds} s in "
-                   f"{self.waiting_limit} places")
-        details = {"refused": count, "wait_timeout": reasons["wait_timeout"], "queue_full": reasons["queue_full"],
-                   "limit": self.connection_limit, "waiting_limit": self.waiting_limit,
-                   "wait_seconds": self.wait_seconds, "ports": ports}
-        record_event(self.root, self.gid, "broker_refusal", REFUSAL_CODE, None, message, details=details)
+        with self._record_lock:
+            now = time.monotonic()
+            with self._refused_lock:
+                count = sum(self._refused.values())
+                if not count or (not force and self._recorded_at is not None
+                                 and now - self._recorded_at < REFUSAL_RECORD_SECONDS):
+                    return
+                reasons = dict(self._refused)
+                ports = sorted(self._refused_ports)[:REFUSAL_PORTS_SHOWN]
+                self._refused = {key: 0 for key in self._refused}
+                self._refused_ports = set()
+                self._recorded_at = now
+            log.warning("relay refused connections count=%d wait_timeout=%d queue_full=%d no_socket=%d limit=%d "
+                        "waiting=%d ports=%s", count, reasons["wait_timeout"], reasons["queue_full"],
+                        reasons["no_socket"], self.connection_limit, self.waiting_limit,
+                        ",".join(str(port) for port in ports))
+            message = (f"relay: {count} connection(s) refused: all {self.connection_limit} relayed connections of the "
+                       f"grant were in use, and a connection over them waits at most {self.wait_seconds} s in "
+                       f"{self.waiting_limit} places")
+            if reasons["no_socket"]:
+                message += f"; {reasons['no_socket']} found no socket for the published port (open files)"
+            details = {"refused": count, "wait_timeout": reasons["wait_timeout"], "queue_full": reasons["queue_full"],
+                       "no_socket": reasons["no_socket"], "limit": self.connection_limit,
+                       "waiting_limit": self.waiting_limit, "wait_seconds": self.wait_seconds, "ports": ports}
+            record_event(self.root, self.gid, "broker_refusal", REFUSAL_CODE, None, message, details=details)
 
     def _refuse(self, client, port, reason):
         _close(client)
@@ -284,19 +293,31 @@ class Relay:
         try:
             while not self.stopped.is_set():
                 for key, mask in self.selector.select(self._timeout()):
-                    kind, item = key.data
-                    if kind == "wake":
-                        _drain(key.fileobj)
-                    elif kind == "listen":
-                        self._accept(item, key.fileobj)
-                    else:
-                        item.handle(key.fileobj, mask)
+                    self._dispatch(key, mask)
                 self._run_calls()
                 self._expire(time.monotonic())
+                self._admit()
         except Exception:
             log.exception("relay loop crashed")
         finally:
             self._shutdown()
+
+    def _dispatch(self, key, mask):
+        kind, item = key.data
+        try:
+            if kind == "wake":
+                _drain(key.fileobj)
+            elif kind == "listen":
+                self._accept(item, key.fileobj)
+            else:
+                item.handle(key.fileobj, mask)
+        except Exception:  # one listener or connection; the loop goes on serving the others
+            log.exception("relay event failed kind=%s", kind)
+            if kind == "conn":
+                item.close()
+            elif kind == "listen" and item in self.listeners and item not in self.paused:
+                self.selector.unregister(self.listeners[item])
+                self.paused[item] = time.monotonic() + LISTENER_PAUSE_SECONDS
 
     def _timeout(self):
         deadlines = [connection.deadline for connection in self.connecting] + list(self.paused.values())
@@ -308,8 +329,8 @@ class Relay:
 
     def _expire(self, now):
         while self.waiting and self.waiting[0][0] <= now:
-            _, client, port = self.waiting.popleft()
-            self._refuse(client, port, "wait_timeout")
+            _, client, key, _ = self.waiting.popleft()
+            self._refuse(client, key[1], "wait_timeout")
         for connection in [c for c in self.connecting if c.deadline <= now]:
             connection.close()
         for key, until in list(self.paused.items()):
@@ -320,7 +341,7 @@ class Relay:
     def _shutdown(self):
         self.stopped.set()
         for connection in list(self.active):
-            connection.close(admit=False)
+            connection.close()
         while self.waiting:
             _close(self.waiting.popleft()[1])
         for key in list(self.listeners):
@@ -337,7 +358,7 @@ class Relay:
 
     def _accept(self, key, listener):
         address, port = key
-        while True:
+        for _ in range(ACCEPT_BATCH):
             try:
                 client, peer = listener.accept()
             except (BlockingIOError, InterruptedError):
@@ -352,39 +373,57 @@ class Relay:
                 self.paused[key] = time.monotonic() + LISTENER_PAUSE_SECONDS
                 return
             client.setblocking(False)
-            if peer[0] not in self.sources.get(address, ()):
+            if not self._allowed(key, peer[0]):
                 _close(client)
-            elif len(self.active) < self.connection_limit:
+            elif len(self.active) < self.connection_limit and not self.waiting:
                 self._start(client, port)
             elif len(self.waiting) < self.waiting_limit:
-                self.waiting.append((time.monotonic() + self.wait_seconds, client, port))
+                self.waiting.append((time.monotonic() + self.wait_seconds, client, key, peer[0]))
             else:
                 self._refuse(client, port, "queue_full")
 
+    def _allowed(self, key, peer):
+        """Whether `peer` may reach `key`: the relay still listens there (the grant's running containers still publish
+        the port) and `peer` is still one of the grant's containers on that bridge. Asked again when a waiting
+        connection gets its slot, since the registry may have changed while it waited."""
+        return key in self.listeners and peer in self.sources.get(key[0], ())
+
+    def _admit(self):
+        """Give free slots to waiting connections, oldest first; one that may no longer reach its port is closed."""
+        now = time.monotonic()
+        while self.waiting and len(self.active) < self.connection_limit:
+            deadline, client, key, peer = self.waiting.popleft()
+            if deadline <= now:
+                self._refuse(client, key[1], "wait_timeout")
+            elif not self._allowed(key, peer):
+                _close(client)
+            else:
+                self._start(client, key[1])
+
     def _start(self, client, port):
-        upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        upstream.setblocking(False)
-        code = upstream.connect_ex((self.upstream_host, port))
+        try:
+            upstream = _upstream_socket()
+        except OSError as error:  # out of descriptors or memory
+            log.warning("relay upstream socket failed port=%s errno=%s", port, error.errno)
+            self._refuse(client, port, "no_socket")
+            return
         connection = _Connection(self, client, upstream, time.monotonic() + CONNECT_SECONDS)
         self.active.add(connection)
+        try:
+            upstream.setblocking(False)
+            code = upstream.connect_ex((self.upstream_host, port))
+        except OSError:
+            code = None
         if code not in (0, errno.EINPROGRESS, errno.EAGAIN):
-            connection.close()
+            connection.close()  # the published port refused: the container's client sees its connection end
             return
         self.connecting.add(connection)
         connection.update()
 
-    def _release(self, connection, admit):
+    def _release(self, connection):
+        """Free the connection's slot; the loop gives it to a waiting connection (_admit) after this round."""
         self.active.discard(connection)
         self.connecting.discard(connection)
-        if not admit:
-            return
-        now = time.monotonic()
-        while self.waiting and len(self.active) < self.connection_limit:
-            deadline, client, port = self.waiting.popleft()
-            if deadline <= now:
-                self._refuse(client, port, "wait_timeout")
-            else:
-                self._start(client, port)
 
 
 class _Connection:
@@ -488,7 +527,7 @@ class _Connection:
                 self.relay.selector.modify(sock, wanted, ("conn", self))
             self.events[sock] = wanted
 
-    def close(self, admit=True):
+    def close(self):
         if self.closed:
             return
         self.closed = True
@@ -497,7 +536,11 @@ class _Connection:
                 self.relay.selector.unregister(sock)
                 self.events[sock] = 0
             _close(sock)
-        self.relay._release(self, admit)
+        self.relay._release(self)
+
+
+def _upstream_socket():
+    return socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
 
 def _close(sock):

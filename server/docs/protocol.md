@@ -1497,10 +1497,12 @@ the grant. UDP is not relayed. The relay listens at 64 (gateway, port) pairs at 
 connections of the grant at once; a connection accepted over them waits, unread, for a slot (first come, first served)
 at most 30 s, in a queue of 1024 places. Both numbers shrink when the broker's limit of open files leaves less room
 (the broker raises its soft limit toward 8192 within the hard one at its start; it keeps 512 descriptors for itself, a
-relayed connection takes two, a waiting one one). A connection that finds the queue full, or waits out its 30 s, is
+relayed connection takes two, a waiting one one). A waiting connection gets a slot only while the grant still publishes
+its port and it is still one of the grant's containers; otherwise it is closed without an event. A connection that finds
+the queue full, waits out its 30 s, or gets no socket for the published port (the broker out of open files), is
 closed: the broker logs it and records a diagnostics event `broker_refusal`, code `relay_busy`, no HTTP status,
-`details{refused, wait_timeout, queue_full, limit, waiting_limit, wait_seconds, ports}` (`ports`: up to 8 of the
-ports those connections asked for); refusals within 5 s of the last recorded one go into the next event, so `refused`
+`details{refused, wait_timeout, queue_full, no_socket, limit, waiting_limit, wait_seconds, ports}` (`ports`: up to 8
+of the ports those connections asked for); refusals within 5 s of the last recorded one go into the next event, so `refused`
 counts connections and the event counts bursts. A client counts it like any other refusal (`broker_refusal = "fail"`
 stops the run at the first one). Connections from other addresses are closed without an event.
 
