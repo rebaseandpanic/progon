@@ -961,7 +961,8 @@ def gc(ctx, keep_seconds, max_bytes):
     """The store's pass of `gc` (protocol §3 `gc`), by this root's `keep_seconds` and `max_bytes` (0: no ceiling),
     whether the root enables the store or not: None when the path is absent, {"unusable": reason} when it is not a
     store or holds anything its layout does not name (`foreign`; nothing in it touched), else what it removed. Under
-    the lock, in order: the whole layout read (`foreign`); the pins of dead operations; the
+    the lock, in order: the whole layout read (`foreign`), before `busy` of a holder that died is recovered; the pins
+    of dead operations; the
     leftovers of operations that are over (dead, and their writer is not alive): `incoming/`, `quarantine/` and the
     record; unpinned contents unused for longer than `keep_seconds`; then, while the blocks of the whole store exceed
     `max_bytes`, the least recently used unpinned contents; what pressure evicted since the last pass
@@ -975,9 +976,10 @@ def gc(ctx, keep_seconds, max_bytes):
     path = found
     now = ctx.now()
     removed = {"expired": _tally(), "cap": _tally(), "pressure": _tally(), "leftovers": _tally()}
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, recover=False):
         if _foreign(path) is not None:
-            return {"unusable": "foreign"}
+            return {"unusable": "foreign"}  # read before anything is written, `busy` and the estimate too
+        _recover_busy(ctx, path)
         _drop_dead_pins(ctx, path)
         # A full disk is when the pass is needed most: nothing is made before the removals. The estimate is put aside
         # instead of `busy` (a pass that dies meanwhile leaves none, and the next reader counts it again) and counted
@@ -1288,9 +1290,10 @@ def _held_paths():
 
 
 @contextlib.contextmanager
-def _locked(ctx, path, timeout=None):
+def _locked(ctx, path, timeout=None, recover=True):
     """Hold `lock` of the store (again, when this thread holds it already). A `busy` left by a holder that died is
-    counted first. `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes."""
+    counted first (`recover`; else the holder calls _recover_busy itself, gc after it read the layout).
+    `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes."""
     key = str(path)
     held = _held_paths()
     if key in held:
@@ -1299,19 +1302,25 @@ def _locked(ctx, path, timeout=None):
     fd = _acquire(ctx, path, timeout)
     held.add(key)
     try:
-        if os.path.lexists(path / "busy"):
-            try:
-                _recount(ctx, path)
-            except OSError as exc:
-                if exc.errno not in NO_ROOM:
-                    raise
-                _forget_estimate(ctx, path)  # no room to write it: the next reader counts it again
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(path / "busy")
+        if recover:
+            _recover_busy(ctx, path)
         yield
     finally:
         held.discard(key)
         os.close(fd)  # closing the only descriptor releases the flock
+
+
+def _recover_busy(ctx, path):
+    """Under the lock: the estimate of a change whose holder died (`busy` left) counted again, and `busy` removed."""
+    if os.path.lexists(path / "busy"):
+        try:
+            _recount(ctx, path)
+        except OSError as exc:
+            if exc.errno not in NO_ROOM:
+                raise
+            _forget_estimate(ctx, path)  # no room to write it: the next reader counts it again
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(path / "busy")
 
 
 def _acquire(ctx, path, timeout):

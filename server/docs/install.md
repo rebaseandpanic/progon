@@ -452,7 +452,8 @@ snapshot is stale or a live grant is past its deadline, with `status`.
   anything is never removed whole.
 - **Something else in the store.** A store that holds anything its layout does not name
   (protocol.md §2 "Source store"), say a file put there by hand, is left whole: `gc`
-  answers `source_store: {unusable: foreign}` and removes nothing in it. Move the stranger
+  answers `source_store: {unusable: foreign}` and removes nothing in it (a grant that ends
+  still ends its own operations of the store). Move the stranger
   out, and the next pass cleans the store again.
 - **Changing the path.** The server keeps no former paths: once `source_store` changes,
   nothing cleans the former directory. Set the new path on every root of the server user.

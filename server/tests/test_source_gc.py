@@ -404,6 +404,8 @@ class UnusableTest(GcCase):
             ("a file at the top", "notes.txt", "file"),
             ("a directory at the top", "backup", "dir"),
             ("a link in place of a file of the layout", "last_use", "link"),
+            ("a link in place of the mark of a holder that died", "busy", "link"),
+            ("a directory in place of the mark of a holder that died", "busy", "dir"),
             ("a file in place of a subdirectory", "pins", "file"),
             ("a directory of objects/ not two hex digits", "objects/zz", "dir"),
             ("a file directly in objects/", "objects/readme", "file"),
@@ -440,6 +442,34 @@ class UnusableTest(GcCase):
                 self.assertEqual(self.gc(), {"unusable": "foreign"})
                 self.assertEqual(self.tree(), before)
                 self.assertTrue((self.site.source_store / "format").is_file())
+
+    def test_a_change_left_by_a_holder_that_died_is_not_recovered_in_a_store_with_foreign_data(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        top = self.site.source_store
+        (top / "busy").write_bytes(b"")  # a change of the store whose holder died
+        (top / "evictable.json").write_bytes(b'{"bytes": 7, "inodes": 1}')  # its estimate, stale
+        (top / "notes.txt").write_bytes(b"theirs\n")
+
+        def files():
+            return {str(entry.relative_to(top)): entry.read_bytes() if entry.is_file() else None
+                    for entry in top.rglob("*")}
+
+        before = files()
+        self.site.clock.advance(100 * KEEP)
+        self.assertEqual(self.gc(), {"unusable": "foreign"})
+        self.assertEqual(files(), before)
+
+    def test_a_change_left_by_a_holder_that_died_is_recovered_in_a_store_of_its_layout(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        top = self.site.source_store
+        (top / "busy").write_bytes(b"")
+        self.site.clock.advance(1)  # used a moment ago: the store stays
+        answer = self.gc()
+        self.assertFalse(answer["removed_empty_store"])
+        self.assertFalse(os.path.lexists(top / "busy"))
+        self.assertEqual(json.loads((top / "evictable.json").read_text())["bytes"], 0)
 
     def test_the_temporary_files_of_its_records_are_the_stores_own(self):
         self.make_store(self.site)
