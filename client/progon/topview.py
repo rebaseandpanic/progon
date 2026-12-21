@@ -2,7 +2,7 @@
 
 Every number comes from the model; nothing is counted again here, so the text and the `--json` document agree.
 Colour only underlines what the text says: every mark (`!`, `OVERLOAD`, `overdue`, `~`, `?`, `unknown`,
-`incomplete`, `drained`) is in the plain text too, which holds no escape sequence at all.
+`incomplete`, `drained`, `disk refused`) is in the plain text too, which holds no escape sequence at all.
 """
 
 import math
@@ -141,7 +141,7 @@ def load_line(entry, vm, paint):
             line += "   " + paint("OVERLOAD", RED)
         if load["drained"]:
             line += "   drained"
-        return line
+        return line + refusal_text(entry["disk_refusal"], paint)
     source = entry["sources"]["status"]
     if source["state"] == top.NO_ANSWER:
         return label + "no answer: %s" % source["reason"]
@@ -153,6 +153,16 @@ def load_line(entry, vm, paint):
         missing = [name for name in TOP_FEATURES if name not in vm.features]
         text = "server too old for top (needs %s)" % ", ".join(missing)
     return label + text.ljust(LOAD_PREFIX - len(label)) + _runs(entry["active_grants"])
+
+
+def refusal_text(refusal, paint):
+    """`   disk refused <age> ago: <code> on <fs>` while the VM's last refusal for disk is younger than a day."""
+    if refusal is None or refusal["age_seconds"] is None or refusal["age_seconds"] >= top.DISK_REFUSAL_SHOWN_SECONDS:
+        return ""
+    text = "disk refused %s ago: %s" % (duration(refusal["age_seconds"]), refusal["code"])
+    if refusal["fs"] is not None:
+        text += " on " + refusal["fs"]
+    return "   " + paint(text, RED)
 
 
 # ---- RUNNING NOW -------------------------------------------------------------------------------------------------

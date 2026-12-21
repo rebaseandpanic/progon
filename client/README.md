@@ -343,8 +343,9 @@ pass, with exit 2 (stage `snapshot`); a disk that fills later is one line naming
 never reads or writes the VMs' backoff memory and needs no run owner. One screen: a header with the client's time
 (`15.12 · 12:07 UTC`); LOAD (host), a line per VM: a 20-character CPU bar, CPU (`load1 / cores`, above 100 with
 `OVERLOAD`), `<load> of <cores>`, memory `<total − available> of <total> GB`, disk use as `df` counts it (rounded
-up; `!` when the root's admission room for disk is 0 or less), RUNS (its live grants, overdue ones included) and
-`drained`; RUNNING NOW, a line per VM, owner, project, kind and repository (`<kind> ×N` for several grants): FOR
+up; `!` when the root's admission room for disk is 0 or less), RUNS (its live grants, overdue ones included),
+`drained` and, while the root's last refusal for disk is younger than a day by the VM's clock, `disk refused <age>
+ago: <code> on <filesystem>` in red; RUNNING NOW, a line per VM, owner, project, kind and repository (`<kind> ×N` for several grants): FOR
 (`prep <time>`, the time since start, `done`, `overdue`; a folded line `2–22 m, 1 done, 2 prep, 1 overdue`), the
 CPU and memory asked for, REPO (the repository's last part) and WHOSE (the agent of the owner: an agent CLI's session
 as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITING FOR QUOTA, one line per wait for
@@ -373,7 +374,9 @@ UTC), `root` (`vm.root`), and
   `active_grants` (from an older server too); `load` (`load1`, `cores`, `cpu` the fraction load1/cores,
   `memory_total_mib`, `memory_available_mib`, `disk_total_mib`, `disk_free_mib`, `disk_available_mib`,
   `disk_room_mib`, `disk_short`, `drained`); `waiting_incomplete`; `week_age_seconds`; `week_coverage` (`days`
-  `{date: reasons}` of the incomplete days, `top` the reasons of the TOP window);
+  `{date: reasons}` of the incomplete days, `top` the reasons of the TOP window); `disk_refusal` (null, or the
+  root's last refusal for disk from `status`, protocol §3: `code`, `at`, `fs`, `available_mib`, `required_mib`,
+  `alert`, and `age_seconds` by the VM's clock, null without it; null from a server that does not give it);
 - `grants[]`, one per grant, not folded: `vm`, `owner`, `whose` (`base`, `pairs` `[[label, value]]`, `agent`,
   `text`), `grant_id`, `project`, `repository`, `kind`, `state` (`prep`, `running`, `done`, `overdue`), `overdue`
   (null, `activation` or `lease`), `timeout_warning`, `cpu`, `memory_mib`, `created_at`, `started_at`, `seconds`

@@ -25,6 +25,7 @@ TOP_OWNER = "progon-top"
 FORMAT = 1
 # A VM's week is asked again once its data are this old, or on a new UTC day of the client.
 WEEK_FRESH_SECONDS = 300
+DISK_REFUSAL_SHOWN_SECONDS = 86400  # the text names a VM's last refusal for disk while it is younger than a day
 WEEK_DAYS = 8
 TOP_PROJECTS = 5
 # A running grant past this many seconds since its start is a long one.
@@ -611,6 +612,21 @@ def _load(vm):
             "disk_short": room["disk_mib"] <= 0, "drained": vm.reply.get("draining") is not None}
 
 
+def _disk_refusal(vm):
+    """The VM's last refusal for disk (`status.disk_refusal`, protocol §3) with its age by the VM's clock, or None:
+    none, an older server, or a field that cannot be read."""
+    record = vm.reply.get("disk_refusal") if vm.answered else None
+    if not isinstance(record, dict) or not _text(record.get("code")) or moment(record.get("at")) is None:
+        return None
+    now = moment(vm.reply.get("now"))
+    return {"code": record["code"], "at": record["at"],
+            "fs": record.get("fs") if _text(record.get("fs")) else None,
+            "available_mib": record.get("available_mib") if _whole(record.get("available_mib")) else None,
+            "required_mib": record.get("required_mib") if _whole(record.get("required_mib")) else None,
+            "alert": record.get("alert") if _text(record.get("alert")) else None,
+            "age_seconds": None if now is None else max(0, now - moment(record["at"]))}
+
+
 def _week_coverage(data):
     if data is None:
         return None
@@ -629,7 +645,8 @@ def _vm_entry(vm, shot):
     return {"vm": vm.label, "sources": {"status": dict(vm.source), "week": dict(week_source)}, "parts": parts,
             "active_grants": active if _whole(active) and active >= 0 else None, "load": _load(vm),
             "waiting_incomplete": vm.reply["waiting_incomplete"] if vm.answered and vm.good("waiting") else None,
-            "week_age_seconds": shot.ages.get(vm.label), "week_coverage": _week_coverage(data)}
+            "week_age_seconds": shot.ages.get(vm.label), "week_coverage": _week_coverage(data),
+            "disk_refusal": _disk_refusal(vm)}
 
 
 GRANT_KEYS = ("vm", "owner", "whose", "grant_id", "project", "repository", "kind", "state", "overdue",

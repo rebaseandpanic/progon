@@ -835,5 +835,34 @@ class WaitingFramesTest(unittest.TestCase):
                 self.assertEqual(self.items(*answers), expected)
 
 
+
+class DiskRefusalTest(unittest.TestCase):
+    """`vms[].disk_refusal`: the VM's last refusal for disk with its age by the VM's clock; null from an older server
+    or a field that cannot be read."""
+
+    def entry(self, **changes):
+        return top.document(shot(reply(**changes), wall=VM_NOW), "/r")["vms"][0]["disk_refusal"]
+
+    def test_the_last_refusal_with_its_age(self):
+        self.assertEqual(self.entry(disk_refusal={"code": "insufficient_disk", "at": "2026-12-15T11:00:00Z",
+                                                  "fs": "root", "available_mib": 100, "required_mib": 6144,
+                                                  "alert": "logged"}),
+                         {"code": "insufficient_disk", "at": "2026-12-15T11:00:00Z", "fs": "root",
+                          "available_mib": 100, "required_mib": 6144, "alert": "logged", "age_seconds": 4020})
+
+    def test_none_an_older_server_and_an_unreadable_field_are_null(self):
+        self.assertIsNone(self.entry())
+        self.assertIsNone(self.entry(disk_refusal=None))
+        for bad in ("x", {"code": "insufficient_disk"}, {"code": 1, "at": VM_NOW}, {"code": "c", "at": "yesterday"}):
+            with self.subTest(bad=bad):
+                self.assertIsNone(self.entry(disk_refusal=bad))
+
+    def test_unreadable_numbers_are_null_and_a_vm_without_now_has_no_age(self):
+        refusal = self.entry(disk_refusal={"code": "image_disk_full", "at": VM_NOW, "available_mib": "x",
+                                           "required_mib": True, "fs": 3}, now=None)
+        self.assertEqual((refusal["available_mib"], refusal["required_mib"], refusal["fs"], refusal["alert"],
+                          refusal["age_seconds"]), (None, None, None, None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

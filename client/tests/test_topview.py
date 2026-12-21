@@ -123,6 +123,18 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(self.vm1(draining={"reason": "r", "since": "x"}).endswith("drained"))
         self.assertNotIn("drained", self.vm1())
 
+    def test_a_disk_refusal_younger_than_a_day_closes_the_line_in_red(self):
+        refusal = {"code": "insufficient_disk", "at": "2026-12-15T11:00:00Z", "fs": "root"}
+        self.assertTrue(self.vm1(disk_refusal=refusal).endswith(
+            "   disk refused 1 h 7 m ago: insufficient_disk on root"))
+        self.assertTrue(self.vm1(True, disk_refusal=refusal).endswith(
+            RED + "disk refused 1 h 7 m ago: insufficient_disk on root" + RESET))
+        self.assertTrue(self.vm1(disk_refusal=dict(refusal, fs=None)).endswith("ago: insufficient_disk"))
+        self.assertNotIn("disk refused", self.vm1(disk_refusal=dict(refusal, at="2026-12-14T12:07:00Z")))
+        self.assertIn("disk refused 23 h 59 m ago", self.vm1(disk_refusal=dict(refusal, at="2026-12-14T12:08:00Z")))
+        self.assertNotIn("disk refused", self.vm1(disk_refusal=refusal, now=None))
+        self.assertNotIn("disk refused", self.vm1())
+
     def test_colours_by_the_whole_percent(self):
         for percent, colour in ((69, GREEN), (70, YELLOW), (89, YELLOW), (90, RED)):
             with self.subTest(percent=percent):
