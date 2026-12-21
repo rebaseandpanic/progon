@@ -14,7 +14,8 @@ An image is the root's when a build of the root made it: it lies on the chain of
 (or, of a failed build, under the last step the builder reported) and the daemon created it at or after the moment
 the build started. A step the build reused is older; it is the root's only when an earlier build of the root made
 it, and is then marked used. Walking stops at an image with a tag or a digest reference (the base) and after
-MAX_DEPTH steps; a step that carries the label `progon.grant` is a grant's and is never recorded.
+MAX_DEPTH steps (a bound, not a limit of builds: a walk also ends at an image it saw); a step that carries the
+label `progon.grant` is a grant's and is never recorded.
 
 Removal (`reclaim`) takes the entries least recently used first, each only while no other entry names it as its
 parent (the steps above go first), and removes an image by id, unforced and with `--no-prune` once an inspect right
@@ -36,7 +37,7 @@ from . import store
 FORMAT = 1
 FILE = "build-cache.json"
 READ_LIMIT = 64 * 1024 * 1024  # bytes of the file read at most; a longer one is not a file of this format
-MAX_DEPTH = 512  # steps walked under a result at most: more than any Dockerfile the broker accepts
+MAX_DEPTH = 100_000  # steps walked from one start at most: only a bound against a daemon's broken answers
 GC_AT_ONCE = 64  # removals one gc pass makes at most, so the preparation flock it holds is soon free again
 _STEP_LINE = re.compile(rb"^ ---> ([0-9a-f]{12})\s*$")
 _CACHE_LINE = re.compile(rb"^ ---> Using cache\s*$")

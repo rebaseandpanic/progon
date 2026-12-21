@@ -151,7 +151,7 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   every step its output reported (the classic builder writes ` ---> <12 hex>` after each step, so the stages a
   multi-stage build leaves beside its result, and the steps of a failed build, are walked too), each down the chain of
   `Parent`s to the first image with a tag or a digest reference (a reported step that has one is no start), at most
-  512 steps a walk; an untagged step without `progon.grant` that the daemon created (`Created`) at or after the moment
+  100000 steps a walk (a bound against a broken answer, ending also at an image the record saw); an untagged step without `progon.grant` that the daemon created (`Created`) at or after the moment
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
   line); an older one, or a cache hit, that is an entry already is marked used now. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this

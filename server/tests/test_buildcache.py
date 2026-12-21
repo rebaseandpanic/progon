@@ -115,6 +115,17 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(buildcache.estimate(self.root, fs), 260)
         self.assertEqual(buildcache.estimate(self.root, fs + 1), 0)
 
+    def test_a_chain_deeper_than_512_steps_is_recorded_whole(self):
+        parent = image_id("0")
+        ids = ["sha256:%064x" % (n + 1) for n in range(600)]
+        for n, step in enumerate(ids):
+            self.native.images[step] = {"Id": step, "Parent": parent, "Created": store.iso(self.started + 1),
+                                        "RepoTags": [], "RepoDigests": [], "Config": {"Labels": {}}}
+            parent = step
+        self.native.build_parent = ids[-1]
+        self.build()
+        self.assertEqual(len(buildcache.read(self.root)), 600)
+
     def test_a_build_whose_record_cannot_be_written_still_succeeds(self):
         self.step("2", image_id("0"), self.started + 1)
         self.native.build_parent = image_id("2")
