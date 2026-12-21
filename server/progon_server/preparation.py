@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import imageid, store
+from progon_server import buildcache, imageid, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -475,7 +475,7 @@ def _admit(root, grant, native, ticks_of=process_start_ticks):
     holders = pending(root)
     if holders:
         raise _pending_error(holders[0], "An earlier image preparation on this VM has not finished", grant.gid)
-    admit_disk(root, grant, native)
+    admit_disk(root, grant, native, locked=True)
 
 
 def disk_required(grant):
@@ -492,24 +492,32 @@ def short_of_disk(available, required, evictable=None):
                             EXIT_CAPACITY, details=details)
 
 
-def admit_disk(root, grant, native):
-    """The ordinary steps' disk admission: the threshold as it was; short of it, what the image store keeps on the
-    root's filesystem may go first; still short, `insufficient_disk` with the numbers."""
+def admit_disk(root, grant, native, locked=False):
+    """The ordinary steps' disk admission: the threshold as it was; short of it, the root's build cache, then what
+    the source store and the image store keep on the root's filesystem may go first; still short,
+    `insufficient_disk` with the numbers. `locked`: the caller holds the preparation flock (else the build cache is
+    reclaimed only when the flock is free right now)."""
     required = disk_required(grant)
     if native.disk_free(root) < required:
-        evictable = _evict_for(root, grant, native, required)
+        evictable = _evict_for(root, grant, native, required, locked)
         free = native.disk_free(root)
         if free < required:
             raise short_of_disk(free, required, evictable)
 
 
-def _evict_for(root, grant, native, required):
-    """Evict on the filesystem of the root until `required` bytes are free: the source store's contents no pin holds
-    first, when the source store is there (sourceroom), whatever the image store; then the image store's data
+def _evict_for(root, grant, native, required, locked=False):
+    """Evict on the filesystem of the root until `required` bytes are free: the root's build cache first, least
+    recently used first (buildcache), when the daemon keeps its images there; then the source store's contents no
+    pin holds, when the source store is there (sourceroom), whatever the image store; then the image store's data
     (imagedisk.evict), naming what went in a grant event. Returns what could still be evicted there. Nothing of the
-    image store goes without a bound image store or a daemon to ask (`native.store_docker()` None)."""
+    image store or the build cache goes without a daemon to ask (`native.store_docker()` None), nor of the image
+    store without a bound image store."""
     from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
+    reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
+                        required, locked=locked)
+    if native.disk_free(root) >= required:
+        return 0
     source = sourceroom.free_for_preparation(root, grant.gid, native, required)
     if native.disk_free(root) >= required:
         return source
@@ -536,6 +544,33 @@ def _evict_for(root, grant, native, required):
         return source + imagedisk.evictable(bound, docker, imagedisk.device, fs)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return source
+
+
+def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext):
+    """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
+    `fs`) reaches `required` or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
+    grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured).
+    Under the preparation flock: the caller's (`locked`), else taken without waiting and skipped while another
+    holds it (taken so, it waits for nothing and cannot deadlock with a lock the caller holds). A daemon that does
+    not answer leaves the cache as it is."""
+    from progon_server.errors import ProgonError
+    if docker is None or free() >= required:
+        return
+    try:
+        if buildcache.device(docker.daemon_info()) != fs:
+            return
+        before = free()
+        with contextlib.nullcontext() if locked else preparation_lock(root, None, 0):
+            if not buildcache.read(root):
+                return
+            with evicting():
+                report = buildcache.reclaim(root, docker, enough=lambda: free() >= required)
+    except (PreparationError, ProgonError, DockerError, OSError, ValueError):
+        return
+    if report["removed"]:
+        record_event(root, gid, "build_cache_evicted", None, None,
+                     "removed %d images of the build cache" % report["removed"],
+                     details=dict(report, freed_bytes=max(0, free() - before)))
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
@@ -1324,7 +1359,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     files = validate_context(context, min(MAX_BUILD_UNPACKED, grant.disk_bytes))
     if options.dockerfile not in files:
         raise _context_refusal("dockerfile_missing", options.dockerfile)
-    write = _swallowing_output(on_output)
+    write = buildcache.StepTap(_swallowing_output(on_output))
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
         with budget if budget is not None else contextlib.nullcontext():
@@ -1344,7 +1379,12 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 "cpuperiod": "100000", "cpuquota": str(int(cpu * 100000)), "memory": str(memory),
                 "memswap": str(memory),
             }
-            native.build(query, context, write, BUILD_SECONDS)
+            started = native.now()
+            try:
+                native.build(query, context, write, BUILD_SECONDS)
+            finally:
+                # the steps it made are the root's build cache, a failed build's too (under its last step)
+                _record_cache(root, native, tag, write.last_step, started)
             image_object = native.image_inspect(tag)
             if image_object is None:
                 raise BuildFailed("built image is absent")
@@ -1373,6 +1413,21 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 job.update(state="failed", error_code="image_build_failed")
             job["finished_at"] = utc_now()
             _write_job(root, job)
+
+
+def _record_cache(root, native, tag, last_step, started):
+    """Under the flock, after a build: the untagged steps it made (under its result `tag`, else under the last step
+    its output reported) are entries of the root's build cache, the entries it reused marked used (buildcache).
+    Nothing of it fails the build: a step left unrecorded (the daemon not answering, a full disk) is one the root
+    does not know as its own, and stays."""
+    try:
+        start = tag if native.image_inspect(tag) is not None else last_step
+        if start is None:
+            return
+        made, reused = buildcache.steps(native.image_inspect, start, started)
+        buildcache.record(root, made, reused, native.now())
+    except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
+        return
 
 
 # ---------------------------------------------------------------- derived runner image

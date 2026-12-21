@@ -605,6 +605,8 @@ class FakeNative:
         self.loads = []  # the archives the daemon received
         self.load_error = None  # set: the daemon refuses a load with this message
         self.build_error = None  # set: the daemon's build stream ends with this error
+        self.build_output = []  # stream lines (str) a build writes before its end, as the classic builder's
+        self.build_parent = None  # set: the id of the built image's `Parent` (the last step under it)
         self.during_native = None  # callable run while the native operation is in progress
         self.after_pull = None  # callable run once a pull has done what it does to the daemon
 
@@ -613,7 +615,9 @@ class FakeNative:
             return self.docker._image(reference)
         if reference in self.images:
             return self.images[reference]
-        return next((image for image in self.images.values() if image["Id"] == reference), None)  # by its id
+        short = len(reference) == 12 and all(c in "0123456789abcdef" for c in reference)  # a short id, as a build says
+        return next((image for image in self.images.values() if image["Id"] == reference  # by its id
+                     or (short and image["Id"].startswith("sha256:" + reference))), None)
 
     def _store(self, reference, char, digests=None):
         """The image `char` under `reference`; the image the reference named before stays in the daemon, by its id
@@ -654,12 +658,17 @@ class FakeNative:
         if self.during_native:
             self.during_native()
         on_output(b'{"stream":"Step 1/1 : FROM scratch\\n"}\n')
+        for line in self.build_output:
+            on_output(json.dumps({"stream": line}).encode() + b"\n")
         if self.build_error:
             from progon_server.preparation import BuildFailed
             on_output(json.dumps({"errorDetail": {"message": self.build_error}, "error": self.build_error}).encode()
                       + b"\n")
             raise BuildFailed(self.build_error)
         self._store(query["t"], "d")
+        if self.build_parent is not None:
+            images = self.docker.images if self.docker is not None else self.images
+            images[query["t"]]["Parent"] = self.build_parent
         return image_id("d")
 
     def load(self, body, timeout):

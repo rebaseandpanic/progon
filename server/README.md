@@ -110,6 +110,13 @@ records unused for 90 days, a key's metadata 90 days after its record went, atte
 roots of keys without a record (protocol §4 "Lifecycle"). Through the broker the repository `progon-image`
 does not exist (protocol §6).
 
+A broker `docker build` and an `image_setup` build run in the classic builder, which leaves an untagged image for
+each step; later builds with the same steps reuse them. The steps that carry the grant's label go with the grant;
+the root records the steps under them its builds made in `state/build-cache.json`, and removes them least recently
+used first: `gc` those unused for `build_cache_keep_seconds`, and a preparation or image step short of disk before
+anything else, never an image another image is built on, a container uses or someone named (protocol §2 "Build
+cache").
+
 `reclaim_image` and `buildkit_image` are tags on the host that anyone may remove:
 the server pulls them (`linux/amd64`, the host's registry credentials) when they
 are absent (protocol §3, §6).

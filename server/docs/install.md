@@ -167,6 +167,12 @@ history_months = 6
 # use; gc removes it afterwards. Default 604800 (7 days).
 context_keep_seconds = 604800
 
+# Seconds (>= 0) the root keeps an image of its build cache (the untagged steps its broker
+# builds and image setups made, which later builds reuse) after its last use; gc removes it
+# afterwards, and a preparation short of disk removes the least recently used first.
+# Default 604800 (7 days).
+build_cache_keep_seconds = 604800
+
 # Whether this root keeps the contents of uploaded sources in the source store (true/false,
 # default false), so a later upload of the same files sends only what the store lacks.
 source_store_enabled = false
@@ -446,6 +452,29 @@ snapshot is stale or a live grant is past its deadline, with `status`.
   --protocol 1 --root <root>`, then `drain --status` the same way until `empty` is true),
   then remove the store by hand
   (`rm -rf <source_store>`).
+
+### Untagged images an earlier server left
+
+A server before the build cache (`server/docs/protocol.md` §2 "Build cache") left on the daemon two kinds of
+untagged images from broker builds and `image_setup` builds; the new server neither records nor removes them.
+
+- **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`): only
+  progon makes images with a `progon.` label, so this removes only progon's; it frees little, since such a step
+  holds no layer of its own. Run until it lists nothing (removing one can leave the next step of the same build):
+
+  ```sh
+  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image rm --no-prune
+  ```
+
+- **The steps under it** (the layer cache, where the space is): they carry no label of progon, and a step a build of
+  progon reused from another user's build cannot be told from one progon's build made. Without `--no-prune` the same
+  command also has Docker delete the untagged parents of each step above: on a VM whose daemon serves only progon
+  that is progon's cache, and the next builds make it again where they need it. On a daemon shared with other users
+  it may take such a user's untagged images along: run it only after asking them.
+
+  ```sh
+  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image rm
+  ```
 
 ### Rollback
 

@@ -497,7 +497,8 @@ class NoStoreTest(GcCase):
         site = self.make_site(enabled=False)
         self.assertFalse(config.load(site.root).source_store_enabled)
         document = site.ok(site.call("gc"))
-        self.assertEqual(set(document), {"ok", "removed", "pending", "history", "image_store", "source_store"})
+        self.assertEqual(set(document), {"ok", "removed", "pending", "history", "image_store", "source_store",
+                                         "build_cache"})
         self.assertIsNone(document["source_store"])
         self.assertEqual((document["removed"], document["pending"]), ([], []))
         self.assertFalse(os.path.lexists(site.source_store))

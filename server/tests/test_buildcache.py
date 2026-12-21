@@ -1,0 +1,224 @@
+"""The root's build cache (protocol §2 "Build cache"): the untagged steps a build made are recorded, those it reused
+marked used; they go least recently used first and children first, by gc once unused for `build_cache_keep_seconds`
+and before an ordinary preparation step is refused for disk; never an image someone named, uses or built on."""
+
+import fcntl
+import json
+import os
+import unittest
+from unittest import mock
+
+from progon_server import buildcache, preparation, store
+from progon_server.broker.errors import BrokerError
+from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
+from tests.support import FakeClock, FakeDocker, Site
+
+GIB = 1024 ** 3
+
+
+def entry(parent, used_at):
+    return {"parent": parent, "created_at": used_at, "used_at": used_at}
+
+
+class BuildRecordTest(unittest.TestCase):
+    """A build of the classic builder: base ← steps it reused ← steps it made ← `LABEL progon.grant` ← its result."""
+
+    def setUp(self):
+        self.root = make_root(cpu=4, memory_mib=4096, disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root, cpu=4, memory_mib=4096, disk_mib=1024)
+        self.native = FakeNative()
+        self.started = self.native.time
+        self.context = tar_bytes([("Dockerfile", "file", b"FROM python:3\nRUN make\n")])
+        self.native.images["python:3"] = {"Id": image_id("0"), "RepoTags": ["python:3"], "RepoDigests": [],
+                                          "Created": store.iso(self.started - 9000), "Config": {}}
+
+    def step(self, char, parent, created, labels=None):
+        self.native.images[image_id(char)] = {"Id": image_id(char), "Parent": parent, "Created": store.iso(created),
+                                              "RepoTags": [], "RepoDigests": [], "Config": {"Labels": labels or {}}}
+
+    def build(self):
+        return preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({"t": ["app:1"]}),
+                                 native=self.native, caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net",
+                                 on_output=lambda chunk: None)
+
+    def test_a_build_records_the_steps_it_made_and_neither_reused_nor_grant_steps(self):
+        self.step("1", image_id("0"), self.started - 100)  # reused: older than the build
+        self.step("2", image_id("1"), self.started + 1)
+        self.step("3", image_id("2"), self.started + 2)
+        self.step("4", image_id("3"), self.started + 3, {"progon.grant": GID})  # the grant's: goes with it
+        self.native.build_parent = image_id("4")
+        self.build()
+        entries = buildcache.read(self.root)
+        self.assertEqual(sorted(entries), [image_id("2"), image_id("3")])
+        self.assertEqual(entries[image_id("3")]["parent"], image_id("2"))
+        self.assertEqual(entries[image_id("2")]["parent"], image_id("1"))
+
+    def test_a_later_build_that_reuses_a_step_marks_it_used_and_leaves_the_others(self):
+        self.step("2", image_id("0"), self.started - 50)
+        self.step("3", image_id("2"), self.started - 40)
+        buildcache.write(self.root, {image_id("2"): entry(image_id("0"), 1000.0),
+                                     image_id("3"): entry(image_id("2"), 1000.0)})
+        self.step("5", image_id("2"), self.started + 1, {"progon.grant": GID})
+        self.native.build_parent = image_id("5")
+        self.build()
+        entries = buildcache.read(self.root)
+        self.assertEqual(entries[image_id("2")]["used_at"], self.native.time)
+        self.assertEqual(entries[image_id("3")]["used_at"], 1000.0)
+
+    def test_a_failed_build_records_the_steps_under_the_last_step_it_reported(self):
+        self.step("2", image_id("0"), self.started + 1)
+        self.step("3", image_id("2"), self.started + 2)
+        self.native.build_output = [" ---> Running in 0123456789ab\n", " ---> %s\n" % ("3" * 12)]
+        self.native.build_error = "The command '/bin/sh -c make' returned a non-zero code: 2"
+        with self.assertRaises(BrokerError):
+            self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3")])
+
+    def test_a_build_whose_record_cannot_be_written_still_succeeds(self):
+        self.step("2", image_id("0"), self.started + 1)
+        self.native.build_parent = image_id("2")
+        real = store.write_json
+
+        def refusing(path, document):
+            if path.name == buildcache.FILE:
+                raise OSError(28, "No space left on device")
+            return real(path, document)
+
+        with mock.patch.object(store, "write_json", refusing):
+            result = self.build()
+        self.assertTrue(result["image_tag"].startswith("pg-0123456789ab/build:"))
+        self.assertEqual(buildcache.read(self.root), {})
+
+
+class ReclaimTest(unittest.TestCase):
+    def setUp(self):
+        self.root = make_root()
+        self.addCleanup(remove_root, self.root)
+        self.docker = FakeDocker(FakeClock())
+
+    def image(self, char, parent=None):
+        self.docker.images[image_id(char)] = {"Id": image_id(char), "Parent": parent, "Config": {}}
+
+    def test_least_recently_used_first_children_first_and_a_refused_one_stays(self):
+        self.image("6")
+        self.image("7", image_id("6"))
+        self.image("8")
+        self.image("f")
+        self.docker.images_in_use.add(image_id("f"))
+        self.image("e")
+        self.docker.images["team/kept:1"] = self.docker.images[image_id("e")]  # someone named it
+        buildcache.write(self.root, {
+            image_id("6"): entry(None, 10.0), image_id("7"): entry(image_id("6"), 30.0),
+            image_id("8"): entry(None, 20.0), image_id("9"): entry(None, 5.0),  # its image is gone
+            image_id("e"): entry(None, 6.0), image_id("f"): entry(None, 8.0)})
+        report = buildcache.reclaim(self.root, self.docker)
+        self.assertEqual(report, {"removed": 3, "kept": 1})
+        self.assertEqual(self.docker.removed_by_id, [image_id("f"), image_id("8"), image_id("7"), image_id("6")])
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("f")])
+        self.assertIn("team/kept:1", self.docker.images)
+
+    def test_only_entries_unused_since_the_moment_and_no_more_than_the_limit(self):
+        for char, used in (("6", 10.0), ("7", 20.0), ("8", 30.0), ("9", 99.0)):
+            self.image(char)
+        buildcache.write(self.root, {image_id(c): entry(None, u) for c, u in
+                                     (("6", 10.0), ("7", 20.0), ("8", 30.0), ("9", 99.0))})
+        self.assertEqual(buildcache.reclaim(self.root, self.docker, unused_before=50.0, limit=2),
+                         {"removed": 2, "kept": 0})
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8"), image_id("9")])
+
+    def test_an_image_with_a_child_outside_the_cache_stays(self):
+        # A later image (a foreign build that reused the step, or a grant's result) has it as its parent.
+        self.image("6")
+        self.image("5", image_id("6"))
+        buildcache.write(self.root, {image_id("6"): entry(None, 1.0)})
+        self.assertEqual(buildcache.reclaim(self.root, self.docker), {"removed": 0, "kept": 1})
+        self.assertIn(image_id("6"), self.docker.images)
+
+    def test_it_stops_once_there_is_enough(self):
+        for char in "678":
+            self.image(char)
+        buildcache.write(self.root, {image_id(c): entry(None, float(i)) for i, c in enumerate("678")})
+        self.assertEqual(buildcache.reclaim(self.root, self.docker, enough=lambda: len(self.docker.removed_by_id) >= 1),
+                         {"removed": 1, "kept": 0})
+        self.assertEqual(self.docker.removed_by_id, [image_id("6")])
+
+
+class AdmissionTest(unittest.TestCase):
+    """Short of the ordinary threshold, the build cache on the root's filesystem goes before the refusal."""
+
+    def setUp(self):
+        self.root = make_root(disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = preparation.Grant.from_record(write_grant(self.root, disk_mib=1024))
+        self.docker = FakeDocker(FakeClock())
+        self.docker.info["DockerRootDir"] = str(self.root)
+        self.native = FakeNative()
+        self.native.eviction_docker = self.docker
+        self.required = preparation.disk_required(self.grant)
+        self.native.free_bytes = self.required - 2 * GIB
+        remove = self.docker.remove_image
+
+        def freeing(image_id_):
+            done = remove(image_id_)
+            if done:
+                self.native.free_bytes += GIB
+            return done
+
+        self.docker.remove_image = freeing
+        for i, char in enumerate("678"):
+            self.docker.images[image_id(char)] = {"Id": image_id(char), "Config": {}}
+        buildcache.write(self.root, {image_id(c): entry(None, float(i)) for i, c in enumerate("678")})
+
+    def events(self):
+        record = json.loads((self.root / "state" / "grants" / ("%s.json" % GID)).read_text())
+        return [event for event in record.get("events", []) if event["kind"] == "build_cache_evicted"]
+
+    def test_the_least_recently_used_go_until_the_step_fits(self):
+        preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
+        self.assertEqual(self.events()[0]["details"], {"removed": 2, "kept": 0, "freed_bytes": 2 * GIB})
+
+    def test_a_daemon_on_another_filesystem_keeps_its_cache_and_the_step_is_refused(self):
+        self.docker.info["DockerRootDir"] = "/proc"
+        with self.assertRaises(BrokerError) as caught:
+            preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(caught.exception.code, "insufficient_disk")
+        self.assertEqual(len(buildcache.read(self.root)), 3)
+
+    def test_while_another_preparation_holds_the_flock_the_cache_stays(self):
+        fd = os.open(preparation.lock_path(self.root), os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with self.assertRaises(BrokerError):
+            preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(len(buildcache.read(self.root)), 3)
+
+
+class GcTest(unittest.TestCase):
+    def setUp(self):
+        self.site = Site(self)
+        now = self.site.clock.now
+        for char in "67":
+            self.site.docker.images[image_id(char)] = {"Id": image_id(char), "Config": {}}
+        (self.site.root / "state").mkdir(exist_ok=True)
+        buildcache.write(self.site.root, {image_id("6"): entry(None, now - 7 * 86400 - 1),
+                                          image_id("7"): entry(None, now - 7 * 86400 + 60)})
+
+    def test_gc_removes_what_was_unused_for_the_keep_time(self):
+        code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"removed": 1, "kept": 0}))
+        self.assertNotIn(image_id("6"), self.site.docker.images)
+        self.assertEqual(sorted(buildcache.read(self.site.root)), [image_id("7")])
+
+    def test_gc_leaves_the_cache_while_a_preparation_holds_the_flock(self):
+        fd = os.open(preparation.lock_path(self.site.root), os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"skipped": "preparation_busy"}))
+        self.assertEqual(len(buildcache.read(self.site.root)), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

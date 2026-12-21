@@ -22,6 +22,8 @@ DEFAULTS = {
     "history_months": 6,
     # seconds gc keeps a project image folder's content in the image store after its last use (protocol §2)
     "context_keep_seconds": 7 * 24 * 3600,
+    # seconds gc keeps an image of the root's build cache after its last use (protocol §2 "Build cache")
+    "build_cache_keep_seconds": 7 * 24 * 3600,
     # the source store (protocol §2 "Source store"): whether this root uses it, the most bytes a client may send of
     # the contents the store lacks before it sends the archive instead, how long gc keeps a content after its last use,
     # and the bytes gc keeps the store below (0: no cap)
@@ -61,6 +63,7 @@ class Config:
     # default below the server user's home (imagestore.configured_path)
     image_store: str | None = None
     context_keep_seconds: int = 7 * 24 * 3600
+    build_cache_keep_seconds: int = 7 * 24 * 3600
     source_store_enabled: bool = False
     # Optional: the source store directory, shared by every root of the server's user (protocol §2); absent: the
     # default below the server user's home (sourcestore.configured_path)
@@ -124,6 +127,7 @@ def parse(document, path="server.toml"):
         run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
         image_store=_absolute_path(document, "image_store", path) if "image_store" in document else None,
         context_keep_seconds=_integer(document, "context_keep_seconds", path, minimum=0),
+        build_cache_keep_seconds=_integer(document, "build_cache_keep_seconds", path, minimum=0),
         source_store_enabled=_boolean(document, "source_store_enabled", path),
         source_store=_absolute_path(document, "source_store", path) if "source_store" in document else None,
         source_fallback_bytes=_integer(document, "source_fallback_bytes", path, minimum=0),

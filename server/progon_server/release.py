@@ -27,8 +27,8 @@ import stat
 import sys
 from pathlib import Path
 
-from . import (diskledger, grants, history, hostimage, imagestage, preparation, sourceops, sourceroom, sourcestore,
-               store, tree, waits)
+from . import (buildcache, diskledger, grants, history, hostimage, imagestage, preparation, sourceops, sourceroom,
+               sourcestore, store, tree, waits)
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -602,7 +602,8 @@ def gc(ctx):
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
-            "image_store": _gc_image_store(ctx, now), "source_store": _gc_source_store(ctx)}
+            "image_store": _gc_image_store(ctx, now), "source_store": _gc_source_store(ctx),
+            "build_cache": _gc_build_cache(ctx, now)}
 
 
 def _sweep_stages(ctx):
@@ -639,6 +640,22 @@ def _gc_image_store(ctx, now):
         return {"error": exc.reason}
     except (OSError, ValueError, ProgonError):
         return {"error": "image_store_unavailable"}
+
+
+def _gc_build_cache(ctx, now):
+    """The root's build cache (buildcache): its images unused for `build_cache_keep_seconds` removed, children first,
+    at most GC_AT_ONCE in a pass, under the preparation flock taken without waiting: {removed, kept}, or {skipped:
+    preparation_busy} while a preparation holds it, or {error} when the daemon does not answer."""
+    try:
+        with preparation.preparation_lock(ctx.root, None, 0):
+            return buildcache.reclaim(ctx.root, ctx.docker, unused_before=now - ctx.config.build_cache_keep_seconds,
+                                      limit=buildcache.GC_AT_ONCE)
+    except preparation.PreparationError as exc:
+        return {"skipped": exc.code}
+    except ProgonError as exc:
+        return {"error": exc.code}
+    except OSError:
+        return {"error": "state_unavailable"}
 
 
 def _gc_source_store(ctx):
