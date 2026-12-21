@@ -304,11 +304,11 @@ class PythonProgressTest(unittest.TestCase):
         for name in ("pytest-ids", "pytest-ids-count", "pytest-ids-times", "pytest-ids-classic", "pytest-ids-vv"):
             with self.subTest(name):
                 counts, failures = self.run_filter(name)
-                self.assertEqual(counts, {"pt/test_ids.py": ("8", "7", "2", "0")})
+                # the run's report counts the same: 8 passed (an xpass among them), 6 failed, 3 skipped (an xfail)
+                self.assertEqual(counts, {"pt/test_ids.py": ("8", "6", "3", "0")})
                 self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
                     "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_block[[Section]\\nOther = 2]",
-                    "test_words[was PASSED before]", "test_says", "test_marked[five six]",
-                    "test_with_broken_fixture[a b]")])
+                    "test_words[was PASSED before]", "test_says", "test_with_broken_fixture[a b]")])
 
 
 

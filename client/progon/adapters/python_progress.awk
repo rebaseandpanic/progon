@@ -128,9 +128,11 @@ BEGIN {
 	if (!summary && (k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2))) {
 		s = substr($0, 1, k - 1)
 		suite(s)
-		if (result == "PASSED" || result == "XFAIL")
+		# as pytest's JUnit report has them, and so the run's report: an xpass passed (a strict one is FAILED),
+		# an xfail skipped
+		if (result == "PASSED" || result == "XPASS")
 			pass[s]++
-		else if (result == "SKIPPED")
+		else if (result == "SKIPPED" || result == "XFAIL")
 			skip[s]++
 		else
 			failure(s, name)
