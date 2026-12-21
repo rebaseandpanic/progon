@@ -1230,9 +1230,11 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   naming the grant, is the intent, written under the preparation flock before any
   native work. A build's terminal record has `grant_steps`: the ids of the images with the label `progon.grant` that
   the walks of its record met (§2 "Build cache": its result, the steps from `LABEL progon.grant` up, every step of a
-  build on one of the grant's own images), from the top down; `[]` when it ended before native work. Without it (a
-  walk the daemon did not answer, a build that ended with its process, a server before it) the grant's images are not
-  known (§6 "Loading images", release).
+  build on one of the grant's own images), from the top down; `[]` when it ended before native work. Without it the
+  grant's images are not all known (§6 "Loading images", release): a walk the daemon did not answer, an output that
+  did not end with the daemon's verdict (a timeout, a broken connection: the daemon may build on), a quiet build (`q`:
+  its output reports no step, so a stage beside the result is met by no walk), more steps reported than the record
+  walks, a build that ended with its process, a server before it.
 - Pull/build/commit/load hold `state/preparation.lock` from publishing the job until the
   terminal result is stored. A request waits up to 900 s for the flock (less when its
   grant closes meanwhile); `preparation-clear` waits 45 s; then `preparation_busy`
@@ -1702,12 +1704,16 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   keys, so the step `LABEL progon.grant` has no `progon.owner` yet) is removed by id, unforced, with `--no-prune`,
   when an inspect right before shows neither a tag nor a digest reference nor another `progon.owner`. The grant's
   images are the ids its job records name (§5): each build's `grant_steps`, the image of a build or a commit, the
-  images of a load, newest job first; no call goes over the daemon's other images (a daemon of the containerd image
-  store reads every image to answer a listing filtered by label, tens of seconds with thousands of them). Only when a
-  build of the grant has no `grant_steps` are they listed instead (`docker image ls --filter dangling=true` with the
-  grant's label). A pass is repeated while it removes something, since each removal frees the step under it, and an
-  image Docker refused is tried again then. The steps under the grant's label are the root's build cache (§2 "Build
-  cache"), not the grant's. A reference added between that inspect and the
+  images of a load, newest job first; they are found without a listing filtered by label (a daemon of the containerd
+  image store reads every image to answer one, tens of seconds with thousands of them; the listing of the namespace's
+  tags filters by reference, which reads no image). When a build of the grant has no `grant_steps`, its steps are
+  walked down from its result before the untag (each `Parent` while it carries the grant's label and no tag) and the
+  grant's untagged images are listed as well (`docker image ls --filter dangling=true` with the grant's label); a
+  failure of that listing is recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
+  Children go first: an image goes once no other image of the grant has it as its `Parent`, and what an image of the
+  grant that stays (named meanwhile, another owner's) was built on stays with it. A pass goes on with the step a
+  removal freed and is repeated while it removes something, so an image Docker refused is tried again then. The steps
+  under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
   removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
   the cleanup; it is not retried once the grant is finished.

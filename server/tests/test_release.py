@@ -303,6 +303,64 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(loaded["Id"], self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [committed["Id"]])
 
+    def test_a_build_without_a_record_of_its_steps_is_walked_down_from_its_result_when_the_listing_times_out(self):
+        # A build an earlier server recorded names its result only: the release walks the grant's steps down from it
+        # before the untag takes it; the listing of the grant's untagged images that follows times out on a daemon
+        # with thousands of images, and is recorded instead of leaving the grant pending.
+        final, grant_step, run_step = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        self.foreign_images(5000)
+        self.site.docker.listing_limit = 1000
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertNotIn(final, ids)
+        self.assertNotIn(grant_step, ids)
+        self.assertIn(run_step, ids)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertEqual(events.count("image_list_failed"), 1)
+        self.assertFalse(self.site.stored(self.grant).get("cleanup_pending"))
+
+    def test_a_build_without_a_record_of_its_steps_has_them_listed_on_a_daemon_that_answers(self):
+        # a stage beside the result, which no walk down from it meets, is found by the listing
+        final, grant_step, run_step = self.grant_build()
+        side = {"Id": "sha256:" + "8" * 64, "Parent": run_step,
+                "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        self.site.docker.images[side["Id"]] = side
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertEqual(ids & {final, grant_step, side["Id"]}, set())
+        self.assertIn(run_step, ids)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertNotIn("image_list_failed", events)
+
+    def test_children_go_before_their_parents_on_a_daemon_that_would_take_a_parent_first(self):
+        # the containerd image store removes an untagged parent while its child is there: the order is the release's
+        self.site.docker.parent_with_child_refused = False
+        parent = {"Id": "sha256:" + "4" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        child = {"Id": "sha256:" + "5" * 64, "Parent": parent["Id"], "Config": {"Env": [], "Labels": dict(self.labels)}}
+        top = {"Id": "sha256:" + "6" * 64, "Parent": child["Id"], "Config": {"Env": [], "Labels": dict(self.labels)}}
+        for found in (parent, child, top):
+            self.site.docker.images[found["Id"]] = found
+        self.built("a" * 24, parent["Id"], child["Id"], top["Id"])  # recorded parents first: two walks met them so
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.site.docker.removed_by_id, [top["Id"], child["Id"], parent["Id"]])
+
+    def test_the_steps_under_an_image_of_the_grant_someone_named_stay_with_it(self):
+        self.site.docker.parent_with_child_refused = False
+        parent = {"Id": "sha256:" + "4" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        child = {"Id": "sha256:" + "5" * 64, "Parent": parent["Id"], "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[parent["Id"]] = parent
+        self.site.docker.images["team/kept:1"] = child  # named by someone: neither it nor what it was built on goes
+        self.built("a" * 24, child["Id"], parent["Id"])
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertIn(parent["Id"], self.site.docker.images)
+        self.assertEqual(self.site.docker.removed_by_id, [])
+
     def test_a_grant_has_its_cleanup_lock_file_before_any_cleanup(self):
         # Made with the grant: a full disk later cannot keep its first cleanup from taking the lock.
         self.assertTrue((store.grants_dir(self.site.root) / (self.gid + ".cleanup")).is_file())

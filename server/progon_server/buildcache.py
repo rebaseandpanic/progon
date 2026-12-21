@@ -84,6 +84,7 @@ class StepTap:
     def __init__(self, write):
         self._write, self._pending = write, b""
         self.reported, self.cached, self._fresh, self._hit = [], set(), set(), False
+        self.truncated = False  # a step line came past MAX_REPORTED: the steps reported are not all of the build's
 
     @property
     def last_step(self):
@@ -111,7 +112,9 @@ class StepTap:
                 self._hit = True
                 continue
             match = _STEP_LINE.match(text)
-            if match and len(self.reported) < MAX_REPORTED:
+            if match and len(self.reported) >= MAX_REPORTED:
+                self.truncated = True
+            elif match:
                 step = match.group(1).decode()
                 self.reported.append(step)
                 if not self._hit:

@@ -1417,13 +1417,20 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 "memswap": str(memory),
             }
             started = native.now()
+            ended = False  # the daemon gave its verdict: the output reported every step it made
             try:
                 native.build(query, context, write, BUILD_SECONDS)
+                ended = True
+            except (BuildFailed, DockerError):
+                ended = True
+                raise
             finally:
                 # the steps it made are the root's build cache, a failed build's too (under its last step); the
                 # steps with the grant's label are the grant's, which its release removes by these ids
                 grant_steps = _record_cache(root, native, tag, write, started)
-                if grant_steps is not None:
+                if grant_steps is not None and ended and not options.quiet and not write.truncated:
+                    # an output cut short (the daemon may build on), a quiet build's (no step reported) and a capped
+                    # one may miss the stages beside the result: the release then looks for them (protocol §6)
                     job["grant_steps"] = grant_steps
             image_object = native.image_inspect(tag)
             if image_object is None:

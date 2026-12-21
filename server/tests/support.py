@@ -100,6 +100,8 @@ class FakeDocker:
         # reads every image to filter (the containerd image store); a listing by reference does not read them
         self.listing_limit = None
         self.inspected = []  # references of every `docker image inspect`
+        # False: `docker image rm` takes an untagged parent while a child is there, as the containerd image store does
+        self.parent_with_child_refused = True
         self.images_in_use = set()  # ids a container uses: `docker image rm <id>` refuses them
         # the files of the image every container is created with (path -> bytes; absent: not a file there)
         self.image_files = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n",
@@ -195,10 +197,11 @@ class FakeDocker:
 
     def remove_image(self, image_id):
         """`docker image rm <id>`, unforced, as the daemon does it: refused while several references name the image,
-        and a single reference goes with the image; refused too while an image has it as its `Parent`, or a container
-        uses it."""
+        and a single reference goes with the image; refused too while a container uses it, or an image has it as its
+        `Parent` (unless `parent_with_child_refused` is False)."""
         self.removed_by_id.append(image_id)
-        if len(self._tags_of(image_id)) > 1 or self._children(image_id) or image_id in self.images_in_use:
+        if len(self._tags_of(image_id)) > 1 or image_id in self.images_in_use \
+                or (self.parent_with_child_refused and self._children(image_id)):
             return False
         for key in [key for key, info in self.images.items() if info["Id"] == image_id]:
             del self.images[key]

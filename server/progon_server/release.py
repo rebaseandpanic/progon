@@ -318,53 +318,133 @@ def _remove_images(ctx, grant, label):
     `progon.owner` yet (the grant id is random and `progon.` labels are refused to a run, so the label names only the
     grant's own images); the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
 
-    The grant's images are known by id from its preparation records (`_own_images`): no call goes over the daemon's
-    images, whose number is not the grant's (a daemon with thousands of images answers a filtered listing in tens
-    of seconds: it reads each image to filter). Only when a build of the grant left no record of its steps (a server
-    before it, or a walk the daemon did not answer) are they listed: the untagged images with the grant's label.
+    The grant's images are known by id from its preparation records (`_own_images`), so the untagged ones are found
+    without a listing filtered by label, which a daemon answers by reading every image it holds (one with thousands
+    of images takes longer than the command's time). A build that left no complete record of its steps (a server
+    before it, a quiet build, a walk the daemon did not answer) is walked down from its result before the untag, and
+    the untagged images with the grant's label are listed as well; that listing is the only call whose cost is the
+    daemon's, and when it fails the failure is recorded as a diagnostics event (`image_list_failed`) instead of
+    failing the cleanup, so a grant never stays pending on the size of a daemon.
 
-    Removing one makes the step under it free, so a pass is repeated while it removes something, and an image the
-    daemon refused is tried again then. Unforced, the daemon refuses while something uses the image or several
-    references name it, but takes a single reference along, so one added since the inspect must stop the removal. An
-    image still refused at the end is recorded as a diagnostics event and does not fail the cleanup; it is tried
-    again only when a cleanup of the grant runs again for another reason."""
+    Children go before their parents: an image is removed only once no other image of the grant still has it as its
+    `Parent`, and the ancestors of an image of the grant that stays (named meanwhile, or another owner's) stay with
+    it. Removing one makes the step under it free, so a pass goes on with that step, and a pass is repeated while it
+    removes something: an image the daemon refused is tried again then. Unforced, the daemon refuses while something
+    uses the image or several references name it, but takes a single reference along, so one added since the inspect
+    must stop the removal. An image still refused at the end is recorded as a diagnostics event and does not fail the
+    cleanup; it is tried again only when a cleanup of the grant runs again for another reason."""
+    own, known = _own_images(ctx, grant)
+    if not known:
+        own = own + [image_id for image_id in _walk_down(ctx, grant, own) if image_id not in own]
     for tag in ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*"):
         if not ctx.docker.untag_image(tag):
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
-    own = _own_images(ctx, grant)
-    done, refused = set(), {}
+    if not known:
+        try:
+            listed = ctx.docker.list_dangling_images([label])
+        except ProgonError as exc:
+            grants.record(ctx, grant, "image_list_failed", exc.message[:80], "image_list_failed")
+            listed = []
+        own = own + [image_id for image_id in listed if image_id not in own]
+    done, kept, refused, parents = set(), set(), {}, {}
     while True:
         removed = False
-        for image_id in own if own is not None else ctx.docker.list_dangling_images([label]):
-            if image_id in done:
+        live = {}
+        for image_id in own:
+            if image_id in done or image_id in kept:
                 continue
-            info = ctx.docker.image_inspect(image_id)
-            if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-                done.add(image_id)  # gone, or named meanwhile: not the grant's to remove
-                continue
-            labels = (info.get("Config") or {}).get("Labels") or {}
-            owner = labels.get(grants.LABEL_OWNER)
-            if labels.get(grants.LABEL_GRANT) != grant["grant_id"] or owner not in (None, grant["owner"]):
+            state, info = _grant_image(ctx, grant, image_id)
+            if state == "gone":
                 done.add(image_id)
                 continue
-            if ctx.docker.remove_image(image_id):
-                removed = True
-                done.add(image_id)
-                refused.pop(image_id, None)
+            parents[image_id] = info.get("Parent") or None
+            if state == "kept":
+                kept.add(image_id)
             else:
+                live[image_id] = parents[image_id]
+        _keep_ancestors(live, kept, parents)
+        children = {}
+        for image_id, parent in live.items():
+            if parent in live:
+                children[parent] = children.get(parent, 0) + 1
+        ready = [image_id for image_id in own if image_id in live and not children.get(image_id)]
+        while ready:
+            image_id = ready.pop(0)
+            state, _ = _grant_image(ctx, grant, image_id)  # right before: a tag added since the pass began keeps it
+            if state != "live":
+                (done if state == "gone" else kept).add(image_id)
+                continue
+            if not ctx.docker.remove_image(image_id):
                 refused[image_id] = True
+                continue
+            removed = True
+            done.add(image_id)
+            refused.pop(image_id, None)
+            parent = live.get(image_id)
+            if parent in live:
+                children[parent] -= 1
+                if not children[parent]:
+                    ready.append(parent)
         if not removed:
             break
     for image_id in refused:
-        grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+        if image_id not in done:
+            grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+
+
+def _grant_image(ctx, grant, image_id):
+    """(state, inspect) of an image of the grant: "gone", "kept" when it is not the grant's to remove (named by a tag
+    or a digest reference, or without the grant's label, or another owner's), else "live"."""
+    info = ctx.docker.image_inspect(image_id)
+    if info is None:
+        return "gone", None
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    if info.get("RepoTags") or info.get("RepoDigests") or labels.get(grants.LABEL_GRANT) != grant["grant_id"] \
+            or labels.get(grants.LABEL_OWNER) not in (None, grant["owner"]):
+        return "kept", info
+    return "live", info
+
+
+def _keep_ancestors(live, kept, parents):
+    """Move to `kept` every image of `live` ({id: parent}) under an image that stays (`parents`: {id: parent} of the
+    images inspected): a daemon that keeps images as layers on their parents refuses such a removal, and one that
+    does not must not take what a kept image was built on either."""
+    for image_id in list(kept):
+        parent = parents.get(image_id)
+        while parent in live:
+            del live[parent]
+            kept.add(parent)
+            parent = parents.get(parent)
+
+
+def _walk_down(ctx, grant, ids):
+    """The images with the grant's label under the grant's own `ids` (each build's result), from the top down: the
+    steps of builds that left no record of them. The walk ends at the first image without the label (the daemon's
+    layer cache under `LABEL progon.grant`) or with a tag, so its length is the grant's own steps."""
+    found, seen = [], set(ids)
+    for image_id in ids:
+        info = ctx.docker.image_inspect(image_id)
+        for _ in range(buildcache.MAX_DEPTH):
+            parent = (info or {}).get("Parent") or None
+            if not parent or parent in seen:
+                break
+            seen.add(parent)
+            info = ctx.docker.image_inspect(parent)
+            labels = ((info or {}).get("Config") or {}).get("Labels") or {}
+            if info is None or info.get("RepoTags") or info.get("RepoDigests") \
+                    or labels.get(grants.LABEL_GRANT) != grant["grant_id"]:
+                break
+            found.append(parent)
+    return found
 
 
 def _own_images(ctx, grant):
-    """Ids of the grant's images from its preparation records (protocol §5), newest job first and each build's from
-    the top down, so a step comes before the one under it: the images with its label that each build's walk met
-    (`grant_steps`), the result of a build or a commit, the images of a load. None when a build of the grant has no
-    `grant_steps`: its images are not known."""
-    ids = []
+    """(ids, known): the ids of the grant's images from its preparation records (protocol §5), newest job first and
+    each build's from the top down, so a step comes before the one under it: the images with its label that each
+    build's walk met (`grant_steps`), the result of a build or a commit, the images of a load. `known` is False when
+    a build of the grant has no `grant_steps` list: its steps are not all known. A commit's and a load's images carry
+    only the grant's namespace tags, so its untag removes them whatever their record says."""
+    ids, known = [], True
     for job in sorted(preparation.grant_jobs(ctx.root, grant["grant_id"]), key=preparation.job_order, reverse=True):
         kind = job.get("kind")
         found = []
@@ -372,13 +452,14 @@ def _own_images(ctx, grant):
             found.append(job.get("image_id"))
         if kind == "build":
             steps = job.get("grant_steps")
-            if not isinstance(steps, list):
-                return None
-            found.extend(steps)
+            if isinstance(steps, list):
+                found.extend(steps)
+            else:
+                known = False
         if kind == "load":
             found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
         ids.extend(image_id for image_id in found if isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id))
-    return list(dict.fromkeys(ids))
+    return list(dict.fromkeys(ids)), known
 
 
 def _ours(grant, found):

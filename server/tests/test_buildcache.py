@@ -96,6 +96,45 @@ class BuildRecordTest(unittest.TestCase):
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual(job["grant_steps"], [])
 
+    def test_a_build_the_daemon_failed_records_the_grants_steps_its_output_reported(self):
+        self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
+        self.native.build_output = [" ---> " + image_id("4")[7:19] + "\n"]
+        self.native.build_error = "RUN failed"
+        with self.assertRaises(BrokerError):
+            self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["grant_steps"], [image_id("4")])
+
+    def test_a_build_whose_output_was_cut_short_leaves_the_grants_steps_unknown(self):
+        # the daemon may build on after the stream ends: steps it makes then are reported nowhere
+        def cut():
+            raise TimeoutError("build deadline")
+
+        self.native.during_native = cut
+        with self.assertRaises(BrokerError):
+            self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["state"], "failed")
+        self.assertNotIn("grant_steps", job)
+
+    def test_a_quiet_build_leaves_the_grants_steps_unknown(self):
+        # its output reports no step: a stage beside the result would be missed
+        self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
+        self.native.build_parent = image_id("4")
+        preparation.build(self.root, self.grant, self.context,
+                          preparation.parse_build_query({"t": ["app:1"], "q": ["1"]}), native=self.native,
+                          caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["state"], "succeeded")
+        self.assertNotIn("grant_steps", job)
+
+    def test_a_build_reporting_more_steps_than_the_record_walks_leaves_the_grants_steps_unknown(self):
+        self.native.build_output = [" ---> %012x\n" % index for index in range(3)]
+        with mock.patch.object(buildcache, "MAX_REPORTED", 2):
+            self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertNotIn("grant_steps", job)
+
     def test_a_later_build_that_reuses_a_step_marks_it_used_and_leaves_the_others(self):
         self.step("2", image_id("0"), self.started - 50)
         self.step("3", image_id("2"), self.started - 40)
