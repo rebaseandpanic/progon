@@ -513,6 +513,7 @@ def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
     writes, the root's build cache there goes, least recently used first, until `required` bytes are free there or
     nothing more can go. Never a refusal: short of it there the step goes on as before, and the daemon's own error
     is the answer when it runs out."""
+    from progon_server.errors import ProgonError
     docker = native.store_docker()
     if docker is None:
         return
@@ -521,7 +522,7 @@ def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
         fs = buildcache.device({"DockerRootDir": directory})
         if fs is None or fs == os.stat(root).st_dev:
             return
-    except (DockerError, OSError):
+    except (DockerError, ProgonError, OSError):  # a daemon that does not answer: the step decides, as before
         return
     reclaim_build_cache(root, gid, docker, fs, lambda: native.disk_free(directory), required, locked=locked)
 
@@ -1473,11 +1474,19 @@ def _record_cache(root, native, tag, tap, started):
         hits = [step for step in made if _short_id(step[0]) in tap.cached]
         made = [step for step in made if _short_id(step[0]) not in tap.cached]
         reused.extend(step[0] for step in hits)
-        docker = native.store_docker()
-        fs = buildcache.device(docker.daemon_info()) if docker is not None else None
-        buildcache.record(root, made, reused, native.now(), fs)
+        buildcache.record(root, made, reused, native.now(), _docker_device(native))
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
         return
+
+
+def _docker_device(native):
+    """The filesystem of the daemon's `DockerRootDir` (`st_dev`), or None when the daemon does not say."""
+    from progon_server.errors import ProgonError
+    try:
+        docker = native.store_docker()
+        return buildcache.device(docker.daemon_info()) if docker is not None else None
+    except (DockerError, ProgonError, OSError):
+        return None
 
 
 def _short_id(image_id):

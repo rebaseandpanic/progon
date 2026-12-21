@@ -10,6 +10,7 @@ from unittest import mock
 
 from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
+from progon_server.errors import ProgonError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
 from tests.support import FakeClock, FakeDocker, Site, host_sample
 
@@ -96,6 +97,29 @@ class BuildRecordTest(unittest.TestCase):
                                     " ---> Running in 0123456789ab\n", " ---> %s\n" % ("3" * 12)]
         self.build()
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("3")])
+
+    def test_a_later_stage_hit_on_a_step_this_build_made_keeps_it_the_builds(self):
+        # a cold cache: stage 1 makes 2 on the base, stage 2 runs the same step on the same base and hits 2
+        self.step("2", image_id("0"), self.started + 1)
+        self.step("3", image_id("2"), self.started + 2)
+        self.native.build_parent = image_id("3")
+        self.native.build_output = [" ---> %s\n" % ("0" * 12), " ---> Running in 0123456789ab\n",
+                                    " ---> %s\n" % ("2" * 12), " ---> %s\n" % ("0" * 12), " ---> Using cache\n",
+                                    " ---> %s\n" % ("2" * 12), " ---> %s\n" % ("3" * 12)]
+        self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3")])
+
+    def test_a_daemon_that_does_not_say_its_filesystem_still_gets_the_steps_recorded(self):
+        self.step("2", image_id("0"), self.started + 1)
+        self.native.build_parent = image_id("2")
+        docker = FakeDocker(FakeClock())
+
+        def no_info():
+            raise ProgonError("docker_unavailable", "docker info timed out after 120 s", {"command": "info"})
+        docker.daemon_info = no_info
+        self.native.eviction_docker = docker
+        self.build()
+        self.assertEqual(buildcache.read(self.root)[image_id("2")]["fs"], None)
 
     def test_an_entry_keeps_its_own_size_and_the_filesystem_of_the_daemon(self):
         self.native.images["python:3"]["Size"] = 100
@@ -240,6 +264,15 @@ class AdmissionTest(unittest.TestCase):
         preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
         self.assertEqual(self.events()[0]["details"], {"removed": 2, "kept": 0, "freed_bytes": 2 * GIB})
+
+    def test_a_daemon_that_does_not_answer_its_info_leaves_a_step_that_fits_to_go_on(self):
+        self.native.free_bytes = self.required
+
+        def no_info():
+            raise ProgonError("docker_unavailable", "docker info timed out after 120 s", {"command": "info"})
+        self.docker.daemon_info = no_info
+        preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(len(buildcache.read(self.root)), 3)
 
     def test_a_daemon_on_another_filesystem_keeps_its_cache_and_the_step_is_refused(self):
         self.docker.info["DockerRootDir"] = "/proc"

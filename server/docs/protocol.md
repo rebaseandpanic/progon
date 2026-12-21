@@ -153,7 +153,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   `Parent`s to the first image with a tag or a digest reference (a reported step that has one is no start), at most
   100000 steps a walk (a bound against a broken answer, ending also at an image the record saw); an untagged step without `progon.grant` that the daemon created (`Created`) at or after the moment
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
-  line); an older one, or a cache hit, that is an entry already is marked used now. A step the root's builds did not
+  line, and the build reported it before without one: a later stage that hits a step an earlier stage of the same
+  build made keeps it the build's); an older one, or a cache hit, that is an entry already is marked used now. `fs`
+  is null when the daemon does not answer `docker info` right after the build: the steps are recorded all the same. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
   root reused it. The output also carries what the build's commands print: a command that prints such lines can keep
   a step of its own build out of the record, or add a start whose walk still records only images created after the

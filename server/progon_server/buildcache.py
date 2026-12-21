@@ -71,7 +71,8 @@ def write(root, entries):
 class StepTap:
     """The output of a classic build passed through, remembering what its `stream` lines report: `reported` the step
     images in order (` ---> <12 hex>` after each step, Moby's classic builder), `cached` those of them a cache hit gave
-    (the step's ` ---> Using cache` line comes before its image line), `last_step` the last reported (where the walk
+    (the step's ` ---> Using cache` line comes before its image line) and the build had not made itself before (a
+    later stage may hit a step an earlier stage made: it stays made), `last_step` the last reported (where the walk
     starts when the build fails before its result).
 
     The lines of a RUN step's own output are in the same stream: a command can print such lines. A false ` ---> Using
@@ -80,7 +81,7 @@ class StepTap:
 
     def __init__(self, write):
         self._write, self._pending = write, b""
-        self.reported, self.cached, self._hit = [], set(), False
+        self.reported, self.cached, self._fresh, self._hit = [], set(), set(), False
 
     @property
     def last_step(self):
@@ -111,7 +112,9 @@ class StepTap:
             if match and len(self.reported) < MAX_REPORTED:
                 step = match.group(1).decode()
                 self.reported.append(step)
-                if self._hit:
+                if not self._hit:
+                    self._fresh.add(step)
+                elif step not in self._fresh:  # a later stage's hit on a step this build made keeps it made
                     self.cached.add(step)
                 self._hit = False
 
