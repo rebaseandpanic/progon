@@ -24,7 +24,9 @@ is dropped without a removal. The file is read and written only under the root's
 holds; `gc` and an image step take that flock without waiting, and leave the cache as it is while another holds it.
 """
 
+import collections
 import contextlib
+import heapq
 import json
 import os
 import re
@@ -148,38 +150,40 @@ def record(root, made, reused, now):
 
 
 def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
-    """Under the preparation flock: remove the root's entries least recently used first, children first; with
-    `unused_before` only those last used before it, with `enough()` until it says so (checked before each removal),
-    with `limit` at most that many removals. Returns {"removed": n, "kept": n}: kept are the entries a refusal left."""
+    """Under the preparation flock: remove the root's entries least recently used first, children first (an entry is
+    ready once no other entry names it as its parent; a parent whose last child entry goes joins the ready ones at
+    its own place in that order); with `unused_before` only those last used before it, with `enough()` until it says
+    so (checked before each removal), with `limit` at most that many removals. Returns {"removed": n, "kept": n}: kept
+    are the entries a refusal left."""
     entries = read(root)
-    removed, refused = 0, set()
+    removed, kept = 0, 0
     changed = False
+    children = collections.Counter(entry.get("parent") for entry in entries.values())
+
+    def eligible(image_id):
+        return children[image_id] == 0 and (unused_before is None or entries[image_id]["used_at"] < unused_before)
+
+    ready = [(entry["used_at"], image_id) for image_id, entry in entries.items() if eligible(image_id)]
+    heapq.heapify(ready)
     try:
-        while True:
-            parents = {entry.get("parent") for entry in entries.values()}
-            ready = sorted((entry["used_at"], image_id) for image_id, entry in entries.items()
-                           if image_id not in parents and image_id not in refused
-                           and (unused_before is None or entry["used_at"] < unused_before))
-            if not ready:
+        while ready:
+            if (enough is not None and enough()) or (limit is not None and removed >= limit):
                 break
-            progress = False
-            for _, image_id in ready:
-                if (enough is not None and enough()) or (limit is not None and removed >= limit):
-                    return {"removed": removed, "kept": len(refused)}
-                info = docker.image_inspect(image_id)
-                if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-                    del entries[image_id]  # gone, or named meanwhile: no longer the root's to remove
-                    changed = progress = True
-                    continue
-                if docker.remove_image(image_id):
-                    del entries[image_id]
-                    removed += 1
-                    changed = progress = True
-                else:
-                    refused.add(image_id)
-            if not progress:
-                break
-        return {"removed": removed, "kept": len(refused)}
+            _, image_id = heapq.heappop(ready)
+            info = docker.image_inspect(image_id)
+            if info is None or info.get("RepoTags") or info.get("RepoDigests"):
+                pass  # gone, or named meanwhile: no longer the root's to remove
+            elif docker.remove_image(image_id):
+                removed += 1
+            else:
+                kept += 1  # refused (a container uses it, or an image outside the cache is built on it)
+                continue
+            parent = entries.pop(image_id).get("parent")
+            changed = True
+            children[parent] -= 1
+            if parent in entries and eligible(parent):
+                heapq.heappush(ready, (entries[parent]["used_at"], parent))
+        return {"removed": removed, "kept": kept}
     finally:
         if changed:
             with contextlib.suppress(OSError):

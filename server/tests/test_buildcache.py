@@ -127,6 +127,17 @@ class ReclaimTest(unittest.TestCase):
                          {"removed": 2, "kept": 0})
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8"), image_id("9")])
 
+    def test_a_parent_freed_by_its_last_child_goes_before_a_newer_image(self):
+        self.image("6")
+        self.image("7", image_id("6"))
+        self.image("8")
+        buildcache.write(self.root, {image_id("6"): entry(None, 1.0), image_id("7"): entry(image_id("6"), 2.0),
+                                     image_id("8"): entry(None, 3.0)})
+        self.assertEqual(buildcache.reclaim(self.root, self.docker, enough=lambda: len(self.docker.removed_by_id) >= 2),
+                         {"removed": 2, "kept": 0})
+        self.assertEqual(self.docker.removed_by_id, [image_id("7"), image_id("6")])
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
+
     def test_an_image_with_a_child_outside_the_cache_stays(self):
         # A later image (a foreign build that reused the step, or a grant's result) has it as its parent.
         self.image("6")
