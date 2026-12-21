@@ -8,6 +8,7 @@ the events of that real run and stays connected, as the report's server does.
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import textwrap
@@ -47,14 +48,30 @@ CURL = textwrap.dedent("""\
     exec sleep 60
     """)
 
+# How long a run of the fragment may take before the test gives up on it: a guard against a hang, never what a test
+# asserts (the fragment's own waits are seconds; a loaded VM may take many times longer to run it).
+HANG_GUARD_SECONDS = 120
+
+
+def kill_session(process):
+    """Kill what is left of the fragment's session (it was started as its leader): a process of it still running
+    would outlive the test."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    process.wait()
+
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk"), "the fragment runs in sh")
 class ChannelRunnerTest(unittest.TestCase):
     def run_fragment(self, version="5.2.0", curl=True, config=None, html_name=None, outside=None, selection=None,
-                     curl_text=CURL, config_name="stryker-config.json"):
+                     curl_text=CURL, config_name="stryker-config.json", dotnet_text=DOTNET, sleep_text=None):
         """`outside`: (how, text) of a config that is a file outside the snapshot, under its name in it as a symbolic
-        link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it. `curl_text`: the
-        stand-in curl."""
+        link ("symlink") or a hard link ("hardlink"). `selection`: what snapshot_extras left in it. `curl_text`,
+        `dotnet_text`, `sleep_text`: the stand-ins of curl, dotnet and (when given) sleep, which `$STUB_SLEEP` names
+        the real one to. The fragment runs in a session of its own, killed whole once the test ends; it must have
+        ended, and every process that holds its output with it, within the hang guard."""
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin", "seen"):
@@ -69,7 +86,10 @@ class ChannelRunnerTest(unittest.TestCase):
                 (directory / "repo" / "stryker-config.json").symlink_to(directory / "outside.json")
             else:
                 os.link(directory / "outside.json", directory / "repo" / "stryker-config.json")
-        for name, text in (("dotnet", DOTNET), ("curl", curl_text)) if curl else (("dotnet", DOTNET),):
+        stand_ins = [("dotnet", dotnet_text)] + ([("curl", curl_text)] if curl else [])
+        if sleep_text is not None:
+            stand_ins.append(("sleep", sleep_text))
+        for name, text in stand_ins:
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
         # the image's programs the runner uses, each by itself: a `curl` next to them would be found too
@@ -98,7 +118,19 @@ class ChannelRunnerTest(unittest.TestCase):
                "STUB_EVENTS_READ": str(report / stryker_net.EVENTS)}
         if html_name is not None:
             env["STUB_HTML_NAME"] = html_name
-        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=120)
+        if sleep_text is not None:
+            real_sleep = shutil.which("sleep")
+            if real_sleep is None:
+                self.skipTest("the stand-in sleep hands over to the real one, and there is none")
+            env["STUB_SLEEP"] = real_sleep
+        process = subprocess.Popen(["sh", "-c", text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        self.addCleanup(kill_session, process)
+        try:
+            process.communicate(timeout=HANG_GUARD_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.fail("the fragment, or a process that holds its output, did not end within %d s"
+                      % HANG_GUARD_SECONDS)
         return directory, report
 
     def test_a_known_version_gets_the_html_reporter_the_stub_and_the_events_collect_reads(self):
@@ -248,6 +280,31 @@ class ChannelRunnerTest(unittest.TestCase):
         self.assertEqual(seen[0], str(report / stryker_net.CHANNEL_HEADERS))
         self.assertEqual(set(seen[1:]), {"/dev/null"})
         self.assertTrue((report / stryker_net.CHANNEL_HEADERS).read_text().startswith("HTTP/1.1 200"))
+
+    def test_no_loop_of_the_fragment_holds_its_output_once_it_has_ended(self):
+        # The monitor of the logs and the channel each run a loop in the background whose `sleep` outlives the loop
+        # it is stopped with: on the runner's output it held that open for up to its period after the runner ended,
+        # and whoever reads it to its end waited so long. The stand-in `sleep` marks the monitor's period (5) and the
+        # channel's pause before it connects again (1, once the events were read) and then blocks until the session
+        # is killed; the stand-in `dotnet` ends only after both marks, so both loops are stopped with their `sleep`
+        # already running. The stand-in `curl` sends the events and ends, as the report's server does at the end.
+        sleep = textwrap.dedent("""\
+            #!/bin/sh
+            case "$1" in
+              5) : > "$STUB_SEEN/monitor-sleeps"; exec "$STUB_SLEEP" 600 ;;
+              1) if [ -s "$STUB_EVENTS_READ" ]; then : > "$STUB_SEEN/channel-sleeps"; exec "$STUB_SLEEP" 600; fi ;;
+            esac
+            exec "$STUB_SLEEP" "$@"
+            """)
+        wait_marks = ('i=0; until [ -e "$STUB_SEEN/monitor-sleeps" ] && [ -e "$STUB_SEEN/channel-sleeps" ]'
+                      ' || [ "$i" -ge 300 ]; do sleep 0.1; i=$((i + 1)); done\n')
+        self.assertIn("sleep 0.5\n", DOTNET)
+        dotnet = DOTNET.replace("sleep 0.5\n", wait_marks + "sleep 0.5\n", 1)
+        curl = '#!/bin/sh\ncat "$STUB_EVENTS"\n'
+        directory, report = self.run_fragment(dotnet_text=dotnet, curl_text=curl, sleep_text=sleep)
+        self.assertTrue((directory / "seen" / "monitor-sleeps").exists(), "the monitor's sleep never ran")
+        self.assertTrue((directory / "seen" / "channel-sleeps").exists(), "the channel's sleep never ran")
+        self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
 
     def test_without_curl_the_run_is_as_before_and_says_so(self):
         directory, report = self.run_fragment(curl=False)

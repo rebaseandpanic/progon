@@ -667,13 +667,15 @@ class StrykerNetAdapter(MutationAdapter):
             "cat > \"$W/stryker-net-progress.awk\" <<'PROGON_AWK_EOF'",
             monitor.rstrip("\n"),
             "PROGON_AWK_EOF",
+            # its output goes nowhere: its `sleep` outlives the loop it is stopped with, and would hold the runner's
+            # output open for up to its period after the runner ended
             "( while :; do",
             "    for log in \"%s\"/logs/log-*.txt; do" % output,
             "      if [ -f \"$log\" ]; then awk -f \"$W/stryker-net-progress.awk\" \"$log\" > \"$P/mutants.tsv.tmp\""
             " && mv \"$P/mutants.tsv.tmp\" \"$P/mutants.tsv\"; fi",
             "    done",
             "    sleep 5",
-            "  done ) &",
+            "  done ) > /dev/null 2>&1 &",
             "progon_monitor=$!",
             # the xdg-open stub of the channel on Stryker.NET's PATH only
             'progon_snet_saved_path=$PATH; PATH=$progon_snet_path; export PATH',
@@ -1063,7 +1065,8 @@ def channel_lines(profile, selection, ctx, output, after_config=()):
         '        wait $!',
         '        printf \'exit %%s %%s\\n\' "$?" "$(date -u +%%s)" >> %s' % quote([log]),
         '        sleep 1',
-        '      done ) &',
+        # its output goes nowhere, as the monitor's: its `sleep` would hold the runner's output open after it
+        '      done ) > /dev/null 2>&1 &',
         '    progon_snet_channel=$! ;;',
         "  *) printf 'disabled: dotnet-stryker %%s is not a version whose report progon reads on the way (%s)\\n' "
         '"${progon_snet_version:-of an unknown version}" > %s ;;' % (", ".join(SUPPORTED_VERSIONS), quote([channel])),
