@@ -124,11 +124,24 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.site.broker.cleaned, [self.gid])
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
 
+    def built(self, job_id, *steps, seq=1):
+        """A succeeded build of the grant whose walk met `steps` (ids with the grant's label, from the top down)."""
+        write_job(self.site.root, job_id, self.gid, state="succeeded", kind="build", seq=seq,
+                  image_id=steps[0] if steps else None, grant_steps=list(steps))
+
+    def foreign_images(self, count):
+        """`count` untagged images that are not the grant's: steps of other builds, other grants' label steps."""
+        for index in range(count):
+            image_id = "sha256:%064x" % (index + 1)
+            labels = {"progon.grant": "%032x" % index} if index % 2 else {"team": "x"}
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Env": [], "Labels": labels}}
+
     def test_release_removes_images_built_by_the_grant_and_keeps_shared_ones(self):
         built = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
         self.site.docker.images[built] = {"Id": "sha256:" + "d" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
         step = "sha256:" + "9" * 64  # an untagged step of the grant's build
         self.site.docker.images[step] = {"Id": step, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.built("a" * 24, "sha256:" + "d" * 64, step)
         self.site.docker.images["foreign:1"] = {"Id": "sha256:" + "e" * 64,
                                                 "Config": {"Env": [], "Labels": {"progon.grant": "f" * 32,
                                                                                  "progon.owner": "bob"}}}
@@ -167,6 +180,8 @@ class ReleaseTest(unittest.TestCase):
             self.site.docker.images["team/late:1"] = late_image
 
         self.site.docker.after_dangling_list = tag_late
+        # a build an earlier server recorded, without the ids of its steps: the grant's untagged images are listed
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=image["Id"])
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
         self.assertEqual(sorted(tag for tag in self.site.docker.images if not tag.startswith("sha256:") and
@@ -188,6 +203,7 @@ class ReleaseTest(unittest.TestCase):
         for found in (run_step, grant_step, other):
             self.site.docker.images[found["Id"]] = found
         self.site.docker.images["pg-%s/build:%s" % (self.gid[:12], "a" * 24)] = final
+        self.built("a" * 24, final["Id"], grant_step["Id"])
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
         ids = {found["Id"] for found in self.site.docker.images.values()}
@@ -202,11 +218,90 @@ class ReleaseTest(unittest.TestCase):
         step = {"Id": "sha256:" + "2" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
         self.site.docker.images[step["Id"]] = step
         self.site.docker.images_in_use.add(step["Id"])
+        self.built("a" * 24, step["Id"])
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
         self.assertIn(step["Id"], self.site.docker.images)
         events = [event["code"] for event in self.site.stored(self.grant)["events"]]
         self.assertEqual(events.count("image_remove_failed"), 1)
+
+    def grant_build(self):
+        """The grant's build on the layer cache: its result (tagged) on its `LABEL progon.grant` step on a RUN step
+        without a label of progon. Returns (result id, label step id, RUN step id)."""
+        run_step = {"Id": "sha256:" + "1" * 64, "Config": {"Env": [], "Labels": {"team": "x"}}}
+        grant_step = {"Id": "sha256:" + "2" * 64, "Parent": run_step["Id"],
+                      "Config": {"Env": [], "Labels": {"team": "x", "progon.grant": self.gid}}}
+        final = {"Id": "sha256:" + "3" * 64, "Parent": grant_step["Id"],
+                 "Config": {"Env": [], "Labels": dict(self.labels, team="x")}}
+        self.site.docker.images[run_step["Id"]] = run_step
+        self.site.docker.images[grant_step["Id"]] = grant_step
+        self.site.docker.images["pg-%s/build:%s" % (self.gid[:12], "a" * 24)] = final
+        return final["Id"], grant_step["Id"], run_step["Id"]
+
+    def test_a_daemon_with_thousands_of_images_releases_the_grants_own_by_their_ids(self):
+        # A daemon that reads every image to filter a listing answers past its 30 s bound when it holds thousands; the
+        # release asks for the grant's images alone, by the ids its build recorded, and inspects no other image.
+        final, grant_step, run_step = self.grant_build()
+        self.built("a" * 24, final, grant_step)
+        self.foreign_images(5000)
+        foreign = {info["Id"] for info in self.site.docker.images.values()} - {final, grant_step, run_step}
+        self.site.docker.listing_limit = 1000
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertEqual(ids, foreign | {run_step})
+        self.assertEqual([ref for ref in self.site.docker.inspected if ref in foreign], [])
+        self.assertEqual(self.site.docker.removed_by_id, [grant_step])
+
+    def test_gc_finishes_a_pending_cleanup_on_a_daemon_with_thousands_of_images(self):
+        # a build of the grant still running holds the release off; gc's retry removes the grant's images by id
+        own = os.getpid()
+        final, grant_step, run_step = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="running", kind="build", pid=own,
+                  pid_start_ticks=process_start_ticks(own))
+        self.assertEqual(self.site.call("release", *self.cred)[1]["error"]["code"], "preparation_pending")
+        self.built("a" * 24, final, grant_step)
+        self.foreign_images(5000)
+        self.site.docker.listing_limit = 1000
+        _, document, _ = self.site.call("gc")
+        self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertNotIn(grant_step, ids)
+        self.assertIn(run_step, ids)
+        self.assertEqual(len(ids), 5000 + 3)  # the foreign images, the RUN step, the run's and the reclaim image
+
+    def test_a_step_recorded_under_its_child_is_removed_once_the_child_is_gone(self):
+        # Two starts of a multi-stage walk can record a step before a step above it: the daemon refuses a parent while
+        # its child is there, so the pass that removed the child is followed by one that removes the parent.
+        parent = {"Id": "sha256:" + "4" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        child = {"Id": "sha256:" + "5" * 64, "Parent": parent["Id"], "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[parent["Id"]] = parent
+        self.site.docker.images[child["Id"]] = child
+        self.built("a" * 24, parent["Id"], child["Id"])
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertNotIn(parent["Id"], self.site.docker.images)
+        self.assertNotIn(child["Id"], self.site.docker.images)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertNotIn("image_remove_failed", events)
+
+    def test_images_of_the_grants_commits_and_loads_go_only_with_its_label(self):
+        # A committed image carries its container's labels, the grant's; an image of a loaded archive carries none of
+        # progon's. Untagged (an image built on them kept them), only the grant's goes.
+        committed = {"Id": "sha256:" + "6" * 64, "Config": {"Env": [], "Labels": dict(self.labels)}}
+        loaded = {"Id": "sha256:" + "7" * 64, "Config": {"Env": [], "Labels": {"team": "x"}}}
+        self.site.docker.images[committed["Id"]] = committed
+        self.site.docker.images[loaded["Id"]] = loaded
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="commit", seq=1,
+                  image_id=committed["Id"])
+        write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="load", seq=2, image_id=loaded["Id"],
+                  images=[{"tag": "pg-%s/load:%s-0" % (self.gid[:12], "b" * 24), "id": loaded["Id"],
+                           "requested": []}])
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertNotIn(committed["Id"], self.site.docker.images)
+        self.assertIn(loaded["Id"], self.site.docker.images)
+        self.assertEqual(self.site.docker.removed_by_id, [committed["Id"]])
 
     def test_a_grant_has_its_cleanup_lock_file_before_any_cleanup(self):
         # Made with the grant: a full disk later cannot keep its first cleanup from taking the lock.

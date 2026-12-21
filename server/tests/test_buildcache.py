@@ -55,6 +55,47 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(entries[image_id("3")]["parent"], image_id("2"))
         self.assertEqual(entries[image_id("2")]["parent"], image_id("1"))
 
+    def test_a_build_records_on_its_job_the_ids_of_the_grants_steps_from_the_top_down(self):
+        # what its release removes by id: `LABEL progon.grant` and the steps above it, not the steps under them
+        self.step("2", image_id("0"), self.started + 1)
+        self.step("4", image_id("2"), self.started + 2, {"progon.grant": GID})
+        self.step("5", image_id("4"), self.started + 3, {"progon.grant": GID, "progon.owner": "alice"})
+        self.native.build_parent = image_id("5")
+        self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["grant_steps"], [image_id("5"), image_id("4")])
+
+    def test_a_build_whose_steps_the_daemon_did_not_answer_leaves_the_grants_steps_unknown(self):
+        self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
+        self.native.build_parent = image_id("4")
+        answering = self.native.image_inspect
+
+        def inspect(reference):
+            if reference == image_id("4"):
+                raise TimeoutError("timed out")
+            return answering(reference)
+
+        self.native.image_inspect = inspect
+        self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["state"], "succeeded")
+        self.assertNotIn("grant_steps", job)  # its release lists the grant's untagged images instead
+
+    def test_a_build_the_release_closed_before_native_work_has_no_step_of_the_grant(self):
+        grant_path = self.root / "state" / "grants" / f"{GID}.json"
+
+        def release_starts(path):  # the last step of the admission: the release closes the grant right after it
+            grant_path.write_text(json.dumps(dict(json.loads(grant_path.read_text()), closing="released")))
+            return 100 * GIB
+
+        self.native.disk_free = release_starts
+        with self.assertRaises(BrokerError) as caught:
+            self.build()
+        self.assertEqual(caught.exception.code, "grant_closed")
+        self.assertEqual(self.native.builds, [])
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["grant_steps"], [])
+
     def test_a_later_build_that_reuses_a_step_marks_it_used_and_leaves_the_others(self):
         self.step("2", image_id("0"), self.started - 50)
         self.step("3", image_id("2"), self.started - 40)

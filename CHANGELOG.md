@@ -408,6 +408,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: a release, expiry or `gc` on a VM whose daemon holds thousands of images no longer ends `cleanup_pending` with "docker image timed out after 30 s": the grant's untagged images are removed by the ids its job records name (a build records `grant_steps`, the images with the grant's label its walk met), without the listing filtered by the grant's label, which the containerd image store answers by reading every image of the daemon; only a build without that record (a server before it, a walk the daemon did not answer) is still listed. An image Docker refused is tried again while a pass removes another. (progon-397)
+
 ### 0.18.1 - 2026-12-21
 
 - Fixed: `gc` no longer removes a source store whose mark is valid but which holds anything else (a file or directory its layout does not name, or an entry of another type): it reads the whole layout under the store's lock before it removes anything, answers `source_store: {unusable: foreign}` and its pass touches nothing in it, `busy` and the estimate included (a grant that ends in the same `gc` still ends its own operations of the store, as its release does); an empty store is removed only when it holds nothing but its own files and empty subdirectories, read again just before. (progon-305)

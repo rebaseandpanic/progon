@@ -308,6 +308,8 @@ def _publish(root, grant, job):
         _require_active(root, grant)
     except PreparationError as error:
         job.update(state="failed", error_code=error.code, finished_at=utc_now())
+        if job.get("kind") == "build":
+            job["grant_steps"] = []  # nothing was built: the release has no step of it to find
         _write_job(root, job)
         raise
 
@@ -1418,8 +1420,11 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
             try:
                 native.build(query, context, write, BUILD_SECONDS)
             finally:
-                # the steps it made are the root's build cache, a failed build's too (under its last step)
-                _record_cache(root, native, tag, write, started)
+                # the steps it made are the root's build cache, a failed build's too (under its last step); the
+                # steps with the grant's label are the grant's, which its release removes by these ids
+                grant_steps = _record_cache(root, native, tag, write, started)
+                if grant_steps is not None:
+                    job["grant_steps"] = grant_steps
             image_object = native.image_inspect(tag)
             if image_object is None:
                 raise BuildFailed("built image is absent")
@@ -1455,7 +1460,12 @@ def _record_cache(root, native, tag, tap, started):
     it reused marked used (buildcache). The walk starts at its result `tag` and at every step its output reported
     (`tap`, a buildcache.StepTap: the stages a multi-stage build left beside the result, the steps of a failed build);
     a step the output reported as a cache hit is reused, never made. Nothing of it fails the build: a step left
-    unrecorded (the daemon not answering, a full disk) is one the root does not know as its own, and stays."""
+    unrecorded (the daemon not answering, a full disk) is one the root does not know as its own, and stays.
+
+    Returns the ids of the images the walks met that carry `progon.grant` (the grant's: its result and the steps from
+    `LABEL progon.grant` up, and every step of a build on one of the grant's own images), from the top down and newest
+    start first; None when the walks did not end (the daemon not answering): the grant's images are then not known."""
+    labelled = []
     try:
         known = {}
 
@@ -1468,15 +1478,19 @@ def _record_cache(root, native, tag, tap, started):
         starts = ([(tag, True)] if inspect(tag) is not None else []) \
             + [(step, False) for step in reversed(tap.reported)]
         for start, named in starts:
-            more, again = buildcache.steps(inspect, start, started, named_start=named, seen=seen)
+            more, again = buildcache.steps(inspect, start, started, named_start=named, seen=seen, labelled=labelled)
             made.extend(more)
             reused.extend(again)
+    except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
+        return None
+    try:
         hits = [step for step in made if _short_id(step[0]) in tap.cached]
         made = [step for step in made if _short_id(step[0]) not in tap.cached]
         reused.extend(step[0] for step in hits)
         buildcache.record(root, made, reused, native.now(), _docker_device(native))
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
-        return
+        pass
+    return [image_id for image_id in labelled if isinstance(image_id, str) and _SHA256_ID.fullmatch(image_id)]
 
 
 def _docker_device(native):

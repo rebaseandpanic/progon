@@ -96,6 +96,10 @@ class FakeDocker:
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
         self.removed_by_id = []  # ids of every `docker image rm <id>`
+        # set: a listing filtered by label or `dangling` over more images than this times out, as on a daemon that
+        # reads every image to filter (the containerd image store); a listing by reference does not read them
+        self.listing_limit = None
+        self.inspected = []  # references of every `docker image inspect`
         self.images_in_use = set()  # ids a container uses: `docker image rm <id>` refuses them
         # the files of the image every container is created with (path -> bytes; absent: not a file there)
         self.image_files = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n",
@@ -118,6 +122,7 @@ class FakeDocker:
     # images
     def image_inspect(self, ref):
         """The image by tag or id, with `RepoTags` as the daemon reports them: every key naming it but its id."""
+        self.inspected.append(ref)
         info = self.images.get(ref)
         if info is None:
             info = next((found for found in self.images.values() if found["Id"] == ref), None)
@@ -131,7 +136,14 @@ class FakeDocker:
         """Every reference of the image: tags and digest references (`repo@sha256:...`), the keys but its id."""
         return sorted(tag for tag, info in self.images.items() if info["Id"] == image_id and tag != image_id)
 
+    def _read_every_image(self):
+        """A filtered listing reads every image: past `listing_limit` it times out as `Docker.run` reports it."""
+        if self.listing_limit is not None and len(self.images) > self.listing_limit:
+            raise ProgonError("docker_unavailable", "docker image timed out after 30 s",
+                              {"command": "image", "timeout_seconds": 30})
+
     def list_images(self, label):
+        self._read_every_image()
         return sorted({info["Id"] for info in self.images.values()
                        if _labels_match((info.get("Config") or {}).get("Labels"), label)})
 
@@ -166,6 +178,7 @@ class FakeDocker:
     def list_dangling_images(self, labels):
         """`docker image ls --filter dangling=true --filter label=...`: images without a tag (a digest reference does
         not keep an image from dangling)."""
+        self._read_every_image()
         ids = {info["Id"] for info in self.images.values()
                if all(_labels_match((info.get("Config") or {}).get("Labels"), label) for label in labels)}
         found = sorted(image_id for image_id in ids if not [r for r in self._tags_of(image_id) if "@" not in r]

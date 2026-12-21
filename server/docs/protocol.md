@@ -1228,7 +1228,11 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 
 - A pull, build, commit or load is a job: its record `state/preparations/<job>.json`,
   naming the grant, is the intent, written under the preparation flock before any
-  native work.
+  native work. A build's terminal record has `grant_steps`: the ids of the images with the label `progon.grant` that
+  the walks of its record met (§2 "Build cache": its result, the steps from `LABEL progon.grant` up, every step of a
+  build on one of the grant's own images), from the top down; `[]` when it ended before native work. Without it (a
+  walk the daemon did not answer, a build that ended with its process, a server before it) the grant's images are not
+  known (§6 "Loading images", release).
 - Pull/build/commit/load hold `state/preparation.lock` from publishing the job until the
   terminal result is stored. A request waits up to 900 s for the flock (less when its
   grant closes meanwhile); `preparation-clear` waits 45 s; then `preparation_busy`
@@ -1693,16 +1697,20 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   unforced and with `--no-prune` (an untagged parent, which may be another's, stays), so an image goes with its last
   tag and stays while anything else names it: a tag, or a digest reference in another repository (the daemon drops
   the digest references of a repository with its last tag, and the grant's namespace is its own); a tagged image is
-  never removed by id. An image without a tag that carries the grant's label `progon.grant=<grant id>` (an untagged
-  step of its builds: the classic builder gives each build label a step of its own, in the order of their keys, so
-  the step `LABEL progon.grant` has no `progon.owner` yet; `docker image ls --filter dangling=true` with that label)
-  is removed by id, unforced, with `--no-prune`, when an inspect right before shows neither a tag nor a digest
-  reference nor another `progon.owner`; the listing is repeated until a pass removes nothing, since each removal
-  leaves the step under it dangling. The steps under the grant's label are the root's build cache (§2 "Build
+  never removed by id. An image of the grant without a tag that carries its label `progon.grant=<grant id>` (an
+  untagged step of its builds: the classic builder gives each build label a step of its own, in the order of their
+  keys, so the step `LABEL progon.grant` has no `progon.owner` yet) is removed by id, unforced, with `--no-prune`,
+  when an inspect right before shows neither a tag nor a digest reference nor another `progon.owner`. The grant's
+  images are the ids its job records name (§5): each build's `grant_steps`, the image of a build or a commit, the
+  images of a load, newest job first; no call goes over the daemon's other images (a daemon of the containerd image
+  store reads every image to answer a listing filtered by label, tens of seconds with thousands of them). Only when a
+  build of the grant has no `grant_steps` are they listed instead (`docker image ls --filter dangling=true` with the
+  grant's label). A pass is repeated while it removes something, since each removal frees the step under it, and an
+  image Docker refused is tried again then. The steps under the grant's label are the root's build cache (§2 "Build
   cache"), not the grant's. A reference added between that inspect and the
   removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
-  an image Docker refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail the
-  cleanup; it is not retried once the grant is finished.
+  an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
+  the cleanup; it is not retried once the grant is finished.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 

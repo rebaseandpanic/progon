@@ -121,13 +121,14 @@ class StepTap:
                 self._hit = False
 
 
-def steps(inspect, start, started, *, named_start=True, seen=None):
+def steps(inspect, start, started, *, named_start=True, seen=None, labelled=None):
     """(made, reused) on the chain under the image `start` (an id, a tag or a short id): `made` [(id, parent, bytes)]
     the untagged steps created at or after `started` (epoch seconds), `bytes` the estimate of what the step itself
     adds (its `Size` less its parent's, which the daemon counts with the parents'), `reused` the ids of the older
     untagged steps, both from the top down; steps that carry `progon.grant` are in neither. `named_start`: `start` may
     carry a tag (the build's result); else a named `start` ends the walk at once. `seen`: the ids walked already by
-    this record, where the walk stops (and to which it adds)."""
+    this record, where the walk stops (and to which it adds). `labelled`: a list the ids of the walked images that
+    carry `progon.grant` are added to, from the top down (the grant's own, which go with it: release)."""
     made, reused = [], []
     seen = set() if seen is None else seen
     info = inspect(start)
@@ -146,7 +147,10 @@ def steps(inspect, start, started, *, named_start=True, seen=None):
         seen.add(image_id)
         labels = (info.get("Config") or {}).get("Labels") or {}
         parent = info.get("Parent") or None
-        if isinstance(image_id, str) and "progon.grant" not in labels:
+        if isinstance(image_id, str) and "progon.grant" in labels:
+            if labelled is not None:
+                labelled.append(image_id)
+        elif isinstance(image_id, str):
             created = _created(info)
             if created is not None and created >= started:
                 below = [image_id, parent, _size(info)]

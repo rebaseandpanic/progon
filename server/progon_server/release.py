@@ -23,6 +23,7 @@ made stops them.
 
 import contextlib
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -33,6 +34,7 @@ from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
 LABEL_RECLAIM = "progon.reclaim"
+IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")  # an image id of a preparation record, passed to `docker image rm`
 RECLAIM_TIMEOUT_SECONDS = 120
 # A missing reclaim image is pulled within this bound; the release holds the grant lock meanwhile.
 RECLAIM_PULL_SECONDS = 300
@@ -309,39 +311,74 @@ def _remove_docker_objects(ctx, grant):
 def _remove_images(ctx, grant, label):
     """Only references of the grant are removed: every tag in the grant's namespace `pg-<12>/` (its builds, commits
     and loaded archives), by tag and unforced, so an image goes with its last tag and stays while anything else names
-    it (a tag or a digest reference). Then each untagged image that carries the grant's label `progon.grant=<id>` is
-    removed by id, unforced, when an inspect right before shows no tag and no digest reference and no other owner:
-    the classic builder gives each build label a step of its own, in the order of their keys, so the steps of a
-    build from `LABEL progon.grant` up are the grant's alone, and the first of them carries no `progon.owner` yet
-    (the grant id is random and `progon.` labels are refused to a run, so the label names only the grant's own
-    images). Removing one makes the step under it dangling, so the listing is repeated until a pass removes
-    nothing; the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
-    Unforced, the daemon refuses while something uses the image or several references name it, but takes a single
-    reference along, so one added since the listing must stop the removal. A refusal is recorded as a diagnostics
-    event and does not fail the cleanup; it is tried again only when a cleanup of the grant runs again for another
-    reason."""
+    it (a tag or a digest reference). Then each untagged image of the grant that carries its label
+    `progon.grant=<id>` is removed by id, unforced, when an inspect right before shows no tag and no digest reference
+    and no other owner: the classic builder gives each build label a step of its own, in the order of their keys, so
+    the steps of a build from `LABEL progon.grant` up are the grant's alone, and the first of them carries no
+    `progon.owner` yet (the grant id is random and `progon.` labels are refused to a run, so the label names only the
+    grant's own images); the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
+
+    The grant's images are known by id from its preparation records (`_own_images`): no call goes over the daemon's
+    images, whose number is not the grant's (a daemon with thousands of images answers a filtered listing in tens
+    of seconds: it reads each image to filter). Only when a build of the grant left no record of its steps (a server
+    before it, or a walk the daemon did not answer) are they listed: the untagged images with the grant's label.
+
+    Removing one makes the step under it free, so a pass is repeated while it removes something, and an image the
+    daemon refused is tried again then. Unforced, the daemon refuses while something uses the image or several
+    references name it, but takes a single reference along, so one added since the inspect must stop the removal. An
+    image still refused at the end is recorded as a diagnostics event and does not fail the cleanup; it is tried
+    again only when a cleanup of the grant runs again for another reason."""
     for tag in ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*"):
         if not ctx.docker.untag_image(tag):
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
-    refused = set()
+    own = _own_images(ctx, grant)
+    done, refused = set(), {}
     while True:
         removed = False
-        for image_id in ctx.docker.list_dangling_images([label]):
-            if image_id in refused:
+        for image_id in own if own is not None else ctx.docker.list_dangling_images([label]):
+            if image_id in done:
                 continue
             info = ctx.docker.image_inspect(image_id)
             if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-                continue  # gone, or named meanwhile: not the grant's to remove
-            owner = ((info.get("Config") or {}).get("Labels") or {}).get(grants.LABEL_OWNER)
-            if owner is not None and owner != grant["owner"]:
+                done.add(image_id)  # gone, or named meanwhile: not the grant's to remove
+                continue
+            labels = (info.get("Config") or {}).get("Labels") or {}
+            owner = labels.get(grants.LABEL_OWNER)
+            if labels.get(grants.LABEL_GRANT) != grant["grant_id"] or owner not in (None, grant["owner"]):
+                done.add(image_id)
                 continue
             if ctx.docker.remove_image(image_id):
                 removed = True
+                done.add(image_id)
+                refused.pop(image_id, None)
             else:
-                refused.add(image_id)
-                grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+                refused[image_id] = True
         if not removed:
-            return
+            break
+    for image_id in refused:
+        grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+
+
+def _own_images(ctx, grant):
+    """Ids of the grant's images from its preparation records (protocol §5), newest job first and each build's from
+    the top down, so a step comes before the one under it: the images with its label that each build's walk met
+    (`grant_steps`), the result of a build or a commit, the images of a load. None when a build of the grant has no
+    `grant_steps`: its images are not known."""
+    ids = []
+    for job in sorted(preparation.grant_jobs(ctx.root, grant["grant_id"]), key=preparation.job_order, reverse=True):
+        kind = job.get("kind")
+        found = []
+        if kind in ("build", "commit"):
+            found.append(job.get("image_id"))
+        if kind == "build":
+            steps = job.get("grant_steps")
+            if not isinstance(steps, list):
+                return None
+            found.extend(steps)
+        if kind == "load":
+            found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
+        ids.extend(image_id for image_id in found if isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id))
+    return list(dict.fromkeys(ids))
 
 
 def _ours(grant, found):
