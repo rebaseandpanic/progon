@@ -3,7 +3,7 @@
 # Copies every input line to stdout unchanged (flushed per line) and keeps
 # counts.tsv / failures.tsv under P (with SUFFIX before ".tsv"). The suite is
 # the current file: `PROGON-FILE <path>` lines (written by the runner loop) for
-# unittest, the part before `::` for pytest. `PROGON-EXIT <code>` finishes a file.
+# unittest, the part before `::` for pytest (also run by pytest-xdist). `PROGON-EXIT <code>` finishes a file.
 
 function writecounts(    i, s) {
 	for (i = 1; i <= ns; i++) {
@@ -42,6 +42,7 @@ function pytest_tail(word, tail) {
 # test id, whose parameters may hold spaces, `::`, brackets and status words, so the status is the first status word
 # that the rest of the line can follow; failing that (-vv wraps a long reason) the first skip or xfail word that
 # opens a reason. Sets `name` and `result`; returns whether the line is a test's result.
+# Lines are pytest 9.2's (_pytest/terminal.py: pytest_runtest_logreport, _locationline, wrap_write).
 function pytest_result(rest,    off, at, len, word, wname, wword) {
 	off = 0
 	wword = ""
@@ -60,7 +61,9 @@ function pytest_result(rest,    off, at, len, word, wname, wword) {
 		}
 		off = at
 	}
-	if (wword == "")
+	# a line that ends with a space is a test's id alone (written when it starts, before its result); a wrapped
+	# reason does not end with one
+	if (wword == "" || rest ~ / $/)
 		return 0
 	name = wname
 	result = wword
@@ -125,19 +128,32 @@ BEGIN {
 	# pytest's sections after the tests (failures, warnings, the short summary) repeat test ids next to any text
 	if ($0 ~ /^=+ .+ =+$/ && index($0, " test session starts ") == 0)
 		summary = 1
-	if (!summary && (k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2))) {
-		s = substr($0, 1, k - 1)
-		suite(s)
-		# as pytest's JUnit report has them, and so the run's report: an xpass passed (a strict one is FAILED),
-		# an xfail skipped
-		if (result == "PASSED" || result == "XPASS")
-			pass[s]++
-		else if (result == "SKIPPED" || result == "XFAIL")
-			skip[s]++
-		else
-			failure(s, name)
-		writecounts()
-	}
+	if (summary)
+		next
+	if (match($0, /^\[gw[0-9]+\]( +(\[ *[0-9]+%\]|\[ *[0-9]+\/[0-9]+\]|[0-9.]+(us|ms|s)|[0-9]+m [0-9]+s|[0-9]+h [0-9]+m))? +(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) /)) {
+		# pytest-xdist: `[gwN][ <progress>] <WORD> <nodeid> `, the id after the status
+		result = substr($0, 1, RLENGTH - 1)
+		sub(/.* /, "", result)
+		line = substr($0, RLENGTH + 1)
+		sub(/ +$/, "", line)
+		if ((k = index(line, "::")) <= 1)
+			next
+		name = substr(line, k + 2)
+	} else if ((k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2)))
+		line = $0
+	else
+		next
+	s = substr(line, 1, k - 1)
+	suite(s)
+	# as pytest's JUnit report has them, and so the run's report: an xpass passed (a strict one is FAILED),
+	# an xfail skipped
+	if (result == "PASSED" || result == "XPASS")
+		pass[s]++
+	else if (result == "SKIPPED" || result == "XFAIL")
+		skip[s]++
+	else
+		failure(s, name)
+	writecounts()
 }
 
 END {

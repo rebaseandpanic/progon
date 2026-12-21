@@ -1,0 +1,124 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+created: 2/2 workers
+2 workers [17 items]
+
+scheduling tests via LoadScheduling
+
+pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
+pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
+[gw0] [  5%] PASSED pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
+pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
+[gw0] [ 11%] PASSED pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
+pt/test_ids.py::test_block[[Section]\nKey = 1] 
+[gw0] [ 17%] PASSED pt/test_ids.py::test_block[[Section]\nKey = 1] 
+pt/test_ids.py::test_block[[Section]\nOther = 2] 
+[gw1] [ 23%] FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
+pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
+[gw1] [ 29%] FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
+pt/test_ids.py::test_words[x FAILED y] 
+[gw1] [ 35%] PASSED pt/test_ids.py::test_words[x FAILED y] 
+pt/test_ids.py::test_words[a SKIPPED (b)] 
+[gw1] [ 41%] PASSED pt/test_ids.py::test_words[a SKIPPED (b)] 
+pt/test_ids.py::test_words[c XFAIL d ERROR] 
+[gw1] [ 47%] PASSED pt/test_ids.py::test_words[c XFAIL d ERROR] 
+pt/test_ids.py::test_says 
+[gw0] [ 52%] FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] 
+pt/test_ids.py::test_words[was PASSED before] 
+[gw1] [ 58%] FAILED pt/test_ids.py::test_says 
+pt/test_ids.py::test_marked[one two] 
+[gw0] [ 64%] FAILED pt/test_ids.py::test_words[was PASSED before] 
+[gw1] [ 70%] SKIPPED pt/test_ids.py::test_marked[one two] 
+pt/test_ids.py::test_marked[three four] 
+pt/test_ids.py::test_marked[five six] 
+[gw1] [ 76%] XPASS pt/test_ids.py::test_marked[five six] 
+pt/test_ids.py::test_long_reason[seven eight] 
+[gw1] [ 82%] SKIPPED pt/test_ids.py::test_long_reason[seven eight] 
+[gw0] [ 88%] XFAIL pt/test_ids.py::test_marked[three four] 
+pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw1] [ 94%] PASSED pt/test_ids.py::TestGroup::test_in_class[left right] 
+pt/test_ids.py::test_with_broken_fixture[a b] 
+[gw0] [100%] ERROR pt/test_ids.py::test_with_broken_fixture[a b] 
+
+==================================== ERRORS ====================================
+_______________ ERROR at setup of test_with_broken_fixture[a b] ________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def broken():
+>       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_ids.py:6: RuntimeError
+=================================== FAILURES ===================================
+________________________ test_ipv6[fe80::1 2001:db8::5] ________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+hosts = 'fe80::1 2001:db8::5'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+>       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in 'fe80::1'
+E         
+E         '::' is contained here:
+E           fe80::1
+E         ?     ++
+
+pt/test_ids.py:22: AssertionError
+___________________________ test_ipv6[::1 127.0.0.1] ___________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+hosts = '::1 127.0.0.1'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+>       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in '::1'
+E         
+E         '::' is contained here:
+E           ::1
+
+pt/test_ids.py:22: AssertionError
+_______________________ test_block[[Section]\nOther = 2] _______________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+block = '[Section]\nOther = 2'
+
+    @pytest.mark.parametrize("block", ["[Section]\nKey = 1", "[Section]\nOther = 2"])
+    def test_block(block):
+>       assert "Key" in block
+E       AssertionError: assert 'Key' in '[Section]\nOther = 2'
+
+pt/test_ids.py:28: AssertionError
+__________________________________ test_says ___________________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    def test_says():
+>       assert False, "PASSED"
+E       AssertionError: PASSED
+E       assert False
+
+pt/test_ids.py:39: AssertionError
+________________________ test_words[was PASSED before] _________________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+word = 'was PASSED before'
+
+    @pytest.mark.parametrize("word", ["was PASSED before", "x FAILED y", "a SKIPPED (b)", "c XFAIL d ERROR"])
+    def test_words(word):
+>       assert word != "was PASSED before"
+E       AssertionError: assert 'was PASSED before' != 'was PASSED before'
+
+pt/test_ids.py:34: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] - AssertionError: asser...
+FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] - AssertionError: assert '::'...
+FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] - AssertionError: ass...
+FAILED pt/test_ids.py::test_says - AssertionError: PASSED
+FAILED pt/test_ids.py::test_words[was PASSED before] - AssertionError: assert...
+ERROR pt/test_ids.py::test_with_broken_fixture[a b] - RuntimeError: the fixtu...
+==== 5 failed, 7 passed, 2 skipped, 1 xfailed, 1 xpassed, 1 error in 0.70s =====

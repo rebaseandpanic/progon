@@ -131,7 +131,8 @@ project of the solution from its `bin/` at test time (a fixture app, a plugin) n
 `prepare = ["dotnet build MyApp.sln -c Release"]` (the same configuration the tests look in); without it they fail
 with `DirectoryNotFoundException` for that `bin/` directory.
 
-Python (pytest; for plain unittest use `mode = "unittest-discover"` and drop `prepare`):
+Python (pytest; for plain unittest use `mode = "unittest-discover"` and drop `prepare`; the live progress also reads
+pytest-xdist's output, `args = ["-n", "auto"]`):
 
 ```toml
 schema = 1
