@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.30.0 - 2026-12-21
 
 - Added: `progon top` closes a VM's LOAD line with `disk refused <age> ago: <code> on <filesystem>` while its last refusal for disk (`status.disk_refusal` of a server that gives it) is younger than a day, and its `--json` document gives it as `vms[].disk_refusal`. (progon-355)
 
@@ -397,7 +397,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.18.0 - 2026-12-21
 
 - Fixed: release, expiry and gc remove every untagged step of the grant's builds that carries its label `progon.grant`, also the step `LABEL progon.grant` the classic builder makes before `progon.owner` (it was never matched, and an `image_setup` or broker build left one untagged image per run on the VM), repeating the listing until no step of the grant is left; the steps under it stay as the daemon's layer cache. (progon-355)
 - Fixed: the untagged steps a broker `docker build` or an `image_setup` build makes no longer stay on the VM for good: the root records the ones its builds made (`state/build-cache.json`), and removes them least recently used first, an image another image is built on, a container uses or someone named never: `gc` those unused for `build_cache_keep_seconds` (new `server.toml` key, default 604800, 7 days; its answer has `build_cache`), and a pull, build, commit, load or image step short of disk before anything else, with a grant event `build_cache_evicted`; later builds still reuse the steps meanwhile; `status` room counts the cache as an estimate, and an `acquire` that needs it gets it back first and is admitted only on the free space measured after that. Steps an earlier server left are not recorded and stay (`server/docs/install.md`). (progon-355)
