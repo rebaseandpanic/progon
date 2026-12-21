@@ -465,22 +465,20 @@ A server before the build cache (`server/docs/protocol.md` §2 "Build cache") le
 untagged images from broker builds and `image_setup` builds; the new server neither records nor removes them.
 
 - **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`): only
-  progon makes images with a `progon.` label, so this removes only progon's; it frees little, since such a step
-  holds no layer of its own. Run until it lists nothing (removing one can leave the next step of the same build):
+  progon makes images with a `progon.` label, so these are progon's; they free little, since such a step holds no
+  layer of its own. With every root of the daemon drained until empty (§7; a build that runs uses its last step),
+  remove those that nothing names, neither a tag nor a digest reference. Run it until it lists nothing (removing one
+  can leave the next step of the same build); Docker refuses an image a container uses or another image is built on:
 
   ```sh
-  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image rm --no-prune
+  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image inspect --format '{{if not .RepoDigests}}{{.Id}}{{end}}' | xargs -r docker image rm --no-prune
   ```
 
-- **The steps under it** (the layer cache, where the space is): they carry no label of progon, and a step a build of
-  progon reused from another user's build cannot be told from one progon's build made. Without `--no-prune` the same
-  command also has Docker delete the untagged parents of each step above: on a VM whose daemon serves only progon
-  that is progon's cache, and the next builds make it again where they need it. On a daemon shared with other users
-  it may take such a user's untagged images along: run it only after asking them.
-
-  ```sh
-  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image rm
-  ```
+- **The steps under it** (the layer cache, where the space is): they carry no label of progon, and nothing on the
+  daemon tells a step a progon build made from one another user's build made and progon's reused. progon cannot
+  identify them for removal: on a daemon shared with other users, leave them to the daemon's owner. On a daemon that
+  serves only progon they are all progon's cache, and the same command without `--no-prune` removes them too (Docker
+  then also deletes the untagged parents of each step above); later builds make again what they need.
 
 ### Rollback
 
