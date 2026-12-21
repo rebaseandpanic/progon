@@ -7,8 +7,8 @@ progon (pytest 9.2.0, python:latest): `pt -k no_such_test` (also with a warning 
 tests, `--no-such-flag`, and copies
 of the sample with a conftest.py that ends the run with exit 5 (pytest.exit before the tests, or in sessionfinish).
 `pytest-ids*/stream.log` are runs through progon (pytest 9.2.0, pytest-xdist 3.9.0, Python 3.12) of
-tests/samples/python-pytest-ids: `-v` with each console_output_style (progress, count, times, classic), `-vv`, and
-`-n 2`.
+tests/samples/python-pytest-ids: `-v` with each console_output_style (progress, count, times, classic), `-vv`,
+`-n 2` and `-n 2 -vv`.
 """
 
 import json
@@ -301,24 +301,30 @@ class PythonProgressTest(unittest.TestCase):
         self.assertEqual(failures, ["pt/test_sample.py\ttest_fails"])
 
     def test_pytest_ids_with_spaces_brackets_and_status_words(self):
-        # tests/samples/python-pytest-ids: one stream per console_output_style, and -vv, which wraps a long reason
+        # tests/samples/python-pytest-ids: one stream per console_output_style, and -vv, which wraps a long reason and
+        # shows ` <- pt/shared.py` after an inherited test; the sample's own `==== ... ====` header comes before the
+        # tests
         for name in ("pytest-ids", "pytest-ids-count", "pytest-ids-times", "pytest-ids-classic", "pytest-ids-vv"):
             with self.subTest(name):
                 counts, failures = self.run_filter(name)
-                # the run's report counts the same: 8 passed (an xpass among them), 6 failed, 3 skipped (an xfail)
-                self.assertEqual(counts, {"pt/test_ids.py": ("8", "6", "3", "0")})
+                # the run's report counts the same: 8 passed (an xpass among them), 8 failed (a test that passed and
+                # then failed in its teardown among them, once), 4 skipped (an xfail among them)
+                self.assertEqual(counts, {"pt/test_ids.py": ("8", "8", "4", "0")})
                 self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
                     "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_block[[Section]\\nOther = 2]",
-                    "test_words[was PASSED before]", "test_says", "test_with_broken_fixture[a b]")])
+                    "test_words[was PASSED before]", "test_says", "test_with_broken_fixture[a b]",
+                    "test_teardown_fails[c d]", "TestInherited::test_shared")])
 
     def test_pytest_xdist_stream(self):
-        # pytest-xdist writes the status before the id, in the order the workers finish
-        counts, failures = self.run_filter("pytest-ids-xdist")
-        self.assertEqual(counts, {"pt/test_ids.py": ("8", "6", "3", "0")})
-        self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
-            "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_block[[Section]\\nOther = 2]",
-            "test_says", "test_words[was PASSED before]", "test_with_broken_fixture[a b]")])
-
+        # pytest-xdist writes the status before the id, in the order the workers finish; -vv adds ` <- pt/shared.py`
+        for name in ("pytest-ids-xdist", "pytest-ids-xdist-vv"):
+            with self.subTest(name):
+                counts, failures = self.run_filter(name)
+                self.assertEqual(counts, {"pt/test_ids.py": ("8", "8", "4", "0")})
+                self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
+                    "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_says",
+                    "test_block[[Section]\\nOther = 2]", "test_words[was PASSED before]",
+                    "test_with_broken_fixture[a b]", "TestInherited::test_shared", "test_teardown_fails[c d]")])
 
 
 class DiffMessageTest(unittest.TestCase):

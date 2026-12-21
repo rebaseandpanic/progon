@@ -38,25 +38,42 @@ function pytest_tail(word, tail) {
 	return tail ~ /^( +(\[ *[0-9]+%\]|\[ *[0-9]+\/[0-9]+\]|[0-9.]+(us|ms|s)|[0-9]+m [0-9]+s|[0-9]+h [0-9]+m))? *$/
 }
 
+# The test id in `shown`, what pytest shows of a test: the id alone, or (-vv, a test defined in another file) the id
+# and ` <- <that file>`; "" when `shown` cannot be a whole id. An id holds a space or a status word only inside the
+# brackets of its parameters, so it has neither a space nor `[`, or it ends with `]`.
+function pytest_id(shown,    i) {
+	if (shown ~ /\]$/ || (index(shown, "[") == 0 && index(shown, " ") == 0))
+		return shown
+	if (index(shown, "[") == 0) {
+		i = index(shown, " ")
+		return substr(shown, i, 4) == " <- " ? substr(shown, 1, i - 1) : ""
+	}
+	# the last `] <- `, after which the file holds no `]`
+	if (match(shown, /.*\] <- /) && index(substr(shown, RLENGTH + 1), "]") == 0)
+		return substr(shown, 1, RLENGTH - 4)
+	return ""
+}
+
 # Reads `rest`, a pytest -v line after the first `::`: `<name> <WORD>[ (<reason>)][<progress>]`. The name is a
 # test id, whose parameters may hold spaces, `::`, brackets and status words, so the status is the first status word
-# that the rest of the line can follow; failing that (-vv wraps a long reason) the first skip or xfail word that
-# opens a reason. Sets `name` and `result`; returns whether the line is a test's result.
-# Lines are pytest 9.2's (_pytest/terminal.py: pytest_runtest_logreport, _locationline, wrap_write).
-function pytest_result(rest,    off, at, len, word, wname, wword) {
+# after a whole id (pytest_id) that the rest of the line can follow; failing that (-vv wraps a long reason) the first
+# skip or xfail word after a whole id that opens a reason. Sets `name` and `result`; returns whether the line is a
+# test's result. Lines are pytest 9.2's (_pytest/terminal.py: pytest_runtest_logreport, _locationline, wrap_write).
+function pytest_result(rest,    off, at, len, word, id, wname, wword) {
 	off = 0
 	wword = ""
 	while (match(substr(rest, off + 1), / (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)/)) {
 		at = off + RSTART
 		len = RLENGTH
 		word = substr(rest, at + 1, len - 1)
-		if (at > 1 && pytest_tail(word, substr(rest, at + len))) {
-			name = substr(rest, 1, at - 1)
+		id = at > 1 ? pytest_id(substr(rest, 1, at - 1)) : ""
+		if (id != "" && pytest_tail(word, substr(rest, at + len))) {
+			name = id
 			result = word
 			return 1
 		}
-		if (at > 1 && wword == "" && word ~ /^(SKIPPED|XFAIL|XPASS)$/ && substr(rest, at + len, 2) == " (") {
-			wname = substr(rest, 1, at - 1)
+		if (id != "" && wword == "" && word ~ /^(SKIPPED|XFAIL|XPASS)$/ && substr(rest, at + len, 2) == " (") {
+			wname = id
 			wword = word
 		}
 		off = at
@@ -125,8 +142,8 @@ BEGIN {
 		opened = 1
 		opened_name = substr($0, 1, RLENGTH - 5)
 	}
-	# pytest's sections after the tests (failures, warnings, the short summary) repeat test ids next to any text
-	if ($0 ~ /^=+ .+ =+$/ && index($0, " test session starts ") == 0)
+	# pytest's sections after the tests repeat test ids next to any text (_pytest/terminal.py, runner.py)
+	if ($0 ~ /^=+ (ERRORS|FAILURES|XFAILURES|PASSES|XPASSES|warnings summary( \(final\))?|short test summary info|slowest( [0-9]+)? durations) =+$/)
 		summary = 1
 	if (summary)
 		next
@@ -138,7 +155,9 @@ BEGIN {
 		sub(/ +$/, "", line)
 		if ((k = index(line, "::")) <= 1)
 			next
-		name = substr(line, k + 2)
+		name = pytest_id(substr(line, k + 2))
+		if (name == "")
+			name = substr(line, k + 2)
 	} else if ((k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2)))
 		line = $0
 	else
@@ -146,13 +165,20 @@ BEGIN {
 	s = substr(line, 1, k - 1)
 	suite(s)
 	# as pytest's JUnit report has them, and so the run's report: an xpass passed (a strict one is FAILED),
-	# an xfail skipped
-	if (result == "PASSED" || result == "XPASS")
+	# an xfail skipped; a test that passed and then errs in its teardown is one test that failed (junitxml.py)
+	key = s SUBSEP name
+	if (result == "PASSED" || result == "XPASS") {
 		pass[s]++
-	else if (result == "SKIPPED" || result == "XFAIL")
+		passed[key] = 1
+	} else if (result == "SKIPPED" || result == "XFAIL")
 		skip[s]++
-	else
+	else {
+		if (result == "ERROR" && key in passed) {
+			pass[s]--
+			delete passed[key]
+		}
 		failure(s, name)
+	}
 	writecounts()
 }
 

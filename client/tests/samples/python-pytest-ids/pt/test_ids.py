@@ -1,4 +1,5 @@
 import pytest
+from shared import Shared
 
 
 @pytest.fixture
@@ -43,6 +44,7 @@ def test_says():
     pytest.param("one two", marks=pytest.mark.skip(reason="skip: the upstream FAILED")),
     pytest.param("three four", marks=pytest.mark.xfail(reason="known PASSED bug")),
     pytest.param("five six", marks=pytest.mark.xfail(reason="fixed already")),
+    pytest.param("e XPASS (f)", marks=pytest.mark.skip(reason="not today")),
 ])
 def test_marked(value):
     assert value == "five six"
@@ -57,6 +59,23 @@ def test_with_broken_fixture(value, broken):
 @pytest.mark.skip(reason="a reason long enough that pytest -vv wraps it onto the next line, after the status word")
 @pytest.mark.parametrize("value", ["seven eight"])
 def test_long_reason(value):
+    pass
+
+
+@pytest.fixture
+def breaks_on_teardown():
+    yield
+    raise RuntimeError("the fixture cannot stop")
+
+
+# The test passes, then its fixture fails: pytest shows PASSED and then ERROR for it.
+@pytest.mark.parametrize("value", ["c d"])
+def test_teardown_fails(value, breaks_on_teardown):
+    pass
+
+
+# Defined in another file: with -vv pytest shows ` <- pt/shared.py` after its id.
+class TestInherited(Shared):
     pass
 
 

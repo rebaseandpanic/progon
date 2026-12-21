@@ -1,9 +1,10 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+==== the sample's own header ====
 rootdir: /work/repo
 plugins: xdist-3.9.0
 created: 2/2 workers
-2 workers [17 items]
+2 workers [20 items]
 
 scheduling tests via LoadScheduling
 
@@ -11,36 +12,43 @@ pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5]
 pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
 [gw0] [  5%] PASSED pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
 pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
-[gw0] [ 11%] PASSED pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
+[gw0] [ 10%] PASSED pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
 pt/test_ids.py::test_block[[Section]\nKey = 1] 
-[gw0] [ 17%] PASSED pt/test_ids.py::test_block[[Section]\nKey = 1] 
+[gw0] [ 15%] PASSED pt/test_ids.py::test_block[[Section]\nKey = 1] 
 pt/test_ids.py::test_block[[Section]\nOther = 2] 
-[gw1] [ 23%] FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
+[gw1] [ 20%] FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
 pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
-[gw1] [ 29%] FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
+[gw1] [ 25%] FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
 pt/test_ids.py::test_words[x FAILED y] 
-[gw1] [ 35%] PASSED pt/test_ids.py::test_words[x FAILED y] 
+[gw1] [ 30%] PASSED pt/test_ids.py::test_words[x FAILED y] 
 pt/test_ids.py::test_words[a SKIPPED (b)] 
-[gw1] [ 41%] PASSED pt/test_ids.py::test_words[a SKIPPED (b)] 
+[gw1] [ 35%] PASSED pt/test_ids.py::test_words[a SKIPPED (b)] 
 pt/test_ids.py::test_words[c XFAIL d ERROR] 
-[gw1] [ 47%] PASSED pt/test_ids.py::test_words[c XFAIL d ERROR] 
+[gw1] [ 40%] PASSED pt/test_ids.py::test_words[c XFAIL d ERROR] 
 pt/test_ids.py::test_says 
-[gw0] [ 52%] FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] 
-pt/test_ids.py::test_words[was PASSED before] 
-[gw1] [ 58%] FAILED pt/test_ids.py::test_says 
+[gw1] [ 45%] FAILED pt/test_ids.py::test_says 
 pt/test_ids.py::test_marked[one two] 
-[gw0] [ 64%] FAILED pt/test_ids.py::test_words[was PASSED before] 
-[gw1] [ 70%] SKIPPED pt/test_ids.py::test_marked[one two] 
+[gw0] [ 50%] FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] 
+[gw1] [ 55%] SKIPPED pt/test_ids.py::test_marked[one two] 
+pt/test_ids.py::test_words[was PASSED before] 
 pt/test_ids.py::test_marked[three four] 
+[gw0] [ 60%] FAILED pt/test_ids.py::test_words[was PASSED before] 
+[gw1] [ 65%] XFAIL pt/test_ids.py::test_marked[three four] 
 pt/test_ids.py::test_marked[five six] 
-[gw1] [ 76%] XPASS pt/test_ids.py::test_marked[five six] 
-pt/test_ids.py::test_long_reason[seven eight] 
-[gw1] [ 82%] SKIPPED pt/test_ids.py::test_long_reason[seven eight] 
-[gw0] [ 88%] XFAIL pt/test_ids.py::test_marked[three four] 
-pt/test_ids.py::TestGroup::test_in_class[left right] 
-[gw1] [ 94%] PASSED pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw0] [ 70%] XPASS pt/test_ids.py::test_marked[five six] 
+pt/test_ids.py::test_marked[e XPASS (f)] 
+[gw1] [ 75%] SKIPPED pt/test_ids.py::test_marked[e XPASS (f)] 
 pt/test_ids.py::test_with_broken_fixture[a b] 
-[gw0] [100%] ERROR pt/test_ids.py::test_with_broken_fixture[a b] 
+pt/test_ids.py::test_long_reason[seven eight] 
+[gw1] [ 80%] SKIPPED pt/test_ids.py::test_long_reason[seven eight] 
+pt/test_ids.py::TestInherited::test_shared 
+[gw0] [ 85%] ERROR pt/test_ids.py::test_with_broken_fixture[a b] 
+pt/test_ids.py::test_teardown_fails[c d] 
+[gw1] [ 90%] FAILED pt/test_ids.py::TestInherited::test_shared 
+[gw0] [ 95%] PASSED pt/test_ids.py::test_teardown_fails[c d] 
+pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw1] [100%] PASSED pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw0] [100%] ERROR pt/test_ids.py::test_teardown_fails[c d] 
 
 ==================================== ERRORS ====================================
 _______________ ERROR at setup of test_with_broken_fixture[a b] ________________
@@ -51,7 +59,17 @@ _______________ ERROR at setup of test_with_broken_fixture[a b] ________________
 >       raise RuntimeError("the fixture cannot start")
 E       RuntimeError: the fixture cannot start
 
-pt/test_ids.py:6: RuntimeError
+pt/test_ids.py:7: RuntimeError
+________________ ERROR at teardown of test_teardown_fails[c d] _________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_on_teardown():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_ids.py:68: RuntimeError
 =================================== FAILURES ===================================
 ________________________ test_ipv6[fe80::1 2001:db8::5] ________________________
 [gw1] linux -- Python 3.12.16 /usr/local/bin/python3
@@ -67,7 +85,7 @@ E         '::' is contained here:
 E           fe80::1
 E         ?     ++
 
-pt/test_ids.py:22: AssertionError
+pt/test_ids.py:23: AssertionError
 ___________________________ test_ipv6[::1 127.0.0.1] ___________________________
 [gw1] linux -- Python 3.12.16 /usr/local/bin/python3
 
@@ -81,7 +99,16 @@ E
 E         '::' is contained here:
 E           ::1
 
-pt/test_ids.py:22: AssertionError
+pt/test_ids.py:23: AssertionError
+__________________________________ test_says ___________________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    def test_says():
+>       assert False, "PASSED"
+E       AssertionError: PASSED
+E       assert False
+
+pt/test_ids.py:40: AssertionError
 _______________________ test_block[[Section]\nOther = 2] _______________________
 [gw0] linux -- Python 3.12.16 /usr/local/bin/python3
 
@@ -92,16 +119,7 @@ block = '[Section]\nOther = 2'
 >       assert "Key" in block
 E       AssertionError: assert 'Key' in '[Section]\nOther = 2'
 
-pt/test_ids.py:28: AssertionError
-__________________________________ test_says ___________________________________
-[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
-
-    def test_says():
->       assert False, "PASSED"
-E       AssertionError: PASSED
-E       assert False
-
-pt/test_ids.py:39: AssertionError
+pt/test_ids.py:29: AssertionError
 ________________________ test_words[was PASSED before] _________________________
 [gw0] linux -- Python 3.12.16 /usr/local/bin/python3
 
@@ -112,13 +130,26 @@ word = 'was PASSED before'
 >       assert word != "was PASSED before"
 E       AssertionError: assert 'was PASSED before' != 'was PASSED before'
 
-pt/test_ids.py:34: AssertionError
+pt/test_ids.py:35: AssertionError
+__________________________ TestInherited.test_shared ___________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+self = <test_ids.TestInherited object at 0x7fe844e7c8c0>
+
+    def test_shared(self):
+>       assert False, "from the shared class"
+               ^^^^^
+E       AssertionError: from the shared class
+
+pt/shared.py:3: AssertionError
 -------------- generated xml file: /work/results/python/junit.xml --------------
 =========================== short test summary info ============================
 FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] - AssertionError: asser...
 FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] - AssertionError: assert '::'...
-FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] - AssertionError: ass...
 FAILED pt/test_ids.py::test_says - AssertionError: PASSED
+FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] - AssertionError: ass...
 FAILED pt/test_ids.py::test_words[was PASSED before] - AssertionError: assert...
+FAILED pt/test_ids.py::TestInherited::test_shared - AssertionError: from the ...
 ERROR pt/test_ids.py::test_with_broken_fixture[a b] - RuntimeError: the fixtu...
-==== 5 failed, 7 passed, 2 skipped, 1 xfailed, 1 xpassed, 1 error in 0.70s =====
+ERROR pt/test_ids.py::test_teardown_fails[c d] - RuntimeError: the fixture ca...
+==== 6 failed, 8 passed, 3 skipped, 1 xfailed, 1 xpassed, 2 errors in 0.47s ====

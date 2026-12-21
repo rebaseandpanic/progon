@@ -1,26 +1,31 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+==== the sample's own header ====
 rootdir: /work/repo
 plugins: xdist-3.9.0
-collecting ... collected 17 items
+collecting ... collected 20 items
 
-pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] PASSED 187.2us
-pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] PASSED                155.3us
-pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] FAILED                   333.4us
-pt/test_ids.py::test_ipv6[::1 127.0.0.1] FAILED                         300.3us
-pt/test_ids.py::test_block[[Section]\nKey = 1] PASSED                   180.9us
-pt/test_ids.py::test_block[[Section]\nOther = 2] FAILED                 208.4us
-pt/test_ids.py::test_words[was PASSED before] FAILED                    191.9us
-pt/test_ids.py::test_words[x FAILED y] PASSED                           117.2us
-pt/test_ids.py::test_words[a SKIPPED (b)] PASSED                        127.9us
-pt/test_ids.py::test_words[c XFAIL d ERROR] PASSED                      136.2us
-pt/test_ids.py::test_says FAILED                                        116.1us
-pt/test_ids.py::test_marked[one two] SKIPPED (skip: the upstream FAILED) 66.68us
-pt/test_ids.py::test_marked[three four] XFAIL (known PASSED bug)        252.8us
-pt/test_ids.py::test_marked[five six] XPASS (fixed already)             120.9us
-pt/test_ids.py::test_with_broken_fixture[a b] ERROR                     116.2us
-pt/test_ids.py::test_long_reason[seven eight] SKIPPED (a reason long...) 47.90us
-pt/test_ids.py::TestGroup::test_in_class[left right] PASSED             147.0us
+pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] PASSED 189.7us
+pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] PASSED                194.1us
+pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] FAILED                   282.5us
+pt/test_ids.py::test_ipv6[::1 127.0.0.1] FAILED                         270.6us
+pt/test_ids.py::test_block[[Section]\nKey = 1] PASSED                   135.8us
+pt/test_ids.py::test_block[[Section]\nOther = 2] FAILED                 210.2us
+pt/test_ids.py::test_words[was PASSED before] FAILED                    187.7us
+pt/test_ids.py::test_words[x FAILED y] PASSED                           158.3us
+pt/test_ids.py::test_words[a SKIPPED (b)] PASSED                        125.0us
+pt/test_ids.py::test_words[c XFAIL d ERROR] PASSED                      128.5us
+pt/test_ids.py::test_says FAILED                                        114.5us
+pt/test_ids.py::test_marked[one two] SKIPPED (skip: the upstream FAILED) 40.00us
+pt/test_ids.py::test_marked[three four] XFAIL (known PASSED bug)        202.4us
+pt/test_ids.py::test_marked[five six] XPASS (fixed already)             115.3us
+pt/test_ids.py::test_marked[e XPASS (f)] SKIPPED (not today)            34.74us
+pt/test_ids.py::test_with_broken_fixture[a b] ERROR                     103.7us
+pt/test_ids.py::test_long_reason[seven eight] SKIPPED (a reason long...) 34.29us
+pt/test_ids.py::test_teardown_fails[c d] PASSED                         123.7us
+pt/test_ids.py::test_teardown_fails[c d] ERROR                          0.000us
+pt/test_ids.py::TestInherited::test_shared FAILED                       83.24us
+pt/test_ids.py::TestGroup::test_in_class[left right] PASSED             132.4us
 
 ==================================== ERRORS ====================================
 _______________ ERROR at setup of test_with_broken_fixture[a b] ________________
@@ -30,7 +35,16 @@ _______________ ERROR at setup of test_with_broken_fixture[a b] ________________
 >       raise RuntimeError("the fixture cannot start")
 E       RuntimeError: the fixture cannot start
 
-pt/test_ids.py:6: RuntimeError
+pt/test_ids.py:7: RuntimeError
+________________ ERROR at teardown of test_teardown_fails[c d] _________________
+
+    @pytest.fixture
+    def breaks_on_teardown():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_ids.py:68: RuntimeError
 =================================== FAILURES ===================================
 ________________________ test_ipv6[fe80::1 2001:db8::5] ________________________
 
@@ -45,7 +59,7 @@ E         '::' is contained here:
 E           fe80::1
 E         ?     ++
 
-pt/test_ids.py:22: AssertionError
+pt/test_ids.py:23: AssertionError
 ___________________________ test_ipv6[::1 127.0.0.1] ___________________________
 
 hosts = '::1 127.0.0.1'
@@ -58,7 +72,7 @@ E
 E         '::' is contained here:
 E           ::1
 
-pt/test_ids.py:22: AssertionError
+pt/test_ids.py:23: AssertionError
 _______________________ test_block[[Section]\nOther = 2] _______________________
 
 block = '[Section]\nOther = 2'
@@ -68,7 +82,7 @@ block = '[Section]\nOther = 2'
 >       assert "Key" in block
 E       AssertionError: assert 'Key' in '[Section]\nOther = 2'
 
-pt/test_ids.py:28: AssertionError
+pt/test_ids.py:29: AssertionError
 ________________________ test_words[was PASSED before] _________________________
 
 word = 'was PASSED before'
@@ -78,7 +92,7 @@ word = 'was PASSED before'
 >       assert word != "was PASSED before"
 E       AssertionError: assert 'was PASSED before' != 'was PASSED before'
 
-pt/test_ids.py:34: AssertionError
+pt/test_ids.py:35: AssertionError
 __________________________________ test_says ___________________________________
 
     def test_says():
@@ -86,7 +100,17 @@ __________________________________ test_says ___________________________________
 E       AssertionError: PASSED
 E       assert False
 
-pt/test_ids.py:39: AssertionError
+pt/test_ids.py:40: AssertionError
+__________________________ TestInherited.test_shared ___________________________
+
+self = <test_ids.TestInherited object at 0x7f9f20a0cb00>
+
+    def test_shared(self):
+>       assert False, "from the shared class"
+               ^^^^^
+E       AssertionError: from the shared class
+
+pt/shared.py:3: AssertionError
 -------------- generated xml file: /work/results/python/junit.xml --------------
 =========================== short test summary info ============================
 FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] - AssertionError: asser...
@@ -94,5 +118,7 @@ FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] - AssertionError: assert '::'...
 FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] - AssertionError: ass...
 FAILED pt/test_ids.py::test_words[was PASSED before] - AssertionError: assert...
 FAILED pt/test_ids.py::test_says - AssertionError: PASSED
+FAILED pt/test_ids.py::TestInherited::test_shared - AssertionError: from the ...
 ERROR pt/test_ids.py::test_with_broken_fixture[a b] - RuntimeError: the fixtu...
-==== 5 failed, 7 passed, 2 skipped, 1 xfailed, 1 xpassed, 1 error in 0.04s =====
+ERROR pt/test_ids.py::test_teardown_fails[c d] - RuntimeError: the fixture ca...
+==== 6 failed, 8 passed, 3 skipped, 1 xfailed, 1 xpassed, 2 errors in 0.04s ====
