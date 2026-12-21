@@ -11,6 +11,7 @@ import gzip
 import io
 import json
 import os
+import shutil
 import signal
 import stat
 import tarfile
@@ -1250,6 +1251,124 @@ class UploadedTest(SourceOpsCase):
         diagnostics = self.site.ok(self.site.call("diagnostics", *self.site.cred(self.grant)))
         self.assertEqual(diagnostics["uploaded"]["via"], "source_store")
         self.assertEqual(published_tree(self.repo()), published(entries))
+
+
+class _Lost(BaseException):
+    """The server process lost at this point: nothing of it catches this, and its record is not written."""
+
+
+class ReplacementTest(SourceOpsCase):
+    """Sources that replace a published repo/: a failure after the rename, and a process lost between the renames or
+    before the record, never leave the record naming a tree that is not on the disk (protocol §3 `upload`)."""
+
+    A = [("a.txt", "file", b"tree A\n")]
+    B = [("b.txt", "file", b"tree B\n")]
+
+    def setUp(self):
+        super().setUp()
+        self.send(self.A)  # A published through the store: a repeat ask of A is answered `published`
+
+    def leftovers(self):
+        directory = store.uploads_dir(self.site.root, self.grant["grant_id"])
+        return sorted(name for name in os.listdir(directory) if name.startswith(".repo-"))
+
+    def assert_a_published(self):
+        """A repeat ask of A is `published`, and repo/ is A then; no tree is left aside."""
+        self.assertEqual(self.asked(self.A)["action"], "published")
+        self.assertEqual(published_tree(self.repo()), published(self.A))
+        self.assertEqual(self.leftovers(), [])
+
+    def run_dirs_failing(self, error):
+        real = runs.ensure_run_dirs
+        fired = []
+
+        def ensure(ctx, workdir, *arguments):
+            if not fired:
+                fired.append(True)
+                raise error
+            return real(ctx, workdir, *arguments)
+        return mock.patch.object(runs, "ensure_run_dirs", ensure), fired
+
+    def lost_on_second_rename(self):
+        real = os.rename
+
+        def rename(source, target, *arguments, **keywords):
+            if os.fspath(target).endswith("/repo") and "/.repo-old-" not in os.fspath(source):
+                raise _Lost()
+            return real(source, target, *arguments, **keywords)
+        return mock.patch.object(os, "rename", rename)
+
+    def test_a_failure_after_the_rename_puts_the_previous_tree_back(self):
+        for where in ("the run directories", "the record"):
+            with self.subTest(where):
+                self.setUp()
+                if where == "the run directories":
+                    patch, fired = self.run_dirs_failing(OSError(errno.EIO, "injected"))
+                else:
+                    real, fired = store.write_grant, []
+
+                    def write(root, grant):
+                        if (grant.get("uploaded") or {}).get("via") == "archive" and not fired:
+                            fired.append(True)
+                            raise OSError(errno.EIO, "injected")
+                        return real(root, grant)
+                    patch = mock.patch.object(store, "write_grant", write)
+                with patch:
+                    code, document, _ = self.upload_tree(self.B)
+                self.assertEqual((fired, code != 0), ([True], True), document)
+                self.assertEqual(self.record()["uploaded"]["via"], "source_store")
+                self.assert_a_published()
+
+    def test_a_process_lost_between_the_renames_is_settled_by_the_next_command(self):
+        for command in ("source-ask", "upload", "start"):
+            with self.subTest(command):
+                self.setUp()
+                with self.lost_on_second_rename(), self.assertRaises(_Lost):
+                    self.upload_tree(self.B)
+                self.assertFalse(os.path.lexists(self.repo()))  # the previous tree is aside, repo/ is not there
+                if command == "upload":
+                    code, _, _ = self.site.call("upload", *self.site.cred(self.grant), stdin=b"not an archive")
+                    self.assertNotEqual(code, 0)
+                elif command == "start":
+                    self.site.ok(self.site.start(self.grant))
+                    self.assertEqual(published_tree(self.repo()), published(self.A))  # not an empty repo/
+                    continue
+                self.assert_a_published()
+
+    def test_a_process_lost_after_the_rename_puts_the_previous_tree_back(self):
+        patch, fired = self.run_dirs_failing(_Lost())
+        with patch, mock.patch.object(repotree, "_put_back", side_effect=_Lost()), self.assertRaises(_Lost):
+            self.upload_tree(self.B)
+        self.assertEqual((fired, published_tree(self.repo())), ([True], published(self.B)))
+        self.assertEqual(self.record()["uploaded"]["via"], "source_store")  # the record still names A
+        self.assert_a_published()
+
+    def test_a_previous_tree_that_is_gone_drops_the_upload(self):
+        with self.lost_on_second_rename(), self.assertRaises(_Lost):
+            self.upload_tree(self.B)
+        for name in self.leftovers():
+            shutil.rmtree(store.uploads_dir(self.site.root, self.grant["grant_id"]) / name)
+        answer = self.asked(self.A)
+        self.assertNotEqual(answer["action"], "published")
+        record = self.record()
+        self.assertNotEqual((record.get("source_op") or {}).get("state"), "published")
+
+    def test_a_store_publication_whose_record_was_not_written_is_still_recorded_over_a_previous_tree(self):
+        answer = self.asked(self.B)
+        real, fired = store.write_grant, []
+
+        def write(root, grant):
+            if (grant.get("source_op") or {}).get("state") == "published" and not fired:
+                fired.append(True)
+                raise OSError(errno.EIO, "injected")
+            return real(root, grant)
+        with mock.patch.object(store, "write_grant", write):
+            code, _, _ = self.put(answer["op"], [payloads(self.B)[digest] for digest in answer.get("need", [])])
+        self.assertEqual((fired, code != 0), ([True], True))
+        self.assertEqual(self.asked(self.B)["action"], "published")  # its intent recorded before the rename
+        self.assertEqual(published_tree(self.repo()), published(self.B))
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.asked(self.A)["action"], "none")
 
 
 class ContainerTest(SourceOpsCase):

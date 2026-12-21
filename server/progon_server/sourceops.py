@@ -733,8 +733,10 @@ class Fill:
 # ---- the operation's end and its publication's recovery --------------------------------------------------------------
 
 def recover(ctx, grant):
-    """Under the grant lock: an operation whose publication was begun is `published` when `repo/` is the tree it
+    """Under the grant lock: a replacement of `repo/` that did not reach the record is settled first
+    (repotree.reconcile); then an operation whose publication was begun is `published` when `repo/` is the tree it
     renamed (its inode), with the upload recorded; else `cancelled`."""
+    repotree.reconcile(ctx, grant)
     current = grant.get("source_op")
     if not isinstance(current, dict) or current.get("state") != PUBLISHING:
         return

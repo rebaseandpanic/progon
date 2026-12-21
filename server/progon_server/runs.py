@@ -159,6 +159,7 @@ def upload(ctx, gid, token, stream):
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         _require_open(ctx, grant)
+        repotree.reconcile(ctx, grant)  # a replacement of repo/ that did not reach the record: settled first
         # With the source store there, or an operation of the grant's: the previous operation is ended first, so it
         # neither writes nor publishes any more and what it held is free before the archive is written.
         # (a root with the store turned off never looks at it: an operation it began is in the grant's record)

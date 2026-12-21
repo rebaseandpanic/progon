@@ -6,8 +6,16 @@ count of members, the disk budget, links that stay inside the tree, the modes th
 the same members in memory, with the same errors, and writes nothing (a manifest before its contents are sent).
 `publish` puts the finished tree in place of repo/ under the grant lock and records the upload. With a room
 (sourceroom.Room), every step that needs bytes or inodes evicts and goes on when the disk is full.
+
+A tree that replaces a published repo/ is a replacement, `repo_replacing` of the grant record: {old, old_ino, new_ino},
+where the previous tree goes (`state/uploads/<gid>/.repo-old-<12 hex>`), its inode and that of the new tree. It is
+written before the first rename and leaves the record in the same write as the upload: a record that still holds it
+names an upload that was not recorded, so what it says of the sources may not be what repo/ is. The grant's next
+command that takes its lock settles it first (`reconcile`): the previous tree back as repo/, or, when it is gone,
+the record's upload dropped. The previous tree is removed only once the record without the replacement is written.
 """
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -21,6 +29,8 @@ from .sourceroom import BLOCK, blocks, with_room
 
 MAX_ARCHIVE_MEMBERS = 500_000
 MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)
+REPLACING = "repo_replacing"  # the grant record's replacement of a published repo/
+OLD_PREFIX, NEW_PREFIX = ".repo-old-", ".repo-new-"  # the previous tree and a new one put aside, in `uploads`
 
 
 def relative_path(text):
@@ -187,15 +197,18 @@ def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, befo
     mount; protocol §6, binds). `grant` is the caller's snapshot, its workdir checked (runs.workdir_path);
     `counters` is (files, bytes); `via` and the fields of `extra`, when given, are recorded with the upload.
     `before(grant)` is called under the lock before the rename, `after(grant)` once the upload is recorded, before
-    the grant is stored. `staging` and the tree it replaced are removed in any case. Returns the answer of
-    `upload`."""
+    the grant is stored. A failure after the rename puts the previous tree back; when that cannot be done, or the
+    record cannot be written, the replacement stays in the record for `reconcile`. `staging` is removed in any case,
+    the previous tree once the upload is recorded. Returns the answer of `upload`."""
     from . import runs  # runs imports this module
     gid = grant["grant_id"]
     workdir = Path(grant["workdir"])
     files, size = counters
-    old = None
+    old = aside = None
+    recorded = False
     try:
         with grants.locked_grant(ctx, gid) as current:
+            reconcile(ctx, current)
             grants.require_state(current, "offered")
             runs._require_open(ctx, current)
             if current.get("run_container"):
@@ -203,34 +216,49 @@ def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, befo
                                   {"grant_id": gid, "state": current["state"]})
             if before is not None:
                 before(current)
-            old = _publish_repo(ctx, gid, workdir, staging, runs._modes(ctx)[0], room)
-            with_room(room, lambda: runs.ensure_run_dirs(ctx, workdir))
-            grants.refresh_activation(ctx, current)
-            uploaded = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
-            if via is not None:
-                uploaded["via"] = via
-            uploaded.update(extra or {})
-            current["uploaded"] = uploaded
-            if after is not None:
-                after(current)
-            grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
+            old = _publish_repo(ctx, current, workdir, staging, runs._modes(ctx)[0], room)
+            try:
+                with_room(room, lambda: runs.ensure_run_dirs(ctx, workdir))
+                grants.refresh_activation(ctx, current)
+                uploaded = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
+                if via is not None:
+                    uploaded["via"] = via
+                uploaded.update(extra or {})
+                current["uploaded"] = uploaded
+                if after is not None:
+                    after(current)
+                grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
+                current.pop(REPLACING, None)  # recorded with the upload, in the write as the lock is left
+            except BaseException:
+                if old is not None:
+                    aside, restored = _put_back(ctx, gid, workdir, old)
+                    if restored:
+                        old = None  # repo/ again; the record on disk still holds the replacement: reconcile drops it
+                raise
+        recorded = True
     finally:
         tree.remove(staging)  # gone after a publication; the unpublished tree after a refusal
-        if old is not None:
+        if aside is not None:
+            tree.remove(aside)
+        if old is not None and recorded:
             tree.remove(old)
     return {"files": files, "bytes": size}
 
 
-def _publish_repo(ctx, gid, workdir, staging, directory_mode, room=None):
-    """Make `staging` the workdir's repo/; returns the previous tree's new path (moved into `uploads`, to remove)
-    or None. When `staging` cannot take its place, the previous tree is put back before the error is raised. The
-    caller holds the grant lock. With `room`, a rename the disk is too full for evicts and is done again."""
+def _publish_repo(ctx, grant, workdir, staging, directory_mode, room=None):
+    """Make `staging` the workdir's repo/; returns the previous tree's new path (moved into `uploads`) or None. A
+    previous tree is a replacement: written to the grant record (REPLACING) before it moves. When `staging` cannot
+    take its place, the previous tree is put back before the error is raised. The caller holds the grant lock. With
+    `room`, a rename the disk is too full for evicts and is done again."""
     os.chmod(staging, directory_mode)  # before the rename: a published repo/ never has the staging mode
     repo = workdir / "repo"
     old = None
     try:
         if repo.is_symlink() or repo.exists():
-            old = uploads(ctx, gid) / (".repo-old-" + secrets.token_hex(6))
+            old = uploads(ctx, grant["grant_id"]) / (OLD_PREFIX + secrets.token_hex(6))
+            grant[REPLACING] = {"old": str(old), "old_ino": os.lstat(repo).st_ino,
+                                "new_ino": os.lstat(staging).st_ino}
+            store.write_grant(ctx.root, grant)
             with_room(room, lambda: os.rename(repo, old))
         try:
             with_room(room, lambda: os.rename(staging, repo))
@@ -244,6 +272,88 @@ def _publish_repo(ctx, gid, workdir, staging, directory_mode, room=None):
                               {"path": str(store.state_dir(ctx.root))})
         raise
     return old
+
+
+def _put_back(ctx, gid, workdir, old):
+    """After a failure that followed the rename: the new tree moves aside into `uploads` and the previous one, `old`,
+    is repo/ again. Returns (the new tree's path aside, to remove, or None; whether `old` is repo/ again). What did
+    not move stays for `reconcile`, which the replacement in the record calls for."""
+    repo = workdir / "repo"
+    aside = store.uploads_dir(ctx.root, gid) / (NEW_PREFIX + secrets.token_hex(6))
+    try:
+        os.rename(repo, aside)
+    except OSError:
+        return None, False
+    try:
+        os.rename(old, repo)
+    except OSError:
+        return aside, False
+    return aside, True
+
+
+def reconcile(ctx, grant):
+    """Under the grant lock, before anything reads what the record says of the sources: a replacement of repo/ the
+    record still holds (REPLACING) did not reach its record, so the previous tree is put back as repo/ while it is in
+    `uploads` (a new tree in its place moves aside and is removed); when it is gone, the record's upload is dropped
+    (`uploaded` null, an operation of the source store that published or was publishing cancelled), so nothing
+    answers for sources that are not on the disk. Unless the previous tree is repo/ still (the replacement never
+    moved it), or the new tree in its place is the publication of the source store's operation, which recorded its
+    intent before the rename (`publishing`, the tree's inode): `sourceops.recover` records that one, and the previous
+    tree is removed. The record is written at once without the replacement."""
+    replacing = grant.get(REPLACING)
+    if replacing is None:
+        return
+    from . import sourceops  # sourceops imports this module
+    gid = grant["grant_id"]
+    repo = Path(grant["workdir"]) / "repo"
+    directory = store.uploads_dir(ctx.root, gid)
+    old = Path(replacing["old"]) if isinstance(replacing, dict) and isinstance(replacing.get("old"), str) else None
+    old_ino, new_ino = (replacing.get("old_ino"), replacing.get("new_ino")) if isinstance(replacing, dict) \
+        else (None, None)
+    if old is not None and (old.parent != directory or not old.name.startswith(OLD_PREFIX)):
+        old = None  # not a path this server gives the previous tree
+    found, before = _lstat(old), _lstat(repo)
+    current = grant.get("source_op")
+    aside = None
+    if before is not None and before.st_ino == old_ino and found is None:
+        pass  # the previous tree never moved: repo/ is what the record says
+    elif before is not None and before.st_ino == new_ino and isinstance(current, dict) \
+            and current.get("state") == sourceops.PUBLISHING and current.get("staging_ino") == before.st_ino:
+        aside = old if found is not None and found.st_ino == old_ino else None  # sourceops.recover records it
+    elif found is not None and found.st_ino == old_ino and not grant.get("run_container"):
+        try:
+            if before is not None:
+                aside = directory / (NEW_PREFIX + secrets.token_hex(6))
+                os.rename(repo, aside)
+            os.rename(old, repo)
+        except OSError:
+            _drop_upload(grant, sourceops)
+    else:
+        _drop_upload(grant, sourceops)
+    grant.pop(REPLACING, None)
+    # written at once: the command may refuse next and write nothing. A record not written now still holds the
+    # replacement, and the next command settles it again from what is on the disk now.
+    with contextlib.suppress(OSError):
+        store.write_grant(ctx.root, grant)
+    if aside is not None:
+        with contextlib.suppress(OSError, ProgonError):
+            tree.remove(aside)  # else removed with the grant's uploads
+
+
+def _drop_upload(grant, sourceops):
+    grant["uploaded"] = None
+    current = grant.get("source_op")
+    if isinstance(current, dict) and current.get("state") in (sourceops.PUBLISHED, sourceops.PUBLISHING):
+        current["state"] = sourceops.CANCELLED
+
+
+def _lstat(path):
+    if path is None:
+        return None
+    try:
+        return os.lstat(path)
+    except OSError:
+        return None
 
 
 def _make_parents(staging, target, mode, room=None):
