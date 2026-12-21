@@ -6,6 +6,8 @@ timeout; `pytest/junit.xml` and `pytest/stream.log` come from `pytest -v` over
 progon (pytest 9.2.0, python:latest): `pt -k no_such_test` (also with a warning at collection, and with -qq), a directory without
 tests, `--no-such-flag`, and copies
 of the sample with a conftest.py that ends the run with exit 5 (pytest.exit before the tests, or in sessionfinish).
+`pytest-ids*/stream.log` are runs through progon (pytest 9.2.0, Python 3.12) of tests/samples/python-pytest-ids: `-v`
+with each console_output_style (progress, count, times, classic), and `-vv`.
 """
 
 import json
@@ -296,6 +298,17 @@ class PythonProgressTest(unittest.TestCase):
         counts, failures = self.run_filter("pytest")
         self.assertEqual(counts, {"pt/test_sample.py": ("2", "1", "1", "0")})
         self.assertEqual(failures, ["pt/test_sample.py\ttest_fails"])
+
+    def test_pytest_ids_with_spaces_brackets_and_status_words(self):
+        # tests/samples/python-pytest-ids: one stream per console_output_style, and -vv, which wraps a long reason
+        for name in ("pytest-ids", "pytest-ids-count", "pytest-ids-times", "pytest-ids-classic", "pytest-ids-vv"):
+            with self.subTest(name):
+                counts, failures = self.run_filter(name)
+                self.assertEqual(counts, {"pt/test_ids.py": ("8", "7", "2", "0")})
+                self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
+                    "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_block[[Section]\\nOther = 2]",
+                    "test_words[was PASSED before]", "test_says", "test_marked[five six]",
+                    "test_with_broken_fixture[a b]")])
 
 
 

@@ -1,0 +1,108 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+collecting ... collected 17 items
+
+pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] PASSED [  5%]
+pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] PASSED                 [ 11%]
+pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] FAILED                    [ 17%]
+pt/test_ids.py::test_ipv6[::1 127.0.0.1] FAILED                          [ 23%]
+pt/test_ids.py::test_block[[Section]\nKey = 1] PASSED                    [ 29%]
+pt/test_ids.py::test_block[[Section]\nOther = 2] FAILED                  [ 35%]
+pt/test_ids.py::test_words[was PASSED before] FAILED                     [ 41%]
+pt/test_ids.py::test_words[x FAILED y] PASSED                            [ 47%]
+pt/test_ids.py::test_words[a SKIPPED (b)] PASSED                         [ 52%]
+pt/test_ids.py::test_words[c XFAIL d ERROR] PASSED                       [ 58%]
+pt/test_ids.py::test_says FAILED                                         [ 64%]
+pt/test_ids.py::test_marked[one two] SKIPPED (skip: the upstream FAILED) [ 70%]
+pt/test_ids.py::test_marked[three four] XFAIL (known PASSED bug)         [ 76%]
+pt/test_ids.py::test_marked[five six] XPASS (fixed already)              [ 82%]
+pt/test_ids.py::test_with_broken_fixture[a b] ERROR                      [ 88%]
+pt/test_ids.py::test_long_reason[seven eight] SKIPPED (a reason long
+enough that pytest -vv wraps it onto the next line, after the status
+word)                                                                    [ 94%]
+pt/test_ids.py::TestGroup::test_in_class[left right] PASSED              [100%]
+
+==================================== ERRORS ====================================
+_______________ ERROR at setup of test_with_broken_fixture[a b] ________________
+
+    @pytest.fixture
+    def broken():
+>       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_ids.py:6: RuntimeError
+=================================== FAILURES ===================================
+________________________ test_ipv6[fe80::1 2001:db8::5] ________________________
+
+hosts = 'fe80::1 2001:db8::5'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+>       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in 'fe80::1'
+E         
+E         '::' is contained here:
+E           fe80::1
+E         ?     ++
+
+pt/test_ids.py:22: AssertionError
+___________________________ test_ipv6[::1 127.0.0.1] ___________________________
+
+hosts = '::1 127.0.0.1'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+>       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in '::1'
+E         
+E         '::' is contained here:
+E           ::1
+
+pt/test_ids.py:22: AssertionError
+_______________________ test_block[[Section]\nOther = 2] _______________________
+
+block = '[Section]\nOther = 2'
+
+    @pytest.mark.parametrize("block", ["[Section]\nKey = 1", "[Section]\nOther = 2"])
+    def test_block(block):
+>       assert "Key" in block
+E       AssertionError: assert 'Key' in '[Section]\nOther = 2'
+
+pt/test_ids.py:28: AssertionError
+________________________ test_words[was PASSED before] _________________________
+
+word = 'was PASSED before'
+
+    @pytest.mark.parametrize("word", ["was PASSED before", "x FAILED y", "a SKIPPED (b)", "c XFAIL d ERROR"])
+    def test_words(word):
+>       assert word != "was PASSED before"
+E       AssertionError: assert 'was PASSED before' != 'was PASSED before'
+
+pt/test_ids.py:34: AssertionError
+__________________________________ test_says ___________________________________
+
+    def test_says():
+>       assert False, "PASSED"
+E       AssertionError: PASSED
+E       assert False
+
+pt/test_ids.py:39: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] - AssertionError: assert '::' not in 'fe80::1'
+  
+  '::' is contained here:
+    fe80::1
+  ?     ++
+FAILED pt/test_ids.py::test_ipv6[::1 127.0.0.1] - AssertionError: assert '::' not in '::1'
+  
+  '::' is contained here:
+    ::1
+FAILED pt/test_ids.py::test_block[[Section]\nOther = 2] - AssertionError: assert 'Key' in '[Section]\nOther = 2'
+FAILED pt/test_ids.py::test_words[was PASSED before] - AssertionError: assert 'was PASSED before' != 'was PASSED before'
+FAILED pt/test_ids.py::test_says - AssertionError: PASSED
+assert False
+ERROR pt/test_ids.py::test_with_broken_fixture[a b] - RuntimeError: the fixture cannot start
+==== 5 failed, 7 passed, 2 skipped, 1 xfailed, 1 xpassed, 1 error in 0.08s =====

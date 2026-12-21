@@ -29,7 +29,46 @@ function failure(s, name) {
 	close(ff)
 }
 
+# Whether `tail`, what follows the status word `word` on a pytest -v line, ends that line: the reason of a skip or
+# an xfail in parentheses, then the progress (` [ NN%]`, ` [n/m]` or a duration, by console_output_style), each
+# optional.
+function pytest_tail(word, tail) {
+	if (word ~ /^(SKIPPED|XFAIL|XPASS)$/ && match(tail, /^ \(.*\)/))
+		tail = substr(tail, RLENGTH + 1)
+	return tail ~ /^( +(\[ *[0-9]+%\]|\[ *[0-9]+\/[0-9]+\]|[0-9.]+(us|ms|s)|[0-9]+m [0-9]+s|[0-9]+h [0-9]+m))? *$/
+}
+
+# Reads `rest`, a pytest -v line after the first `::`: `<name> <WORD>[ (<reason>)][<progress>]`. The name is a
+# test id, whose parameters may hold spaces, `::`, brackets and status words, so the status is the first status word
+# that the rest of the line can follow; failing that (-vv wraps a long reason) the first skip or xfail word that
+# opens a reason. Sets `name` and `result`; returns whether the line is a test's result.
+function pytest_result(rest,    off, at, len, word, wname, wword) {
+	off = 0
+	wword = ""
+	while (match(substr(rest, off + 1), / (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)/)) {
+		at = off + RSTART
+		len = RLENGTH
+		word = substr(rest, at + 1, len - 1)
+		if (at > 1 && pytest_tail(word, substr(rest, at + len))) {
+			name = substr(rest, 1, at - 1)
+			result = word
+			return 1
+		}
+		if (at > 1 && wword == "" && word ~ /^(SKIPPED|XFAIL|XPASS)$/ && substr(rest, at + len, 2) == " (") {
+			wname = substr(rest, 1, at - 1)
+			wword = word
+		}
+		off = at
+	}
+	if (wword == "")
+		return 0
+	name = wname
+	result = wword
+	return 1
+}
+
 BEGIN {
+	summary = 0
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
 	ns = 0
@@ -83,14 +122,12 @@ BEGIN {
 		opened = 1
 		opened_name = substr($0, 1, RLENGTH - 5)
 	}
-	if (match($0, /::[^ ]* (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)( |$)/)) {
-		line = $0
-		s = substr(line, 1, index(line, "::") - 1)
+	# pytest's sections after the tests (failures, warnings, the short summary) repeat test ids next to any text
+	if ($0 ~ /^=+ .+ =+$/ && index($0, " test session starts ") == 0)
+		summary = 1
+	if (!summary && (k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2))) {
+		s = substr($0, 1, k - 1)
 		suite(s)
-		rest = substr(line, index(line, "::") + 2)
-		name = substr(rest, 1, index(rest, " ") - 1)
-		result = substr(rest, index(rest, " ") + 1)
-		sub(/ .*/, "", result)
 		if (result == "PASSED" || result == "XFAIL")
 			pass[s]++
 		else if (result == "SKIPPED")

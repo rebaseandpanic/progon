@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the live progress of a pytest run reads a test whose parameter id holds spaces, `::` (an IPv6 address), brackets, a literal `\n` or a status word with its status and its whole name: the status is the word that ends pytest's line (before a skip's or xfail's reason and the progress, in each `console_output_style`, and before a reason `-vv` wraps), the name all between the first `::` and it; such a test no longer shows as `FAIL <file> <name cut at the first space>` with the live `failed` counter grown, or goes uncounted; and the lines of pytest's sections after the tests (failures, the short test summary) are no longer counted as tests (progon-366)
+
 ### 0.30.0 - 2026-12-21
 
 - Added: `progon top` closes a VM's LOAD line with `disk refused <age> ago: <code> on <filesystem>` while its last refusal for disk (`status.disk_refusal` of a server that gives it) is younger than a day, and its `--json` document gives it as `vms[].disk_refusal`. (progon-355)
