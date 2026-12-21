@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.31.0 - 2026-12-21
 
 - Fixed: the live progress of a pytest run reads a test whose parameter id holds spaces, `::` (an IPv6 address), brackets, a literal `\n` or a status word with its status and its whole name: the status is the word that ends pytest's line (before a skip's or xfail's reason and the progress, in each `console_output_style`, and before a reason `-vv` wraps), the name all between the first `::` and it; such a test no longer shows as `FAIL <file> <name cut at the first space>` with the live `failed` counter grown, or goes uncounted; and the lines of pytest's sections after the tests (failures, the short test summary) are no longer counted as tests (progon-366)
 - Fixed: the live progress of a pytest run counts an xfail as skipped and a (non-strict) xpass as passed, as the run's report does, instead of an xfail as passed and an xpass as a failure shown with `FAIL` (progon-366)
