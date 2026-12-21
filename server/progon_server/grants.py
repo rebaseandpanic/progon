@@ -269,12 +269,12 @@ def _evictable_mib(ctx, now, fs, source):
         + buildcache.estimate(ctx.root, fs) / MIB
 
 
-def _reclaim_cache(ctx, fs, need_mib):
-    """Under ledger.lock, short by `need_mib`: the root's build cache on its filesystem goes, least recently used first,
-    until that much more is free or nothing more can go (preparation.reclaim_build_cache: the preparation flock taken
-    without waiting, a daemon on another filesystem leaves it), starting no removal after ADMISSION_RECLAIM_SECONDS so
-    an acquire answers within its client's wait. Whether anything was tried, so the free space is to be measured
-    again."""
+def _reclaim_cache(ctx, fs, target_bytes):
+    """Under ledger.lock, short of `target_bytes` free: the root's build cache on its filesystem goes, least recently
+    used first, until that much is free or nothing more can go (preparation.reclaim_build_cache: the preparation
+    flock taken without waiting, a daemon on another filesystem leaves it), starting no removal after
+    ADMISSION_RECLAIM_SECONDS so an acquire answers within its client's wait. Whether anything was tried, so the
+    free space is to be measured again."""
     from . import preparation  # preparation imports the broker, which imports this module's neighbours
     if ctx.docker is None or not buildcache.present(ctx.root, fs):
         return False
@@ -282,7 +282,7 @@ def _reclaim_cache(ctx, fs, need_mib):
     def free():
         info = ctx.statvfs(ctx.root)
         return info.f_bavail * info.f_frsize
-    preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, free() + need_mib * MIB,
+    preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, target_bytes,
                                     seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic)
     return True
 
@@ -483,7 +483,9 @@ def _secure(ctx, gid, requested, sample, grants):
             return (net, here, admission.claim_mib(here, grants, reserve, now, floor, requested["disk_mib"]),
                     max(0, admission.MIN_FREE_INODES - here.inodes_free))
         net, here, need, need_inodes = shortfall(0)
-        if need > 0 and _reclaim_cache(ctx, fs, need):  # admitted on the free space measured after the cache went
+        # admitted on the free space measured after the cache went; its target is that measure's free space plus what
+        # was short of it, so a writer that takes some meanwhile does not end the reclaim early
+        if need > 0 and _reclaim_cache(ctx, fs, info.f_bavail * info.f_frsize + need * MIB):
             info = ctx.statvfs(ctx.root)
             fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                         inodes_free=info.f_favail)

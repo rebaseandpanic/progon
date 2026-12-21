@@ -212,8 +212,8 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
     """Under the preparation flock: remove the root's entries least recently used first, children first (an entry is
     ready once no other entry names it as its parent; a parent whose last child entry goes joins the ready ones at
     its own place in that order); with `unused_before` only those last used before it, with `enough()` until it says
-    so (checked before each removal), with `limit` at most that many removals. Returns {"removed": n, "kept": n}: kept
-    are the entries a refusal left."""
+    so (checked before each inspect and again before each removal), with `limit` at most that many removals. Returns
+    {"removed": n, "kept": n}: kept are the entries a refusal left."""
     entries = read(root)
     removed, kept = 0, 0
     changed = False
@@ -232,6 +232,8 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
             info = docker.image_inspect(image_id)
             if info is None or info.get("RepoTags") or info.get("RepoDigests"):
                 pass  # gone, or named meanwhile: no longer the root's to remove
+            elif enough is not None and enough():
+                break  # what the inspect took may have made it enough (or spent a caller's time): no removal
             elif docker.remove_image(image_id):
                 removed += 1
             else:

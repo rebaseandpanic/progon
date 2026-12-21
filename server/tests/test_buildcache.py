@@ -229,6 +229,15 @@ class ReclaimTest(unittest.TestCase):
                          {"removed": 1, "kept": 0})
         self.assertEqual(self.docker.removed_by_id, [image_id("6")])
 
+    def test_enough_is_asked_again_after_the_inspect_before_a_removal(self):
+        self.image("6")
+        buildcache.write(self.root, {image_id("6"): entry(None, 1.0)})
+        answers = iter([False, True])  # before the inspect: not yet; after it (the time ran out meanwhile): enough
+        self.assertEqual(buildcache.reclaim(self.root, self.docker, enough=lambda: next(answers)),
+                         {"removed": 0, "kept": 0})
+        self.assertEqual(self.docker.removed_by_id, [])
+        self.assertEqual(list(buildcache.read(self.root)), [image_id("6")])
+
 
 class AdmissionTest(unittest.TestCase):
     """Short of the ordinary threshold, the build cache on the root's filesystem goes before the refusal."""
@@ -316,7 +325,8 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(len(buildcache.read(self.root)), 3)
 
     def test_with_a_time_budget_no_removal_starts_after_it(self):
-        ticks = iter(range(0, 1000, 3))  # 0 at the call (until 5), then 3: one removal, then 6: none more
+        # 0 at the call (until 5); 1 before the first inspect and 2 before its removal: one removal; then 6: no more
+        ticks = iter([0, 1, 2, 6, 7, 8, 9])
         preparation.reclaim_build_cache(self.root, None, self.docker, os.stat(self.root).st_dev,
                                         lambda: self.native.free_bytes, self.required, seconds=5,
                                         monotonic=lambda: next(ticks))
