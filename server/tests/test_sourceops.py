@@ -1345,10 +1345,16 @@ class ReplacementTest(SourceOpsCase):
                     self.upload_tree(self.B)
                 self.assertFalse(os.path.lexists(self.repo()))
             return False
-        with mock.patch.object(runs, "uses_broker", uses_broker):
+        create, seen = self.site.docker.create_run_container, []
+
+        def created(args):  # the sources as the container is created from them
+            seen.append(published_tree(self.repo()) if os.path.lexists(self.repo()) else None)
+            return create(args)
+        with mock.patch.object(runs, "uses_broker", uses_broker), \
+                mock.patch.object(self.site.docker, "create_run_container", created):
             self.site.ok(self.site.start(self.grant))
         self.assertEqual(lost, [True])
-        self.assertEqual(published_tree(self.repo()), published(self.A))  # the container's sources: A, not none
+        self.assertEqual(seen, [published(self.A)])  # the container's sources: A, not none
         self.assertEqual(self.record()["uploaded"]["via"], "source_store")
         self.assertEqual(self.leftovers(), [])
 
