@@ -309,22 +309,39 @@ def _remove_docker_objects(ctx, grant):
 def _remove_images(ctx, grant, label):
     """Only references of the grant are removed: every tag in the grant's namespace `pg-<12>/` (its builds, commits
     and loaded archives), by tag and unforced, so an image goes with its last tag and stays while anything else names
-    it (a tag or a digest reference). Then each image the grant built that has no tag (an untagged step of its build)
-    and carries both of its labels is removed by id, unforced, when an inspect right before shows no tag and no digest
-    reference: unforced, the daemon refuses while something uses the image or several references name it, but takes
-    a single reference along, so one added since the listing must stop the removal. A refusal is recorded as a
-    diagnostics event and does not fail the cleanup; it is tried again only when a cleanup of the grant runs
-    again for another reason."""
+    it (a tag or a digest reference). Then each untagged image that carries the grant's label `progon.grant=<id>` is
+    removed by id, unforced, when an inspect right before shows no tag and no digest reference and no other owner:
+    the classic builder gives each build label a step of its own, in the order of their keys, so the steps of a
+    build from `LABEL progon.grant` up are the grant's alone, and the first of them carries no `progon.owner` yet
+    (the grant id is random and `progon.` labels are refused to a run, so the label names only the grant's own
+    images). Removing one makes the step under it dangling, so the listing is repeated until a pass removes
+    nothing; the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
+    Unforced, the daemon refuses while something uses the image or several references name it, but takes a single
+    reference along, so one added since the listing must stop the removal. A refusal is recorded as a diagnostics
+    event and does not fail the cleanup; it is tried again only when a cleanup of the grant runs again for another
+    reason."""
     for tag in ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*"):
         if not ctx.docker.untag_image(tag):
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
-    owner = "%s=%s" % (grants.LABEL_OWNER, grant["owner"])
-    for image_id in ctx.docker.list_dangling_images([label, owner]):
-        info = ctx.docker.image_inspect(image_id)
-        if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-            continue  # gone, or named meanwhile: not the grant's to remove
-        if not ctx.docker.remove_image(image_id):
-            grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+    refused = set()
+    while True:
+        removed = False
+        for image_id in ctx.docker.list_dangling_images([label]):
+            if image_id in refused:
+                continue
+            info = ctx.docker.image_inspect(image_id)
+            if info is None or info.get("RepoTags") or info.get("RepoDigests"):
+                continue  # gone, or named meanwhile: not the grant's to remove
+            owner = ((info.get("Config") or {}).get("Labels") or {}).get(grants.LABEL_OWNER)
+            if owner is not None and owner != grant["owner"]:
+                continue
+            if ctx.docker.remove_image(image_id):
+                removed = True
+            else:
+                refused.add(image_id)
+                grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+        if not removed:
+            return
 
 
 def _ours(grant, found):

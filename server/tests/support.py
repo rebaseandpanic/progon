@@ -96,6 +96,7 @@ class FakeDocker:
         self.builds = []  # (tag, dockerfile, labels) of every `docker build`
         self.build_stderr = None  # stderr of a failing `docker build`; None: builds succeed
         self.removed_by_id = []  # ids of every `docker image rm <id>`
+        self.images_in_use = set()  # ids a container uses: `docker image rm <id>` refuses them
         # the files of the image every container is created with (path -> bytes; absent: not a file there)
         self.image_files = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nnode:x:1000:1000::/home/node:/bin/sh\n",
                             "/etc/group": b"root:x:0:\nnode:x:1000:\n"}
@@ -167,18 +168,24 @@ class FakeDocker:
         not keep an image from dangling)."""
         ids = {info["Id"] for info in self.images.values()
                if all(_labels_match((info.get("Config") or {}).get("Labels"), label) for label in labels)}
-        found = sorted(image_id for image_id in ids if not [r for r in self._tags_of(image_id) if "@" not in r])
+        found = sorted(image_id for image_id in ids if not [r for r in self._tags_of(image_id) if "@" not in r]
+                       and not self._children(image_id))
         self.after_dangling_list()
         return found
+
+    def _children(self, image_id):
+        """Ids of the images whose `Parent` is `image_id` (a step of the classic builder above it)."""
+        return {info["Id"] for info in self.images.values() if info.get("Parent") == image_id}
 
     def after_dangling_list(self):
         """A hook for tests: runs right after a dangling list, before anything is removed."""
 
     def remove_image(self, image_id):
         """`docker image rm <id>`, unforced, as the daemon does it: refused while several references name the image,
-        and a single reference goes with the image."""
+        and a single reference goes with the image; refused too while an image has it as its `Parent`, or a container
+        uses it."""
         self.removed_by_id.append(image_id)
-        if len(self._tags_of(image_id)) > 1:
+        if len(self._tags_of(image_id)) > 1 or self._children(image_id) or image_id in self.images_in_use:
             return False
         for key in [key for key, info in self.images.items() if info["Id"] == image_id]:
             del self.images[key]

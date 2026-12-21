@@ -175,6 +175,39 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(step, self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [step])
 
+    def test_release_removes_the_label_steps_of_the_grants_build_and_keeps_the_steps_under_them(self):
+        # The classic builder gives each build label a step: `LABEL progon.grant` (no owner label yet), then `LABEL
+        # progon.owner` under the tag. Both are the grant's; the RUN step under them is the daemon's layer cache.
+        def image(char, labels, parent):
+            return {"Id": "sha256:" + char * 64, "Parent": parent, "Config": {"Env": [], "Labels": labels}}
+
+        run_step = image("1", {"team": "x"}, "sha256:" + "a" * 64)
+        grant_step = image("2", {"team": "x", "progon.grant": self.gid}, run_step["Id"])
+        final = image("3", dict(self.labels, team="x"), grant_step["Id"])
+        other = image("4", {"progon.grant": "f" * 32}, run_step["Id"])  # another grant's step on the same cache
+        for found in (run_step, grant_step, other):
+            self.site.docker.images[found["Id"]] = found
+        self.site.docker.images["pg-%s/build:%s" % (self.gid[:12], "a" * 24)] = final
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {found["Id"] for found in self.site.docker.images.values()}
+        self.assertNotIn(final["Id"], ids)
+        self.assertNotIn(grant_step["Id"], ids)
+        self.assertIn(run_step["Id"], ids)
+        self.assertIn(other["Id"], ids)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertNotIn("image_remove_failed", events)
+
+    def test_a_label_step_a_container_uses_stays_and_is_reported_once(self):
+        step = {"Id": "sha256:" + "2" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        self.site.docker.images[step["Id"]] = step
+        self.site.docker.images_in_use.add(step["Id"])
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertIn(step["Id"], self.site.docker.images)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertEqual(events.count("image_remove_failed"), 1)
+
     def test_a_grant_has_its_cleanup_lock_file_before_any_cleanup(self):
         # Made with the grant: a full disk later cannot keep its first cleanup from taking the lock.
         self.assertTrue((store.grants_dir(self.site.root) / (self.gid + ".cleanup")).is_file())

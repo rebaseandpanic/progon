@@ -1615,9 +1615,13 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   unforced and with `--no-prune` (an untagged parent, which may be another's, stays), so an image goes with its last
   tag and stays while anything else names it: a tag, or a digest reference in another repository (the daemon drops
   the digest references of a repository with its last tag, and the grant's namespace is its own); a tagged image is
-  never removed by id. An image without a tag that carries both of the grant's labels (an untagged step of its
-  builds; `docker image ls --filter dangling=true` with them) is removed by id, unforced, with `--no-prune`, when an
-  inspect right before shows neither a tag nor a digest reference; a reference added between that inspect and the
+  never removed by id. An image without a tag that carries the grant's label `progon.grant=<grant id>` (an untagged
+  step of its builds: the classic builder gives each build label a step of its own, in the order of their keys, so
+  the step `LABEL progon.grant` has no `progon.owner` yet; `docker image ls --filter dangling=true` with that label)
+  is removed by id, unforced, with `--no-prune`, when an inspect right before shows neither a tag nor a digest
+  reference nor another `progon.owner`; the listing is repeated until a pass removes nothing, since each removal
+  leaves the step under it dangling. The steps under the grant's label stay: they are the daemon's layer cache for later
+  builds, not the grant's. A reference added between that inspect and the
   removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
   an image Docker refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail the
   cleanup; it is not retried once the grant is finished.
