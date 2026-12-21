@@ -48,6 +48,8 @@ REFUSAL_CODE = "relay_busy"
 REFUSAL_RECORD_SECONDS = 5
 REFUSAL_PORTS_SHOWN = 8
 LISTENER_PAUSE_SECONDS = 1.0
+# How long close() waits for the sync thread after recording the refusals.
+SYNC_JOIN_SECONDS = 1.0
 # Connections accepted from one listener before the loop serves the others and its timers again.
 ACCEPT_BATCH = 64
 LOOP_TICK_SECONDS = 1.0
@@ -182,6 +184,13 @@ class Relay:
         if self.paused.pop(key, None) is None:
             self.selector.unregister(listener)
         listener.close()
+        # Connections waiting for this port end with its listener: a later listener of the same port may be another
+        # container's publication.
+        kept = collections.deque(item for item in self.waiting if item[2] != key)
+        for item in self.waiting:
+            if item[2] == key:
+                _close(item[1])
+        self.waiting = kept
 
     def trigger(self):
         self.wake.set()
@@ -210,9 +219,12 @@ class Relay:
         self.wake.set()
         self._wake_loop()
         self.loop.join(CALL_SECONDS)
-        if self.thread is not None and self.thread is not threading.current_thread():
-            self.thread.join(CALL_SECONDS)
+        # Recorded before waiting for the sync thread, which may sit in a Docker call: the broker is stopped a few
+        # seconds after it is asked to. A record that thread has begun finishes first (the record lock).
         self.record_refusals(force=True)
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(SYNC_JOIN_SECONDS)
+            self.record_refusals(force=True)
 
     # -------------------------------------------------------- refusals
 
@@ -377,10 +389,15 @@ class Relay:
                 _close(client)
             elif len(self.active) < self.connection_limit and not self.waiting:
                 self._start(client, port)
-            elif len(self.waiting) < self.waiting_limit:
-                self.waiting.append((time.monotonic() + self.wait_seconds, client, key, peer[0]))
             else:
-                self._refuse(client, port, "queue_full")
+                if len(self.waiting) >= self.waiting_limit:
+                    self._admit()  # a slot freed in this round goes to the oldest waiting connection first
+                if len(self.active) < self.connection_limit and not self.waiting:
+                    self._start(client, port)
+                elif len(self.waiting) < self.waiting_limit:
+                    self.waiting.append((time.monotonic() + self.wait_seconds, client, key, peer[0]))
+                else:
+                    self._refuse(client, port, "queue_full")
 
     def _allowed(self, key, peer):
         """Whether `peer` may reach `key`: the relay still listens there (the grant's running containers still publish
@@ -418,7 +435,14 @@ class Relay:
             connection.close()  # the published port refused: the container's client sees its connection end
             return
         self.connecting.add(connection)
-        connection.update()
+        try:
+            connection.update()
+        except (OSError, ValueError) as error:  # the selector could not take the socket (out of memory)
+            log.warning("relay register failed port=%s error=%s", port, error)
+            connection.close()
+            with self._refused_lock:
+                self._refused["no_socket"] += 1
+                self._refused_ports.add(port)
 
     def _release(self, connection):
         """Free the connection's slot; the loop gives it to a waiting connection (_admit) after this round."""

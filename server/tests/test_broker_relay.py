@@ -220,6 +220,10 @@ class WaitingTest(RelayTest):
         self.assertEqual(self.relay_events(), [])
 
 
+class UnpublishedWhileWaitingTest(RelayTest):
+    limits = (2, 1)
+    wait_seconds = 20
+
     def test_a_waiting_connection_whose_port_is_no_longer_published_is_closed_not_relayed(self):
         self.relay.sync()
         first, second = (self.connect_from(GRANT_PEER, self.echo.port) for _ in range(2))
@@ -227,6 +231,8 @@ class WaitingTest(RelayTest):
         self.assertEqual(self.echoed(second, b"b"), b"b")
         third = self.connect_from(GRANT_PEER, self.echo.port)
         third.sendall(b"c\n")
+        # The one waiting place is taken once a fourth connection is refused at once: the third waits in the relay.
+        self.assertTrue(ended(self.connect_from(GRANT_PEER, self.echo.port)))
         for container in self.docker.containers.values():
             container["State"] = {"Status": "exited", "Running": False, "Paused": False}
         self.relay.sync()  # the port is no longer the grant's: the waiting connection must not reach it
@@ -234,6 +240,8 @@ class WaitingTest(RelayTest):
         second.close()
         self.assertTrue(ended(third))
         self.assertEqual(self.echo.most_open, 2)
+        self.relay.close()
+        self.assertEqual([event["details"]["queue_full"] for event in self.relay_events()], [1])
 
 
 class QueueDrainTest(RelayTest):
