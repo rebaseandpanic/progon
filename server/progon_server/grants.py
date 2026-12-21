@@ -35,6 +35,7 @@ STARTED_STATES = ("running", "exited")
 FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
             "stats_week")
 MIB = admission.MIB
+ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
 
@@ -224,8 +225,9 @@ def _measure_again(ctx, exc, now, source=None):
     """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
     `transient_shortage` of `disk_mib`, `inodes` or both and nothing else, on an image store bound to a daemon whose
     snapshot is missing or older than its 300 s (so the room counted nothing evictable), or with the source store on
-    the root's filesystem (`source`: its estimate, measured again under the lock). A fresh snapshot without the source
-    store is never measured again."""
+    the root's filesystem (`source`: its estimate, measured again under the lock), or of `disk_mib` alone while the
+    root's build cache holds entries there (its estimate may count too little; _secure gives it back and measures).
+    A fresh snapshot without the source store or the build cache is never measured again."""
     details = exc.details or {}
     resources = details.get("resources")
     if exc.code != "insufficient_capacity" or details.get("kind") != admission.TRANSIENT_SHORTAGE \
@@ -233,7 +235,12 @@ def _measure_again(ctx, exc, now, source=None):
         return False
     if source is not None and _source_present(ctx):
         return True
-    return resources == ["disk_mib"] and _snapshot_stale(ctx, now)
+    # the build cache's room is an estimate that may count too little: what it gives back is measured in _secure
+    return resources == ["disk_mib"] and (_snapshot_stale(ctx, now) or _cache_present(ctx))
+
+
+def _cache_present(ctx):
+    return ctx.docker is not None and buildcache.present(ctx.root, ctx.device(ctx.root))
 
 
 def _lives(ctx):
@@ -265,16 +272,18 @@ def _evictable_mib(ctx, now, fs, source):
 def _reclaim_cache(ctx, fs, need_mib):
     """Under ledger.lock, short by `need_mib`: the root's build cache on its filesystem goes, least recently used first,
     until that much more is free or nothing more can go (preparation.reclaim_build_cache: the preparation flock taken
-    without waiting, a daemon on another filesystem leaves it). Whether anything was tried, so the free space is to be
-    measured again."""
+    without waiting, a daemon on another filesystem leaves it), starting no removal after ADMISSION_RECLAIM_SECONDS so
+    an acquire answers within its client's wait. Whether anything was tried, so the free space is to be measured
+    again."""
     from . import preparation  # preparation imports the broker, which imports this module's neighbours
-    if ctx.docker is None or buildcache.estimate(ctx.root, fs) <= 0:
+    if ctx.docker is None or not buildcache.present(ctx.root, fs):
         return False
 
     def free():
         info = ctx.statvfs(ctx.root)
         return info.f_bavail * info.f_frsize
-    preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, free() + need_mib * MIB)
+    preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, free() + need_mib * MIB,
+                                    seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic)
     return True
 
 

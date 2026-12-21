@@ -573,17 +573,23 @@ def _evict_for(root, grant, native, required, locked=False):
         return source
 
 
-def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext):
+def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
+                        seconds=None, monotonic=time.monotonic):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
     `fs`) reaches `required` or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
     without a grant record yet, `gid` None).
     Under the preparation flock: the caller's (`locked`), else taken without waiting and skipped while another
-    holds it (taken so, it waits for nothing and cannot deadlock with a lock the caller holds). A daemon that does
-    not answer leaves the cache as it is."""
+    holds it (taken so, it waits for nothing and cannot deadlock with a lock the caller holds). With `seconds`, no
+    removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves the cache as
+    it is."""
     from progon_server.errors import ProgonError
     if docker is None or free() >= required:
         return
+    until = None if seconds is None else monotonic() + seconds
+
+    def enough():
+        return free() >= required or (until is not None and monotonic() >= until)
     try:
         if buildcache.device(docker.daemon_info()) != fs:
             return
@@ -592,7 +598,7 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
             if not buildcache.read(root):
                 return
             with evicting():
-                report = buildcache.reclaim(root, docker, enough=lambda: free() >= required)
+                report = buildcache.reclaim(root, docker, enough=enough)
     except (PreparationError, ProgonError, DockerError, OSError, ValueError):
         return
     if report["removed"] and gid is not None:

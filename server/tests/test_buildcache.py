@@ -282,6 +282,13 @@ class AdmissionTest(unittest.TestCase):
             preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual(len(buildcache.read(self.root)), 3)
 
+    def test_with_a_time_budget_no_removal_starts_after_it(self):
+        ticks = iter(range(0, 1000, 3))  # 0 at the call (until 5), then 3: one removal, then 6: none more
+        preparation.reclaim_build_cache(self.root, None, self.docker, os.stat(self.root).st_dev,
+                                        lambda: self.native.free_bytes, self.required, seconds=5,
+                                        monotonic=lambda: next(ticks))
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("7"), image_id("8")])
+
 
 class GrantAdmissionTest(unittest.TestCase):
     """The cache counts in `status` room as an estimate; a grant that needs it is admitted only on the free space
@@ -322,6 +329,17 @@ class GrantAdmissionTest(unittest.TestCase):
         self.assertEqual((document["error"]["details"]["kind"], document["error"]["details"]["resources"]),
                          ("transient_shortage", ["disk_mib"]))
         self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
+
+    def test_a_cache_whose_estimate_counts_too_little_is_still_given_back_and_admits(self):
+        step = image_id("6")
+        entries = buildcache.read(self.site.root)
+        entries[step]["bytes"] = 10 * self.MIB  # removing it frees 2048 MiB
+        buildcache.write(self.site.root, entries)
+        code, document, _ = self.site.call("status", "--owner", "alice")
+        self.assertEqual(document["room"]["disk_mib"], 500 + 10)
+        code, grant = self.site.acquire(disk="1024")
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(buildcache.read(self.site.root), {})
 
     def test_a_grant_that_fits_without_the_cache_leaves_it(self):
         code, grant = self.site.acquire(disk="400")

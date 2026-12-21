@@ -171,8 +171,10 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
   `details{removed, kept, freed_bytes}`.
-- Read and written only under the root's preparation flock: a build holds it; `gc` and an image step take it without
-  waiting and leave the cache as it is while another holds it (`gc`: `build_cache{skipped: preparation_busy}`).
+- Written, and its images removed, only under the root's preparation flock: a build holds it; `gc`, an image step
+  and an `acquire` take it without waiting and leave the cache as it is while another holds it (`gc`:
+  `build_cache{skipped: preparation_busy}`). `status` and the first check of an `acquire` read the file without the
+  flock (it is replaced atomically) for the estimate they count in disk room (§4).
 
 ### Image store
 
@@ -1034,11 +1036,15 @@ reserve there of another root's grant (below), never less than 0, and the root's
 entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
 that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
 the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
-flock taken without waiting; a daemon on another filesystem keeps it), and the free space is measured again; the
-grant is admitted only on what that measure and the claims below hold, never on the estimate. A grant that fits
-only with the rest gets a claim: under the image store's `ledger.lock`, before its record, the root's free space
-and the evictable space are measured again (the latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written
-as its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
+flock taken without waiting; a daemon on another filesystem keeps it; no removal starts later than 20 s after it
+began, so the acquire answers within its client's wait), and the free space is measured again; the grant is
+admitted only on what that measure and the claims below hold, never on the estimate. An estimate may count too
+little (a layer of many small files frees more blocks than its size): an `acquire` refused only for disk
+(`transient_shortage`, `resources` `[disk_mib]`) while the root's build cache holds entries on its filesystem is
+decided again so, the cache given back first. A grant that fits only with the rest gets a claim: under the image
+store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
+latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
+its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
 roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
 writes no claim; its reserve is still written under `ledger.lock`, after the root's free space is measured again

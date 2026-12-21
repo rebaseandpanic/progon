@@ -199,6 +199,12 @@ def estimate(root, fs):
     return total
 
 
+def present(root, fs):
+    """Whether the root's build cache holds an entry that may be on the filesystem `fs` (`st_dev`): one recorded there
+    or one whose filesystem is not known; whatever its estimate, which may be too small or missing."""
+    return any(entry.get("fs") in (fs, None) for entry in read(root).values())
+
+
 def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
     """Under the preparation flock: remove the root's entries least recently used first, children first (an entry is
     ready once no other entry names it as its parent; a parent whose last child entry goes joins the ready ones at
