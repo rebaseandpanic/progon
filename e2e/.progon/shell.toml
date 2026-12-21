@@ -50,6 +50,17 @@ broker_memory_mib = 512
 [kind.image-ref.selection]
 default = ["broker/image-ref.sh"]
 
+# The mapped-port relay under a parallel load: 200 connections to `<gateway>:<mapped port>` held open at once are all
+# answered; a relay refusal (`relay_busy`) would stop the run.
+[kind.relay]
+broker = true
+port_relay = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+[kind.relay.selection]
+default = ["relay/parallel.sh"]
+
 [kind.junit.options]
 junit = ["reports/junit.xml"]
 [kind.junit.selection]

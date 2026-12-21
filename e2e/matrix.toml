@@ -197,6 +197,7 @@ rows = [
     "shell late",
     "shell stopped",
     "shell rmi",
+    "shell relay",
     "shell image-ref",
     "source-store unit #cold",
     "source-store unit #warm",

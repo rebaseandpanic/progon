@@ -23,6 +23,10 @@
 #   `alpine:latest@<its digest>` shows that reference as `Config.Image` (inspect) and `Image` (`docker ps --no-trunc`),
 #   one by the image's id shows the id, as Docker 29 shows them; `docker compose up -d` twice, both succeeding, keeps the
 #   container the first started. Four points pass.
+# relay: relay/parallel.sh starts a container of python:latest that publishes port 8000 and, with port_relay, holds 200
+#   connections to `<gateway>:<mapped port>` open at once from the runner, then sends a line on each: both points pass
+#   (the port is published and its gateway known; all 200 are answered). The relay reset every connection beyond 32
+#   before progon-389; with broker_refusal = "fail" a relay refusal would stop the run instead.
 # links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
 #   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
@@ -116,6 +120,15 @@ kind = "rmi"
 verdict = "GREEN"
 exit = 0
 passed = 5
+failed = 0
+skipped = 0
+versions = ["dash"]
+
+[[row]]
+kind = "relay"
+verdict = "GREEN"
+exit = 0
+passed = 2
 failed = 0
 skipped = 0
 versions = ["dash"]
