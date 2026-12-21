@@ -14,7 +14,8 @@ import json
 import logging
 import logging.handlers
 import os
-import select
+import resource
+import selectors
 import signal
 import socket
 import socketserver
@@ -73,6 +74,9 @@ STREAM_BODY_IDLE_SECONDS = 300
 SHORT_IDLE_SECONDS = 300
 STREAM_CHECK_SECONDS = 5
 GRANT_CHECK_SECONDS = 5
+# The broker raises its soft limit of open files toward this, within the hard limit, at its start: the session that
+# starts it usually has 1024, and the mapped-port relay sizes its connections by the limit (relay.connection_limits).
+OPEN_FILES = 8192
 
 log = logging.getLogger("progon.broker")
 
@@ -482,12 +486,18 @@ def pump(client, upstream, long_lived, still_open, on_answer=lambda: None):
     before the first byte of the daemon's answer goes to the client. The daemon closing before any (`no_answer`) or
     a failure of its connection is not the end of an answer: the caller can still refuse the request.
     """
+    with selectors.DefaultSelector() as selector:  # not select(): the broker's descriptors may pass 1023
+        selector.register(client, selectors.EVENT_READ)
+        selector.register(upstream, selectors.EVENT_READ)
+        return _pump(selector, client, upstream, long_lived, still_open, on_answer)
+
+
+def _pump(selector, client, upstream, long_lived, still_open, on_answer):
     answered = False
-    readers = [client, upstream]
     peer = {client: upstream, upstream: client}
     last_activity = last_check = time.monotonic()
     while True:
-        ready, _, _ = select.select(readers, [], [], STREAM_CHECK_SECONDS)
+        ready = [key.fileobj for key, _ in selector.select(STREAM_CHECK_SECONDS)]
         now = time.monotonic()
         if long_lived and now - last_check >= STREAM_CHECK_SECONDS:
             last_check = now
@@ -513,7 +523,7 @@ def pump(client, upstream, long_lived, still_open, on_answer=lambda: None):
                     upstream.shutdown(socket.SHUT_WR)
                 except OSError:
                     pass
-                readers.remove(client)
+                selector.unregister(client)
                 continue
             if sock is upstream and not answered:
                 answered = True
@@ -880,6 +890,17 @@ def _configure_logging(directory):
     root_logger.propagate = False
 
 
+def _raise_open_files():
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = OPEN_FILES if hard == resource.RLIM_INFINITY else min(OPEN_FILES, hard)
+    if soft == resource.RLIM_INFINITY or soft >= target:
+        return
+    try:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except (OSError, ValueError) as error:
+        log.warning("open files limit not raised soft=%d target=%d error=%s", soft, target, error)
+
+
 def _read_features(root, gid):
     try:
         value = json.loads(features_file(root, gid).read_text())
@@ -906,6 +927,7 @@ def main(argv):
                                                  "message": "Proxy directory is missing", "details": {}}}))
         return 12
     _configure_logging(directory)
+    _raise_open_files()
     features = _read_features(root, gid)
     docker = DockerClient(args.docker_socket)
     relay = None
