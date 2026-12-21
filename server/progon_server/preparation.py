@@ -576,7 +576,8 @@ def _evict_for(root, grant, native, required, locked=False):
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
     `fs`) reaches `required` or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
-    grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured).
+    grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
+    without a grant record yet, `gid` None).
     Under the preparation flock: the caller's (`locked`), else taken without waiting and skipped while another
     holds it (taken so, it waits for nothing and cannot deadlock with a lock the caller holds). A daemon that does
     not answer leaves the cache as it is."""
@@ -594,7 +595,7 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
                 report = buildcache.reclaim(root, docker, enough=lambda: free() >= required)
     except (PreparationError, ProgonError, DockerError, OSError, ValueError):
         return
-    if report["removed"]:
+    if report["removed"] and gid is not None:
         record_event(root, gid, "build_cache_evicted", None, None,
                      "removed %d images of the build cache" % report["removed"],
                      details=dict(report, freed_bytes=max(0, free() - before)))

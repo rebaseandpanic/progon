@@ -11,7 +11,7 @@ from unittest import mock
 from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
-from tests.support import FakeClock, FakeDocker, Site
+from tests.support import FakeClock, FakeDocker, Site, host_sample
 
 GIB = 1024 ** 3
 
@@ -281,6 +281,52 @@ class AdmissionTest(unittest.TestCase):
         with self.assertRaises(BrokerError):
             preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual(len(buildcache.read(self.root)), 3)
+
+
+class GrantAdmissionTest(unittest.TestCase):
+    """The cache counts in `status` room as an estimate; a grant that needs it is admitted only on the free space
+    measured after the cache went."""
+
+    MIB = 1024 * 1024
+
+    def setUp(self):
+        self.site = Site(self)
+        self.site.sample = host_sample(disk_free_mib=5120 + 500)  # 500 MiB beyond the reserve
+        self.site.docker.info["DockerRootDir"] = str(self.site.root)
+        step = image_id("6")
+        self.site.docker.images[step] = {"Id": step, "Config": {}}
+        (self.site.root / "state").mkdir(exist_ok=True)
+        buildcache.write(self.site.root, {step: dict(entry(None, self.site.clock.now), bytes=2048 * self.MIB,
+                                                     fs=os.stat(self.site.root).st_dev)})
+        remove = self.site.docker.remove_image
+
+        def freeing(image_id_):
+            done = remove(image_id_)
+            if done:
+                self.site.sample = host_sample(disk_free_mib=5120 + 500 + 2048)
+            return done
+
+        self.site.docker.remove_image = freeing
+
+    def test_status_counts_the_cache_and_a_grant_that_needs_it_is_admitted_once_it_went(self):
+        code, document, _ = self.site.call("status", "--owner", "alice")
+        self.assertEqual(document["room"]["disk_mib"], 500 + 2048)
+        code, grant = self.site.acquire(disk="1024")
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(buildcache.read(self.site.root), {})
+
+    def test_a_cache_that_cannot_go_admits_nothing_on_its_estimate(self):
+        self.site.docker.images_in_use.add(image_id("6"))
+        code, document = self.site.acquire(disk="1024")
+        self.assertEqual(code, 10, document)
+        self.assertEqual((document["error"]["details"]["kind"], document["error"]["details"]["resources"]),
+                         ("transient_shortage", ["disk_mib"]))
+        self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
+
+    def test_a_grant_that_fits_without_the_cache_leaves_it(self):
+        code, grant = self.site.acquire(disk="400")
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
 
 
 class GcTest(unittest.TestCase):

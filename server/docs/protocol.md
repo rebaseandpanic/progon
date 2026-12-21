@@ -1030,9 +1030,14 @@ root only, and measures the filesystem of the root only. No server queue: the cl
 Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
 filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
 entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
-reserve there of another root's grant (below), never less than 0. A grant that fits only with it gets a claim: under
-the image store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again
-(the latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written
+reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
+entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
+that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
+the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
+flock taken without waiting; a daemon on another filesystem keeps it), and the free space is measured again; the
+grant is admitted only on what that measure and the claims below hold, never on the estimate. A grant that fits
+only with the rest gets a claim: under the image store's `ledger.lock`, before its record, the root's free space
+and the evictable space are measured again (the latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written
 as its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
 roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it

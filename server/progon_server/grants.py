@@ -16,7 +16,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from . import admission, diskledger, diskrefusal, drain, history, imagestore, store, tree, waits
+from . import admission, buildcache, diskledger, diskrefusal, drain, history, imagestore, store, tree, waits
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -255,7 +255,27 @@ def _source_estimate(ctx):
 
 
 def _evictable_mib(ctx, now, fs, source):
-    return admission.evictable_mib(ctx.config, ctx.root, now, source=source, fs=fs, lives=_lives(ctx))
+    """What eviction could free for admission, MiB: the image store's and the source store's (admission.evictable_mib)
+    and the root's build cache on its filesystem as its entries estimate it (buildcache.estimate). The cache's part is
+    an estimate only: a grant counting on it is admitted on the free space measured after the cache went (_secure)."""
+    return admission.evictable_mib(ctx.config, ctx.root, now, source=source, fs=fs, lives=_lives(ctx)) \
+        + buildcache.estimate(ctx.root, fs) / MIB
+
+
+def _reclaim_cache(ctx, fs, need_mib):
+    """Under ledger.lock, short by `need_mib`: the root's build cache on its filesystem goes, least recently used first,
+    until that much more is free or nothing more can go (preparation.reclaim_build_cache: the preparation flock taken
+    without waiting, a daemon on another filesystem leaves it). Whether anything was tried, so the free space is to be
+    measured again."""
+    from . import preparation  # preparation imports the broker, which imports this module's neighbours
+    if ctx.docker is None or buildcache.estimate(ctx.root, fs) <= 0:
+        return False
+
+    def free():
+        info = ctx.statvfs(ctx.root)
+        return info.f_bavail * info.f_frsize
+    preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, free() + need_mib * MIB)
+    return True
 
 
 def _snapshot_stale(ctx, now):
@@ -423,7 +443,9 @@ def _secure(ctx, gid, requested, sample, grants):
     """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
     `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
     store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
-    roots admitting at once, or a write into the source store, never count on the same bytes; the live writes into
+    roots admitting at once, or a write into the source store, never count on the same bytes; short of free space,
+    the root's build cache goes first and the free space is measured again (_reclaim_cache), so a grant is never
+    admitted on the cache's estimate; the live writes into
     the source store its net does not cover are taken off the free space first, short or not. The part of the budget
     the free bytes do not hold is claimed from the image store's data first (`claims/`), the rest from the source
     store (`source-claims/`), with the inodes short of the floor. Short of them now, the acquire is refused
@@ -452,6 +474,11 @@ def _secure(ctx, gid, requested, sample, grants):
             return (net, here, admission.claim_mib(here, grants, reserve, now, floor, requested["disk_mib"]),
                     max(0, admission.MIN_FREE_INODES - here.inodes_free))
         net, here, need, need_inodes = shortfall(0)
+        if need > 0 and _reclaim_cache(ctx, fs, need):  # admitted on the free space measured after the cache went
+            info = ctx.statvfs(ctx.root)
+            fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
+                                        inodes_free=info.f_favail)
+            net, here, need, need_inodes = shortfall(0)
         if need > 0 and path is not None:
             evictable = _measured_evictable(ctx, path, fs, now)
             if evictable > 0:
