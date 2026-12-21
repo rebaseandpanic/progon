@@ -69,6 +69,18 @@ class PreparationRefusalTest(unittest.TestCase):
         self.assertEqual((diskrefusal.current(self.root), logger.calls), (None, []))
 
 
+class OrderTest(unittest.TestCase):
+    def test_a_refusal_noted_late_does_not_replace_a_later_one(self):
+        root = make_root()
+        self.addCleanup(remove_root, root)
+        with mock.patch("subprocess.run", Logger()):
+            diskrefusal.note(root, "image_disk_full", {"fs": "docker"}, now=1_800_000_200.5)
+            diskrefusal.note(root, "insufficient_disk", {}, now=1_800_000_200.25)  # its logger answered later
+            self.assertEqual(diskrefusal.current(root)["code"], "image_disk_full")
+            diskrefusal.note(root, "insufficient_disk", {}, now=1_800_000_201.0)
+        self.assertEqual(diskrefusal.current(root)["code"], "insufficient_disk")
+
+
 class StatusTest(unittest.TestCase):
     def test_status_shows_the_last_refusal_and_null_before_any(self):
         site = Site(self)

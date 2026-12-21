@@ -1,8 +1,9 @@
 """The last refusal of a root for disk, for the VM's operator (protocol §2 `state/disk-refusal.json`, §3 `status`).
 
 A preparation step refused with `insufficient_disk`, and an image step refused or stopped with
-`image_insufficient_disk` or `image_disk_full`, is noted after what could be evicted went: the newest replaces the
-file, and `status` shows it as `disk_refusal`. Each one also writes one line at warning level to the host's log
+`image_insufficient_disk` or `image_disk_full`, is noted after what could be evicted went: the one that happened
+last (by its moment, `at_epoch`, compared under `state/disk-refusal.lock`) stays in the file, and `status` shows it
+as `disk_refusal`. Each one also writes one line at warning level to the host's log
 through `logger -t progon-server` (util-linux), where the VM's log collection can raise an alert; `alert` says
 whether the line was written: `logged`, `logger_missing` (no `logger` on the host), `logger_failed`.
 
@@ -11,6 +12,7 @@ and a log line that cannot be written is said in `alert`.
 """
 
 import contextlib
+import fcntl
 import json
 import os
 import subprocess
@@ -18,6 +20,7 @@ import subprocess
 from . import store
 
 FILE = "disk-refusal.json"
+LOCK = "disk-refusal.lock"
 CODES = ("insufficient_disk", "image_insufficient_disk", "image_disk_full")
 LOGGER = ("logger", "-t", "progon-server", "-p", "user.warning", "--")
 LOGGER_SECONDS = 5
@@ -34,18 +37,34 @@ def note(root, code, details, gid=None, now=None, run=None):
     log line, then the file. Never raises."""
     try:
         details = details if isinstance(details, dict) else {}
-        moment = store.iso(now if now is not None else _now())
+        epoch = now if now is not None else _now()
+        moment = store.iso(epoch)
         fs = details.get("fs") if isinstance(details.get("fs"), str) else "root"
         available, required = details.get("available_bytes"), details.get("required_bytes")
         message = "disk refusal %s on the %s filesystem of %s: %s bytes available, %s required%s" % (
             code, fs, root, available, required, " (grant %s)" % gid if gid else "")
         alert = _log(run or subprocess.run, message)
-        record = {"code": code, "at": moment, "fs": fs, "available_bytes": available, "required_bytes": required,
-                  "grant_id": gid, "alert": alert}
+        record = {"code": code, "at": moment, "at_epoch": epoch, "fs": fs, "available_bytes": available,
+                  "required_bytes": required, "grant_id": gid, "alert": alert}
         with contextlib.suppress(OSError):
-            store.write_json(path(root), record)
+            _replace_if_newer(root, record)
     except Exception:  # noqa: BLE001 - the refusal itself still reaches its caller
         return
+
+
+def _replace_if_newer(root, record):
+    """Write `record` unless the file already holds a later refusal (one whose log line was written sooner):
+    compared and replaced under `state/disk-refusal.lock`, so the file keeps the refusal that happened last."""
+    lock = store.state_dir(root) / LOCK
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        held = _read(root)
+        if isinstance(held, dict) and _number(held.get("at_epoch")) and held["at_epoch"] > record["at_epoch"]:
+            return
+        store.write_json(path(root), record)
+    finally:
+        os.close(fd)
 
 
 def _now():
@@ -67,17 +86,26 @@ def _log(run, message):
 def current(root):
     """`status.disk_refusal`: the last refusal noted on the root as {code, at, fs, available_mib, required_mib,
     alert}, or None (none noted, or a file that cannot be read)."""
-    try:
-        fd = os.open(path(root), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        with os.fdopen(fd, "rb") as handle:
-            record = json.loads(handle.read(READ_LIMIT))
-    except (OSError, ValueError):
-        return None
+    record = _read(root)
     if not isinstance(record, dict) or record.get("code") not in CODES or not isinstance(record.get("at"), str):
         return None
     return {"code": record["code"], "at": record["at"], "fs": record.get("fs"),
             "available_mib": _mib(record.get("available_bytes")), "required_mib": _mib(record.get("required_bytes")),
             "alert": record.get("alert")}
+
+
+def _read(root):
+    """The file's document, or None when it cannot be read."""
+    try:
+        fd = os.open(path(root), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as handle:
+            return json.loads(handle.read(READ_LIMIT))
+    except (OSError, ValueError):
+        return None
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _mib(value):

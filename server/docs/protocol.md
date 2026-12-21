@@ -53,8 +53,9 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
-  state/disk-refusal.json    the root's last refusal for disk: {code, at, fs, available_bytes, required_bytes, grant_id,
-                             alert} (atomic write; §3 `status`, `disk_refusal`)
+  state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
+                             grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
+                             only when none later is there, compared under state/disk-refusal.lock (flock)
   state/image-checks/<sha256>.json  the last registry check of a floating image tag (§5)
   state/image-stages/<gid>.json  the grant's project image stage: its request, session, progress and outcome (§3
                              `image-build`); `<gid>.run` the flock its executor holds, `<gid>/` its logs; all removed
