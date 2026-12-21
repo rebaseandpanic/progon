@@ -293,18 +293,16 @@ class ChoiceTest(MemoryCase):
         for host in ("h1", "h2"):
             self.memory().failed(host, self.now(), "timeout")
         self.now.value += 1
-        # h2's probe is held until acquire has chosen h1: its failure comes after, as on a loaded machine
+        # h2's probe is not held: with no VM that answered as usual, the choice may wait for it, and a hold would only
+        # make it wait so long
         transport = BlockingTransport({("h1", "status"): status(8, 16384), ("h2", "status"): TIMED_OUT,
-                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ("h2",))
-        try:
-            chosen, _ = acquire(self.servers(transport), REQUEST)
-        finally:
-            transport.release.set()
+                                       ("h1", "acquire"): ok(grant_id="g", token="t")}, ())
+        chosen, _ = acquire(self.servers(transport), REQUEST)
         self.assertEqual(chosen.label, "vm1")
         self.assertEqual((transport.timeouts[("h1", "status")], transport.timeouts[("h2", "status")]),
                          (server.PROBE_SECONDS, server.PROBE_SECONDS))
         self.assertIsNone(self.memory().state("h1"))
-        # h2's probe ends in its own thread, maybe after acquire chose h1: its failure is recorded then
+        # h2's probe records its failure in its own thread, maybe after acquire returned
         self.assertTrue(self.recorder.wait_for("h2", "failed"))
         self.assertEqual(self.memory().state("h2")["failures"], 2)  # a new attempt that failed again
 

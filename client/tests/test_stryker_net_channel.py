@@ -274,7 +274,12 @@ class ChannelRunnerTest(unittest.TestCase):
             done
             exit 7
             """)
-        directory, report = self.run_fragment(curl_text=curl)
+        # this curl sends no events: the stand-in dotnet ends once curl connected again, not waiting for them
+        events_read = '[ ! -s "$STUB_EVENTS_READ" ]'
+        self.assertIn(events_read, DOTNET)
+        connected_again = '[ "$(wc -l < "$STUB_SEEN/headers-args" 2>/dev/null || echo 0)" -lt 2 ]'
+        dotnet = DOTNET.replace(events_read, connected_again, 1)
+        directory, report = self.run_fragment(curl_text=curl, dotnet_text=dotnet)
         seen = (directory / "seen" / "headers-args").read_text().splitlines()
         self.assertGreaterEqual(len(seen), 2)  # it connected again
         self.assertEqual(seen[0], str(report / stryker_net.CHANNEL_HEADERS))
