@@ -1633,7 +1633,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   short, `insufficient_disk` (`details{available_bytes, required_bytes, evictable_bytes}`) and nothing is spooled;
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
   check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
-  write: below it the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
+  write: below it the root's build cache goes first (§2 "Build cache", preparation flock taken without waiting), and
+  still below, the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
   partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,
   `details.limit_bytes`). Spools of a grant run one at a time: one that waits 900 s for another is refused with

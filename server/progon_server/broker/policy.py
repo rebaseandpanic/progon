@@ -1111,13 +1111,17 @@ class _Session:
             return grant.disk_bytes - directory_bytes(workdir(root, grant.gid))
 
         # The ordinary threshold, before the first byte of the body is read: short of it, eviction first, else
-        # insufficient_disk. While the body arrives the same threshold is watched; the spool's own bytes are the
-        # grant's budget, so they are counted back.
+        # insufficient_disk. While the body arrives the same threshold is watched (short of it, the root's build cache
+        # goes first); the spool's own bytes are the grant's budget, so they are counted back.
         preparation.admit_disk(root, grant, native)
         required = preparation.disk_required(grant)
 
         def room(spooled):
             free = native.disk_free(root)
+            if free + spooled < required:  # the root's build cache goes before the refusal, as at admission
+                preparation.reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev,
+                                                lambda: native.disk_free(root) + spooled, required)
+                free = native.disk_free(root)
             if free + spooled < required:
                 raise preparation.refused_for_disk(root, grant.gid, native, preparation.short_of_disk(free, required))
 

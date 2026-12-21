@@ -2062,6 +2062,25 @@ class LoadDiskTest(PolicyCase):
         self.assertLess(body.read_bytes, len(data))  # stopped while the body arrived
         self.assertEqual((self.spooled(), self.native.loads), ([], []))
 
+    def test_a_spool_below_the_threshold_gets_the_build_cache_back_and_goes_on(self):
+        from progon_server import buildcache
+        from tests.support import FakeClock, FakeDocker
+        docker = FakeDocker(FakeClock())
+        docker.info["DockerRootDir"] = str(self.root)
+        docker.images["sha256:" + "6" * 64] = {"Id": "sha256:" + "6" * 64, "Config": {}}
+        buildcache.write(self.root, {"sha256:" + "6" * 64: {"parent": None, "created_at": 1.0, "used_at": 1.0}})
+        self.native.eviction_docker = docker
+        measures = []
+
+        def disk_free(path):  # below the threshold after the fourth block, until the cache gave its image back
+            measures.append(path)
+            gone = "sha256:" + "6" * 64 not in docker.images
+            return self.required if len(measures) <= 4 or gone else self.required // 2
+        self.native.disk_free = disk_free
+        data = oci_archive(["docker.io/library/own:1"])
+        self.assertEqual(self.load(CountedBody(data, block=512)), [{"stream": "Loaded image: own:1\n"}])
+        self.assertEqual(buildcache.read(self.root), {})
+
     def test_a_spool_whose_disk_stays_at_the_threshold_loads(self):
         data = oci_archive(["docker.io/library/own:1"])
         self.native.free_bytes = self.required
