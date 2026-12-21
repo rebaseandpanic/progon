@@ -204,10 +204,10 @@ class PrefixTest(GcCase):
         (objects / "ab" / "stray").write_bytes(b"x")
         for name in ("XX", "zz", "ff"):  # two letters that are no hex digits, first in order, and an empty prefix
             (objects / name).mkdir(exist_ok=True)
-        self.gc()
-        self.assertTrue((objects / "not-a-prefix").is_dir())
-        self.assertTrue((objects / "ab" / "stray").exists())
-        self.assertEqual(sorted(os.listdir(objects)), ["XX", "ab", "not-a-prefix", "zz"])
+        before = self.tree()
+        self.assertEqual(self.gc(), {"unusable": "foreign"})  # a store with strangers in it is not cleaned at all
+        self.assertEqual(self.tree(), before)
+        self.assertTrue((objects / "ff").is_dir())
 
 
 class PinnedTest(GcCase):
@@ -396,6 +396,74 @@ class UnusableTest(GcCase):
                 self.site.clock.advance(100 * KEEP)
                 self.assertEqual(self.gc(), {"unusable": reason})
                 self.assertEqual(self.tree(path), before)
+
+    def test_foreign_data_next_to_a_valid_mark_leaves_the_store_untouched(self):
+        name = sourcestore.op_name(self.site.root, OTHER, "op1")
+        content = b"x" * 100
+        cases = [
+            ("a file at the top", "notes.txt", "file"),
+            ("a directory at the top", "backup", "dir"),
+            ("a link in place of a file of the layout", "last_use", "link"),
+            ("a file in place of a subdirectory", "pins", "file"),
+            ("a directory of objects/ not two hex digits", "objects/zz", "dir"),
+            ("a file directly in objects/", "objects/readme", "file"),
+            ("a content of another prefix", "objects/00/" + sha(content), "file"),
+            ("a file of objects/ not named by a sha256", "objects/ab/data.bin", "file"),
+            ("a directory named as a content", "objects/ab/" + "ab" * 32, "dir"),
+            ("a file of ops/ that is no record", "ops/notes.json", "file"),
+            ("a directory of incoming/ not named by an operation", "incoming/anything", "dir"),
+            ("a directory below an operation's incoming/", "incoming/%s/sub" % name, "dir"),
+            ("a file of pins/ that is no operation's", "pins/stray", "file"),
+            ("a pin not named by a sha256", "pins/%s/stray" % name, "file"),
+            ("a file of quarantine/ not named by an operation", "quarantine/damaged", "file"),
+        ]
+        for label, relative, kind in cases:
+            with self.subTest(label):
+                self.setUp()
+                self.make_store(self.site)
+                self.end(gid="f" * 32)  # the store's own priming operation is over: the store is empty
+                target = self.site.source_store / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.is_dir():
+                    shutil.rmtree(target)  # a subdirectory of the layout, empty, in place of which comes the file
+                elif os.path.lexists(target):
+                    target.unlink()  # a file of the layout, in place of which comes the link
+                if kind == "dir":
+                    target.mkdir()
+                    (target / "kept").write_bytes(b"theirs\n")
+                elif kind == "link":
+                    target.symlink_to("/nonexistent")
+                else:
+                    target.write_bytes(content)
+                before = self.tree()
+                self.site.clock.advance(100 * KEEP)
+                self.assertEqual(self.gc(), {"unusable": "foreign"})
+                self.assertEqual(self.tree(), before)
+                self.assertTrue((self.site.source_store / "format").is_file())
+
+    def test_the_temporary_files_of_its_records_are_the_stores_own(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        for left in ("evictable.json.tmp-0123456789ab", "evicted.json.tmp-ba9876543210"):
+            (self.site.source_store / left).write_bytes(b"{}")
+        self.site.clock.advance(KEEP + 1)
+        answer = self.gc()
+        self.assertEqual((answer["removed_empty_store"], answer["bytes_held"]), (True, 0))
+        self.assertFalse(os.path.lexists(self.site.source_store))
+
+    def test_foreign_data_that_comes_during_the_pass_keeps_the_store(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        self.site.clock.advance(KEEP + 1)
+        recount = sourcestore._recount
+
+        def arriving(ctx, path):  # after the layout was read, before the store is found empty
+            (path / "notes.txt").write_bytes(b"theirs\n")
+            return recount(ctx, path)
+        with mock.patch.object(sourcestore, "_recount", side_effect=arriving):
+            answer = self.gc()
+        self.assertFalse(answer["removed_empty_store"])
+        self.assertEqual((self.site.source_store / "notes.txt").read_bytes(), b"theirs\n")
 
     def test_a_store_that_fails_midway_is_unavailable_and_a_failed_sweep_of_the_writes_stops_nothing(self):
         self.make_store(self.site)

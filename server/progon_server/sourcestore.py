@@ -29,7 +29,9 @@ the disk, an increase (a pin removed, a new unpinned content) after it, so it is
 crash less until it is counted again.
 
 A path that is there but is not the server user's directory alone, has no mark of this format, or overlaps the root,
-the image store or the grants' directories is unusable: nothing in it is ever written or removed.
+the image store or the grants' directories is unusable: nothing in it is ever written or removed. `gc`, which removes,
+also reads the whole layout first: a store that holds anything this layout does not name (a temporary file of a
+record, `<name>.tmp-<12 hex>`, is the record's) is unusable to it (`foreign`), and it touches nothing in it.
 
 An operation that is dead holds nothing: its record is a tombstone, its grant's open marker is gone, its writer (pid
 and start ticks) no longer lives, or (an `ask` operation) its grant is terminal or waits past its activation deadline.
@@ -67,6 +69,9 @@ KINDS = ("ask", "fill")
 NO_ROOM = (errno.ENOSPC, errno.EDQUOT)  # a write the full disk or the quota refuses
 ACTIVE, TOMBSTONE = "active", "tombstone"
 SUBDIRECTORIES = ("objects", "ops", "incoming", "pins", "quarantine")
+TOP_FILES = ("format", "last_use", "evictable.json", "evicted.json", "lock", "busy")  # the files of the layout
+TEMPORARY_PATTERN = re.compile(r"\.tmp-[0-9a-f]{12}")  # what follows the name of a record written whole by a rename
+INCOMING_PATTERN = re.compile(r"(?:fill|[0-9a-f]{64})\.[0-9a-f]{12}")  # a file an operation receives into
 ESTIMATE_WAIT_SECONDS = 2.0  # how long the estimate waits for the lock; then it is 0
 LOCK_INTERVAL = 0.05  # seconds between two tries of a held lock
 CHUNK = 1024 * 1024
@@ -76,8 +81,8 @@ UNAVAILABLE = "source_store_unavailable"
 MISMATCH = "source_mismatch"
 MISSING = "source_missing"
 STALE = "source_stale"
-# Why a path cannot be the store (protocol §2 "Source store")
-REASONS = ("not_directory", "owner", "mode", "no_marker", "format", "overlap", "unavailable")
+# Why a path cannot be the store (protocol §2 "Source store"); `foreign` only from `gc`, which reads the whole layout
+REASONS = ("not_directory", "owner", "mode", "no_marker", "format", "overlap", "unavailable", "foreign")
 
 Estimate = namedtuple("Estimate", "bytes inodes")
 Evicted = namedtuple("Evicted", "bytes files")
@@ -955,7 +960,8 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted):
 def gc(ctx, keep_seconds, max_bytes):
     """The store's pass of `gc` (protocol §3 `gc`), by this root's `keep_seconds` and `max_bytes` (0: no ceiling),
     whether the root enables the store or not: None when the path is absent, {"unusable": reason} when it is not a
-    store (nothing in it touched), else what it removed. Under the lock, in order: the pins of dead operations; the
+    store or holds anything its layout does not name (`foreign`; nothing in it touched), else what it removed. Under
+    the lock, in order: the whole layout read (`foreign`); the pins of dead operations; the
     leftovers of operations that are over (dead, and their writer is not alive): `incoming/`, `quarantine/` and the
     record; unpinned contents unused for longer than `keep_seconds`; then, while the blocks of the whole store exceed
     `max_bytes`, the least recently used unpinned contents; what pressure evicted since the last pass
@@ -970,6 +976,8 @@ def gc(ctx, keep_seconds, max_bytes):
     now = ctx.now()
     removed = {"expired": _tally(), "cap": _tally(), "pressure": _tally(), "leftovers": _tally()}
     with _guard(path), _locked(ctx, path):
+        if _foreign(path) is not None:
+            return {"unusable": "foreign"}
         _drop_dead_pins(ctx, path)
         # A full disk is when the pass is needed most: nothing is made before the removals. The estimate is put aside
         # instead of `busy` (a pass that dies meanwhile leaves none, and the next reader counts it again) and counted
@@ -1086,10 +1094,82 @@ def _count_tree(top, tally):
 
 
 def _empty_and_unused(path, now, keep_seconds):
-    if _objects(path) or any(_names(path / directory) for directory in ("pins", "ops", "incoming", "quarantine")):
-        return False
+    """Under the lock: whether the store holds nothing but the empty layout (its files, their temporary files and its
+    empty subdirectories, read again now, so nothing that came meanwhile goes with it) and its last use is older than
+    `keep_seconds`."""
+    for entry in _names(path):
+        info = _lstat(path / entry)
+        if info is None:
+            continue
+        if entry in SUBDIRECTORIES:
+            if not stat.S_ISDIR(info.st_mode) or _names(path / entry):
+                return False
+        elif not _top_file(entry) or not stat.S_ISREG(info.st_mode):
+            return False
     info = _lstat(path / "last_use")
     return info is None or now - info.st_mtime > keep_seconds
+
+
+def _foreign(path):
+    """Under the lock: the first entry of the store (its path below it) that its layout does not name, else None. The
+    layout: the files of TOP_FILES and the temporary files of the records among them, regular; the directories of
+    SUBDIRECTORIES; in `objects/` directories of two hex digits holding regular files named by a sha256 that begins
+    with them; in `ops/` the regular records of operations and their temporary files; in `incoming/` and `pins/` a
+    directory per operation, the first holding regular files an operation receives into, the second regular files
+    named by a sha256; in `quarantine/` regular files named by an operation and a sha256."""
+    for entry in _names(path):
+        info = _lstat(path / entry)
+        if info is None:
+            continue
+        if entry in SUBDIRECTORIES and stat.S_ISDIR(info.st_mode):
+            found = _foreign_below(path / entry, entry)
+            if found is not None:
+                return found
+        elif not stat.S_ISREG(info.st_mode) or not _top_file(entry):
+            return entry
+    return None
+
+
+def _top_file(entry):
+    if entry in TOP_FILES:
+        return True
+    return any(entry.startswith(name + ".tmp-") and TEMPORARY_PATTERN.fullmatch(entry[len(name):])
+               for name in ("evictable.json", "evicted.json"))
+
+
+def _foreign_below(directory, kind):
+    for entry in _names(directory):
+        info = _lstat(directory / entry)
+        if info is None:
+            continue
+        place = "%s/%s" % (kind, entry)
+        if kind == "objects":
+            if not stat.S_ISDIR(info.st_mode) or len(entry) != 2 or any(c not in "0123456789abcdef" for c in entry):
+                return place
+            for sha in _names(directory / entry):
+                found = _lstat(directory / entry / sha)
+                if found is not None and (not stat.S_ISREG(found.st_mode) or SHA_PATTERN.fullmatch(sha) is None
+                                          or sha[:2] != entry):
+                    return "%s/%s" % (place, sha)
+        elif kind == "ops":
+            record = entry.split(".json", 1)
+            if not stat.S_ISREG(info.st_mode) or len(record) != 2 or NAME_PATTERN.fullmatch(record[0]) is None \
+                    or (record[1] and TEMPORARY_PATTERN.fullmatch(record[1]) is None):
+                return place
+        elif kind == "quarantine":
+            name, _, sha = entry.rpartition("-")
+            if not stat.S_ISREG(info.st_mode) or NAME_PATTERN.fullmatch(name) is None \
+                    or SHA_PATTERN.fullmatch(sha) is None:
+                return place
+        else:  # incoming/, pins/: a directory per operation
+            if not stat.S_ISDIR(info.st_mode) or NAME_PATTERN.fullmatch(entry) is None:
+                return place
+            pattern = INCOMING_PATTERN if kind == "incoming" else SHA_PATTERN
+            for name in _names(directory / entry):
+                found = _lstat(directory / entry / name)
+                if found is not None and (not stat.S_ISREG(found.st_mode) or pattern.fullmatch(name) is None):
+                    return "%s/%s" % (place, name)
+    return None
 
 
 def recount(ctx):

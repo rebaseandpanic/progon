@@ -404,6 +404,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: `gc` no longer removes a source store whose mark is valid but which holds anything else (a file or directory its layout does not name, or an entry of another type): it reads the whole layout under the store's lock before it removes anything, answers `source_store: {unusable: foreign}` and touches nothing in it; an empty store is removed only when it holds nothing but its own files and empty subdirectories, read again just before. (progon-305)
+
 ### 0.18.0 - 2026-12-21
 
 - Fixed: release, expiry and gc remove every untagged step of the grant's builds that carries its label `progon.grant`, also the step `LABEL progon.grant` the classic builder makes before `progon.owner` (it was never matched, and an `image_setup` or broker build left one untagged image per run on the VM), repeating the listing until no step of the grant is left; the steps under it stay as the daemon's layer cache. (progon-355)

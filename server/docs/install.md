@@ -450,6 +450,10 @@ snapshot is stale or a live grant is past its deadline, with `status`.
   store any more; one `source_keep_seconds` after its last use (default a day) the first
   `gc` pass of any root removes its contents and then the store itself. A store that holds
   anything is never removed whole.
+- **Something else in the store.** A store that holds anything its layout does not name
+  (protocol.md §2 "Source store"), say a file put there by hand, is left whole: `gc`
+  answers `source_store: {unusable: foreign}` and removes nothing in it. Move the stranger
+  out, and the next pass cleans the store again.
 - **Changing the path.** The server keeps no former paths: once `source_store` changes,
   nothing cleans the former directory. Set the new path on every root of the server user.
   Then note on each root the grants live at that moment: `python3 <root>/bin/progon-server.pyz
