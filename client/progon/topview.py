@@ -152,7 +152,8 @@ def load_line(entry, vm, paint):
     else:
         missing = [name for name in TOP_FEATURES if name not in vm.features]
         text = "server too old for top (needs %s)" % ", ".join(missing)
-    return label + text.ljust(LOAD_PREFIX - len(label)) + _runs(entry["active_grants"])
+    return label + text.ljust(LOAD_PREFIX - len(label)) + _runs(entry["active_grants"]) \
+        + refusal_text(entry["disk_refusal"], paint)
 
 
 def refusal_text(refusal, paint):

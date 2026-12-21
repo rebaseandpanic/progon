@@ -135,6 +135,12 @@ class LoadTest(unittest.TestCase):
         self.assertNotIn("disk refused", self.vm1(disk_refusal=refusal, now=None))
         self.assertNotIn("disk refused", self.vm1())
 
+    def test_a_disk_refusal_also_closes_a_line_without_load(self):
+        refusal = {"code": "image_disk_full", "at": "2026-12-15T12:00:00Z", "fs": "docker"}
+        line = self.vm1(host=None, disk_refusal=refusal)
+        self.assertTrue(line.startswith("vm1   bad reply"), line)
+        self.assertTrue(line.endswith("   disk refused 7 m ago: image_disk_full on docker"), line)
+
     def test_colours_by_the_whole_percent(self):
         for percent, colour in ((69, GREEN), (70, YELLOW), (89, YELLOW), (90, RED)):
             with self.subTest(percent=percent):
