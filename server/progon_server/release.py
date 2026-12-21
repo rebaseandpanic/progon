@@ -334,9 +334,13 @@ def _remove_images(ctx, grant, label):
     must stop the removal. An image still refused at the end is recorded as a diagnostics event and does not fail the
     cleanup; it is tried again only when a cleanup of the grant runs again for another reason."""
     own, known = _own_images(ctx, grant)
+    tags = ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*")
     if not known:
-        own = own + [image_id for image_id in _walk_down(ctx, grant, own) if image_id not in own]
-    for tag in ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*"):
+        # the namespace's images too: a build whose record lost its result (its process ended first) is found by them
+        roots = own + [info["Id"] for info in map(ctx.docker.image_inspect, tags)
+                       if info is not None and isinstance(info.get("Id"), str)]
+        own = _merged(own, roots, _walk_down(ctx, grant, roots))
+    for tag in tags:
         if not ctx.docker.untag_image(tag):
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
@@ -345,7 +349,8 @@ def _remove_images(ctx, grant, label):
         except ProgonError as exc:
             grants.record(ctx, grant, "image_list_failed", exc.message[:80], "image_list_failed")
             listed = []
-        own = own + [image_id for image_id in listed if image_id not in own]
+        # a listing names the heads of untagged chains only: the steps under them are walked
+        own = _merged(own, listed, _walk_down(ctx, grant, [i for i in listed if i not in own]))
     done, kept, refused, parents = set(), set(), {}, {}
     while True:
         removed = False
@@ -371,14 +376,15 @@ def _remove_images(ctx, grant, label):
         while ready:
             image_id = ready.pop(0)
             state, _ = _grant_image(ctx, grant, image_id)  # right before: a tag added since the pass began keeps it
-            if state != "live":
-                (done if state == "gone" else kept).add(image_id)
+            if state == "kept":
+                kept.add(image_id)
                 continue
-            if not ctx.docker.remove_image(image_id):
-                refused[image_id] = True
-                continue
-            removed = True
-            done.add(image_id)
+            if state == "live":
+                if not ctx.docker.remove_image(image_id):
+                    refused[image_id] = True
+                    continue
+                removed = True
+            done.add(image_id)  # removed, or gone meanwhile: either way the step under it is free
             refused.pop(image_id, None)
             parent = live.get(image_id)
             if parent in live:
@@ -390,6 +396,11 @@ def _remove_images(ctx, grant, label):
     for image_id in refused:
         if image_id not in done:
             grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+
+
+def _merged(*lists):
+    """The ids of `lists` in order, each once."""
+    return list(dict.fromkeys(image_id for found in lists for image_id in found))
 
 
 def _grant_image(ctx, grant, image_id):
@@ -442,7 +453,8 @@ def _own_images(ctx, grant):
     """(ids, known): the ids of the grant's images from its preparation records (protocol §5), newest job first and
     each build's from the top down, so a step comes before the one under it: the images with its label that each
     build's walk met (`grant_steps`), the result of a build or a commit, the images of a load. `known` is False when
-    a build of the grant has no `grant_steps` list: its steps are not all known. A commit's and a load's images carry
+    a build of the grant has no `grant_steps` list or one marked incomplete (`grant_steps_complete`): its steps are
+    not all known. A commit's and a load's images carry
     only the grant's namespace tags, so its untag removes them whatever their record says."""
     ids, known = [], True
     for job in sorted(preparation.grant_jobs(ctx.root, grant["grant_id"]), key=preparation.job_order, reverse=True):
@@ -454,7 +466,7 @@ def _own_images(ctx, grant):
             steps = job.get("grant_steps")
             if isinstance(steps, list):
                 found.extend(steps)
-            else:
+            if not isinstance(steps, list) or job.get("grant_steps_complete") is False:
                 known = False
         if kind == "load":
             found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))

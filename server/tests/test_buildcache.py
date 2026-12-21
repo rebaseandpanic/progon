@@ -115,7 +115,20 @@ class BuildRecordTest(unittest.TestCase):
             self.build()
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual(job["state"], "failed")
-        self.assertNotIn("grant_steps", job)
+        self.assertEqual((job["grant_steps"], job["grant_steps_complete"]), ([], False))
+
+    def test_a_build_cut_short_keeps_the_grants_steps_its_output_reported_as_incomplete(self):
+        self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
+
+        def cut_after_a_step(query, context, on_output, timeout):
+            on_output(json.dumps({"stream": " ---> " + image_id("4")[7:19] + "\n"}).encode() + b"\n")
+            raise TimeoutError("build deadline")
+
+        self.native.build = cut_after_a_step
+        with self.assertRaises(BrokerError):
+            self.build()
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual((job["grant_steps"], job["grant_steps_complete"]), ([image_id("4")], False))
 
     def test_a_quiet_build_leaves_the_grants_steps_unknown(self):
         # its output reports no step: a stage beside the result would be missed
@@ -126,14 +139,15 @@ class BuildRecordTest(unittest.TestCase):
                           caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual(job["state"], "succeeded")
-        self.assertNotIn("grant_steps", job)
+        self.assertEqual(job["grant_steps_complete"], False)
+        self.assertIn(image_id("4"), job["grant_steps"])  # met under its result
 
     def test_a_build_reporting_more_steps_than_the_record_walks_leaves_the_grants_steps_unknown(self):
         self.native.build_output = [" ---> %012x\n" % index for index in range(3)]
         with mock.patch.object(buildcache, "MAX_REPORTED", 2):
             self.build()
         (job,) = preparation.grant_jobs(self.root, GID)
-        self.assertNotIn("grant_steps", job)
+        self.assertEqual(job["grant_steps_complete"], False)
 
     def test_a_later_build_that_reuses_a_step_marks_it_used_and_leaves_the_others(self):
         self.step("2", image_id("0"), self.started - 50)

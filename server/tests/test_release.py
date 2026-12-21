@@ -336,6 +336,68 @@ class ReleaseTest(unittest.TestCase):
         events = [event["code"] for event in self.site.stored(self.grant)["events"]]
         self.assertNotIn("image_list_failed", events)
 
+    def test_a_chain_beside_the_result_is_walked_down_from_the_head_the_listing_names(self):
+        # a listing names the head of an untagged chain only; the grant's steps under it are walked, the cache stays
+        final, grant_step, run_step = self.grant_build()
+        side_step = {"Id": "sha256:" + "8" * 64, "Parent": run_step,
+                     "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        side_head = {"Id": "sha256:" + "9" * 64, "Parent": side_step["Id"],
+                     "Config": {"Env": [], "Labels": dict(self.labels)}}
+        for found in (side_step, side_head):
+            self.site.docker.images[found["Id"]] = found
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, set())
+        self.assertIn(run_step, ids)
+
+    def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
+        # its process ended after the daemon tagged the result and before the record named it
+        final, grant_step, run_step = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="failed", kind="build",
+                  image_tag="pg-%s/build:%s" % (self.gid[:12], "a" * 24))
+        self.foreign_images(5000)
+        self.site.docker.listing_limit = 1000
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertEqual(ids & {final, grant_step}, set())
+        self.assertIn(run_step, ids)
+
+    def test_a_build_cut_short_has_the_steps_it_recorded_removed_when_the_listing_times_out(self):
+        side = {"Id": "sha256:" + "8" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        self.site.docker.images[side["Id"]] = side
+        write_job(self.site.root, "a" * 24, self.gid, state="failed", kind="build", grant_steps=[side["Id"]],
+                  grant_steps_complete=False)
+        self.foreign_images(5000)
+        self.site.docker.listing_limit = 1000
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertNotIn(side["Id"], self.site.docker.images)
+        events = [event["code"] for event in self.site.stored(self.grant)["events"]]
+        self.assertEqual(events.count("image_list_failed"), 1)
+
+    def test_a_child_gone_meanwhile_frees_its_parent_in_the_same_pass(self):
+        self.site.docker.parent_with_child_refused = False
+        parent = {"Id": "sha256:" + "4" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        child = {"Id": "sha256:" + "5" * 64, "Parent": parent["Id"], "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.site.docker.images[parent["Id"]] = parent
+        self.site.docker.images[child["Id"]] = child
+        self.built("a" * 24, child["Id"], parent["Id"])
+        inspect = self.site.docker.image_inspect
+
+        def removed_by_another(ref):
+            # another user of the daemon removes the child between the pass's inspect and the one before removal
+            if ref == child["Id"] and self.site.docker.inspected.count(child["Id"]) == 1:
+                self.site.docker.images.pop(child["Id"], None)
+            return inspect(ref)
+
+        self.site.docker.image_inspect = removed_by_another
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.site.docker.removed_by_id, [parent["Id"]])
+
     def test_children_go_before_their_parents_on_a_daemon_that_would_take_a_parent_first(self):
         # the containerd image store removes an untagged parent while its child is there: the order is the release's
         self.site.docker.parent_with_child_refused = False
