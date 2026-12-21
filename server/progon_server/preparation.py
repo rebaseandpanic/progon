@@ -493,16 +493,37 @@ def short_of_disk(available, required, evictable=None):
 
 
 def admit_disk(root, grant, native, locked=False):
-    """The ordinary steps' disk admission: the threshold as it was; short of it, the root's build cache, then what
+    """The ordinary steps' disk admission: on the daemon's own filesystem, if it has one, the root's build cache
+    there goes until the threshold is free there too (never a refusal); the threshold as it was; short of it, the
+    root's build cache, then what
     the source store and the image store keep on the root's filesystem may go first; still short,
     `insufficient_disk` with the numbers, noted for the VM's operator. `locked`: the caller holds the preparation
     flock (else the build cache is reclaimed only when the flock is free right now)."""
     required = disk_required(grant)
+    _reclaim_on_docker_filesystem(root, grant.gid, native, required, locked)
     if native.disk_free(root) < required:
         evictable = _evict_for(root, grant, native, required, locked)
         free = native.disk_free(root)
         if free < required:
             raise refused_for_disk(root, grant.gid, native, short_of_disk(free, required, evictable))
+
+
+def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
+    """When the daemon keeps its images on a filesystem of its own (its `DockerRootDir`), where a pull or a build
+    writes, the root's build cache there goes, least recently used first, until `required` bytes are free there or
+    nothing more can go. Never a refusal: short of it there the step goes on as before, and the daemon's own error
+    is the answer when it runs out."""
+    docker = native.store_docker()
+    if docker is None:
+        return
+    try:
+        directory = (docker.daemon_info() or {}).get("DockerRootDir")
+        fs = buildcache.device({"DockerRootDir": directory})
+        if fs is None or fs == os.stat(root).st_dev:
+            return
+    except (DockerError, OSError):
+        return
+    reclaim_build_cache(root, gid, docker, fs, lambda: native.disk_free(directory), required, locked=locked)
 
 
 def refused_for_disk(root, gid, native, error):

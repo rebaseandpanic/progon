@@ -192,9 +192,35 @@ class AdmissionTest(unittest.TestCase):
 
     def test_a_daemon_on_another_filesystem_keeps_its_cache_and_the_step_is_refused(self):
         self.docker.info["DockerRootDir"] = "/proc"
+        self.native.disk_free = lambda path: self.required if str(path) == "/proc" else self.required - 2 * GIB
         with self.assertRaises(BrokerError) as caught:
             preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual(caught.exception.code, "insufficient_disk")
+        self.assertEqual(len(buildcache.read(self.root)), 3)
+
+    def test_a_daemon_on_its_own_filesystem_gets_its_cache_back_there_and_the_step_goes_on(self):
+        self.docker.info["DockerRootDir"] = "/proc"
+        frees = {"/proc": self.required - GIB, str(self.root): self.required}
+        self.native.disk_free = lambda path: frees[str(path)]
+        remove = self.docker.remove_image
+
+        def freeing(image_id_):
+            done = remove(image_id_)
+            if done:
+                frees["/proc"] += GIB
+            return done
+
+        self.docker.remove_image = freeing
+        preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("7"), image_id("8")])
+        self.assertEqual(self.events()[0]["details"], {"removed": 1, "kept": 0, "freed_bytes": GIB})
+
+    def test_a_daemon_on_its_own_full_filesystem_refuses_nothing(self):
+        self.docker.info["DockerRootDir"] = "/proc"
+        frees = {"/proc": 0, str(self.root): self.required}
+        self.native.disk_free = lambda path: frees[str(path)]
+        self.docker.remove_image = lambda image_id_: False
+        preparation.admit_disk(self.root, self.grant, self.native)  # the root has its threshold: no refusal
         self.assertEqual(len(buildcache.read(self.root)), 3)
 
     def test_while_another_preparation_holds_the_flock_the_cache_stays(self):

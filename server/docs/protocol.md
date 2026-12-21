@@ -160,8 +160,10 @@ the moments in epoch seconds by the VM's clock.
 - `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass (§3 `gc`, `build_cache`).
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
-  images on (its `DockerRootDir`), before the source store's contents. A grant event `build_cache_evicted` names what
-  went: `details{removed, kept, freed_bytes}`.
+  images on (its `DockerRootDir`), before the source store's contents. An ordinary step on a VM whose daemon keeps
+  its images on a filesystem other than the root's first removes them there too, until that filesystem has the
+  step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
+  `details{removed, kept, freed_bytes}`.
 - Read and written only under the root's preparation flock: a build holds it; `gc` and an image step take it without
   waiting and leave the cache as it is while another holds it (`gc`: `build_cache{skipped: preparation_busy}`).
 
@@ -1254,7 +1256,9 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   leaves the daemon's own pull running maybe: it may move the tag after the reply; the run, started from the id it
   was answered, is not moved, a later `image` checks again.
 - Under the flock, before a job is published: recovery (below), then one pending job per
-  root (`preparation_pending`), then the ordinary steps' threshold (§4 "Disk reserves"): the root's filesystem must
+  root (`preparation_pending`); when the daemon keeps its images on a filesystem of its own, the root's build cache
+  there goes until that filesystem has the same threshold free (§2 "Build cache"; never a refusal: the daemon's own
+  error answers a pull or build that runs out there); then the ordinary steps' threshold (§4 "Disk reserves"): the root's filesystem must
   have 5 GiB plus the grant's disk budget free; short of it, the root's build cache goes first when the daemon keeps
   its images on that filesystem (§2 "Build cache", a grant event `build_cache_evicted`), then the source store's
   contents no pin holds on the root's

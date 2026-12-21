@@ -337,7 +337,8 @@ class LineOfTwoRootsTest(SourceRoomCase):
                     landed.append(free)
                     # A's ordinary preparation step is admitted on that measure, and the rest of its budget fits
                     preparation.admit_disk(self.a.root, grant,
-                                           SimpleNamespace(disk_free=lambda where: self.a.filesystem.free()[0]))
+                                           SimpleNamespace(disk_free=lambda where: self.a.filesystem.free()[0],
+                                                           store_docker=lambda: None))
                     self.assertGreaterEqual(free - (budget - 3 * MIB), FLOOR)
                 self.write(during=lands)
                 self.assertEqual(landed, [line])
