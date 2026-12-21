@@ -5,18 +5,51 @@ container cannot reach at the Testcontainers-style `<bridge gateway>:<mapped por
 address. The relay listens on the gateway IP of each grant bridge, at each TCP port
 the grant's running containers publish, and forwards to 127.0.0.1:<port>. Only the
 addresses of the grant's own running containers on that bridge may connect.
+
+One thread serves every listener and connection of the grant with non-blocking sockets (an
+event loop over `selectors`), so a run's parallel load costs descriptors and bounded buffers,
+not threads. At most `connections` are relayed at once; a connection accepted over that waits,
+unread, for a slot (first come, first served) at most WAIT_SECONDS, in a queue of `waiting`
+places. Both bounds follow the broker's limit of open files (connection_limits). A connection
+that finds the queue full or waits out its time is closed and counted: the count is logged and
+recorded as the grant's diagnostics event `relay_busy`, at most one every REFUSAL_RECORD_SECONDS.
 """
 
+import collections
+import errno
 import json
 import logging
+import resource
+import selectors
 import socket
 import threading
+import time
 
-from progon_server.broker.context import GRANT_LABEL, OWNER_LABEL
+from progon_server.broker.context import GRANT_LABEL, OWNER_LABEL, record_event
 from progon_server.broker.docker_api import DockerError, with_query
 
 MAX_LISTENERS = 64
-MAX_CONNECTIONS = 32
+# Connections relayed at once per grant (each broker serves one grant). Each holds two descriptors (the container's
+# connection and the one to the published port) and at most two RELAY_CHUNK buffers in the broker's memory, which is
+# outside the grant's cgroup: 1024 connections are 2048 descriptors and at most 32 MiB.
+MAX_CONNECTIONS = 1024
+# Connections accepted over MAX_CONNECTIONS wait for a slot, unread, in a queue of this many places (one descriptor
+# each), at most WAIT_SECONDS each: a burst over the limit is served late, not reset.
+MAX_WAITING = 1024
+WAIT_SECONDS = 30
+CONNECT_SECONDS = 5
+RELAY_CHUNK = 16 * 1024
+# Accept queue of each listener; the kernel caps it at net.core.somaxconn.
+BACKLOG = 1024
+# Descriptors the broker keeps for everything but the relay: its Docker API connections (two descriptors each, at
+# most 64 + 128 + 8 of them), the relay's listeners (MAX_LISTENERS), its log, the daemon calls and its own sockets.
+RESERVED_FILES = 512
+REFUSAL_CODE = "relay_busy"
+REFUSAL_RECORD_SECONDS = 5
+REFUSAL_PORTS_SHOWN = 8
+LISTENER_PAUSE_SECONDS = 1.0
+LOOP_TICK_SECONDS = 1.0
+CALL_SECONDS = 10
 SYNC_INTERVAL = 2.0
 
 log = logging.getLogger("progon.broker.relay")
@@ -54,47 +87,98 @@ def registry(grant, docker):
     return set(sorted(targets)[:MAX_LISTENERS]), sources
 
 
+def open_files_limit():
+    """The process's soft limit of open files; None when it is unlimited."""
+    soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+    return None if soft == resource.RLIM_INFINITY else soft
+
+
+def connection_limits(open_files):
+    """(connections, waiting) that fit `open_files` descriptors (None: unlimited) beside RESERVED_FILES: a relayed
+    connection holds two, a waiting one one. Bounded by MAX_CONNECTIONS and MAX_WAITING; at least one connection."""
+    if open_files is None:
+        return MAX_CONNECTIONS, MAX_WAITING
+    room = max(0, open_files - RESERVED_FILES)
+    connections = max(1, min(MAX_CONNECTIONS, room // 3))
+    waiting = max(0, min(MAX_WAITING, room - 2 * connections))
+    return connections, waiting
+
+
 class Relay:
-    def __init__(self, load_grant, docker, *, upstream_host="127.0.0.1", interval=SYNC_INTERVAL):
+    def __init__(self, load_grant, docker, root, gid, *, upstream_host="127.0.0.1", interval=SYNC_INTERVAL,
+                 limits=None, wait_seconds=WAIT_SECONDS):
         self.load_grant = load_grant
         self.docker = docker
+        self.root = root
+        self.gid = gid
         self.upstream_host = upstream_host
         self.interval = interval
-        self.lock = threading.Lock()
-        self.listeners = {}
-        self.sources = {}
-        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.connection_limit, self.waiting_limit = limits or connection_limits(open_files_limit())
+        self.wait_seconds = wait_seconds
         self.wake = threading.Event()
         self.stopped = threading.Event()
         self.thread = None
+        # Owned by the loop thread; other threads reach them through _call().
+        self.listeners = {}
+        self.paused = {}
+        self.sources = {}
+        self.active = set()
+        self.connecting = set()
+        self.waiting = collections.deque()
+        self.selector = selectors.DefaultSelector()
+        self._waker, self._wake_write = socket.socketpair()
+        self._waker.setblocking(False)
+        self._wake_write.setblocking(False)
+        self.selector.register(self._waker, selectors.EVENT_READ, ("wake", None))
+        self._calls = collections.deque()
+        self._calls_lock = threading.Lock()
+        # Refused connections not yet recorded; written by the loop, recorded by the sync thread.
+        self._refused_lock = threading.Lock()
+        self._refused = {"wait_timeout": 0, "queue_full": 0}
+        self._refused_ports = set()
+        self._recorded_at = None
+        self._closed = False
+        self.loop = threading.Thread(target=self._loop, name="relay-io", daemon=True)
+        self.loop.start()
+        log.info("relay limits connections=%d waiting=%d wait_seconds=%s", self.connection_limit,
+                 self.waiting_limit, self.wait_seconds)
 
     # -------------------------------------------------------- registry
 
     def sync(self):
         grant = self.load_grant()
         targets, sources = registry(grant, self.docker)
-        with self.lock:
-            self.sources = sources
-            for key in list(self.listeners):
-                if key not in targets:
-                    _close_listener(self.listeners.pop(key))
-            for key in sorted(targets - set(self.listeners)):
-                listener = self._listen(*key)
-                if listener is not None:
-                    self.listeners[key] = listener
-                    threading.Thread(target=self._accept_loop, args=(key, listener), daemon=True).start()
+        self._call(lambda: self._apply(targets, sources))
+
+    def _apply(self, targets, sources):
+        self.sources = sources
+        for key in list(self.listeners):
+            if key not in targets:
+                self._drop_listener(key)
+        for key in sorted(targets - set(self.listeners)):
+            listener = self._listen(*key)
+            if listener is not None:
+                self.listeners[key] = listener
+                self.selector.register(listener, selectors.EVENT_READ, ("listen", key))
 
     def _listen(self, address, port):
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((address, port))
-            listener.listen(16)
+            listener.listen(BACKLOG)
+            listener.setblocking(False)
             return listener
         except OSError as error:
             listener.close()
             log.warning("relay listener unavailable address=%s port=%s errno=%s", address, port, error.errno)
             return None
+
+    def _drop_listener(self, key):
+        listener = self.listeners.pop(key)
+        if self.paused.pop(key, None) is None:
+            self.selector.unregister(listener)
+        listener.close()
 
     def trigger(self):
         self.wake.set()
@@ -111,72 +195,323 @@ class Relay:
                 log.warning("relay sync failed error=%s", type(error).__name__)
             except Exception:
                 log.exception("relay sync crashed")
+            self.record_refusals()
             self.wake.wait(self.interval)
             self.wake.clear()
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
         self.stopped.set()
         self.wake.set()
-        with self.lock:
-            for listener in self.listeners.values():
-                _close_listener(listener)
-            self.listeners.clear()
+        self._wake_loop()
+        self.loop.join(CALL_SECONDS)
+        self.record_refusals(force=True)
+
+    # -------------------------------------------------------- refusals
+
+    def record_refusals(self, force=False):
+        """Log and record the connections refused since the last record, at most one event every
+        REFUSAL_RECORD_SECONDS unless `force`."""
+        now = time.monotonic()
+        with self._refused_lock:
+            count = sum(self._refused.values())
+            if not count or (not force and self._recorded_at is not None
+                             and now - self._recorded_at < REFUSAL_RECORD_SECONDS):
+                return
+            reasons = dict(self._refused)
+            ports = sorted(self._refused_ports)[:REFUSAL_PORTS_SHOWN]
+            self._refused = {key: 0 for key in self._refused}
+            self._refused_ports = set()
+            self._recorded_at = now
+        log.warning("relay refused connections count=%d wait_timeout=%d queue_full=%d limit=%d waiting=%d ports=%s",
+                    count, reasons["wait_timeout"], reasons["queue_full"], self.connection_limit, self.waiting_limit,
+                    ",".join(str(port) for port in ports))
+        message = (f"relay: {count} connection(s) refused: all {self.connection_limit} relayed connections of the "
+                   f"grant were in use, and a connection over them waits at most {self.wait_seconds} s in "
+                   f"{self.waiting_limit} places")
+        details = {"refused": count, "wait_timeout": reasons["wait_timeout"], "queue_full": reasons["queue_full"],
+                   "limit": self.connection_limit, "waiting_limit": self.waiting_limit,
+                   "wait_seconds": self.wait_seconds, "ports": ports}
+        record_event(self.root, self.gid, "broker_refusal", REFUSAL_CODE, None, message, details=details)
+
+    def _refuse(self, client, port, reason):
+        _close(client)
+        with self._refused_lock:
+            self._refused[reason] += 1
+            self._refused_ports.add(port)
+
+    # -------------------------------------------------------- the loop
+
+    def _call(self, function):
+        """Run `function` on the loop thread and return its result; nothing once the relay is closing."""
+        if threading.current_thread() is self.loop:
+            return function()
+        if self.stopped.is_set():
+            return None
+        done, outcome = threading.Event(), {}
+        with self._calls_lock:
+            self._calls.append((function, done, outcome))
+        self._wake_loop()
+        if not done.wait(CALL_SECONDS):
+            if self.stopped.is_set() or not self.loop.is_alive():
+                return None
+            raise OSError(errno.ETIMEDOUT, "relay loop did not answer")
+        if "error" in outcome:
+            raise outcome["error"]
+        return outcome.get("value")
+
+    def _wake_loop(self):
+        try:
+            self._wake_write.send(b"\0")
+        except (BlockingIOError, InterruptedError):
+            pass  # a full buffer already wakes the loop
+        except OSError:
+            pass  # closed with the loop
+
+    def _run_calls(self):
+        with self._calls_lock:
+            calls, self._calls = list(self._calls), collections.deque()
+        for function, done, outcome in calls:
+            try:
+                outcome["value"] = function()
+            except Exception as error:  # handed back to the caller, which reports it
+                outcome["error"] = error
+            done.set()
+
+    def _loop(self):
+        try:
+            while not self.stopped.is_set():
+                for key, mask in self.selector.select(self._timeout()):
+                    kind, item = key.data
+                    if kind == "wake":
+                        _drain(key.fileobj)
+                    elif kind == "listen":
+                        self._accept(item, key.fileobj)
+                    else:
+                        item.handle(key.fileobj, mask)
+                self._run_calls()
+                self._expire(time.monotonic())
+        except Exception:
+            log.exception("relay loop crashed")
+        finally:
+            self._shutdown()
+
+    def _timeout(self):
+        deadlines = [connection.deadline for connection in self.connecting] + list(self.paused.values())
+        if self.waiting:
+            deadlines.append(self.waiting[0][0])
+        if not deadlines:
+            return LOOP_TICK_SECONDS
+        return min(LOOP_TICK_SECONDS, max(0.0, min(deadlines) - time.monotonic()))
+
+    def _expire(self, now):
+        while self.waiting and self.waiting[0][0] <= now:
+            _, client, port = self.waiting.popleft()
+            self._refuse(client, port, "wait_timeout")
+        for connection in [c for c in self.connecting if c.deadline <= now]:
+            connection.close()
+        for key, until in list(self.paused.items()):
+            if until <= now:
+                del self.paused[key]
+                self.selector.register(self.listeners[key], selectors.EVENT_READ, ("listen", key))
+
+    def _shutdown(self):
+        self.stopped.set()
+        for connection in list(self.active):
+            connection.close(admit=False)
+        while self.waiting:
+            _close(self.waiting.popleft()[1])
+        for key in list(self.listeners):
+            self._drop_listener(key)
+        with self._calls_lock:
+            calls, self._calls = list(self._calls), collections.deque()
+        for _, done, _ in calls:
+            done.set()
+        self.selector.close()
+        self._waker.close()
+        self._wake_write.close()
 
     # -------------------------------------------------------- connections
 
-    def _accept_loop(self, key, listener):
+    def _accept(self, key, listener):
         address, port = key
-        while not self.stopped.is_set():
+        while True:
             try:
                 client, peer = listener.accept()
-            except OSError:
-                return  # closed by sync() or close()
-            with self.lock:
-                allowed = peer[0] in self.sources.get(address, ())
-            if not allowed or not self.slots.acquire(blocking=False):
-                client.close()
+            except (BlockingIOError, InterruptedError):
+                return
+            except ConnectionAbortedError:
                 continue
-            threading.Thread(target=self._relay, args=(client, port), daemon=True).start()
+            except OSError as error:
+                # Out of descriptors (EMFILE, ENFILE) or memory: the connection stays in the accept queue; stop
+                # listening for a moment instead of waking for it in a loop.
+                log.warning("relay accept failed address=%s port=%s errno=%s", address, port, error.errno)
+                self.selector.unregister(listener)
+                self.paused[key] = time.monotonic() + LISTENER_PAUSE_SECONDS
+                return
+            client.setblocking(False)
+            if peer[0] not in self.sources.get(address, ()):
+                _close(client)
+            elif len(self.active) < self.connection_limit:
+                self._start(client, port)
+            elif len(self.waiting) < self.waiting_limit:
+                self.waiting.append((time.monotonic() + self.wait_seconds, client, port))
+            else:
+                self._refuse(client, port, "queue_full")
 
-    def _relay(self, client, port):
-        upstream = None
+    def _start(self, client, port):
+        upstream = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        upstream.setblocking(False)
+        code = upstream.connect_ex((self.upstream_host, port))
+        connection = _Connection(self, client, upstream, time.monotonic() + CONNECT_SECONDS)
+        self.active.add(connection)
+        if code not in (0, errno.EINPROGRESS, errno.EAGAIN):
+            connection.close()
+            return
+        self.connecting.add(connection)
+        connection.update()
+
+    def _release(self, connection, admit):
+        self.active.discard(connection)
+        self.connecting.discard(connection)
+        if not admit:
+            return
+        now = time.monotonic()
+        while self.waiting and len(self.active) < self.connection_limit:
+            deadline, client, port = self.waiting.popleft()
+            if deadline <= now:
+                self._refuse(client, port, "wait_timeout")
+            else:
+                self._start(client, port)
+
+
+class _Connection:
+    """One relayed connection: the container's socket and the one to the published port, both non-blocking. Each
+    direction holds at most one RELAY_CHUNK that its destination has not taken yet; a side is read only while its
+    destination has nothing pending. EOF from one side half-closes the other once its data is delivered."""
+
+    def __init__(self, relay, client, upstream, deadline):
+        self.relay = relay
+        self.client = client
+        self.upstream = upstream
+        self.deadline = deadline
+        self.connected = False
+        self.closed = False
+        self.pending = {client: b"", upstream: b""}  # bytes to write to that socket
+        self.eof = {client: False, upstream: False}  # that socket's peer has sent FIN
+        self.shut = {client: False, upstream: False}  # FIN sent to that socket's peer
+        self.events = {client: 0, upstream: 0}
+
+    def other(self, sock):
+        return self.upstream if sock is self.client else self.client
+
+    def handle(self, sock, mask):
+        if self.closed:  # an event of the same select() round, after the other socket closed it
+            return
         try:
-            upstream = socket.create_connection((self.upstream_host, port), timeout=5)
-            upstream.settimeout(None)
-            client.settimeout(None)
-            reverse = threading.Thread(target=_pipe, args=(upstream, client), daemon=True)
-            reverse.start()
-            _pipe(client, upstream)
-            reverse.join()
+            if not self.connected:
+                error = self.upstream.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if error:
+                    self.close()
+                    return
+                self.connected = True
+                self.relay.connecting.discard(self)
+            else:
+                if mask & selectors.EVENT_WRITE:
+                    self._write(sock)
+                if mask & selectors.EVENT_READ and not self.closed:
+                    self._read(sock)
+            if self.closed:
+                return
+            if self.shut[self.client] and self.shut[self.upstream]:
+                self.close()
+            else:
+                self.update()
         except OSError:
-            pass
-        finally:
-            client.close()
-            if upstream is not None:
-                upstream.close()
-            self.slots.release()
+            self.close()
+        except Exception:
+            log.exception("relay connection failed")
+            self.close()
+
+    def _read(self, sock):
+        try:
+            data = sock.recv(RELAY_CHUNK)
+        except (BlockingIOError, InterruptedError):
+            return
+        destination = self.other(sock)
+        if not data:
+            self.eof[sock] = True
+            if not self.pending[destination]:
+                self._shut(destination)
+            return
+        self.pending[destination] = data
+        self._write(destination)
+
+    def _write(self, sock):
+        data = self.pending[sock]
+        if data:
+            try:
+                sent = sock.send(data)
+            except (BlockingIOError, InterruptedError):
+                sent = 0
+            self.pending[sock] = data[sent:]
+        if not self.pending[sock] and self.eof[self.other(sock)]:
+            self._shut(sock)
+
+    def _shut(self, sock):
+        if not self.shut[sock]:
+            self.shut[sock] = True
+            try:
+                sock.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def update(self):
+        for sock in (self.client, self.upstream):
+            if not self.connected:
+                wanted = selectors.EVENT_WRITE if sock is self.upstream else 0
+            else:
+                wanted = 0
+                if not self.eof[sock] and not self.pending[self.other(sock)]:
+                    wanted |= selectors.EVENT_READ
+                if self.pending[sock]:
+                    wanted |= selectors.EVENT_WRITE
+            if wanted == self.events[sock]:
+                continue
+            if not self.events[sock]:
+                self.relay.selector.register(sock, wanted, ("conn", self))
+            elif not wanted:
+                self.relay.selector.unregister(sock)
+            else:
+                self.relay.selector.modify(sock, wanted, ("conn", self))
+            self.events[sock] = wanted
+
+    def close(self, admit=True):
+        if self.closed:
+            return
+        self.closed = True
+        for sock in (self.client, self.upstream):
+            if self.events[sock]:
+                self.relay.selector.unregister(sock)
+                self.events[sock] = 0
+            _close(sock)
+        self.relay._release(self, admit)
 
 
-def _close_listener(listener):
-    # shutdown() wakes a thread blocked in accept(); close() alone does not on Linux.
+def _close(sock):
     try:
-        listener.shutdown(socket.SHUT_RDWR)
+        sock.close()
     except OSError:
         pass
-    listener.close()
 
 
-def _pipe(source, destination):
+def _drain(sock):
     try:
-        while True:
-            data = source.recv(65536)
-            if not data:
-                break
-            destination.sendall(data)
+        while sock.recv(4096):
+            pass
+    except (BlockingIOError, InterruptedError):
+        pass
     except OSError:
         pass
-    finally:
-        try:
-            destination.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass

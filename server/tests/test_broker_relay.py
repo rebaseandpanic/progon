@@ -1,24 +1,35 @@
 """Mapped-port relay: grant gateway IP + published port reaches 127.0.0.1:port, for grant containers only."""
 
+import resource
 import socket
 import threading
 import unittest
 
+from progon_server import store
+from progon_server.broker import relay as relay_module
 from progon_server.broker.context import Grant
 from progon_server.broker.relay import Relay
-from tests.broker_fakes import FakeDocker, foreign_labels, make_root, own_labels, remove_root, write_grant
+from tests.broker_fakes import GID, FakeDocker, foreign_labels, make_root, own_labels, remove_root, write_grant
 
 GATEWAY = "127.0.0.2"
 GRANT_PEER = "127.0.0.3"
 OTHER_PEER = "127.0.0.4"
+# Connections held open at once: the relay closed every one beyond 32 before.
+HELD = 200
 
 
 class EchoServer:
+    """Echoes each connection's bytes back until its EOF, every connection in a thread of its own; counts how many
+    are open at once."""
+
     def __init__(self):
         self.listener = socket.socket()
         self.listener.bind(("127.0.0.1", 0))
-        self.listener.listen(4)
+        self.listener.listen(512)
         self.port = self.listener.getsockname()[1]
+        self.lock = threading.Lock()
+        self.open = 0
+        self.most_open = 0
         threading.Thread(target=self._serve, daemon=True).start()
 
     def _serve(self):
@@ -27,15 +38,33 @@ class EchoServer:
                 conn, _ = self.listener.accept()
             except OSError:
                 return
+            threading.Thread(target=self._echo, args=(conn,), daemon=True).start()
+
+    def _echo(self, conn):
+        with self.lock:
+            self.open += 1
+            self.most_open = max(self.most_open, self.open)
+        try:
             with conn:
-                data = conn.recv(1024)
-                conn.sendall(b"echo:" + data)
+                while True:
+                    data = conn.recv(65536)
+                    if not data:
+                        break
+                    conn.sendall(data)
+        except OSError:
+            pass
+        finally:
+            with self.lock:
+                self.open -= 1
 
     def close(self):
         self.listener.close()
 
 
 class RelayTest(unittest.TestCase):
+    limits = None
+    wait_seconds = relay_module.WAIT_SECONDS
+
     def setUp(self):
         self.root = make_root()
         self.addCleanup(remove_root, self.root)
@@ -47,7 +76,8 @@ class RelayTest(unittest.TestCase):
         endpoint = {"NetworkID": network, "Gateway": GATEWAY, "IPAddress": GRANT_PEER}
         ports = {"5432/tcp": [{"HostIp": "127.0.0.1", "HostPort": str(self.echo.port)}]}
         self.docker.add_container("pg-0123456789ab-db", own_labels(), networks={"net": endpoint}, ports=ports)
-        self.relay = Relay(lambda: Grant.from_record(record), self.docker)
+        self.relay = Relay(lambda: Grant.from_record(record), self.docker, self.root, GID, limits=self.limits,
+                           wait_seconds=self.wait_seconds)
         self.addCleanup(self.relay.close)
 
     def connect_from(self, source, port):
@@ -58,11 +88,26 @@ class RelayTest(unittest.TestCase):
         sock.connect((GATEWAY, port))
         return sock
 
+    def echoed(self, sock, payload=b"ping"):
+        sock.sendall(payload)
+        data = b""
+        while len(data) < len(payload):
+            part = sock.recv(64)
+            if not part:
+                break
+            data += part
+        return data
+
+    def relay_events(self):
+        return [event for event in store.read_grant(self.root, GID).get("events", [])
+                if event.get("code") == relay_module.REFUSAL_CODE]
+
+
+class AccessTest(RelayTest):
     def test_grant_container_reaches_the_published_port_at_the_gateway(self):
         self.relay.sync()
         sock = self.connect_from(GRANT_PEER, self.echo.port)
-        sock.sendall(b"ping")
-        self.assertEqual(sock.recv(64), b"echo:ping")
+        self.assertEqual(self.echoed(sock), b"ping")
 
     def test_other_addresses_are_dropped(self):
         self.relay.sync()
@@ -73,6 +118,8 @@ class RelayTest(unittest.TestCase):
         except ConnectionResetError:
             data = b""
         self.assertEqual(data, b"")
+        self.relay.close()
+        self.assertEqual(self.relay_events(), [])  # not a refusal of the run's load
 
     def test_foreign_containers_publish_nothing(self):
         self.docker.containers.clear()
@@ -91,6 +138,132 @@ class RelayTest(unittest.TestCase):
         self.relay.sync()
         with self.assertRaises(OSError):
             self.connect_from(GRANT_PEER, self.echo.port)
+
+    def test_a_stream_larger_than_the_buffers_arrives_whole_and_half_close_ends_it(self):
+        self.relay.sync()
+        sock = self.connect_from(GRANT_PEER, self.echo.port)
+        payload = bytes(range(256)) * 4096  # 1 MiB, 64 relay chunks
+        writer = threading.Thread(target=lambda: (sock.sendall(payload), sock.shutdown(socket.SHUT_WR)))
+        writer.start()
+        received = bytearray()
+        while True:
+            part = sock.recv(65536)
+            if not part:
+                break
+            received.extend(part)
+        writer.join()
+        self.assertEqual(bytes(received), payload)
+
+
+class ParallelLoadTest(RelayTest):
+    """progon-389: the run's parallel load goes through, held open at once, far beyond the old limit."""
+
+    limits = (HELD + 16, 16)
+
+    def setUp(self):
+        # Each held connection takes four descriptors of this process: the test's socket, the relay's two, the echo's.
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        needed = HELD * 4 + 256
+        if soft != resource.RLIM_INFINITY and soft < needed:
+            if hard != resource.RLIM_INFINITY and hard < needed:
+                self.skipTest("the open files limit %s is below the %d this test needs" % (hard, needed))
+            resource.setrlimit(resource.RLIMIT_NOFILE, (needed, hard))
+            self.addCleanup(resource.setrlimit, resource.RLIMIT_NOFILE, (soft, hard))
+        super().setUp()
+
+    def test_more_connections_than_the_old_limit_are_all_served_while_held_open(self):
+        self.relay.sync()
+        socks = [self.connect_from(GRANT_PEER, self.echo.port) for _ in range(HELD)]
+        answers = [self.echoed(sock, b"n%d" % index) for index, sock in enumerate(socks)]
+        self.assertEqual(answers, [b"n%d" % index for index in range(HELD)])
+        self.assertEqual(self.echo.most_open, HELD)
+        self.relay.close()
+        self.assertEqual(self.relay_events(), [])
+
+
+class WaitingTest(RelayTest):
+    limits = (2, 4)
+    wait_seconds = 20
+
+    def test_a_connection_over_the_limit_waits_for_a_slot_and_is_then_served(self):
+        self.relay.sync()
+        first, second = (self.connect_from(GRANT_PEER, self.echo.port) for _ in range(2))
+        self.assertEqual(self.echoed(first, b"a"), b"a")
+        self.assertEqual(self.echoed(second, b"b"), b"b")
+        third = self.connect_from(GRANT_PEER, self.echo.port)
+        third.sendall(b"c")
+        third.settimeout(0.5)
+        with self.assertRaises(socket.timeout):
+            third.recv(64)  # both slots held: it waits, unread, and is not closed
+        first.close()
+        third.settimeout(5)
+        self.assertEqual(third.recv(64), b"c")
+        self.relay.close()
+        self.assertEqual(self.relay_events(), [])
+
+
+class RefusalTest(RelayTest):
+    """A connection that finds no slot and no waiting place, or waits out its time, is closed and counted."""
+
+    def refused_once(self, limits, wait_seconds, reason):
+        self.relay.close()
+        self.relay = Relay(self.relay.load_grant, self.docker, self.root, GID, limits=limits,
+                           wait_seconds=wait_seconds)
+        self.addCleanup(self.relay.close)
+        self.relay.sync()
+        held = self.connect_from(GRANT_PEER, self.echo.port)
+        self.assertEqual(self.echoed(held), b"ping")
+        over = self.connect_from(GRANT_PEER, self.echo.port)
+        over.sendall(b"x")
+        try:
+            data = over.recv(64)
+        except ConnectionResetError:
+            data = b""
+        self.assertEqual(data, b"")
+        self.relay.close()
+        events = self.relay_events()
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["kind"], "broker_refusal")
+        self.assertTrue(store.counted_refusal(event))
+        self.assertEqual(event["details"]["refused"], 1)
+        self.assertEqual(event["details"][reason], 1)
+        self.assertEqual(event["details"]["limit"], limits[0])
+        self.assertEqual(event["details"]["ports"], [self.echo.port])
+
+    def test_no_waiting_place_left_refuses_at_once(self):
+        self.refused_once((1, 0), 20, "queue_full")
+
+    def test_a_wait_without_a_free_slot_ends_in_a_refusal(self):
+        self.refused_once((1, 1), 0.3, "wait_timeout")
+
+    def test_a_burst_of_refusals_is_one_event_with_its_count(self):
+        self.relay.close()
+        self.relay = Relay(self.relay.load_grant, self.docker, self.root, GID, limits=(1, 0))
+        self.addCleanup(self.relay.close)
+        self.relay.sync()
+        held = self.connect_from(GRANT_PEER, self.echo.port)
+        self.assertEqual(self.echoed(held), b"ping")
+        for _ in range(5):
+            over = self.connect_from(GRANT_PEER, self.echo.port)
+            over.sendall(b"x")
+            try:
+                self.assertEqual(over.recv(64), b"")
+            except ConnectionResetError:
+                pass
+        self.relay.close()
+        events = self.relay_events()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["details"]["refused"], 5)
+
+
+class LimitsTest(unittest.TestCase):
+    def test_limits_follow_the_open_files_limit(self):
+        # Two descriptors per relayed connection, one per waiting one, 512 kept for the rest of the broker.
+        for open_files, expected in ((None, (1024, 1024)), (8192, (1024, 1024)), (4096, (1024, 1024)),
+                                     (1024, (170, 172)), (600, (29, 30)), (100, (1, 0))):
+            with self.subTest(open_files=open_files):
+                self.assertEqual(relay_module.connection_limits(open_files), expected)
 
 
 if __name__ == "__main__":

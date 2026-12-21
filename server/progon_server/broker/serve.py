@@ -943,7 +943,7 @@ def main(argv):
     except BrokerError:
         log.warning("daemon clock not read at start grant=%s", gid)
     if features.get("relay") or features.get("gateway"):
-        relay = Relay(broker.grant, docker)
+        relay = Relay(broker.grant, docker, root, gid)
         broker.on_change = relay.trigger
     path = socket_path(root, gid)
     if path.is_socket():
