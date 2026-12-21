@@ -471,7 +471,7 @@ untagged images from broker builds and `image_setup` builds; the new server neit
   can leave the next step of the same build); Docker refuses an image a container uses or another image is built on:
 
   ```sh
-  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image inspect --format '{{if not .RepoDigests}}{{.Id}}{{end}}' | xargs -r docker image rm --no-prune
+  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image inspect --format '{{if and (not .RepoTags) (not .RepoDigests)}}{{.Id}}{{end}}' | xargs -r docker image rm --no-prune
   ```
 
 - **The steps under it** (the layer cache, where the space is): they carry no label of progon, and nothing on the
