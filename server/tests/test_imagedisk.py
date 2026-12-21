@@ -572,6 +572,18 @@ class StepsTest(DiskCase):
         self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
         self.assertEqual(details["evictable_bytes"], 0)
 
+    def test_a_refusal_and_a_step_the_watch_stopped_are_told_to_the_refused_hook(self):
+        told = []
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 1000, statvfs=self.statvfs,
+                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0],
+                              refused=lambda code, details: told.append((code, details["fs"])))
+        with self.assertRaises(ProgonError):
+            room.require("image_store", self.bound.path / "contexts", extra=CAPACITY)
+        room.shortage = {"fs": "docker", "available_bytes": 1, "required_bytes": 2}
+        failure = room.disk_full("folder")
+        self.assertEqual(told, [("image_insufficient_disk", "image_store"), ("image_disk_full", "docker")])
+        self.assertEqual(failure.code, "image_disk_full")
+
     def test_the_watch_measures_every_two_seconds_and_stops_a_step_below_its_line(self):
         room = self.room(0)
         watched = room.watch(lambda: None, [("docker", self.docker.info["DockerRootDir"]),

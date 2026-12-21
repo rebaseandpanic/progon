@@ -1119,7 +1119,7 @@ class _Session:
         def room(spooled):
             free = native.disk_free(root)
             if free + spooled < required:
-                raise preparation.short_of_disk(free, required)
+                raise preparation.refused_for_disk(root, grant.gid, native, preparation.short_of_disk(free, required))
 
         archive = imageload.receive(root, grant.gid, body, budget_left, room)
         try:

@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import buildcache, imageid, store
+from progon_server import buildcache, diskrefusal, imageid, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -495,14 +495,20 @@ def short_of_disk(available, required, evictable=None):
 def admit_disk(root, grant, native, locked=False):
     """The ordinary steps' disk admission: the threshold as it was; short of it, the root's build cache, then what
     the source store and the image store keep on the root's filesystem may go first; still short,
-    `insufficient_disk` with the numbers. `locked`: the caller holds the preparation flock (else the build cache is
-    reclaimed only when the flock is free right now)."""
+    `insufficient_disk` with the numbers, noted for the VM's operator. `locked`: the caller holds the preparation
+    flock (else the build cache is reclaimed only when the flock is free right now)."""
     required = disk_required(grant)
     if native.disk_free(root) < required:
         evictable = _evict_for(root, grant, native, required, locked)
         free = native.disk_free(root)
         if free < required:
-            raise short_of_disk(free, required, evictable)
+            raise refused_for_disk(root, grant.gid, native, short_of_disk(free, required, evictable))
+
+
+def refused_for_disk(root, gid, native, error):
+    """`error` (insufficient_disk) once noted for the VM's operator (diskrefusal): the caller raises it."""
+    diskrefusal.note(root, error.code, error.details, gid, now=native.now())
+    return error
 
 
 def _evict_for(root, grant, native, required, locked=False):

@@ -451,7 +451,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     room, the root's build cache on that filesystem goes first (preparation.reclaim_build_cache, when the
     preparation flock is free right now), then the source store's contents no pin holds there, before the image
     store's data."""
-    from . import preparation, sourceroom  # sourceroom imports the image modules
+    from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
     source = sourceroom.free_for_image_step(ctx, gid)
 
     def free(fs, path, required_bytes, evicting):
@@ -462,7 +462,8 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     return imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
-                          promise=sourceroom.promise_for_image_step(ctx, gid))
+                          promise=sourceroom.promise_for_image_step(ctx, gid),
+                          refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()))
 
 
 def _floor_bytes(ctx):

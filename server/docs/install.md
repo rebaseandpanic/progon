@@ -287,8 +287,14 @@ The end of `install.sh` prints two JSON lines:
   average cannot be read) and `grants` (`[]` on a fresh root: the live grants of every
   owner, which anyone who can run `status` as the SSH user sees, as with `stats --full`);
   `waiting` (`[]` on a fresh root: the wait announcements of clients waiting for quota,
-  every owner's, seen the same way) and `waiting_incomplete` (`false` on a fresh root).
+  every owner's, seen the same way) and `waiting_incomplete` (`false` on a fresh root);
+  `disk_refusal` (`null` until the root refuses a step for disk, then its last refusal).
   A `config_invalid` error names the file and, when one is at fault, the key.
+
+Each refusal for disk also writes one warning line to the host's log through `logger`
+(util-linux), tag `progon-server`: alert on it in the VM's log collection, or read it with
+`journalctl -t progon-server -p warning` on a host with journald. On a host without
+`logger`, `disk_refusal` says `alert: "logger_missing"` and `status` is the only place.
 
 `status`, the first command of the root that reads `server.toml`, also tries to enable the
 run history: `ROOT/state/history/meta.json` then exists and records when (protocol §2, "Run

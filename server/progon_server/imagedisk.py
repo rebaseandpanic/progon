@@ -275,12 +275,14 @@ class Room:
     as promise(fs, path, line_bytes, evicting) before a step that names no size of its own (`extra` 0: a build, a pull, an
     import, which then write under the watch): what the grant was promised from the source store there is made free
     (sourceroom.promise_for_image_step). `lives(pid, start_ticks)` says whether the writer of a write into the source
-    store, which the line counts, still lives."""
+    store, which the line counts, still lives. `refused(code, details)`, when given, is called with every refusal
+    `require` raises and every failure `disk_full` gives (diskrefusal.note)."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None):
+                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
+        self.refused = refused
         self.lives, self.promise = lives, promise
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
@@ -320,9 +322,15 @@ class Room:
             self.publish()
         have = free()
         if have < required:
-            raise ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
+            raise self._refusal(ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
                 fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
-                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)})
+                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)}))
+
+    def _refusal(self, error):
+        """`error` once `refused(code, details)` noted it, when given."""
+        if self.refused is not None:
+            self.refused(error.code, error.details)
+        return error
 
     def publish(self):
         """Write the snapshot `status` and admission read: what is evictable now; one that cannot be written is left
@@ -362,9 +370,11 @@ class Room:
         """The failure of a step the watch stopped: image_disk_full with the filesystem and its numbers."""
         details = dict(self.shortage or {}, folder=folder)
         if self.shortage is None:
-            return ProgonError("image_disk_full", "a filesystem the image stage writes fell below its line", details)
-        return ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, %d needed" % (
-            self.shortage["fs"], self.shortage["available_bytes"], self.shortage["required_bytes"]), details)
+            return self._refusal(ProgonError("image_disk_full",
+                                             "a filesystem the image stage writes fell below its line", details))
+        return self._refusal(ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, "
+                                         "%d needed" % (self.shortage["fs"], self.shortage["available_bytes"],
+                                                        self.shortage["required_bytes"]), details))
 
     def take(self):
         """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""

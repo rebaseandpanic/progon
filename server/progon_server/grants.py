@@ -16,7 +16,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from . import admission, diskledger, drain, history, imagestore, store, tree, waits
+from . import admission, diskledger, diskrefusal, drain, history, imagestore, store, tree, waits
 from .errors import ProgonError
 
 LABEL_GRANT = "progon.grant"
@@ -667,6 +667,7 @@ def status(ctx, owner, wait=None):
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx),
+            "disk_refusal": diskrefusal.current(ctx.root),
             # the capabilities that need no config, as `hello` names them: what the client may send to `acquire`
             "features": list(FEATURES),
             "now": store.iso(now), "host": admission.host_load(ctx, sample), "grants": pool,
