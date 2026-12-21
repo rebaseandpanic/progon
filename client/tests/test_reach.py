@@ -299,11 +299,12 @@ class ChoiceTest(MemoryCase):
                                        ("h1", "acquire"): ok(grant_id="g", token="t")}, ())
         chosen, _ = acquire(self.servers(transport), REQUEST)
         self.assertEqual(chosen.label, "vm1")
+        self.assertIsNone(self.memory().state("h1"))
+        # h2's probe runs in its own thread, maybe still (or not yet) when acquire returned: its call and the failure
+        # it records are read once it has recorded that
+        self.assertTrue(self.recorder.wait_for("h2", "failed"))
         self.assertEqual((transport.timeouts[("h1", "status")], transport.timeouts[("h2", "status")]),
                          (server.PROBE_SECONDS, server.PROBE_SECONDS))
-        self.assertIsNone(self.memory().state("h1"))
-        # h2's probe records its failure in its own thread, maybe after acquire returned
-        self.assertTrue(self.recorder.wait_for("h2", "failed"))
         self.assertEqual(self.memory().state("h2")["failures"], 2)  # a new attempt that failed again
 
     def test_a_due_probe_does_not_hold_up_a_vm_that_fits(self):
