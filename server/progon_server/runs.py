@@ -543,6 +543,7 @@ def start(ctx, gid, token, text):
             if grants.is_terminal(grant):
                 raise grants.terminal_error(grant)
             raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
+        sourceops.recover(ctx, grant)  # sources replaced while phase 2 held no lock: settled before the container
         if daemon is not None:
             if daemon["container_id"] not in grant["containers"]:
                 grant["containers"].append(daemon["container_id"])

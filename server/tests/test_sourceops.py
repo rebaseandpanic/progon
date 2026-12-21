@@ -1335,6 +1335,23 @@ class ReplacementTest(SourceOpsCase):
                     continue
                 self.assert_a_published()
 
+    def test_a_replacement_lost_while_a_start_is_unlocked_is_settled_before_its_container(self):
+        lost = []
+
+        def uses_broker(spec):  # phase 2 of the start, the grant lock not held: an upload of B lost meanwhile
+            if not lost:
+                lost.append(True)
+                with self.lost_on_second_rename(), self.assertRaises(_Lost):
+                    self.upload_tree(self.B)
+                self.assertFalse(os.path.lexists(self.repo()))
+            return False
+        with mock.patch.object(runs, "uses_broker", uses_broker):
+            self.site.ok(self.site.start(self.grant))
+        self.assertEqual(lost, [True])
+        self.assertEqual(published_tree(self.repo()), published(self.A))  # the container's sources: A, not none
+        self.assertEqual(self.record()["uploaded"]["via"], "source_store")
+        self.assertEqual(self.leftovers(), [])
+
     def test_a_process_lost_after_the_rename_puts_the_previous_tree_back(self):
         patch, fired = self.run_dirs_failing(_Lost())
         with patch, mock.patch.object(repotree, "_put_back", side_effect=_Lost()), self.assertRaises(_Lost):
