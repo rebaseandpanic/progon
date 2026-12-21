@@ -1411,7 +1411,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 native.build(query, context, write, BUILD_SECONDS)
             finally:
                 # the steps it made are the root's build cache, a failed build's too (under its last step)
-                _record_cache(root, native, tag, write.last_step, started)
+                _record_cache(root, native, tag, write, started)
             image_object = native.image_inspect(tag)
             if image_object is None:
                 raise BuildFailed("built image is absent")
@@ -1442,19 +1442,40 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
             _write_job(root, job)
 
 
-def _record_cache(root, native, tag, last_step, started):
-    """Under the flock, after a build: the untagged steps it made (under its result `tag`, else under the last step
-    its output reported) are entries of the root's build cache, the entries it reused marked used (buildcache).
-    Nothing of it fails the build: a step left unrecorded (the daemon not answering, a full disk) is one the root
-    does not know as its own, and stays."""
+def _record_cache(root, native, tag, tap, started):
+    """Under the flock, after a build: the untagged steps it made are entries of the root's build cache, the entries
+    it reused marked used (buildcache). The walk starts at its result `tag` and at every step its output reported
+    (`tap`, a buildcache.StepTap: the stages a multi-stage build left beside the result, the steps of a failed build);
+    a step the output reported as a cache hit is reused, never made. Nothing of it fails the build: a step left
+    unrecorded (the daemon not answering, a full disk) is one the root does not know as its own, and stays."""
     try:
-        start = tag if native.image_inspect(tag) is not None else last_step
-        if start is None:
-            return
-        made, reused = buildcache.steps(native.image_inspect, start, started)
-        buildcache.record(root, made, reused, native.now())
+        known = {}
+
+        def inspect(reference):
+            if reference not in known:
+                known[reference] = native.image_inspect(reference)
+            return known[reference]
+
+        seen, made, reused = set(), [], []
+        starts = ([(tag, True)] if inspect(tag) is not None else []) \
+            + [(step, False) for step in reversed(tap.reported)]
+        for start, named in starts:
+            more, again = buildcache.steps(inspect, start, started, named_start=named, seen=seen)
+            made.extend(more)
+            reused.extend(again)
+        hits = [step for step in made if _short_id(step[0]) in tap.cached]
+        made = [step for step in made if _short_id(step[0]) not in tap.cached]
+        reused.extend(step[0] for step in hits)
+        docker = native.store_docker()
+        fs = buildcache.device(docker.daemon_info()) if docker is not None else None
+        buildcache.record(root, made, reused, native.now(), fs)
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
         return
+
+
+def _short_id(image_id):
+    """The 12 hex digits the classic builder reports for an image id (Moby's stringid.TruncateID)."""
+    return image_id.split(":", 1)[-1][:12]
 
 
 # ---------------------------------------------------------------- derived runner image

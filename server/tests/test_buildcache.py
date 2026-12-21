@@ -75,6 +75,46 @@ class BuildRecordTest(unittest.TestCase):
             self.build()
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3")])
 
+    def test_the_stages_beside_the_result_are_recorded_from_the_steps_the_output_reported(self):
+        # stage 1 (compile): 0 ← 2 ← 3, left beside the result; stage 2 (runtime): 0 ← 6 ← 7 (grant) ← result
+        self.step("2", image_id("0"), self.started + 1)
+        self.step("3", image_id("2"), self.started + 2)
+        self.step("6", image_id("0"), self.started + 3)
+        self.step("7", image_id("6"), self.started + 4, {"progon.grant": GID})
+        self.native.build_parent = image_id("7")
+        self.native.build_output = [" ---> %s\n" % ("0" * 12), " ---> %s\n" % ("2" * 12), " ---> %s\n" % ("3" * 12),
+                                    " ---> %s\n" % ("0" * 12), " ---> %s\n" % ("6" * 12), " ---> %s\n" % ("7" * 12)]
+        self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3"), image_id("6")])
+
+    def test_a_step_the_output_reports_as_a_cache_hit_is_not_the_builds_even_when_new(self):
+        # another build (another root, another user) made 2 after this one started; this one's cache hit reused it
+        self.step("2", image_id("0"), self.started + 1)
+        self.step("3", image_id("2"), self.started + 2)
+        self.native.build_parent = image_id("3")
+        self.native.build_output = [" ---> Using cache\n", " ---> %s\n" % ("2" * 12),
+                                    " ---> Running in 0123456789ab\n", " ---> %s\n" % ("3" * 12)]
+        self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("3")])
+
+    def test_an_entry_keeps_its_own_size_and_the_filesystem_of_the_daemon(self):
+        self.native.images["python:3"]["Size"] = 100
+        self.step("2", image_id("0"), self.started + 1)
+        self.native.images[image_id("2")]["Size"] = 350
+        self.step("3", image_id("2"), self.started + 2)
+        self.native.images[image_id("3")]["Size"] = 360
+        self.native.build_parent = image_id("3")
+        docker = FakeDocker(FakeClock())
+        docker.info["DockerRootDir"] = str(self.root)
+        self.native.eviction_docker = docker
+        self.build()
+        entries = buildcache.read(self.root)
+        fs = os.stat(self.root).st_dev
+        self.assertEqual((entries[image_id("2")]["bytes"], entries[image_id("3")]["bytes"]), (250, 10))
+        self.assertEqual((entries[image_id("2")]["fs"], entries[image_id("3")]["fs"]), (fs, fs))
+        self.assertEqual(buildcache.estimate(self.root, fs), 260)
+        self.assertEqual(buildcache.estimate(self.root, fs + 1), 0)
+
     def test_a_build_whose_record_cannot_be_written_still_succeeds(self):
         self.step("2", image_id("0"), self.started + 1)
         self.native.build_parent = image_id("2")

@@ -142,16 +142,22 @@ step under its result, without a tag; a later build with the same steps on the s
 layer cache). The builder gives each build label a step of its own, in the order of their keys: from `LABEL
 progon.grant` up the steps carry the grant's label and go with the grant (§6 "Loading images", release); the steps
 under them carry no label of progon. The root keeps the ones its builds made in `state/build-cache.json` (0600, atomic
-write): `{format: 1, entries: {<image id>: {parent, created_at, used_at}}}`, `parent` the image's `Parent` (or null),
-the moments in epoch seconds by the VM's clock.
+write): `{format: 1, entries: {<image id>: {parent, created_at, used_at, bytes, fs}}}`, `parent` the image's `Parent`
+(or null), the moments in epoch seconds by the VM's clock, `bytes` an estimate of what the step itself adds (its
+`Size` less its parent's), `fs` the `st_dev` of the filesystem the daemon keeps its images on (or null); an entry of
+an earlier version without `bytes` or `fs` counts nothing in the estimate below.
 
-- Recorded under the preparation flock right after each build, a failed one too: from the build's result (a failed
-  build: from the last step its output reported, ` ---> <12 hex>`) down the chain of `Parent`s to the first image with
-  a tag or a digest reference, at most 512 steps; an untagged step without `progon.grant` that the daemon created
-  (`Created`) at or after the moment the build started is an entry used now, an older one that is an entry already is
-  marked used now. A step the root's builds did not make is never an entry: a step of another root's or another user's
-  build stays theirs, also when a build of this root reused it. A record that cannot be written (a full disk) does not
-  fail the build; its steps stay unrecorded.
+- Recorded under the preparation flock right after each build, a failed one too: from the build's result and from
+  every step its output reported (the classic builder writes ` ---> <12 hex>` after each step, so the stages a
+  multi-stage build leaves beside its result, and the steps of a failed build, are walked too), each down the chain of
+  `Parent`s to the first image with a tag or a digest reference (a reported step that has one is no start), at most
+  512 steps a walk; an untagged step without `progon.grant` that the daemon created (`Created`) at or after the moment
+  the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
+  line); an older one, or a cache hit, that is an entry already is marked used now. A step the root's builds did not
+  make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
+  root reused it. The output also carries what the build's commands print: a command that prints such lines can keep
+  a step of its own build out of the record, or add a start whose walk still records only images created after the
+  build started. A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
 - Removed least recently used first, and an entry only while no other entry names it as its parent (the steps above
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build

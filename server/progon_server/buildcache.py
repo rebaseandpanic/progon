@@ -39,6 +39,8 @@ READ_LIMIT = 64 * 1024 * 1024  # bytes of the file read at most; a longer one is
 MAX_DEPTH = 512  # steps walked under a result at most: more than any Dockerfile the broker accepts
 GC_AT_ONCE = 64  # removals one gc pass makes at most, so the preparation flock it holds is soon free again
 _STEP_LINE = re.compile(rb"^ ---> ([0-9a-f]{12})\s*$")
+_CACHE_LINE = re.compile(rb"^ ---> Using cache\s*$")
+MAX_REPORTED = 4096  # the step images of one build the record walks from
 
 
 def path(root):
@@ -66,11 +68,22 @@ def write(root, entries):
 
 
 class StepTap:
-    """The output of a classic build passed through, remembering the last step image it reports (` ---> <12 hex>`
-    in its `stream` lines): where the walk starts when the build fails before its result."""
+    """The output of a classic build passed through, remembering what its `stream` lines report: `reported` the step
+    images in order (` ---> <12 hex>` after each step, Moby's classic builder), `cached` those of them a cache hit gave
+    (the step's ` ---> Using cache` line comes before its image line), `last_step` the last reported (where the walk
+    starts when the build fails before its result).
+
+    The lines of a RUN step's own output are in the same stream: a command can print such lines. A false ` ---> Using
+    cache` only keeps a step of the build out of the record; a false image line only adds a start for the walk, which
+    still records an image only when the daemon created it after the build started (`steps`)."""
 
     def __init__(self, write):
-        self._write, self._pending, self.last_step = write, b"", None
+        self._write, self._pending = write, b""
+        self.reported, self.cached, self._hit = [], set(), False
+
+    @property
+    def last_step(self):
+        return self.reported[-1] if self.reported else None
 
     def __call__(self, chunk):
         self._write(chunk)
@@ -87,39 +100,63 @@ class StepTap:
         except ValueError:
             return
         stream = message.get("stream") if isinstance(message, dict) else None
-        if isinstance(stream, str):
-            for text in stream.encode(errors="replace").split(b"\n"):
-                match = _STEP_LINE.match(text)
-                if match:
-                    self.last_step = match.group(1).decode()
+        if not isinstance(stream, str):
+            return
+        for text in stream.encode(errors="replace").split(b"\n"):
+            if _CACHE_LINE.match(text):
+                self._hit = True
+                continue
+            match = _STEP_LINE.match(text)
+            if match and len(self.reported) < MAX_REPORTED:
+                step = match.group(1).decode()
+                self.reported.append(step)
+                if self._hit:
+                    self.cached.add(step)
+                self._hit = False
 
 
-def steps(inspect, start, started):
-    """(made, reused) on the chain under the image `start` (an id, a tag or a short id): `made` [(id, parent)] the
-    untagged steps created at or after `started` (epoch seconds), `reused` the ids of the older untagged steps, both
-    from the top down; steps that carry `progon.grant` are in neither."""
+def steps(inspect, start, started, *, named_start=True, seen=None):
+    """(made, reused) on the chain under the image `start` (an id, a tag or a short id): `made` [(id, parent, bytes)]
+    the untagged steps created at or after `started` (epoch seconds), `bytes` the estimate of what the step itself
+    adds (its `Size` less its parent's, which the daemon counts with the parents'), `reused` the ids of the older
+    untagged steps, both from the top down; steps that carry `progon.grant` are in neither. `named_start`: `start` may
+    carry a tag (the build's result); else a named `start` ends the walk at once. `seen`: the ids walked already by
+    this record, where the walk stops (and to which it adds)."""
     made, reused = [], []
+    seen = set() if seen is None else seen
     info = inspect(start)
-    first = True
+    first, below = named_start, None
     for _ in range(MAX_DEPTH):
         if info is None:
             break
         image_id = info.get("Id")
+        if below is not None:
+            below[2] = max(0, below[2] - _size(info))  # the step above adds its size less this one's
+            below = None
+        if image_id in seen:
+            break
         if not first and (info.get("RepoTags") or info.get("RepoDigests")):
             break  # the base, or an image someone named: nothing under it is a step of this build
+        seen.add(image_id)
         labels = (info.get("Config") or {}).get("Labels") or {}
         parent = info.get("Parent") or None
         if isinstance(image_id, str) and "progon.grant" not in labels:
             created = _created(info)
             if created is not None and created >= started:
-                made.append((image_id, parent))
+                below = [image_id, parent, _size(info)]
+                made.append(below)
             else:
                 reused.append(image_id)
         first = False
         if not parent:
             break
         info = inspect(parent)
-    return made, reused
+    return [tuple(step) for step in made], reused
+
+
+def _size(info):
+    size = info.get("Size")
+    return size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else 0
 
 
 def _created(info):
@@ -129,16 +166,17 @@ def _created(info):
         return None
 
 
-def record(root, made, reused, now):
-    """Under the preparation flock, after a build: the steps it made become entries used now; the entries among the
-    steps it reused are marked used now."""
+def record(root, made, reused, now, fs=None):
+    """Under the preparation flock, after a build: the steps it made become entries used now, on the filesystem `fs`
+    (the `st_dev` the daemon keeps its images on, or None); the entries among the steps it reused are marked used
+    now."""
     if not made and not reused:
         return
     entries = read(root)
     changed = False
-    for image_id, parent in made:
+    for image_id, parent, size in made:
         if image_id not in entries:
-            entries[image_id] = {"parent": parent, "created_at": now, "used_at": now}
+            entries[image_id] = {"parent": parent, "created_at": now, "used_at": now, "bytes": size, "fs": fs}
             changed = True
     for image_id in reused:
         entry = entries.get(image_id)
@@ -147,6 +185,17 @@ def record(root, made, reused, now):
             changed = True
     if changed:
         write(root, entries)
+
+
+def estimate(root, fs):
+    """The bytes the root's build cache could give back on the filesystem `fs` (`st_dev`), as its entries estimate
+    them: never more than an estimate (a refused removal keeps an entry, a later build may share its layers)."""
+    total = 0
+    for entry in read(root).values():
+        size = entry.get("bytes")
+        if entry.get("fs") == fs and isinstance(size, int) and not isinstance(size, bool) and size > 0:
+            total += size
+    return total
 
 
 def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
