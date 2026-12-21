@@ -486,7 +486,9 @@ def pump(client, upstream, long_lived, still_open, on_answer=lambda: None):
     before the first byte of the daemon's answer goes to the client. The daemon closing before any (`no_answer`) or
     a failure of its connection is not the end of an answer: the caller can still refuse the request.
     """
-    with selectors.DefaultSelector() as selector:  # not select(): the broker's descriptors may pass 1023
+    # poll(): no descriptor of its own (epoll would take one per stream), and unlike select() it takes descriptors
+    # above 1023, which the broker may hold once its open-file limit is raised.
+    with selectors.PollSelector() as selector:
         selector.register(client, selectors.EVENT_READ)
         selector.register(upstream, selectors.EVENT_READ)
         return _pump(selector, client, upstream, long_lived, still_open, on_answer)
