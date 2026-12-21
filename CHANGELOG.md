@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.31.1 - 2026-12-21
 
 - Fixed: a Stryker.NET run no longer ends up to 5 s late: its log monitor and its live channel each left a running `sleep` holding the runner's output open after the runner ended; both now run with their output nowhere, as the runner's other background loops do. (progon-395)
 
@@ -408,7 +408,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.18.1 - 2026-12-21
 
 - Fixed: `gc` no longer removes a source store whose mark is valid but which holds anything else (a file or directory its layout does not name, or an entry of another type): it reads the whole layout under the store's lock before it removes anything, answers `source_store: {unusable: foreign}` and its pass touches nothing in it, `busy` and the estimate included (a grant that ends in the same `gc` still ends its own operations of the store, as its release does); an empty store is removed only when it holds nothing but its own files and empty subdirectories, read again just before. (progon-305)
 - Fixed: sources that replace a published `repo/` no longer leave the grant record naming the previous tree: the replacement is written into the record before the first rename; when the work after the rename fails (the run directories, a step before the record) the previous tree is put back at once, and a process lost between the renames or before the record, or a record that could not be written, is settled by the grant's next command (`source-ask`, `source-put`, `upload`, `start`, the last also once more before it creates its container): the previous tree back as `repo/`, the publication of the source store that recorded its intent recorded, or the record's upload dropped when the previous tree is gone. A repeat `source-ask` no longer answers `published` for a tree that is not on the disk. (progon-300)
