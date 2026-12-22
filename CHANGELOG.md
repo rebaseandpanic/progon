@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the live progress of a jest run names a test file whose path has a space by its whole path, as the run's report does, instead of cutting it at the first space; the time jest writes after a slow file and the memory of `--logHeapUsage` stay out of it (progon-381)
+
 ### 0.31.1 - 2026-12-21
 
 - Fixed: a Stryker.NET run no longer ends up to 5 s late: its log monitor and its live channel each left a running `sleep` holding the runner's output open after the runner ended; both now run with their output nowhere, as the runner's other background loops do. (progon-395)

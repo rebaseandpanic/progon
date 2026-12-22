@@ -5,7 +5,7 @@
 # counts.tsv / failures.tsv under P (with SUFFIX before ".tsv"). No runner
 # reports when a file finishes, so the finished column is "-".
 # vitest: ` ✓|×|↓ <file> > <describe> > <test> <duration>` — the suite is <file>.
-# jest:   `PASS|FAIL <file>` starts a file, then `✓|✕|○ <test> (<duration>)` lines.
+# jest:   `PASS|FAIL <file>[ (<time>, <N> MB heap size)]` starts a file, then `✓|✕|○ <test> (<duration>)` lines.
 # node:   progon's reporter (js_node_progress.mjs), in the order tests finish: `PROGON-NODE pass|fail|skip|todo
 #         <file>\t<name>[\t<hook>\t<line>]`; the suite is <file>; a todo counts as passed, as in the report;
 #         `PROGON-NODE file-fail <file>` is a file that did not load (`file-pass`, a file whose entry ran: no test).
@@ -135,8 +135,10 @@ BEGIN {
 	line = $0
 	sub(/^[ \t]+/, "", line)
 	if (line ~ /^(PASS|FAIL) /) {
+		# the path may hold spaces; jest writes a slow file's time and --logHeapUsage's memory after it
+		# (@jest/reporters, getResultHeader)
 		jestfile = substr(line, 6)
-		sub(/ .*/, "", jestfile)
+		sub(/ \(([0-9.]+ m?s|[0-9]+ MB heap size|[0-9.]+ m?s, [0-9]+ MB heap size)\)$/, "", jestfile)
 		next
 	}
 	mark = ""

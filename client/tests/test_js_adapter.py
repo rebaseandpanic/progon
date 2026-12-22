@@ -691,6 +691,18 @@ class JsProgressTest(unittest.TestCase):
         self.assertEqual(counts, [("src/math.test.js", "1", "1", "1", "-")])
         self.assertEqual(failures, ["src/math.test.js\tis wrong on purpose"])
 
+    def test_jest_paths_with_spaces_and_what_jest_writes_after_a_path(self):
+        # tests/samples/js-jest-paths: a slow file has its time after its path, and with --logHeapUsage every file its
+        # memory, a slow one both; the suites are the report's
+        for name in ("jest-paths", "jest-paths-heap"):
+            with self.subTest(name):
+                counts, failures = self.run_prefix(name)
+                self.assertEqual(counts, {"src/my file.test.js": ["1", "1", "0"],
+                                          "src/slow (old) file.test.js": ["1", "0", "0"]})
+                self.assertEqual(failures, ["src/my file.test.js\tis wrong on purpose"])
+                tests, _, _ = JsAdapter().collect(FIXTURES / name, {"runner": "jest"}, {})
+                self.assertEqual({t["suite"][0] for t in tests}, set(counts))
+
     def run_prefix(self, fixture, until=None, nth=1):
         """The filter over a real console as far as the `nth` line holding `until`: what `progon status` shows
         then."""

@@ -1,0 +1,29 @@
+PASS src/slow (old) file.test.js (1.626 s, 26 MB heap size)
+  ✓ waits (1501 ms)
+
+FAIL src/my file.test.js (35 MB heap size)
+  ✓ adds (1 ms)
+  ✕ is wrong on purpose (1 ms)
+
+  ● is wrong on purpose
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 5
+    Received: 4
+
+      4 |
+      5 | test("is wrong on purpose", () => {
+    > 6 |   expect(2 + 2).toBe(5);
+        |                 ^
+      7 | });
+      8 |
+
+      at Object.toBe (src/my file.test.js:6:17)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 2 passed, 3 total
+Snapshots:   0 total
+Time:        1.688 s
+Ran all test suites.
+Test results written to: ../results/js/jest.json
