@@ -110,6 +110,15 @@ class AcquireTest(unittest.TestCase):
         code, document = self.site.acquire(cpu="0")
         self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
 
+    def test_budget_values_share_the_wait_announcement_upper_bound(self):
+        for field in ("memory_mib", "disk_mib"):
+            option = field.split("_")[0]
+            with self.subTest(field=field):
+                code, document = self.site.acquire(**{option: "9" * 4300})
+                self.assertEqual((code, document["error"]["code"]), (10, "insufficient_capacity"))
+                code, document = self.site.acquire(**{option: "9" * 4301})
+                self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+
 
 class RepositoryTest(unittest.TestCase):
     """`acquire --repository` (protocol §3): kept in the grant's record, shown in `status`, no part of a replay's

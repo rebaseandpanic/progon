@@ -25,11 +25,10 @@ LIMIT = 1024  # announcement files on a root, expired ones not yet swept include
 REFUSAL_HOLD_SECONDS = 300  # the longest an announcement holds: a refused one could still have been held that long
 TTL_LIMIT = 300
 SECONDS_LIMIT = 2 ** 31 - 1
-MIB_LIMIT = 2 ** 63 - 1
 KIND_LIMIT = 64
 # The three text fields can occupy 3840 bytes in ASCII-escaped JSON (two escapes per non-BMP character).
-# Allow for the numeric fields, timestamps, field names and indentation as well.
-FILE_LIMIT = 8192
+# Also allow for two 4300-digit budgets, the other numeric fields, timestamps, field names and indentation.
+FILE_LIMIT = 16384
 LOCK_WAIT_SECONDS = 2.0
 LOCK_STEP_SECONDS = 0.1
 LOCK_TRIES = round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)
@@ -79,9 +78,14 @@ def _renamed(name, call, *arguments):
 
 
 def _decimal(name, text):
-    """A whole number in decimal digits only, as `report` takes them (no sign, point or exponent), up to 2^63 - 1."""
+    """A MiB budget in decimal digits only, within the same integer domain as acquire."""
     from . import grants  # grants imports this module
-    return _renamed(name, grants._whole, name, text, MIB_LIMIT)
+    if isinstance(text, str) and grants.DIGITS.fullmatch(text):
+        digits = text.lstrip("0") or "0"
+        if len(digits) <= grants.MIB_DIGITS:
+            with contextlib.suppress(ValueError):
+                return int(digits)
+    raise _invalid(name, "%s must be a whole number with at most %d decimal digits" % (name, grants.MIB_DIGITS))
 
 
 def validate(arguments):
@@ -103,6 +107,8 @@ def validate(arguments):
     key_hash = _hash("key_hash", arguments["key_hash"])
     project = _renamed("project", grants.validate_text, "project", arguments["project"])
     kind = _renamed("kind", grants.validate_text, "kind", arguments["kind"], KIND_LIMIT)
+    if not kind.isprintable():
+        raise _invalid("kind", "--wait-kind must be 1..%d printable characters" % KIND_LIMIT)
     try:
         cpu = float(arguments["cpu"])
     except ValueError:
