@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.32.2 - 2026-12-22
 
 - Fixed: `progon top` ranks the week’s projects before rounding their pooled CPU-hours, breaking exact ties by name when servers provide exact contributions. (progon-324)
 
@@ -435,7 +435,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.20.0 - 2026-12-22
 
 - Fixed: source writer cleanup caps each polling sleep at the time left in its stop budget. (progon-312)
 - Fixed: wait announcements require ASCII CPU numbers, report the correct option and TTL range in argument errors, and count only regular files toward the announcement limit. (progon-341)
