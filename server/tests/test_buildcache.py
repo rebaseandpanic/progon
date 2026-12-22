@@ -157,8 +157,7 @@ class BuildRecordTest(unittest.TestCase):
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual((job["grant_steps"], job["grant_steps_complete"]), ([image_id("4")], False))
 
-    def test_a_quiet_build_leaves_the_grants_steps_unknown(self):
-        # its output reports no step: a stage beside the result would be missed
+    def test_a_quiet_build_knows_all_the_grants_steps_so_its_release_lists_nothing(self):
         self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
         self.native.build_parent = image_id("4")
         preparation.build(self.root, self.grant, self.context,
@@ -166,8 +165,8 @@ class BuildRecordTest(unittest.TestCase):
                           caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual(job["state"], "succeeded")
-        self.assertEqual(job["grant_steps_complete"], False)
-        self.assertIn(image_id("4"), job["grant_steps"])  # met under its result
+        self.assertNotIn("grant_steps_complete", job)
+        self.assertEqual(job["grant_steps"], [image_id("4")])
 
     def test_a_quiet_builds_stage_beside_its_result_is_recorded(self):
         # a compiler stage copied into a runtime base: no chain of parents leads from the result to it

@@ -1183,6 +1183,18 @@ class BuildTest(unittest.TestCase):
         record = job_record(self.root, result["job_id"])
         self.assertEqual((record["holder"], record["pid"], record["state"]), ("inprocess", None, "succeeded"))
 
+    def test_a_commit_whose_image_could_not_be_inspected_still_names_it_for_the_release(self):
+        def silent(reference):
+            raise TimeoutError("timed out")
+
+        self.native.image_inspect = silent
+        with self.assertRaises(BrokerError):
+            preparation.commit(self.root, self.grant, "c" * 64, requested="snap:1", pause=False, comment="", author="",
+                               native=self.native)
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual((job["state"], job["image_id"]), ("failed", image_id("e")))
+        self.assertEqual(preparation.grant_image_ids(self.root, GID), set())  # not an image the run may use
+
     def test_removed_alias_releases_the_image_tag(self):
         options = preparation.parse_build_query({"t": ["myapp:1"]})
         result = preparation.build(self.root, self.grant, self.context, options, native=self.native,

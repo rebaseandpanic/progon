@@ -1498,9 +1498,9 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 grant_steps = _record_cache(root, grant, native, tag, write, started)
                 if grant_steps is not None:
                     job["grant_steps"] = grant_steps
-                    if not ended or options.quiet or write.truncated:
-                        # an output cut short (the daemon may build on), a quiet build's (no step reported) and a
-                        # capped one may miss the stages beside the result: the release looks for them too (§6)
+                    if not ended or write.truncated:
+                        # an output cut short (the daemon may build on) and a capped one may miss the stages beside
+                        # the result: the release looks for them too (§6)
                         job["grant_steps_complete"] = False
             image_object = native.image_inspect(tag)
             if image_object is None:
@@ -1645,7 +1645,9 @@ def commit(root, grant, container_id, *, requested, pause, comment, author, nati
         job["job_id"] = job_id
         _publish(root, grant, job)
         try:
-            native.commit(container_id, repo, job_id, pause, comment, author)
+            made = native.commit(container_id, repo, job_id, pause, comment, author)
+            if isinstance(made, str) and _SHA256_ID.fullmatch(made):
+                job["image_id"] = made  # whatever the inspect below says: the release removes the image by it
             image_object = native.image_inspect(job["image_tag"])
             if image_object is None:
                 raise PreparationError("image_commit_failed", "Committed image is absent", EXIT_INFRASTRUCTURE)

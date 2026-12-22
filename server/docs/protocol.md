@@ -1255,8 +1255,7 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   the walks of its record met (§2 "Build cache": its result, the steps from `LABEL progon.grant` up, every step of a
   build on one of the grant's own images), from the top down; `[]` when it ended before native work. With
   `grant_steps_complete: false` they are the ones met, not all: an output that did not end with the daemon's verdict
-  (a timeout, a broken connection: the daemon may build on), a quiet build (`q`: its output reports no step, so a
-  stage beside the result is met by no walk), more steps reported than the record walks. Without `grant_steps` (a
+  (a timeout, a broken connection: the daemon may build on), more steps reported than the record walks. Without `grant_steps` (a
   walk the daemon did not answer, a build that ended with its process, a server before it) none is known. Either
   way the release looks for the grant's images itself (§6 "Loading images").
 - Pull/build/commit/load hold `state/preparation.lock` from publishing the job until the
@@ -1732,7 +1731,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   untagged step of its builds: the classic builder gives each build label a step of its own, in the order of their
   keys, so the step `LABEL progon.grant` has no `progon.owner` yet) is removed by id, unforced, with `--no-prune`,
   when an inspect right before shows neither a tag nor a digest reference nor another `progon.owner`. The grant's
-  images are the ids its job records name (§5): each build's `grant_steps`, the image of a build or a commit, the
+  images are the ids its job records name (§5): each build's `grant_steps`, the image of a build or a commit (a
+  commit's as the daemon answered it, also when the job failed after that), the
   images of a load, newest job first; they are found without a listing filtered by label (a daemon of the containerd
   image store reads the configuration of every image to answer one, tens of seconds with thousands of them; the
   listing of the namespace's tags filters by reference, which reads none of the images it does not name). When a
