@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: live status keeps a gomutants baseline failure visible while gomutants prints the failed tests, so their package summaries no longer look like a coverage run. (progon-360)
+- Fixed: gomutants' ratchet configuration no longer changes a progon run's result or fails it before testing. progon disables the tool's configured ratchet on versions that support it and rejects explicit ratchet flags in the profile. (progon-361)
 
 ### 0.32.2 - 2026-12-22
 

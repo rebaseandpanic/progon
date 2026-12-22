@@ -81,6 +81,13 @@ class GomutantsAdapter(MutationAdapter):
 
     def validate_options(self, options, fail):
         result = super().validate_options(options, fail)
+        for arg in result["args"]:
+            if arg == "--":
+                break
+            name = arg.partition("=")[0]
+            if name in ("-baseline", "--baseline", "-baseline-update", "--baseline-update",
+                        "-baseline-force", "--baseline-force"):
+                fail("args", "%s is a gomutants ratchet flag; use progon accept for known survivors" % name)
         if "install" not in options:
             result["install"] = install_of(result["version"])
         return result
@@ -242,7 +249,8 @@ class GomutantsAdapter(MutationAdapter):
         channel = ctx.report_dir + "/" + CHANNEL_FILE
         lines = ['mkdir -p "%s"' % ctx.report_dir,
                  'progon_gm_version=$(%s --version 2>/dev/null | head -n 1)' % BINARY,
-                 "printf '%%s\\n' \"$progon_gm_version\" > \"%s/%s\"" % (ctx.report_dir, VERSION_FILE)]
+                 "printf '%%s\\n' \"$progon_gm_version\" > \"%s/%s\"" % (ctx.report_dir, VERSION_FILE),
+                 "progon_gm_v08=$(printf '%%s\\n' \"$progon_gm_version\" | awk %s)" % quote([V08_AWK])]
         own = _own_cache(profile.options["args"])
         if own:
             cache = []
@@ -260,7 +268,11 @@ class GomutantsAdapter(MutationAdapter):
         if selection.get("since") or selection.get("lines"):
             argv += ["--changed-since", since_module.BASE_TAG]
         argv += profile.options["args"] + selection["targets"]
-        lines.append(tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM))
+        stream = ctx.report_dir + "/" + STREAM
+        # An empty command-line value overrides baseline: from either gomutants config file.
+        lines += ['if [ "$progon_gm_v08" = yes ]; then',
+                  "  " + tool_pipeline(argv[:1] + ["--baseline="] + argv[1:], ctx, stream),
+                  "else", "  " + tool_pipeline(argv, ctx, stream), "fi"]
         lines += _baseline_rerun(profile.options["args"], selection["targets"], ctx.report_dir)
         return "\n".join(lines)
 
@@ -895,18 +907,15 @@ CONFIG_SCOPE_RE = r"""^["']?(tags|test-flags|integration)["']?[[:space:]]*:"""
 
 
 SHOWN_STATUS = "shown"  # RERUN_STATUS of a gomutants that prints its failed baseline's output: no rerun
-SHOWS_BASELINE = (0, 8, 0)  # the first gomutants release that prints the output of its failed baseline
-# `gomutants vX.Y.Z...` (the first line of --version): prints `yes` for a release from SHOWS_BASELINE on
-SHOWS_BASELINE_AWK = ("{ v = $2; if (v !~ /^v[0-9]+[.][0-9]+[.][0-9]+/) exit; sub(/^v/, \"\", v); split(v, p, \".\"); "
-                      "if (p[1] + 0 > %d || (p[1] + 0 == %d && (p[2] + 0 > %d || (p[2] + 0 == %d && p[3] + 0 >= %d)))) "
-                      "print \"yes\" }" % (SHOWS_BASELINE[0], SHOWS_BASELINE[0], SHOWS_BASELINE[1], SHOWS_BASELINE[1],
-                                           SHOWS_BASELINE[2]))
+# v0.8.0 introduced both ratchet flags and the output of a failed baseline.
+V08_AWK = ('{ v = $2; if (v !~ /^v[0-9]+[.][0-9]+[.][0-9]+/) exit; sub(/^v/, "", v); split(v, p, "."); '
+           'if (p[1] + 0 > 0 || p[2] + 0 >= 8) print "yes" }')
 
 
 def _baseline_rerun(args, targets, report_dir):
     """The runner's lines that run the go test of a failed gomutants baseline again, as gomutants ran it (`go test
     -count=1 [-tags=T] <targets> <test flags>` in its working directory), into RERUN_LOG: gomutants before
-    SHOWS_BASELINE discards its output. A later one prints it after its error line: no rerun, RERUN_STATUS is
+    v0.8.0 discards its output. A later one prints it after its error line: no rerun, RERUN_STATUS is
     SHOWN_STATUS (by the version the runner recorded; one it cannot read is run again). Skipped, the reason in
     RERUN_STATUS, where the scope of gomutants' baseline is one progon does not reproduce: --integration (the packages
     that import the targets) or a config file that may set it."""
@@ -924,9 +933,8 @@ def _baseline_rerun(args, targets, report_dir):
                  "      %s > \"%s/%s\" 2>&1" % (quote(command), report_dir, RERUN_LOG),
                  "      printf 'exit %%s\\n' \"$?\" > \"%s\"" % status,
                  "    fi"]
-    shows = "printf '%%s\\n' \"$progon_gm_version\" | awk %s" % quote([SHOWS_BASELINE_AWK])
     return (["if grep -q %s \"%s/%s\" 2>/dev/null; then" % (quote([BASELINE_FAILED]), report_dir, STREAM),
-             '  if [ "$(%s)" = yes ]; then' % shows,
+             '  if [ "$progon_gm_v08" = yes ]; then',
              "    printf '%%s\\n' %s > \"%s\"" % (SHOWN_STATUS, status),
              "  else"]
             + rerun + ["  fi", "fi"])
@@ -1015,10 +1023,10 @@ SHOWN_RERUN_LINES = 10
 
 def baseline_failures(text, report_dir):
     """gomutants runs `go test` a second time before any mutant, its baseline: when it fails, the console has
-    `gomutants: baseline test failed: <error>`, then what gomutants shows of its output (from SHOWS_BASELINE on, go
+    `gomutants: baseline test failed: <error>`, then what gomutants shows of its output (from v0.8.0 on, go
     test's output, its first and last MiB; before, nothing or its standard error). That is a failed test of the initial
     run, `baseline test run`; the tests that failed in that output follow as failed tests of their packages. Before
-    SHOWS_BASELINE the message says what progon's rerun of the same go test showed (RERUN_LOG, RERUN_STATUS)."""
+    v0.8.0 the message says what progon's rerun of the same go test showed (RERUN_LOG, RERUN_STATUS)."""
     if BASELINE_FAILED not in text:
         return []
     report_dir = Path(report_dir)

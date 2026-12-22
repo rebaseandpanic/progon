@@ -1357,6 +1357,9 @@ Notes per tool:
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
   infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was
   given is the earlier run's then, not read as this run's).
+- gomutants v0.8.0 and later can use a baseline file of known surviving mutants for direct runs. During a progon run,
+  the `baseline:` setting in gomutants' config is disabled. The profile's `args` cannot set gomutants'
+  `--baseline`, `--baseline-update` or `--baseline-force`. Record known survivors with `progon accept`.
 - gomutants, a failed baseline: before any mutant gomutants runs the tests twice, for coverage and then for its
   baseline (`go test -count=1 [-tags=T] <targets> <test flags>`): the console has `gomutants: baseline test failed:
   <error>`. progon makes it a failed test of the initial run, `gomutants` `baseline test run` (`FAILED`, exit 1,

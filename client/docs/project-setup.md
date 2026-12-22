@@ -325,7 +325,9 @@ from each other), so DB-backed tests run under the tool too; with one shared dat
 (Go: `GOFLAGS = "-p=1"` too). gomutants runs the tests twice before any mutant (coverage, then its baseline) on the
 same fixtures: a test that fails when run again on what its first run left fails the baseline; progon reports it as a
 failed initial test run and names the failed tests from gomutants' output (v0.8.0 and later), or runs that go test
-again (`results/gomutants/baseline-rerun.log`) for an earlier gomutants, which shows none. Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
+again (`results/gomutants/baseline-rerun.log`) for an earlier gomutants, which shows none. A gomutants `baseline:`
+config setting is disabled in progon runs, and its ratchet flags are rejected in `args`. Use `progon accept`
+for known survivors. Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
 used. gomutants keeps each run's results in a cache progon reads when the run dies
 (`results/gomutants/gomutants-run-cache.json`, never reused), whatever its version: progon reads the cache by its

@@ -1016,13 +1016,15 @@ class GomutantsChannelTest(unittest.TestCase):
         printf '%s\\n' "$@" > "$STUB_ARGS"
         """)
 
-    def run_fragment(self, version, args=(), state=None):
+    def run_fragment(self, version, args=(), state=None, config=None):
         from progon import script
         from progon.adapters import gomutants
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
+        if config is not None:
+            (directory / "repo/.gomutants.yml").write_text(config)
         stub = directory / "bin" / "gomutants"
         stub.write_text(self.STUB)
         stub.chmod(0o755)
@@ -1085,6 +1087,22 @@ class GomutantsChannelTest(unittest.TestCase):
         cache, channel, _ = self.run_fragment("gomutants v0.7.4", args=["--cache=own.json"])
         self.assertEqual(cache, ["--cache=own.json"])
         self.assertIn("--cache=own.json", channel)
+
+    def test_only_versions_with_a_ratchet_override_the_configured_baseline(self):
+        for version, expected in (("gomutants v0.7.5", []), ("gomutants v0.8.0", ["--baseline="])):
+            with self.subTest(version=version):
+                _, _, report = self.run_fragment(version, config="baseline: missing.json\n")
+                argv = (report.parent.parent / "args").read_text().splitlines()
+                self.assertEqual([arg for arg in argv if arg.startswith("--baseline")], expected)
+
+    def test_explicit_ratchet_flags_are_rejected_in_profile_args(self):
+        def fail(key, message):
+            raise UsageError(key, message)
+
+        for args in (["--baseline", "a.json"], ["-baseline=a.json"], ["--baseline-update"],
+                     ["-baseline-force=true"]):
+            with self.subTest(args=args), self.assertRaises(UsageError):
+                GomutantsAdapter().validate_options({"args": args}, fail)
 
 
 class GomutantsBaselineRerunTest(unittest.TestCase):
