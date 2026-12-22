@@ -363,6 +363,9 @@ answer is `<vm> no answer: <reason>` or `<vm> error: <code>`; an older server `<
 The WAITING block uses each VM's `waiting_incomplete` signal. The VM retains the signal for 300 seconds when it
 can record a refused announcement. If both writes fail, only the announcing call's reply carries that refusal.
 
+WEEK data refresh per VM when they are at least 5 minutes old at the start of a cycle or the client's UTC date
+changes. Age is measured from each VM's reply arriving to the frame being built. Frames use only the current UTC day.
+
 Modes: on a terminal colour (off with a non-empty `NO_COLOR`) and the screen cleared before each frame; `--plain`,
 or stdout not a terminal, no escape sequence at all, frames of `--watch` one after another with an empty line
 between them; `--json` one JSON object per frame and line. `--watch [N]` starts a cycle every N seconds (default 10,

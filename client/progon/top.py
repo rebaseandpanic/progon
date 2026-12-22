@@ -344,20 +344,25 @@ class WeekCache:
                 if label in self.data and self.data[label].day == today]
 
 
-def poll_week(servers, statuses, cache, today, now):
+def poll_week(servers, statuses, cache, today, started, clock=time):
     """Ask the week of the VMs it is due to, at once, for the 8 dates that end on `today`."""
-    asked = set(cache.plan(statuses, today, now))
+    asked = set(cache.plan(statuses, today, started))
     first_day = week_dates(today)[0]
     chosen = [srv for srv in servers if srv.label in asked]
     if not chosen:
         return
-    futures, probed, _ = server.call_all(chosen, lambda srv, timeout: srv.week(first_day, timeout=timeout))
+    def read_week(srv, timeout):
+        answer = srv.week(first_day, timeout=timeout)
+        return answer, clock.monotonic()
+
+    futures, probed, _ = server.call_all(chosen, read_week)
     for srv, future in futures + probed:
         try:
             outcome = future.result()
         except Exception as exc:  # noqa: BLE001 - one VM's defect is its state, never the others' answers
             outcome = server.ServerError(srv.label, "stats", type(exc).__name__, str(exc))
-        cache.update(srv.label, outcome, today, now)
+        answer, received = (outcome, None) if isinstance(outcome, server.ServerError) else outcome
+        cache.update(srv.label, answer, today, received)
 
 
 # ---- who: WHOSE from the owner -----------------------------------------------------------------------------------
@@ -600,10 +605,10 @@ def frame(statuses, cache, wall, now):
 
 def cycle(servers, cache, clock=time):
     """One cycle: `status` of every VM, then the week of those it is due to; the Frame."""
+    started = clock.monotonic()
     statuses = poll_status(servers)
-    wall, now = clock.time(), clock.monotonic()
-    poll_week(servers, statuses, cache, utc_day(wall), now)
-    return frame(statuses, cache, wall, now)
+    poll_week(servers, statuses, cache, utc_day(clock.time()), started, clock)
+    return frame(statuses, cache, clock.time(), clock.monotonic())
 
 
 def _load(vm):

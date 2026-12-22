@@ -5,6 +5,8 @@ import calendar
 import json
 import threading
 import unittest
+from concurrent.futures import Future
+from unittest import mock
 
 from progon import server, top, topview
 
@@ -273,6 +275,69 @@ class WeekCacheTest(unittest.TestCase):
             vm.weeks.clear()
         frame = top.cycle(vms, self.cache, self.clock)
         return frame, [vm.label for vm in vms if vm.weeks]
+
+    def test_week_refresh_uses_cycle_start_and_ages_each_reply_at_frame_time(self):
+        clock = self.clock
+        status_delay = 0
+
+        class TimedVm(Vm):
+            def __init__(self, label, week_delay):
+                super().__init__(label)
+                self.week_delay = week_delay
+
+            def status(self, owner, timeout=None):
+                if self.label == "vm1":
+                    clock.advance(status_delay)
+                return super().status(owner, timeout)
+
+            def week(self, first_day, timeout=None):
+                clock.advance(self.week_delay)
+                return super().week(first_day, timeout)
+
+        def completed_calls(vms, call):
+            # Both workers have finished by the time the polling code can read either future.
+            finished = []
+            for vm in vms:
+                future = Future()
+                future.set_result(call(vm, None))
+                finished.append((vm, future))
+            return finished, [], {}
+
+        vms = [TimedVm("vm1", 2), TimedVm("vm2", 12)]
+        with mock.patch.object(server, "call_all", side_effect=completed_calls):
+            frame, asked = self.cycle(vms)
+            self.assertEqual(asked, ["vm1", "vm2"])
+            self.assertEqual(frame.at, "2026-12-15T12:00:14Z")
+            self.assertEqual(frame.ages, {"vm1": 12, "vm2": 0})
+
+            clock.advance(283)  # VM1's reply is 295 s old before the status poll and 305 s old after it.
+            status_delay = 10
+            frame, asked = self.cycle(vms)
+            self.assertEqual(asked, [])
+            self.assertEqual(frame.ages, {"vm1": 305, "vm2": 293})
+
+            status_delay = 0
+            self.assertEqual(self.cycle(vms)[1], ["vm1"])
+            clock.advance(5)  # from t+309 to t+314, exactly 300 s after VM2's original answer
+            self.assertEqual(self.cycle(vms)[1], ["vm2"])
+
+    def test_yesterdays_week_is_not_displayed_when_a_poll_crosses_midnight(self):
+        self.clock.wall = float(top.moment("2026-12-15T23:59:55Z"))
+        clock = self.clock
+
+        class LateVm(Vm):
+            def week(self, first_day, timeout=None):
+                clock.advance(6)
+                return super().week(first_day, timeout)
+
+        vm = LateVm("vm1")
+        frame, asked = self.cycle([vm])
+        self.assertEqual(asked, ["vm1"])
+        self.assertEqual((frame.at, frame.week, frame.top), ("2026-12-16T00:00:01Z", None, None))
+        vm.week_outcome = week_reply(dates=DATES[1:] + ["2026-12-16"], now="2026-12-16T00:00:07Z")
+        frame, asked = self.cycle([vm])
+        self.assertEqual((asked, vm.weeks), (["vm1"], ["2026-12-09"]))
+        self.assertEqual(frame.week["days"][-1]["date"], "2026-12-16")
 
     def test_each_vm_is_asked_by_its_own_moment_and_both_on_a_new_date(self):
         vm1, vm2 = Vm("vm1"), Vm("vm2", week=error("ssh_failed", "ssh: down"))
