@@ -11,6 +11,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a VM short only of disk, whose server says that room is an estimate (its build cache may free more), is asked after the VMs that have room, instead of being passed over until its `gc` ages the cache out. (progon-371)
 - Fixed: `progon top`, including watch mode, keeps showing healthy VMs when another VM sends a malformed grant. (progon-334)
 - Fixed: failure to start a quota-wait withdrawal leaves that announcement to expire without changing the run's result or preventing grant release. (progon-333)
+- Fixed: repository names recognize single-letter SSH aliases in `user@host:path` origins and use the checkout name for local drive paths such as `C://work/app.git`. (progon-313)
 
 ### 0.32.0 - 2026-12-22
 

@@ -51,6 +51,7 @@ def repository_state(repo):
 # The longest repository name `acquire` takes (protocol §3 `--repository`).
 REPOSITORY_LIMIT = 256
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+_DRIVE = re.compile(r"[A-Za-z]:(?!:)")
 # git's `<transport>::<address>`, a remote helper given explicitly
 _HELPER = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)::(.*)", re.DOTALL)
 
@@ -70,7 +71,7 @@ def _scp_host(head):
         # host cannot be told for sure, so neither is named
         return None
     host = head[start:colon]
-    if not host or "@" in host or (len(host) == 1 and host.isalpha()):  # `C:` is a drive, not a host
+    if not host or "@" in host:
         return None
     return host, colon
 
@@ -80,6 +81,8 @@ def strip_credentials(url):
     `scheme://` and of git's scp-like `user@host:path`, also inside `<transport>::<address>`. None for a local
     repository (`file://`, a path, a drive, a name with no `host:` before its first `/`) and for an address that
     cannot be read for sure: the grant names it by its directory instead (repository_name)."""
+    if _DRIVE.match(url):
+        return None
     helper = _HELPER.fullmatch(url)
     if helper and "/" not in helper.group(1):
         inner = strip_credentials(helper.group(2))

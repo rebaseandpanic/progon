@@ -33,6 +33,7 @@ class StripCredentialsTest(unittest.TestCase):
                 ("https://u:t0ken@[2001:db8::1]:8443/x.git", "https://[2001:db8::1]:8443/x.git"),
                 ("ssh://git@git.example.org:2222/team/demo.git", "ssh://git.example.org:2222/team/demo.git"),
                 ("git@git.example.org:team/demo.git", "git.example.org:team/demo.git"),
+                ("git@x:team/app.git", "x:team/app.git"),
                 ("git.example.org:team/v@2.git", "git.example.org:team/v@2.git"),
                 ("git@one.example:team@v2/app.git", "one.example:team@v2/app.git"),
                 ("git@two.example:team@v2/app.git", "two.example:team@v2/app.git"),
@@ -44,6 +45,7 @@ class StripCredentialsTest(unittest.TestCase):
                 ("https::https://user:t0ken@git.example.org/team/app.git",
                  "https::https://git.example.org/team/app.git"),
                 ("ssh::git@git.example.org:team/app.git", "ssh::git.example.org:team/app.git"),
+                ("ssh::git@x:team/app.git", "ssh::x:team/app.git"),
                 ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git")):
             with self.subTest(url=url):
                 self.assertEqual(strip_credentials(url), expected)
@@ -52,7 +54,8 @@ class StripCredentialsTest(unittest.TestCase):
     def test_a_local_origin_or_one_whose_host_is_unclear_is_not_a_name_of_its_own(self):
         for url in ("file:///srv/git/demo.git", "FILE:///srv/git/demo.git", "/srv/git/a@b.git", "../a@b.git",
                     "./demo.git", "~/git/demo.git", "team@v2/app.git", "demo.git", "C:/work/private/app.git",
-                    "C:\\work\\private\\app.git", "c:app.git", "file::/srv/git/demo.git",
+                    "C:\\work\\private\\app.git", "c:app.git", "C://work/team/app.git", "ssh::C://work/team/app.git",
+                    "file::/srv/git/demo.git",
                     "helper::opaque-address", "deploy:t0ken@git.example.org:demo.git",
                     "deploy:t0ken@example.org:team@release:v2/app.git"):
             with self.subTest(url=url):
