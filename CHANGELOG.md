@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: live status keeps a gomutants baseline failure visible while gomutants prints the failed tests, so their package summaries no longer look like a coverage run. (progon-360)
+
 ### 0.32.2 - 2026-12-22
 
 - Fixed: `progon top` ranks the week’s projects before rounding their pooled CPU-hours, breaking exact ties by name when servers provide exact contributions. (progon-324)

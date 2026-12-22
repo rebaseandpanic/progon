@@ -635,14 +635,19 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "}",
         "# While a step runs, a watcher puts the last line of its log ($2) into activity.txt as `$1: <line>`, and the",
         "# log's size in bytes into activity.size (a line that grows without ending changes no activity line; the",
-        "# client takes either change as progress). It is started off the runner's output (its errors to a file): its",
-        "# `sleep` outlives the watcher it is stopped with, and would hold that output open for up to its period after",
-        "# the runner ended.",
+        "# client takes either change as progress). The progress filter may pin the final activity in $3 while it",
+        "# continues to copy the tool's output. The watcher is started off the runner's output (its errors to a file):",
+        "# its `sleep` outlives the watcher it is stopped with, and would hold that output open for up to its period",
+        "# after the runner ended.",
         "activity_watch() {",
         "  while :; do",
         "    progon_loop_bound %s" % loop_log("activity"),
         "    sleep %d" % ACTIVITY_SECONDS,
-        "    line=$(tail -n 1 \"$2\" 2>/dev/null)",
+        '    if [ -s "${3:-}" ]; then',
+        '      line=$(cat "$3" 2>/dev/null)',
+        "    else",
+        '      line=$(tail -n 1 "$2" 2>/dev/null)',
+        "    fi",
         "    activity \"$1: ${line:-no output yet}\"",
         "    if size=$(wc -c < \"$2\" 2>/dev/null); then",
         "      printf '%s\\n' \"$size\" > \"$P/activity.size.tmp\" && mv \"$P/activity.size.tmp\" \"$P/activity.size\"",
@@ -743,8 +748,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "stage_begin test", 'rm -f "$P/test-exit"']
     lines += _state_lines(state_files, paths, state_dir)
     if adapter.console_file:
-        lines += ["activity_watch test %s %s &" % (q(ctx.report_dir + "/" + adapter.console_file),
-                                                   loop_output("activity")),
+        lines += ['activity_watch test %s "$P/activity-end.txt" %s &'
+                  % (q(ctx.report_dir + "/" + adapter.console_file), loop_output("activity")),
                   "progon_test_watcher=$!"]
     lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
@@ -774,8 +779,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         ]
         # the baseline's console is its activity and its progress as the test stage's is (live.Quiet)
         if adapter.console_file:
-            lines += ["activity_watch baseline %s %s &" % (q(base_ctx.report_dir + "/" + adapter.console_file),
-                                                           loop_output("activity")),
+            lines += ['activity_watch baseline %s "$P/activity-end-baseline.txt" %s &'
+                      % (q(base_ctx.report_dir + "/" + adapter.console_file), loop_output("activity")),
                       "progon_test_watcher=$!"]
         lines += _waited(adapter.test_fragment(profile, selection, base_ctx))
         if adapter.console_file:

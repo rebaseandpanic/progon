@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon.adapters.base import LOOP_LINES, LOOP_LOG_MAX, Adapter, loop_log, loop_output
+from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
 from progon import errors, orchestrate, script
@@ -1021,6 +1022,33 @@ class ScriptTest(ScriptCase):
             code, stages = self.run_script(Profile(), Building())
         self.assertEqual((code, stages[-1]), (0, ["test", "done", "0"]))
         self.assertEqual(seen.read_text(), "test: Build started\n")
+
+    def test_a_failed_gomutants_baseline_is_not_reported_as_coverage(self):
+        sample = (Path(__file__).parent / "fixtures/mutation/gomutants-baseline-shown/stream.log").read_text()
+        # Stop just after a package result, when a live read can mistake it for coverage.
+        console = sample.rsplit("\nFAIL\n", 1)[0] + "\n"
+        seen = self.root / "seen.txt"
+
+        class BaselineFailure(FakeAdapter):
+            console_file = "stream.log"
+            progress_awk = GomutantsAdapter.progress_awk
+
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join([
+                    'mkdir -p "%s"' % ctx.report_dir,
+                    'printf %%s %s | progon_progress > "%s/stream.log"' % (shlex.quote(console), ctx.report_dir),
+                    'for attempt in 1 2 3 4 5; do [ -s "$P/activity.txt" ] && break; sleep 1; done',
+                    'cp "$P/activity.txt" %s' % shlex.quote(str(seen)),
+                    'printf "1\\n" > "%s"' % ctx.exit_file,
+                ])
+
+        with mock.patch("progon.script.ACTIVITY_SECONDS", 1):
+            code, stages = self.run_script(Profile(), BaselineFailure())
+        self.assertEqual((code, stages[-1]), (1, ["test", "done", "1"]))
+        activity = seen.read_text().strip()
+        self.assertTrue(activity.startswith("test: "))
+        self.assertIsNone(GomutantsAdapter().quiet_phase(activity))
+        self.assertEqual((self.root / "results/fake/stream.log").read_text(), console)
 
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "the baseline reverts its patch with git or patch")
     def test_the_baseline_stage_reports_its_console_as_the_test_stage_does(self):

@@ -24,6 +24,16 @@ BEGIN {
 {
 	print
 	fflush()
+	if (baseline_failed)
+		next
+	if ($0 ~ /^(Measuring baseline[.][.][.])?gomutants: baseline test failed(:|$)/) {
+		# Keep the error as the activity while the following go test output is copied to the console log.
+		baseline_failed = 1
+		end = sh_quoted(P "/activity-end" SUFFIX ".txt")
+		tmp = sh_quoted(P "/activity-end" SUFFIX ".tmp")
+		system("(printf '%s\\n' " sh_quoted($0) " > " tmp " && mv -f " tmp " " end ") 2>/dev/null")
+		next
+	}
 	if (match($0, /^[ \t]*\[[0-9]+\/[0-9]+\] [A-Z]/)) {
 		line = $0
 		sub(/^[ \t]*\[/, "", line)

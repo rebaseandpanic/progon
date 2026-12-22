@@ -281,7 +281,7 @@ class GomutantsAdapter(MutationAdapter):
         if activity is None:
             return current
         stage, _, line = activity.partition(": ")
-        if stage not in TOOL_STAGES:
+        if stage not in TOOL_STAGES or BASELINE_FAILED in line:
             return None
         if QUIET_BASELINE_RE.search(line):
             return QUIET_BASELINE
