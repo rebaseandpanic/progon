@@ -261,6 +261,27 @@ class OneShotTest(Environment):
 class WatchTest(Environment):
     """Row 60: data, the whole pool lost, back again, Ctrl-C, in each mode; the cycles' starts."""
 
+    def test_bad_grant_only_hides_its_vms_grants_in_one_shot_and_watch(self):
+        healthy = reply(grants=[grant(project="healthy")])
+        for field, value in (("state", []), ("state", {}), ("cpu", 10 ** 400)):
+            for watch in (None, 10):
+                with self.subTest(field=field, value=value, watch=watch):
+                    broken = reply(grants=[grant(**{field: value})])
+                    replies = pool(broken, healthy)
+                    replies["u@h1", "status"] = [answer(broken), answer(reply())]
+                    options = top.Options(json=True, watch=watch)
+                    code, out, err, _ = self.run_top(options, replies, clock=Clock(stop=15))
+
+                    self.assertEqual((code, err), (0, ""))
+                    frames = [json.loads(line) for line in out.splitlines()]
+                    self.assertEqual(len(frames), 1 if watch is None else 2)
+                    first = frames[0]
+                    self.assertEqual(first["vms"][0]["parts"]["grants"]["state"], "bad_reply")
+                    self.assertEqual(first["vms"][0]["parts"]["load"]["state"], "ok")
+                    self.assertEqual([entry["project"] for entry in first["grants"]], ["healthy"])
+                    if watch is not None:
+                        self.assertEqual(frames[1]["vms"][0]["parts"]["grants"]["state"], "ok")
+
     def sequence(self):
         lost = SILENT
         return {("u@h1", "status"): [answer(reply(host=host(load1=1), grants=[grant(project="before")])), lost,

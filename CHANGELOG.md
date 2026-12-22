@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: a VM short only of disk, whose server says that room is an estimate (its build cache may free more), is asked after the VMs that have room, instead of being passed over until its `gc` ages the cache out. (progon-371)
+- Fixed: `progon top`, including watch mode, keeps showing healthy VMs when another VM sends a malformed grant. (progon-334)
 
 ### 0.32.0 - 2026-12-22
 

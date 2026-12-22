@@ -60,7 +60,12 @@ def moment(text):
 
 
 def _number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _whole(value):
@@ -107,7 +112,7 @@ HOST_CHECKS = (("load1", lambda v: _number(v) and v >= 0), ("cores", lambda v: _
                ("disk_total_mib", lambda v: _number(v) and v >= 0), ("disk_free_mib", lambda v: _number(v) and v >= 0),
                ("disk_available_mib", lambda v: _number(v) and v >= 0))
 GRANT_CHECKS = (("grant_id", _text), ("owner", _text), ("project", _text), ("repository", _optional(_text)),
-                ("kind", _optional(_text)), ("state", lambda v: v in GRANT_STATES),
+                ("kind", _optional(_text)), ("state", lambda v: isinstance(v, str) and v in GRANT_STATES),
                 ("overdue", lambda v: v in (None, "activation", "lease")), ("request_key_hash", _text),
                 ("cpu", lambda v: _number(v) and v > 0), ("memory_mib", lambda v: _number(v) and v >= 0),
                 ("disk_mib", lambda v: _number(v) and v >= 0), ("created_at", lambda v: moment(v) is not None),
