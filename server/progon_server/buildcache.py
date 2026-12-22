@@ -23,9 +23,9 @@ parent (the steps above go first), and removes an image by id, unforced and with
 before shows neither a tag nor a digest reference: the daemon refuses while a container uses it or another image has it
 as its parent, and such an entry stays for a later pass. An entry whose image is gone, or that someone named meanwhile,
 is dropped without a removal. The file is written, and its images removed, only under the root's preparation flock,
-which every build holds; `gc`, an image step and an acquire take that flock without waiting (or under the one their
-caller holds), and leave the cache as it is while another holds it. `status` and admission read it without the flock
-for the estimate they count (`estimate`, `present`): it is replaced atomically.
+which every build holds; `gc` and an acquire take that flock without waiting, a step short of disk waits a few seconds
+for it (or reclaims under the one its caller holds), and they leave the cache as it is while another holds it. `status`
+and admission read it without the flock for the estimate they count (`estimate`, `present`): it is replaced atomically.
 """
 
 import collections
@@ -42,6 +42,7 @@ FILE = "build-cache.json"
 READ_LIMIT = 64 * 1024 * 1024  # bytes of the file read at most; a longer one is not a file of this format
 MAX_DEPTH = 100_000  # steps walked from one start at most: only a bound against a daemon's broken answers
 GC_AT_ONCE = 64  # removals one gc pass makes at most, so the preparation flock it holds is soon free again
+GC_SECONDS = 2  # no removal of a gc pass starts later than this: a step short of disk waits longer for the flock
 _STEP_LINE = re.compile(rb"^ ---> ([0-9a-f]{12})\s*$")
 _CACHE_LINE = re.compile(rb"^ ---> Using cache\s*$")
 MAX_REPORTED = 4096  # the step images of one build the record walks from

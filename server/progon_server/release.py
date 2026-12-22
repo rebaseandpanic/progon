@@ -777,12 +777,14 @@ def _gc_image_store(ctx, now):
 
 def _gc_build_cache(ctx, now):
     """The root's build cache (buildcache): its images unused for `build_cache_keep_seconds` removed, children first,
-    at most GC_AT_ONCE in a pass, under the preparation flock taken without waiting: {removed, kept}, or {skipped:
-    preparation_busy} while a preparation holds it, or {error} when the daemon does not answer."""
+    at most GC_AT_ONCE in a pass and none started later than GC_SECONDS, under the preparation flock taken without
+    waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, or {error} when the daemon
+    does not answer."""
+    until = ctx.monotonic() + buildcache.GC_SECONDS
     try:
         with preparation.preparation_lock(ctx.root, None, 0):
             return buildcache.reclaim(ctx.root, ctx.docker, unused_before=now - ctx.config.build_cache_keep_seconds,
-                                      limit=buildcache.GC_AT_ONCE)
+                                      limit=buildcache.GC_AT_ONCE, enough=lambda: ctx.monotonic() >= until)
     except preparation.PreparationError as exc:
         return {"skipped": exc.code}
     except ProgonError as exc:

@@ -5,6 +5,7 @@ and before an ordinary preparation step is refused for disk; never an image some
 import fcntl
 import json
 import os
+import threading
 import unittest
 from unittest import mock
 
@@ -424,9 +425,19 @@ class AdmissionTest(unittest.TestCase):
         fd = os.open(preparation.lock_path(self.root), os.O_CREAT | os.O_RDWR, 0o600)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        with self.assertRaises(BrokerError):
+        with mock.patch.object(preparation, "RECLAIM_WAIT_SECONDS", 0.2, create=True), self.assertRaises(BrokerError):
             preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual(len(buildcache.read(self.root)), 3)
+
+    def test_a_step_waits_out_a_short_holder_of_the_flock_and_goes_on(self):
+        # a gc pass holds it for its removals: the step gets the cache once the pass ends instead of its refusal
+        fd = os.open(preparation.lock_path(self.root), os.O_CREAT | os.O_RDWR, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        pass_ends = threading.Timer(0.3, os.close, (fd,))
+        pass_ends.start()
+        self.addCleanup(pass_ends.join)
+        preparation.admit_disk(self.root, self.grant, self.native)
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
 
     def test_with_a_time_budget_no_removal_starts_after_it(self):
         # 0 at the call (until 5); 1 before the first inspect and 2 before its removal: one removal; then 6: no more
@@ -508,6 +519,21 @@ class GcTest(unittest.TestCase):
         code, document, _ = self.site.call("gc")
         self.assertEqual((code, document["build_cache"]), (0, {"removed": 1, "kept": 0}))
         self.assertNotIn(image_id("6"), self.site.docker.images)
+        self.assertEqual(sorted(buildcache.read(self.site.root)), [image_id("7")])
+
+    def test_no_removal_of_a_gc_pass_starts_past_its_time(self):
+        # each removal takes 3 s: the pass keeps the flock for one, the next pass goes on
+        remove = self.site.docker.remove_image
+
+        def slow(reference):
+            self.site.clock.advance(3)
+            return remove(reference)
+
+        self.site.docker.remove_image = slow
+        old = self.site.clock.now - 8 * 86400
+        buildcache.write(self.site.root, {image_id("6"): entry(None, old), image_id("7"): entry(None, old + 1)})
+        code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"removed": 1, "kept": 0}))
         self.assertEqual(sorted(buildcache.read(self.site.root)), [image_id("7")])
 
     def test_gc_leaves_the_cache_while_a_preparation_holds_the_flock(self):

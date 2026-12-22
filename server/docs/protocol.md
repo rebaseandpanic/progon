@@ -168,7 +168,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   of anyone that reused it), and the entry stays for a later pass. An entry whose image is gone, or that someone
   named meanwhile, is dropped without a removal. As at release (§6), a tag someone adds between that inspect and the
   removal can go with the image: only a user of the daemon tagging an untagged step of the root's builds meets it.
-- `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass (§3 `gc`, `build_cache`).
+- `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass and none started later than 2 s
+  after it began (§3 `gc`, `build_cache`), so the flock below is soon free again.
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
   images on (its `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
@@ -176,9 +177,10 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
   `details{removed, kept, freed_bytes}`.
-- Written, and its images removed, only under the root's preparation flock: a build holds it; `gc`, an image step
-  and an `acquire` take it without waiting (an image step that materializes an external image already holds it, §4,
-  and reclaims under it) and leave the cache as it is while another holds it (`gc`:
+- Written, and its images removed, only under the root's preparation flock: a build holds it; `gc`
+  and an `acquire` take it without waiting, an image step or a load short of disk waits up to 5 s for it (longer than a
+  `gc` pass holds it; an image step that materializes an external image already holds it, §4,
+  and reclaims under it), and they leave the cache as it is while another holds it (`gc`:
   `build_cache{skipped: preparation_busy}`). `status` and the first check of an `acquire` read the file without the
   flock (it is replaced atomically) for the estimate they count in disk room (§4).
 
@@ -1676,7 +1678,7 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   short, `insufficient_disk` (`details{available_bytes, required_bytes, evictable_bytes}`) and nothing is spooled;
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
   check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
-  write: below it the root's build cache goes first (§2 "Build cache", preparation flock taken without waiting), and
+  write: below it the root's build cache goes first (§2 "Build cache", preparation flock waited for up to 5 s), and
   still below, the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
   partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,

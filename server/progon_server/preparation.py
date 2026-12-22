@@ -500,7 +500,7 @@ def admit_disk(root, grant, native, locked=False):
     root's build cache, then what
     the source store and the image store keep on the root's filesystem may go first; still short,
     `insufficient_disk` with the numbers, noted for the VM's operator. `locked`: the caller holds the preparation
-    flock (else the build cache is reclaimed only when the flock is free right now)."""
+    flock (else the build cache is reclaimed only when the flock is free within RECLAIM_WAIT_SECONDS)."""
     required = disk_required(grant)
     _reclaim_on_docker_filesystem(root, grant.gid, native, required, locked)
     if native.disk_free(root) < required:
@@ -526,7 +526,8 @@ def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
             return
     except (DockerError, ProgonError, OSError):  # a daemon that does not answer: the step decides, as before
         return
-    reclaim_build_cache(root, gid, docker, fs, lambda: native.disk_free(directory), required, locked=locked)
+    reclaim_build_cache(root, gid, docker, fs, lambda: native.disk_free(directory), required, locked=locked,
+                        wait_seconds=RECLAIM_WAIT_SECONDS)
 
 
 def refused_for_disk(root, gid, native, error):
@@ -545,7 +546,7 @@ def _evict_for(root, grant, native, required, locked=False):
     from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
     reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
-                        required, locked=locked)
+                        required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS)
     if native.disk_free(root) >= required:
         return 0
     source = sourceroom.free_for_preparation(root, grant.gid, native, required)
@@ -576,14 +577,19 @@ def _evict_for(root, grant, native, required, locked=False):
         return source
 
 
+# How long a step short of disk waits for the preparation flock before it leaves the build cache as it is: longer than a
+# gc pass holds it (buildcache.GC_SECONDS and the removal under way), so such a pass refuses no step.
+RECLAIM_WAIT_SECONDS = 5
+
+
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
-                        seconds=None, monotonic=time.monotonic):
+                        seconds=None, monotonic=time.monotonic, wait_seconds=0):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
     `fs`) reaches `required` or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
     without a grant record yet, `gid` None).
-    Under the preparation flock: the caller's (`locked`), else taken without waiting and skipped while another
-    holds it (taken so, it waits for nothing and cannot deadlock with a lock the caller holds). With `seconds`, no
+    Under the preparation flock: the caller's (`locked`), else taken within `wait_seconds` and skipped while another
+    holds it (the wait is short and ends by itself, so it cannot deadlock with a lock the caller holds). With `seconds`, no
     removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves the cache as
     it is."""
     from progon_server.errors import ProgonError
@@ -597,7 +603,7 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
         if buildcache.device(docker.daemon_info()) != fs:
             return
         before = free()
-        with contextlib.nullcontext() if locked else preparation_lock(root, None, 0):
+        with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds):
             if not buildcache.read(root):
                 return
             with evicting():
