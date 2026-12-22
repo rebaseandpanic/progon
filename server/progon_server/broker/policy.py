@@ -9,6 +9,7 @@ reservations) must stay within the grant.
 """
 
 import base64
+import collections
 import copy
 import http.client
 import ipaddress
@@ -1218,18 +1219,24 @@ class _Session:
             return preparation.build_caps(grant.cpu, grant.memory_bytes, used_cpu, used_memory)
 
         def produce(write):
+            kept = _Tail(QUIET_OUTPUT) if options.quiet else None
             try:
-                result = preparation.build(root, grant, context, options, native=native, caps=caps,
-                                           network=network, on_output=write, budget=budget)
+                result = preparation.build(root, grant, context, options, native=native, caps=caps, network=network,
+                                           on_output=write if kept is None else kept.add, budget=budget)
             except BrokerError as error:
+                if kept is not None:
+                    for chunk in kept.chunks:
+                        write(chunk)
                 # The stream already answered 200: keep the failure in the grant's diagnostics as well.
                 record_event(root, grant.gid, "broker_refusal", error.code, error.http_status,
                              f"{request}: {error.message}", details=error.details)
                 write(_json_line({"error": f"{error.code}: {error.message}",
                                   "errorDetail": {"message": f"{error.code}: {error.message}"}}))
                 return
+            if options.quiet:  # as the daemon answers `q=1`: the id alone (`aux` is what the docker shim reads)
+                write(_json_line({"stream": result["image_id"] + "\n"}))
             write(_json_line({"aux": {"ID": result["image_id"]}}))
-            for tag in options.tags:
+            for tag in () if options.quiet else options.tags:
                 write(_json_line({"stream": f"Successfully tagged {tag}\n"}))
 
         return Stream(produce)
@@ -2425,6 +2432,22 @@ class _BytesReader:
         chunk = self.data[self.offset:self.offset + size]
         self.offset += len(chunk)
         return chunk
+
+
+QUIET_OUTPUT = 1024 * 1024  # bytes of a quiet build's output kept for the case that it fails: its end
+
+
+class _Tail:
+    """The last chunks given to `add`, at most `limit` bytes of them in all (a chunk is one JSON line, kept whole)."""
+
+    def __init__(self, limit):
+        self.chunks, self._limit, self._size = collections.deque(), limit, 0
+
+    def add(self, chunk):
+        self.chunks.append(chunk)
+        self._size += len(chunk)
+        while self._size > self._limit:
+            self._size -= len(self.chunks.popleft())
 
 
 def _json_line(value):

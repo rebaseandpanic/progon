@@ -1479,7 +1479,8 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
                 "t": tag, "dockerfile": options.dockerfile, "buildargs": json.dumps(options.buildargs),
                 "labels": json.dumps(dict(options.labels, **grant.labels)), "target": options.target or None,
                 "nocache": "1" if options.nocache else None, "rm": "1", "forcerm": "1", "version": "1",
-                "q": "1" if options.quiet else None, "networkmode": "none" if options.network_none else network,
+                # never `q`: the record needs the steps the output reports; the broker makes the quiet answer
+                "networkmode": "none" if options.network_none else network,
                 "cpuperiod": "100000", "cpuquota": str(int(cpu * 100000)), "memory": str(memory),
                 "memswap": str(memory),
             }

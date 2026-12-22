@@ -169,6 +169,20 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(job["grant_steps_complete"], False)
         self.assertIn(image_id("4"), job["grant_steps"])  # met under its result
 
+    def test_a_quiet_builds_stage_beside_its_result_is_recorded(self):
+        # a compiler stage copied into a runtime base: no chain of parents leads from the result to it
+        self.step("2", image_id("0"), self.started + 1)
+        self.native.build_output = [shown("0"), shown("2"), stage_end("2"), shown("0"), shown("4"), stage_end("d")]
+
+        def daemon(query, context, on_output, timeout, build=self.native.build):
+            return build(query, context, (lambda chunk: None) if query.get("q") else on_output, timeout)
+
+        self.native.build = daemon
+        preparation.build(self.root, self.grant, self.context,
+                          preparation.parse_build_query({"t": ["app:1"], "q": ["1"]}), native=self.native,
+                          caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2")])
+
     def test_a_build_reporting_more_steps_than_the_record_walks_leaves_the_grants_steps_unknown(self):
         self.native.build_output = [" ---> %012x\n" % index for index in range(3)]
         with mock.patch.object(buildcache, "MAX_REPORTED", 2):

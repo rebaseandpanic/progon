@@ -431,6 +431,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: with several roots on one Docker daemon, a root no longer removes a step of its build cache while a classic build of another root runs, which could be about to build on that step and failed with "No such image": builds hold the new `builds.lock` of the image store, and the removal waits for a later pass (`gc` answers `build_cache: {skipped: builds_running}`). (progon-369)
 - Fixed: the root's build cache no longer goes by what a build's commands print: the images its stages ended with are taken from the daemon's own messages, the steps of a failed stage only while each is the parent of the next, a step that ran a container is never taken for a cache hit, and of the ONBUILD triggers a stage inherits the cache hits are told from the steps made; a `RUN` that printed the builder's lines could make the root record, and later remove, a step of another root, or leave its own unrecorded. (progon-370)
 - `status` says which of its room is only an estimate, the new `room_provisional`: `["disk_mib"]` while the root's build cache could free more disk than its entries count. (progon-371)
+- Fixed: a quiet `docker build` (`-q`) through the broker no longer leaves the stages beside its result on the VM: the daemon is asked for the full output, so the root's build cache records them, and the client still gets the image's id alone, without the "Successfully tagged" lines it got after it (of a failed build, the end of its output). (progon-372)
 
 ### 0.18.3 - 2026-12-22
 

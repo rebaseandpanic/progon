@@ -9,8 +9,10 @@ import threading
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 from progon_server import preparation
+from progon_server.broker import policy
 from progon_server.broker.context import process_start_ticks
 from progon_server.broker.errors import BrokerError
 from progon_server.broker.policy import Broker, Forward, Request
@@ -1540,6 +1542,26 @@ class ImageEndpointsTest(PolicyCase):
                          ("broker_refusal", "image_build_failed", 503))
         self.assertEqual(refusal["message"], "POST /build: Image build failed: " + cause)
         self.assertEqual(refusal["details"], {"cause": cause})
+
+    def quiet_build(self):
+        stream = self.handle("POST", "/v1.43/build?t=app%3A1&dockerfile=Dockerfile&version=1&q=1",
+                             tar_bytes([("Dockerfile", "file", b"FROM scratch\nRUN make\n")]))
+        chunks = []
+        stream.produce(chunks.append)
+        return [json.loads(chunk) for chunk in chunks]
+
+    def test_a_quiet_build_answers_the_id_alone_though_the_daemon_reports_its_steps(self):
+        self.native.build_output = ["compiling\n"]
+        self.assertEqual(self.quiet_build(), [{"stream": image_id("d") + "\n"}, {"aux": {"ID": image_id("d")}}])
+        self.assertIsNone(self.native.builds[0].get("q"))
+
+    def test_a_quiet_build_that_fails_answers_the_end_of_its_output_and_the_error(self):
+        self.native.build_output, self.native.build_error = ["x" * 600, "y" * 600, "cc: error\n"], "RUN failed"
+        with mock.patch.object(policy, "QUIET_OUTPUT", 1000, create=True):
+            answer = self.quiet_build()
+        self.assertEqual([line.get("stream") for line in answer[:2]], ["y" * 600, "cc: error\n"])
+        self.assertEqual([line["error"] for line in answer[2:]],
+                         ["RUN failed", "image_build_failed: Image build failed: RUN failed"])
 
     def test_pull_with_client_credentials_is_refused(self):
         import base64
