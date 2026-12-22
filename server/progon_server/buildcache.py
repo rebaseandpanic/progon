@@ -90,14 +90,15 @@ def nearly_full(root):
 
 def _write_grown(root, entries, new):
     """Write `entries` and the `new` ones; without the new ones when the file would be longer than `read` takes, which
-    would lose all of them: those images stay on the VM unrecorded. Whether the new ones are in."""
-    whole = dict(entries, **new)
-    document = {"format": FORMAT, "entries": whole}
-    # two entries a kilobyte at the very least: only a file that may be near the limit is encoded to be measured
-    fits = not new or len(whole) * 512 < READ_LIMIT or \
-        len(json.dumps(document, sort_keys=True, indent=1)) <= READ_LIMIT
-    write(root, whole if fits else entries)
-    return fits
+    would lose all of them: those images stay on the VM unrecorded. When `entries` alone, some marked used now, are too
+    long, the file stays as it is. Whether the new ones are in."""
+    for kept, complete in ((dict(entries, **new), True), (entries, not new)):
+        # two entries a kilobyte at the very least: only a file that may be near the limit is encoded to be measured
+        if len(kept) * 512 < READ_LIMIT or \
+                len(json.dumps({"format": FORMAT, "entries": kept}, sort_keys=True, indent=1)) <= READ_LIMIT:
+            write(root, kept)
+            return complete
+    return False
 
 
 class StepTap:

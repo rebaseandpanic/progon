@@ -206,6 +206,11 @@ class BuildRecordTest(unittest.TestCase):
         self.build()
         self.assertEqual(buildcache.read(self.root), old)
 
+    def test_a_mark_of_use_that_makes_the_record_too_long_is_left_out(self):
+        old = self.full_record()
+        buildcache.record(self.root, [], list(old), 1234567890.125)
+        self.assertEqual(buildcache.read(self.root), old)
+
     def test_a_build_makes_room_in_a_record_that_is_nearly_full(self):
         old = self.full_record()
         self.native.eviction_docker = docker = FakeDocker(FakeClock())
