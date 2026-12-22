@@ -504,7 +504,8 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   phase the tool logs nothing in, such as Stryker.NET's per-test coverage capture or gomutants' baseline, that phase
   instead, and no stall; `waiting for room on the client's disk (...)` when the client's own disk is full as the
   results come: they stay on the VM until there is room or the grant's lease ends, `progon cancel <run>` gives them
-  up; `progon help configuration`);
+  up; `progon help configuration`); live progress that lacks something: `results/progon/loop-*.log` of the run
+  directory (normally empty) say what failed in the runner's background loops (model.md);
   `progon wait <run> <run>...` (or `--all`): several background runs in one command, no polling loop;
   `--background`; `progon <command> --help`;
 - `stall_timeout_seconds = N` (default 0, off): stop a run with no progress for N s as a `TIMEOUT`; above the
