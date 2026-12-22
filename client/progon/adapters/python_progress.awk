@@ -70,7 +70,8 @@ function pytest_id(shown,    i, off) {
 	off = 0
 	while ((i = index(substr(shown, off + 1), " <- ")) > 0) {
 		off += i
-		if (shown !~ /\]$/ && pytest_paired(substr(shown, 1, off - 1)))
+		# one more arrow after it: this one is a parameter's text
+		if (shown !~ /\]$/ && index(substr(shown, off + 1), " <- ") == 0 && pytest_paired(substr(shown, 1, off - 1)))
 			return substr(shown, 1, off - 1)
 	}
 	paired = 0

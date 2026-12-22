@@ -366,6 +366,17 @@ class PythonProgressTest(unittest.TestCase):
                 counts, failures = self.filter(line.encode() + b"\n", "pytest")
                 self.assertEqual((counts, failures), ({"t.py": expected[0]}, ["t.py\t" + n for n in expected[1]]))
 
+    def test_an_arrow_in_the_parameter_of_an_inherited_test_is_not_its_origin(self):
+        # -vv; read as the origin's, the second test would be the first one's teardown
+        for lines in (("t.py::T::test_x[a] <- pt/shared.py PASSED [ 50%]",
+                       "t.py::T::test_x[a] <- b] <- pt/shared.py ERROR [100%]"),
+                      ("[gw0] [ 50%] PASSED t.py::T::test_x[a] <- pt/shared.py ",
+                       "[gw0] [100%] ERROR t.py::T::test_x[a] <- b] <- pt/shared.py ")):
+            with self.subTest(lines[0]):
+                counts, failures = self.filter("".join(l + "\n" for l in lines).encode(), "pytest")
+                self.assertEqual(counts, {"t.py": ("1", "1", "0", "0")})
+                self.assertEqual(failures, ["t.py\tT::test_x[a] <- b]"])
+
     def test_a_pytest_id_that_ends_like_a_unittest_line(self):
         counts, failures = self.run_filter("pytest-dots")
         self.assertEqual(counts, {"pt/test_dots.py": ("1", "1", "0", "0")})
