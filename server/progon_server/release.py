@@ -210,11 +210,13 @@ def _clean(ctx, gid, final_state, snapshot):
             _remove_docker_objects(ctx, grant)
         except Exception as exc:
             raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
-        images_left = grant.get("images_left")
+        images_left = grant.get("images_left")  # of this cleanup
         _write(ctx, grant)
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
-        if images_left:  # the write above may have failed on a disk the files' removal now frees
+        # the write above may have failed on a disk the files' removal now frees
+        grant.pop("images_left", None)
+        if images_left:
             grant["images_left"] = images_left
         try:
             _remove_files(ctx, grant)
@@ -338,7 +340,6 @@ def _remove_images(ctx, grant, label):
     uses the image or several references name it, but takes a single reference along, so one added since the inspect
     must stop the removal. A tag or an image still refused at the end is recorded as a diagnostics event and does not
     fail the cleanup; the grant's record keeps it (`images_left` {tags, images {id: parent}}) for gc (_take_left)."""
-    grant.pop("images_left", None)
     own, known = _own_images(ctx, grant)
     tags = ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*")
     if not known:
@@ -421,6 +422,8 @@ def _remove_images(ctx, grant, label):
     images_left = [i for i in own if (i in live or i in below) and i not in done and i not in held]
     if tags_left or images_left:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left}}
+    else:
+        grant.pop("images_left", None)  # not before: a cleanup that fails above keeps what the last one left
 
 
 def _untag_order(ctx, grant, tags, own):
@@ -515,6 +518,8 @@ def _take_left(ctx, gid, enough):
             kept = _with_ancestors(named, images)
             images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
         if tags:
+            if tags == left.get("tags"):
+                return
             grant["images_left"] = dict(left, tags=tags)
         elif buildcache.adopt(ctx.root, images, ctx.now()):
             del grant["images_left"]
@@ -910,7 +915,8 @@ def _gc_build_cache(ctx, now, left=()):
         with preparation.preparation_lock(ctx.root, None, 0):
             for gid in left:
                 if ctx.monotonic() < until:
-                    _take_left(ctx, gid, lambda: ctx.monotonic() >= until)
+                    with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
+                        _take_left(ctx, gid, lambda: ctx.monotonic() >= until)
             if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
                 return {"removed": 0, "kept": 0}
             with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:

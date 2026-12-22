@@ -301,6 +301,26 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(self.site.call("release", *self.cred)[0], 0)
         self.assertEqual((failed, self.site.stored(self.grant)["images_left"]["tags"]), ([True], [tags[1], tags[0]]))
 
+    def test_a_cleanup_retry_that_fails_keeps_what_the_last_one_left(self):
+        tags, _, _ = self.refused_tags()
+        with mock.patch.object(release, "_remove_files", side_effect=OSError(errno.EBUSY, "busy")):
+            self.assertNotEqual(self.site.call("release", *self.cred)[0], 0)
+        with mock.patch.object(self.site.docker, "list_image_tags",
+                               side_effect=ProgonError("docker_timeout", "docker did not answer")):
+            self.site.call("gc")
+        self.assertTrue(self.site.stored(self.grant)["cleanup_pending"])
+        self.assertEqual(self.site.stored(self.grant)["images_left"]["tags"], [tags[1], tags[0]])
+
+    def test_a_grant_whose_images_left_fail_does_not_stop_the_pass_over_the_cache(self):
+        self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        old = "sha256:" + "7" * 64
+        self.site.docker.images[old] = {"Id": old, "Config": {}}
+        buildcache.write(self.site.root, {old: {"parent": None, "created_at": 1.0, "used_at": 1.0}})
+        with mock.patch.object(self.site.docker, "untag_image",
+                               side_effect=ProgonError("docker_timeout", "docker did not answer")):
+            self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 1, "kept": 0})
+
     def test_a_grants_record_outlives_its_retention_while_it_names_images_left(self):
         tags, _, accept = self.refused_tags()
         self.assertEqual(self.site.call("release", *self.cred)[0], 0)
