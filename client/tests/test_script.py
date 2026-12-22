@@ -78,6 +78,20 @@ exit "$rc"
 HANG_GUARD_SECONDS = 120
 
 
+def kill_session(leader):
+    """KILL to every process of the session `leader` leads (not reaped yet), whatever its process group."""
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            if stat.read_text().rsplit(")", 1)[1].split()[3] == str(leader):
+                os.kill(int(stat.parent.name), signal.SIGKILL)
+        except (OSError, IndexError):
+            pass  # it ended meanwhile
+    try:
+        os.killpg(leader, signal.SIGKILL)  # without /proc, the group
+    except ProcessLookupError:
+        pass
+
+
 def guarded_run(argv, timeout=HANG_GUARD_SECONDS, capture_output=False, text=False, check=False, env=None):
     """subprocess.run in a session of its own, killed whole when the guard is reached: subprocess.run kills only the
     child, then waits without a bound for whatever else still holds its output."""
@@ -86,11 +100,11 @@ def guarded_run(argv, timeout=HANG_GUARD_SECONDS, capture_output=False, text=Fal
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        kill_session(process.pid)
         try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.communicate()
+            process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass  # a process outside the session holds the output: the test fails all the same
         raise AssertionError("the runner, or a process that holds its output, did not end within %s s"
                              % timeout) from None
     if check and process.returncode:
@@ -1134,6 +1148,13 @@ class ScriptTest(ScriptCase):
         result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=30)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
+    def test_the_hang_guard_ends_a_run_whose_child_holds_its_output(self):
+        # the child is in a process group of its own, as a tool under `timeout` is
+        started = time.monotonic()
+        with self.assertRaisesRegex(AssertionError, "did not end within 1 s"):
+            guarded_run(["sh", "-c", "set -m; sleep 300 & exit 0"], capture_output=True, timeout=1)
+        self.assertLess(time.monotonic() - started, 100)
+
     def test_a_background_loops_errors_are_kept_in_the_run_and_off_the_runners_output(self):
         # a stand-in `sleep` complains as a broken tool of a loop would, on the watcher's and the memory monitor's period
         bin_dir = self.root / "bin"
@@ -1778,8 +1799,8 @@ class ScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH=str(bin_dir))
         try:
-            result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120,
-                                    env=env)
+            result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=120,
+                                 env=env)
         except subprocess.TimeoutExpired:
             self.fail("the runner did not end: a process of the failed start holds the tool's pipeline")
         self.assertEqual(result.returncode, 1)
