@@ -6203,6 +6203,22 @@ class InitialTestRunTest(unittest.TestCase):
                 self.assertEqual([t["name"] for t in tests], ["baseline test run"] + named)
                 self.assertIn(carried, tests[0]["message"])
 
+    def test_baseline_output_gap_ends_failures_without_a_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            (report / "baseline-rerun.status").write_text("shown\n")
+            (report / "stream.log").write_text(
+                "gomutants: baseline test failed: exit status 1\n"
+                "--- FAIL: TestHead (0.00s)\n"
+                "    head_test.go:3: head error\n"
+                "[... 4096 bytes of output omitted ...]\n"
+                "--- FAIL: TestTail (0.00s)\n"
+                "    tail_test.go:8: tail error\n"
+                "FAIL\texample.com/mgo/tail\t0.1s\n")
+            tests, _, _ = GomutantsAdapter().collect(report, {}, {"targets": []})
+            self.assertEqual([(t["name"], t["suite"]) for t in tests[1:]],
+                             [("TestHead", ["initial test run"]), ("TestTail", ["example.com/mgo/tail"])])
+
     def test_stryker_net_goes_on_but_the_failed_test_is_reported(self):
         tests, _, mutation = self.collect(StrykerNetAdapter())
         self.assertEqual([(t["suite"], t["name"], t["message"]) for t in tests],

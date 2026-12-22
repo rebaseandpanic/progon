@@ -1076,7 +1076,8 @@ def _shown_baseline(error):
     """The failed baseline of a gomutants that shows its output (`error`: the error line, then that output's non-empty
     lines): `baseline test run` and the tests that failed in that output."""
     output = error[1:]
-    named = go_failures("\n".join(output))
+    sections = OMITTED_RE.split("\n".join(output))
+    named = [test for section in sections for test in go_failures(section)]
     message = ["gomutants' baseline, its second run of the tests after the coverage run, failed: %s"
                % (error[0] if error else "no error given")]
     where = "gomutants showed its output (results/gomutants/%s)" % STREAM
@@ -1088,13 +1089,13 @@ def _shown_baseline(error):
         message += output[-SHOWN_RERUN_LINES:]
     else:
         message.append("gomutants showed no output of it.")
-    if any(OMITTED_RE.match(line) for line in output):
+    if len(sections) > 1:
         message.append("gomutants left out the middle of a long output: a failed test there is not named.")
     return [initial_failure("baseline test run", "gomutants", "\n".join(message))] + named
 
 
 # gomutants' mark where it left out the middle of a long go test output (its first and last MiB kept)
-OMITTED_RE = re.compile(r"^\[\.\.\. \d+ bytes of output omitted \.\.\.\]$")
+OMITTED_RE = re.compile(r"^\[\.\.\. \d+ bytes of output omitted \.\.\.\]$", re.MULTILINE)
 
 
 def go_failures(text):
