@@ -6,7 +6,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.0 - 2026-12-22
+
+#### Upgrade notes
+
+- A gomutants profile whose `args` set `--baseline`, `--baseline-update` or `--baseline-force` is now refused: remove those flags and record known survivors with `progon accept` (client/docs/profiles.md) (progon-361)
 
 - Fixed: live status keeps a gomutants baseline failure visible while gomutants prints the failed tests, so their package summaries no longer look like a coverage run. (progon-360)
 - Fixed: gomutants' ratchet configuration no longer changes a progon run's result or fails it before testing. progon disables the tool's configured ratchet on versions that support it and rejects explicit ratchet flags in the profile. (progon-361)
