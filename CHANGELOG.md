@@ -18,6 +18,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a snapshot file that disappears or shrinks during packing is reported as a local snapshot failure and the grant is released without uploading the archive. (progon-353)
 - Fixed: short VM leases can still retry collecting results after the client's disk fills up. The final fetch error and the earlier wait for space are both reported. (progon-351)
 - Fixed: later mutation outcomes still match the registry when a temporary profile was replaced by a symlink or an older client cleaned up a run made with it. (progon-350)
+- Fixed: `progon accept` refuses a temporary profile's recorded registry after its repository disappears, and profile validation rejects equivalent source destinations such as `.` and `./`. (progon-349)
 
 ### 0.32.2 - 2026-12-22
 

@@ -127,6 +127,13 @@ class ProfileTest(unittest.TestCase):
     def test_wrong_type_is_named(self):
         self.assertProfileError(BASE.replace("[kind.unit]", "[kind.unit]\nmemory_mib = \"big\""), "kind.unit.memory_mib")
 
+    def test_source_destinations_must_be_distinct_after_normalization(self):
+        for first, second in ((".", "./"), ("./", "."), ("app//db", "app/db")):
+            with self.subTest(first=first, second=second):
+                sources = '[[source]]\nrepo = "a"\ndest = "%s"\n[[source]]\nrepo = "b"\ndest = "%s"\n'
+                self.assertProfileError(BASE.replace("[defaults]", sources % (first, second) + "[defaults]"),
+                                        "source[1].dest")
+
     def test_fixture_key_is_named(self):
         self.assertProfileError(BASE.replace('ready = ["pg_isready"', 'ready = "pg_isready"\n#'), "kind.integ.fixture[0].ready",
                                 kind="integ")

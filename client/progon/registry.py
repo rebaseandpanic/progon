@@ -83,6 +83,11 @@ def path(profile_file, project):
 PROFILES = ".progon"  # where a repository keeps its own profiles, at its root (`progon help setup`)
 
 
+def _root_sources(sources):
+    return [s for s in sources if isinstance(s, dict) and isinstance(s.get("dest"), str)
+            and PurePosixPath(s["dest"]) == PurePosixPath(".")]
+
+
 def prepared_owner(profile_file, project, sources, memo=None):
     """The profile beside which the registry of a run of the profile `profile_file` over `sources` (each with an
     absolute `repo` and its `dest`) is, told as the run is prepared (`registry_profile` of the run context).
@@ -97,11 +102,10 @@ def prepared_owner(profile_file, project, sources, memo=None):
     profile_dir = os.path.dirname(os.path.realpath(profile))
     if _tree_root(profile_dir, memo) is not None:
         return profile
-    repo = next((s["repo"] for s in sources if isinstance(s.get("dest"), str)
-                 and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
-    if repo is None:
+    roots = _root_sources(sources)
+    if len(roots) != 1:
         return profile
-    tree = os.path.realpath(os.fspath(repo))
+    tree = os.path.realpath(os.fspath(roots[0]["repo"]))
     if os.path.commonpath([profile_dir, tree]) == tree:
         return profile
     root = _tree_root(tree, memo)
@@ -116,18 +120,23 @@ def owner(context, memo=None):
     since. An older run's is told now the same way, where it still can be: a profile whose directory is gone keeps its
     own (it may have been a workspace's, whose sibling repository's registry is not its own: then its absence refuses
     the accept); one in no working tree over a repository that is no git working tree now (moved, removed) is
-    (None, why)."""
+    (None, why). More than one source at the snapshot root makes a synthetic owner ambiguous."""
     profile = context["profile"]
     prepared = context.get("registry_profile")
-    if isinstance(prepared, str) and os.path.isabs(prepared) and prepared.endswith(".toml"):
-        return prepared, None
-    profile_dir = os.path.dirname(profile)
-    if not os.path.isdir(profile_dir) or _tree_root(profile_dir, memo) is not None:
-        return profile, None  # gone, or in a working tree: the repository's own, or a workspace's
-    source = next((s for s in context.get("sources") or () if isinstance(s, dict) and isinstance(s.get("dest"), str)
-                   and PurePosixPath(s["dest"]) == PurePosixPath(".")), None)
-    if source is None or not isinstance(source.get("repo"), str):
+    recorded = isinstance(prepared, str) and os.path.isabs(prepared) and prepared.endswith(".toml")
+    if recorded and prepared == profile:
         return profile, None
+    profile_dir = os.path.dirname(profile)
+    if not recorded and (not os.path.isdir(profile_dir) or _tree_root(profile_dir, memo) is not None):
+        return profile, None  # gone, or in a working tree: the repository's own, or a workspace's
+    roots = _root_sources(context.get("sources") or ())
+    if len(roots) > 1:
+        return None, "more than one source fills the snapshot root"
+    if recorded:
+        return prepared, None
+    if not roots or not isinstance(roots[0].get("repo"), str):
+        return profile, None
+    source = roots[0]
     tree = os.path.normpath(os.path.join(profile_dir, *PurePosixPath(source["repo"]).parts))
     if os.path.commonpath([profile_dir, tree]) == tree:
         return profile, None  # the profile's own place in the tree it snapshotted, whatever became of that tree
@@ -325,17 +334,18 @@ def project_problem(project):
     return None
 
 
-def boundary(profile_file, project, cwd=None):
+def boundary(profile_file, project, cwd=None, owned=False):
     """(the repository's root, the profile's real directory, the registry's path) when the profile `profile_file` lies
     in the git repository of the working directory `cwd` and `project` names a file right in its `accepted/`;
     RegistryError with the paths otherwise. Links on the way to `accepted/` are refused by `apply` itself, which
-    checks this again."""
+    checks this again. A synthetic owner (`owned`) must still be the profile at the current repository's own root."""
     problem = project_problem(project)
     if problem:
         raise RegistryError(problem)
     cwd = os.getcwd() if cwd is None else os.fspath(cwd)
     root = repository_root(cwd)
-    profile_dir = os.path.realpath(os.path.dirname(os.fspath(profile_file)))  # the file's own name is not followed
+    parent = os.path.dirname(os.fspath(profile_file))
+    profile_dir = os.path.realpath(parent)  # the file's own name is not followed
     registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
     if os.path.dirname(registry) != os.path.join(profile_dir, DIRECTORY):
         raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))
@@ -343,6 +353,11 @@ def boundary(profile_file, project, cwd=None):
         raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
                             "is not written; run progon accept from the repository of %s"
                             % (profile_file, root, cwd, registry, profile_dir), code=OUTSIDE)
+    owner_directory = os.path.join(root, PROFILES)
+    if owned and (parent != owner_directory or profile_dir != owner_directory):
+        raise RegistryError("the recorded registry owner %s is no longer at the root of the current repository; "
+                            "run the kind again from the repository and accept from that run"
+                            % profile_file, code=OUTSIDE)
     return root, profile_dir, registry
 
 
@@ -364,7 +379,7 @@ def apply(profile_file, project, add=(), drop=(), cwd=None, owned=False):
     editor) before those checks is refused; one moved in the instant between the last check and the replace is not
     seen, and then the replace stays inside the directory that was locked.
     """
-    root, profile_dir, registry = boundary(profile_file, project, cwd)
+    root, profile_dir, registry = boundary(profile_file, project, cwd, owned=owned)
     parts = () if profile_dir == root else tuple(os.path.relpath(profile_dir, root).split(os.sep))
     where = "the registry %s" % registry
     for entry in add:

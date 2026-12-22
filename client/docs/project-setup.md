@@ -424,6 +424,7 @@ git add .progon/accepted/                        # commit it with the change it 
 A run made with a temporary profile outside any git working tree (`--profile /tmp/x.toml`, a copy with other limits)
 belongs to the repository it snapshotted: `accept` writes that repository's `.progon/accepted/<project>.json`, and
 its entries match the runs of the repository's own profile, either way; the temporary file may be gone by then.
+Accepting and dropping entries require the recorded repository to still be the current Git working tree.
 
 `progon show <run> --survived [<file>]` of a finished run lists each survivor to review with its handle first,
 hides the accepted ones and ends with the counters and the command to accept one:

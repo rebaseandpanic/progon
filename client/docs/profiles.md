@@ -124,7 +124,7 @@ keys, adapter options and narrowing are in the reference below.
 | Key | Default | Meaning |
 |---|---|---|
 | `repo` | `"."` | a directory inside a git working tree (its root or a subdirectory), relative to `root`; only that directory's files are taken, placed at `dest` |
-| `dest` | `"."` | where it lands under `/work/repo` (unique per source) |
+| `dest` | `"."` | where it lands under `/work/repo` (unique after normalizing the path, so `.` and `./` collide) |
 | `exclude` | `[]` | glob patterns; a pattern also excludes everything under a matching directory |
 
 A snapshot holds tracked files plus untracked files that are not ignored

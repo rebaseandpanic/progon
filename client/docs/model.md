@@ -407,6 +407,9 @@ these paths in the format-1 fields so earlier clients retain the same digests wh
 recorded paths, even if the temporary profile later became a symlink. A profile in a working tree is read as
 it is. If there is no `registry_profile` and the profile's directory is gone, it keeps its own profile because
 its directory may have belonged to a workspace with a separate registry.
+An older temporary-profile run with multiple sources at the snapshot root cannot determine a registry owner.
+Before accepting or dropping an entry for a temporary-profile run, progon checks that the recorded owner is
+still at the root of the current Git working tree.
 
 `snapshot-files.json` in the run's directory is the snapshot's content: for each entry (a file or a link), by its path
 from the snapshot's root (POSIX, with its source's `dest`), the list of `[index of the source, name inside that

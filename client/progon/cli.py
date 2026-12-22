@@ -1698,7 +1698,7 @@ def _accept_registry(decision, cwd):
         return profile_file, project, path, {}, problems, owned
     profile_file = own
     try:
-        path = registry.boundary(profile_file, project, cwd)[2]
+        path = registry.boundary(profile_file, project, cwd, owned=owned)[2]
     except registry.RegistryError as exc:
         problems.append(("profile", OUTSIDE_REPOSITORY, str(exc)))
         return profile_file, project, path, {}, problems, owned

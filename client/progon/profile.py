@@ -376,9 +376,10 @@ def load_profile(file, kind):
         dest = item.get("dest", ".")
         if dest != ".":
             check.relative(dest, key + ".dest")
-        if dest in dests:
+        destination = Path(dest)
+        if destination in dests:
             check.fail(key + ".dest", "duplicate destination %r" % dest)
-        dests.add(dest)
+        dests.add(destination)
         excludes = check.strings(item.get("exclude", []), key + ".exclude")
         source = {"repo": (root / repo).resolve(), "dest": dest, "exclude": excludes}
         sources.append(source)
