@@ -112,7 +112,10 @@ A mutation adapter's filter writes instead:
   that end. A copy that failed is removed (on a full disk it holds blocks). A row is kept short
   (gomutants cuts a change to at most 1000 bytes, at an ASCII character, so never inside one): the shell gets it as one word, and mawk's
   `sprintf` stops the filter past 8 KiB, so a row is built by concatenation, not formatted. The file
-  is what `progon show <run> --survived` reads while the run goes on.
+  is what `progon show <run> --survived` reads while the run goes on;
+- optionally `P "/activity-end" SUFFIX ".txt"`: a terminal tool message to show as the stage's activity even if
+  diagnostics follow it in the console. Write it through the shell to a temporary file and move it into place.
+  `SUFFIX` is empty for the test stage and `-baseline` for the baseline stage.
 
 An adapter without a filter (`progress_awk()` returns `None`) may write the same
 files from its fragment; the shell adapter does.
@@ -120,9 +123,9 @@ files from its fragment; the shell adapter does.
 The core polls these small files and prints aggregate lines; adapters never
 print progress themselves. `console_file` names the file under the report
 directory that the fragment writes the tool's console to; while the test stage
-runs, its last line is the stage's activity in heartbeat lines and `progon status`
-(the build inside `dotnet test`, a mutation tool's initial run). A tool that writes progress only to a log file can
-run a monitor loop in its fragment instead (see `stryker_net.py`).
+runs, the terminal message file takes precedence when present. Otherwise the console's last line is the activity
+in heartbeat lines and `progon status` (the build inside `dotnet test`, a mutation tool's initial run). A tool that
+writes progress only to a log file can run a monitor loop in its fragment instead (see `stryker_net.py`).
 
 These files are also the run's progress: the core counts the time since any of them last changed (with the size of
 the console file, which grows while a line that never ends changes no activity line), shows it once it reaches 5
