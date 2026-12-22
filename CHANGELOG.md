@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.32.1 - 2026-12-22
 
 - Fixed: a VM short only of disk, whose server says that room is an estimate (its build cache may free more), is asked after the VMs that have room, instead of being passed over until its `gc` ages the cache out. (progon-371)
 - Fixed: `progon top`, including watch mode, keeps showing healthy VMs when another VM sends a malformed grant. (progon-334)
@@ -431,7 +431,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.19.0 - 2026-12-22
+
+#### Upgrade notes
+
+- Upgrade every root on one Docker daemon to this release together (a second root on the same VM, such as a staging one, among them): `builds.lock` keeps a step another root's build reuses only from the roots that take it, so while one root still runs an earlier release, a removal of its build cache can still take a step from under another root's build (server/docs/install.md) (progon-369)
 
 - Fixed: a project's Dockerfile can no longer pass a step of its own build off as another grant's: a `LABEL` (or `ONBUILD LABEL`) that writes out a key of the `progon.` namespace is refused with `invalid_build`, as the same label in `--label` was; a step that gets such a label through a variable or from its base image is kept in the root's build cache like any other step of the build (it was recorded nowhere and stayed on the VM), and the release of the grant it names leaves it alone. A Dockerfile longer than 4 MiB is refused. (progon-375)
 - Fixed: a step short of disk is no longer refused because a `gc` pass holds the preparation flock at that moment: an image step and a `docker load` wait up to 5 s for it before they leave the build cache as it is, and a `gc` pass starts no removal of the build cache later than 2 s after it began. (progon-367)
