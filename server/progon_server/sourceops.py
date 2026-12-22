@@ -900,8 +900,12 @@ def _stop_writer(ctx, pid, start_ticks, stop_seconds):
             os.kill(pid, number)
         except (ProcessLookupError, PermissionError):
             return
-        while sourcestore.process_lives(ctx, pid, start_ticks) and ctx.monotonic() - begin < limit:
-            ctx.sleep(POLL_SECONDS)
+        deadline = begin + limit
+        while sourcestore.process_lives(ctx, pid, start_ticks):
+            remaining = deadline - ctx.monotonic()
+            if remaining <= 0:
+                break
+            ctx.sleep(min(POLL_SECONDS, remaining))
         if not sourcestore.process_lives(ctx, pid, start_ticks):
             return
 

@@ -23,7 +23,7 @@ from unittest import mock
 from progon_server import config, diskledger, repotree, runs, sourceops, sourceroom, sourcestore, store
 from progon_server.errors import ProgonError
 from tests import test_sourceroom
-from tests.support import MIB, ControlledStream, WriteBoundary, failing_open, live_process, make_tar
+from tests.support import MIB, ControlledStream, FakeClock, WriteBoundary, failing_open, live_process, make_tar
 from tests.test_runs import BIG, PUBLISHED, TREE, _FailOnce, published_tree
 from tests.test_sourceroom import FLOOR, SourceRoomCase, sha
 
@@ -817,6 +817,22 @@ class RecoveryTest(SourceOpsCase):
         self.assertEqual(published_tree(self.repo()), {"old.txt": ("file", b"old\n", False)})
 
 
+def reap_writer(process, on_signal=None, on_exit=None, terminating_signal=signal.SIGKILL):
+    """Reap the real child at the terminating signal so its death does not race the fake clock."""
+    send = os.kill
+
+    def kill(pid, number):
+        if pid == process.pid and on_signal is not None:
+            on_signal(number)
+        send(pid, number)
+        if pid == process.pid and number == terminating_signal:
+            process.wait(timeout=10)
+            if on_exit is not None:
+                on_exit()
+
+    return mock.patch("os.kill", kill)
+
+
 class EndOfOperationTest(SourceOpsCase):
     """The end of the grant's previous operation by `source-ask` and `upload`: its writer stopped, its files, pins and
     record removed, the record last."""
@@ -849,14 +865,8 @@ class EndOfOperationTest(SourceOpsCase):
 
     def watch(self, process):
         """The signals sent to `process`, with the clock's time: a list filled while the patch is active."""
-        signals, real = [], os.kill
-
-        def kill(pid, number):
-            if pid == process.pid:
-                signals.append((self.site.clock(), number))
-            return real(pid, number)
-        self.site.on_sleep = lambda now: process.poll()  # a killed child is reaped, so its ticks are gone
-        return signals, mock.patch("os.kill", kill)
+        signals = []
+        return signals, reap_writer(process, on_signal=lambda number: signals.append((self.site.clock(), number)))
 
     def trigger(self, how):
         if how == "source-ask":
@@ -945,9 +955,18 @@ class EndOfOperationTest(SourceOpsCase):
         self.assertNotIn(name, self.pins())
         self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
 
+    def test_waiting_for_a_writer_that_stays_alive_respects_the_stop_budget(self):
+        _, _, process = self.begin_writer()
+        elapsed = FakeClock(0.0)
+        self.site.elapsed = elapsed
+        self.site.on_sleep = lambda _: elapsed.advance(self.site.sleeps[-1])
+        with mock.patch("os.kill") as kill:
+            self.trigger("source-ask")
+        self.assertIn(mock.call(process.pid, signal.SIGKILL), kill.call_args_list)
+        self.assertEqual(elapsed(), sourceops.STOP_SECONDS)
+
     def test_a_pin_that_cannot_be_removed_leaves_the_tombstone_for_the_next_end(self):  # row 42
         answer, name, process = self.begin_writer(ignore_term=False)
-        self.site.on_sleep = lambda now: process.poll()
         calls, real_unpin = [], sourcestore.unpin
 
         def unpin(ctx, removed):
@@ -956,7 +975,7 @@ class EndOfOperationTest(SourceOpsCase):
                 raise OSError(errno.EIO, "injected")
             return real_unpin(ctx, removed)
         record = self.site.source_store / "ops" / (name + ".json")
-        with mock.patch.object(sourcestore, "unpin", unpin):
+        with reap_writer(process, terminating_signal=signal.SIGTERM), mock.patch.object(sourcestore, "unpin", unpin):
             self.trigger("source-ask")
         self.assertEqual(calls, [name])
         self.assertEqual(json.loads(record.read_text())["state"], "tombstone")
@@ -1651,13 +1670,13 @@ class CleanupTest(SourceOpsCase):
                 diskledger.source_claim(self.site.image_store, self.site.root, gid, fs, MIB, 1)
                 diskledger.source_write_begin(self.site.image_store, self.site.root, gid, answer["op"], fs, 4096, 1,
                                               process.pid, ticks)
-                self.site.on_sleep = lambda now: process.poll()
-                if how == "release":
-                    self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
-                else:
-                    self.site.clock.advance(config.load(self.site.root).activation_seconds + 1)
-                    self.site.ok(self.site.call("gc"))
-                    self.assertIn(self.record()["state"], ("expired", "released"))
+                with reap_writer(process):
+                    if how == "release":
+                        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                    else:
+                        self.site.clock.advance(config.load(self.site.root).activation_seconds + 1)
+                        self.site.ok(self.site.call("gc"))
+                        self.assertIn(self.record()["state"], ("expired", "released"))
                 self.assertIsNotNone(process.poll())
                 self.assertLessEqual(sum(self.site.sleeps), sourceops.STOP_SECONDS)
                 self.assertNotIn(name, self.pins())
@@ -2257,17 +2276,14 @@ class UnfinishedPutTest(SourceOpsCase):
         filesystem = self.site.filesystem
         filesystem.hold(process.pid, len(BIG))  # what its writer holds until it ends
 
-        def on_sleep(now):
-            if process.poll() is not None:
-                filesystem.finish(process.pid)
-        self.site.on_sleep = on_sleep
         seen, real = [], repotree._write_file_with_room
 
         def first(target, *arguments):
             if not seen:
                 seen.append((process.poll() is not None, dict(filesystem.held)))
             return real(target, *arguments)
-        with mock.patch.object(repotree, "_write_file_with_room", first):
+        with (reap_writer(process, on_exit=lambda: filesystem.finish(process.pid)),
+              mock.patch.object(repotree, "_write_file_with_room", first)):
             self.site.ok(self.upload_tree(TREE))
         self.assertEqual(seen, [(True, {})])
         self.assertFalse(partial.exists())

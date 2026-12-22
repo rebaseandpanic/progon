@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shutil
 import stat
 import subprocess
@@ -765,15 +766,18 @@ class FakeFilesystem:
 def live_process(testcase, ignore_term=False):
     """A child process (`sh`) that runs until it is killed, ignoring SIGTERM when asked; killed after the test.
     Returns the Popen: its `pid`, `poll()` and `wait()`."""
-    script = "trap '' TERM; while :; do sleep 1; done" if ignore_term else "while :; do sleep 1; done"
-    process = subprocess.Popen(["sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    script = ("trap '' TERM; " if ignore_term else "") + "printf 1; while :; do sleep 1; done"
+    process = subprocess.Popen(["sh", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL)
 
     def stop():
         if process.poll() is None:
             process.kill()
-        process.wait()
+        process.wait(timeout=10)
     testcase.addCleanup(stop)
+    with process.stdout as ready:
+        if not select.select([ready], [], [], 10)[0] or ready.read(1) != b"1":
+            testcase.fail("the writer did not signal startup")
     return process
 
 
