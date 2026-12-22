@@ -53,8 +53,7 @@ from .. import targets as targets_module
 from ..death import read_stop
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
-                   quote,
-                   resource_text)
+                   loop_log, loop_output, quote, resource_text)
 from .mutation import (MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
                        prune_mte_report, read_report_or_none, read_stream, tool_pipeline, unreadable_reason)
 
@@ -667,15 +666,16 @@ class StrykerNetAdapter(MutationAdapter):
             "cat > \"$W/stryker-net-progress.awk\" <<'PROGON_AWK_EOF'",
             monitor.rstrip("\n"),
             "PROGON_AWK_EOF",
-            # its output goes nowhere: its `sleep` outlives the loop it is stopped with, and would hold the runner's
-            # output open for up to its period after the runner ended
+            # not on the runner's output (base.loop_output): its `sleep` outlives the loop it is stopped with, and
+            # would hold that open for up to its period after the runner ended
             "( while :; do",
+            "    progon_loop_bound %s" % loop_log("mutants"),
             "    for log in \"%s\"/logs/log-*.txt; do" % output,
             "      if [ -f \"$log\" ]; then awk -f \"$W/stryker-net-progress.awk\" \"$log\" > \"$P/mutants.tsv.tmp\""
             " && mv \"$P/mutants.tsv.tmp\" \"$P/mutants.tsv\"; fi",
             "    done",
             "    sleep 5",
-            "  done ) > /dev/null 2>&1 &",
+            "  done ) %s &" % loop_output("mutants"),
             "progon_monitor=$!",
             # the xdg-open stub of the channel on Stryker.NET's PATH only
             'progon_snet_saved_path=$PATH; PATH=$progon_snet_path; export PATH',
@@ -1044,6 +1044,7 @@ def channel_lines(profile, selection, ctx, output, after_config=()):
         # one too (`.custom` names `.custom.html`, `.json` an empty name: `.html`, `..json` names `..html`)
         '    ( progon_port=',
         '      while [ -z "$progon_port" ]; do',
+        '        progon_loop_bound %s' % loop_log("channel"),
         '        for progon_h in %s; do' % " ".join(quote([output]) + "/reports/" + pattern
                                                      for pattern in ("*.html", ".?*.html", ".html", "..html")),
         '          if [ -f "$progon_h" ] && grep -q "</html>" "$progon_h" 2>/dev/null; then',
@@ -1058,6 +1059,7 @@ def channel_lines(profile, selection, ctx, output, after_config=()):
         # (curl empties the file as it starts a transfer: a later one would erase what the first was answered)
         '      progon_hdr=%s' % quote([headers]),
         '      while :; do',
+        '        progon_loop_bound %s' % loop_log("channel"),
         '        printf \'connect %%s\\n\' "$(date -u +%%s)" >> %s' % quote([log]),
         '        curl -sN -D "$progon_hdr" "http://localhost:$progon_port/" >> %s 2>/dev/null &' % quote([events]),
         '        echo $! > "$W/progon-curl.pid"',
@@ -1065,8 +1067,8 @@ def channel_lines(profile, selection, ctx, output, after_config=()):
         '        wait $!',
         '        printf \'exit %%s %%s\\n\' "$?" "$(date -u +%%s)" >> %s' % quote([log]),
         '        sleep 1',
-        # its output goes nowhere, as the monitor's: its `sleep` would hold the runner's output open after it
-        '      done ) > /dev/null 2>&1 &',
+        # not on the runner's output, as the monitor's: its `sleep` would hold that open after it
+        '      done ) %s &' % loop_output("channel"),
         '    progon_snet_channel=$! ;;',
         "  *) printf 'disabled: dotnet-stryker %%s is not a version whose report progon reads on the way (%s)\\n' "
         '"${progon_snet_version:-of an unknown version}" > %s ;;' % (", ".join(SUPPORTED_VERSIONS), quote([channel])),

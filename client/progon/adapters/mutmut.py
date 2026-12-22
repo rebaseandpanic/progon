@@ -83,8 +83,7 @@ from . import place
 from .. import targets as targets_module
 from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, FENCE_FINALIZE, MUTANTS_FILE, changed_inputs, channel_decision,
-                   quote,
-                   resource_text, wrapper_option)
+                   loop_log, loop_output, quote, resource_text, wrapper_option)
 from .mutation import (MutationAdapter, initial_failure, pip_install, read_stream, recorded_version, string_option,
                        tool_pipeline, version_option)
 
@@ -329,14 +328,15 @@ class MutmutAdapter(MutationAdapter):
         """The commands that start the helper's `--live` calls (mutmut_locate.py) every LIVE_SECONDS while mutmut
         runs, in the background, its pid in progon_mm_live: only of a version whose .meta progon reads (the helper
         takes the measured mutants from them), and none with a wrapper (it may start mutmut in another directory,
-        whose mutants/ the helper here would not find). Its output goes nowhere: its `sleep` outlives the loop it is
-        stopped with, as the runner's activity watcher's does."""
+        whose mutants/ the helper here would not find). Its output is not the runner's (base.loop_output): its `sleep`
+        outlives the loop it is stopped with, as the runner's activity watcher's does."""
         if profile.options["wrapper"]:
             return []
         return [
             "progon_mm_live=",
             'if [ "$(cat "%s/%s")" = enabled ]; then' % (report, CHANNEL_FILE),
-            "  while sleep %d; do %s; done > /dev/null 2>&1 &" % (LIVE_SECONDS, _live_call(profile, report)),
+            "  while sleep %d; do progon_loop_bound %s; %s; done %s &"
+            % (LIVE_SECONDS, loop_log("mutants"), _live_call(profile, report), loop_output("mutants")),
             "  progon_mm_live=$!",
             "fi",
         ]

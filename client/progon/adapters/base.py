@@ -17,6 +17,27 @@ from pathlib import Path
 from ..errors import UsageError
 
 
+# What the runner's background loops say on stderr: `progon/loop-<name>.log`, one file per loop (loop_output), never
+# the runner's own output, which a loop's `sleep` would hold open after the runner ended. A loop calls progon_loop_bound
+# with its file at each turn: over LOOP_LOG_MAX bytes its stderr goes nowhere from then on.
+LOOP_LOG_MAX = 65536
+LOOP_LINES = [
+    "progon_loop_bound() {",
+    '  [ ! -s "$1" ] || { [ "$(wc -c < "$1")" -le %d ]; } 2>/dev/null || exec 2>/dev/null' % LOOP_LOG_MAX,
+    "}",
+]
+
+
+def loop_log(name):
+    """The file of the background loop `name`'s errors, as the script writes it."""
+    return '"$P/loop-%s.log"' % name
+
+
+def loop_output(name):
+    """The redirections of the background loop `name`."""
+    return "> /dev/null 2>> %s" % loop_log(name)
+
+
 def resource_text(name):
     """A file shipped next to the adapters (awk filters, helper scripts), from a checkout or from the pyz."""
     return resources.files(__package__).joinpath(name).read_text(encoding="utf-8")

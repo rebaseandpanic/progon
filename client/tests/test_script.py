@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon.adapters.base import Adapter
+from progon.adapters.base import LOOP_LINES, LOOP_LOG_MAX, Adapter, loop_log, loop_output
 from progon.adapters.mutation import tool_pipeline
 from progon.profile import Fixture
 from progon import errors, orchestrate, script
@@ -1089,6 +1089,49 @@ class ScriptTest(ScriptCase):
                 stages = [line.split("\t")[:3]
                           for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
                 self.assertEqual(stages[-1], ["test", "done", "0"])
+
+    def test_a_background_loops_errors_are_kept_in_the_run_and_off_the_runners_output(self):
+        # a stand-in `sleep` complains as a broken tool of a loop would, on the watcher's and the memory monitor's period
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "sleep").write_text('#!/bin/sh\ncase "$1" in 0.25|0.35) echo "sleep $1 is broken" >&2 ;; esac\n'
+                                       'exec %s "$@"\n' % shutil.which("sleep"))
+        (bin_dir / "sleep").chmod(0o755)
+        cgroup = self.root / "cgroup"
+        cgroup.mkdir()
+        for name, text in (("memory.peak", "1\n"), ("memory.max", "2\n"), ("memory.events", "oom 0\noom_kill 0\n")):
+            (cgroup / name).write_text(text)
+        (self.root / "self").write_text("0::/\n")
+        self.paths = Paths(repo=self.paths.repo, results=self.paths.results, scratch=self.paths.scratch,
+                           cgroup=str(cgroup), proc_cgroup=str(self.root / "self"))
+        progon = self.root / "results" / "progon"
+        profile = Profile()
+        profile.prepare = ['i=0; until [ -s "%s/loop-activity.log" ] && [ -s "%s/loop-memory.log" ] || [ "$i" -ge 600 ];'
+                           ' do sleep 0.1; i=$((i + 1)); done' % (progon, progon)]
+        with mock.patch("progon.script.ACTIVITY_SECONDS", 1111):
+            script_text = generate(profile, FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake",
+                                   paths=self.paths)
+        script_text = script_text.replace("sleep 1111\n", "sleep 0.25\n").replace(
+            "    sleep %d\n" % script.MEMORY_PERIOD_SECONDS, "    sleep 0.35\n")
+        (self.root / "run.sh").write_text(script_text)
+        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                                timeout=HANG_GUARD_SECONDS,
+                                env=dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"])))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual(set((progon / "loop-activity.log").read_text().splitlines()), {"sleep 0.25 is broken"})
+        self.assertEqual(set((progon / "loop-memory.log").read_text().splitlines()), {"sleep 0.35 is broken"})
+
+    def test_a_loops_error_file_is_bounded(self):
+        turn = 10000
+        text = "\n".join(["set -u", "P=%s" % shlex.quote(str(self.root))] + LOOP_LINES + [
+            "( i=0; while [ \"$i\" -lt 40 ]; do", "    progon_loop_bound %s" % loop_log("x"),
+            "    printf '%%%dd\\n' \"$i\" >&2; i=$((i + 1))" % (turn - 1), "  done",
+            '  echo ended > "$P/end" ) %s &' % loop_output("x"), "wait $!"])
+        result = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual((self.root / "end").read_text(), "ended\n")  # the loop itself goes on
+        # the turn that passes the bound is the last one kept
+        self.assertEqual((self.root / "loop-x.log").stat().st_size, (LOOP_LOG_MAX // turn + 1) * turn)
 
     def test_preparation_without_the_broker_calls_no_broker_function(self):
         profile = Profile()

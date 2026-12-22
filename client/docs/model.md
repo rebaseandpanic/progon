@@ -603,6 +603,11 @@ test stage for adapters that keep one (`console_file`), and for a fixture's
 readiness wait `fixture <name>: waiting for ready, <elapsed>/<limit> s, last:
 <last line of the readiness command>`. Live progress and `progon status` show it.
 
+The runner's background loops write what goes wrong in them to `/work/results/progon/loop-<name>.log`, normally empty:
+`activity` (that line), `memory` (the journal below), `mutants` (mutmut's and Stryker.NET's live mutants) and `channel`
+(Stryker.NET's live channel). Look there when a run's live progress or its memory journal lacks something. Each file
+stops growing at about 64 KiB; none of it changes the verdict.
+
 From its start to its end, the runner keeps a journal of its memory in `/work/results/progon/memory.tsv`, read
 from its own cgroup v2 (`memory.peak`, `memory.max`, `memory.events`: the container's, every stage of it). The file
 is only appended to, a whole line at a time (the monitor pauses while a stage line is written; a `tool` line is

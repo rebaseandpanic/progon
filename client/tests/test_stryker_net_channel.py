@@ -17,6 +17,7 @@ from pathlib import Path
 
 from progon import script
 from progon.adapters import stryker_net
+from progon.adapters.base import LOOP_LINES
 from progon.adapters.stryker_net import StrykerNetAdapter
 
 CHANNEL = Path(__file__).parent / "fixtures" / "mutation" / "stryker-net-channel"
@@ -108,7 +109,7 @@ class ChannelRunnerTest(unittest.TestCase):
         ctx = script.test_context(profile, "stryker-net", paths)
         fragment = StrykerNetAdapter().test_fragment(profile, dict({"targets": []}, **(selection or {})), ctx)
         text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
-                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment,
+                         + LOOP_LINES + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment,
                                                  'command -v xdg-open > "%s/xdg-open-after" || '
                                                  'echo none > "%s/xdg-open-after"' % (directory / "seen",
                                                                                       directory / "seen")])
@@ -296,6 +297,7 @@ class ChannelRunnerTest(unittest.TestCase):
         # already running. The stand-in `curl` sends the events and ends, as the report's server does at the end.
         sleep = textwrap.dedent("""\
             #!/bin/sh
+            case "$1" in 1|5) echo "sleep $1 complains" >&2 ;; esac
             case "$1" in
               5) : > "$STUB_SEEN/monitor-sleeps"; exec "$STUB_SLEEP" 600 ;;
               1) if [ -s "$STUB_EVENTS_READ" ]; then : > "$STUB_SEEN/channel-sleeps"; exec "$STUB_SLEEP" 600; fi ;;
@@ -312,6 +314,10 @@ class ChannelRunnerTest(unittest.TestCase):
         self.assertTrue((directory / "seen" / "monitor-sleeps").exists(), "the monitor's sleep never ran")
         self.assertTrue((directory / "seen" / "channel-sleeps").exists(), "the channel's sleep never ran")
         self.assertEqual((report / "progon-channel.txt").read_text().strip(), "enabled")
+        # what the loops say on stderr is kept in the run
+        for name, period in (("mutants", 5), ("channel", 1)):
+            self.assertIn("sleep %d complains" % period,
+                          (directory / "results" / "progon" / ("loop-%s.log" % name)).read_text().splitlines())
 
     def test_without_curl_the_run_is_as_before_and_says_so(self):
         directory, report = self.run_fragment(curl=False)

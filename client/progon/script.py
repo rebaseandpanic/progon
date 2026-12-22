@@ -14,7 +14,7 @@ import shlex
 from pathlib import Path
 
 from . import errors, since, state
-from .adapters.base import TestContext
+from .adapters.base import LOOP_LINES, TestContext, loop_log, loop_output
 from .profile import BUILDKIT_ENV, RUNNER_PREFIXES, RUNNER_VARIABLES
 
 RESULTS = "/work/results"
@@ -207,9 +207,9 @@ MEMORY_LINES = [
     "    progon_mem_pid=",
     "  fi",
     "}",
-    "# The monitor from the reading in $progon_mem (its output nowhere: an orphaned `sleep` of it holds no pipe).",
+    "# The monitor from the reading in $progon_mem (off the runner's output: an orphaned `sleep` of it holds no pipe).",
     "progon_mem_start_monitor() {",
-    "  progon_mem_monitor > /dev/null 2>&1 &",
+    "  progon_mem_monitor %s &" % loop_output("memory"),
     "  progon_mem_pid=$!",
     "}",
     "# `progon_mem_line LABEL...`: a line of the reading now, while the journal is open. One writer at a time: the",
@@ -223,6 +223,7 @@ MEMORY_LINES = [
     "progon_mem_monitor() {",
     "  progon_mem_last=$progon_mem",
     "  while :; do",
+    "    progon_loop_bound %s" % loop_log("memory"),
     "    sleep %d" % MEMORY_PERIOD_SECONDS,
     "    progon_mem_read || continue",
     '    [ "$progon_mem" = "$progon_mem_last" ] && continue',
@@ -608,7 +609,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         ': > "$P/stages.tsv"',
         "PROGON_STAGE=none",
         "",
-    ] + MEMORY_LINES + CPU_LINES + [
+    ] + LOOP_LINES + MEMORY_LINES + CPU_LINES + [
         "stage_begin() {",
         '  PROGON_STAGE=$1',
         "  : > \"$P/activity.txt\"",
@@ -634,11 +635,12 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "}",
         "# While a step runs, a watcher puts the last line of its log ($2) into activity.txt as `$1: <line>`, and the",
         "# log's size in bytes into activity.size (a line that grows without ending changes no activity line; the",
-        "# client takes either change as progress). It is started with its output nowhere: its `sleep` outlives the",
-        "# watcher it is stopped with, and would hold the runner's output open for up to its period after the runner",
-        "# ended.",
+        "# client takes either change as progress). It is started off the runner's output (its errors to a file): its",
+        "# `sleep` outlives the watcher it is stopped with, and would hold that output open for up to its period after",
+        "# the runner ended.",
         "activity_watch() {",
         "  while :; do",
+        "    progon_loop_bound %s" % loop_log("activity"),
         "    sleep %d" % ACTIVITY_SECONDS,
         "    line=$(tail -n 1 \"$2\" 2>/dev/null)",
         "    activity \"$1: ${line:-no output yet}\"",
@@ -653,7 +655,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "progon_watcher=",
         "progon_test_watcher=",
         "run_step() {",
-        '  activity_watch "$PROGON_STAGE" "$P/$PROGON_STAGE.log" > /dev/null 2>&1 &',
+        '  activity_watch "$PROGON_STAGE" "$P/$PROGON_STAGE.log" %s &' % loop_output("activity"),
         "  progon_watcher=$!",
         '  "$@" >> "$P/$PROGON_STAGE.log" 2>&1 &',
         "  progon_child=$!",
@@ -738,7 +740,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     lines += ["", "stage_begin test", 'rm -f "$P/test-exit"']
     lines += _state_lines(state_files, paths, state_dir)
     if adapter.console_file:
-        lines += ["activity_watch test %s > /dev/null 2>&1 &" % q(ctx.report_dir + "/" + adapter.console_file),
+        lines += ["activity_watch test %s %s &" % (q(ctx.report_dir + "/" + adapter.console_file),
+                                                   loop_output("activity")),
                   "progon_test_watcher=$!"]
     lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
@@ -768,7 +771,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         ]
         # the baseline's console is its activity and its progress as the test stage's is (live.Quiet)
         if adapter.console_file:
-            lines += ["activity_watch baseline %s > /dev/null 2>&1 &" % q(base_ctx.report_dir + "/" + adapter.console_file),
+            lines += ["activity_watch baseline %s %s &" % (q(base_ctx.report_dir + "/" + adapter.console_file),
+                                                           loop_output("activity")),
                       "progon_test_watcher=$!"]
         lines += _waited(adapter.test_fragment(profile, selection, base_ctx))
         if adapter.console_file:

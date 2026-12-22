@@ -14,6 +14,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the live progress of a pytest run counts a test whose teardown skips or errs as the run's report does, once and by its final outcome, also with pytest-xdist's `--dist each` (progon-384)
 - Fixed: the live progress of a pytest run reads the right status and name where a `]` stands before another status word: in a parameter, in a skip reason that `-vv` wraps, and in the path of an inherited test's file (progon-385)
 - Fixed: the summary and `progon status` give the connections the mapped-port relay refused, `broker refused 340 relay connection(s) in 3 relay_busy event(s)`, instead of counting each burst as one request; `report.json` has them in `broker.relay` (progon-392)
+- Added: the errors of the runner's background loops (activity line, memory journal, live mutants, Stryker.NET's live channel) are kept in the run's `results/progon/loop-<name>.log`, at most about 64 KiB each, instead of being dropped (progon-398)
 
 ### 0.31.1 - 2026-12-21
 
