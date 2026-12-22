@@ -342,20 +342,30 @@ def _put(ctx, gid, op, stream, offered=False):
     holds already are read past, and what is still lacking after them is answered as `need` of the same operation,
     nothing built; its counts of sent contents go on with the put that follows."""
     from . import runs  # runs imports this module
-    with grants.locked_grant(ctx, gid) as grant:
+    name = sourcestore.op_name(ctx.root, gid, op)
+    pid = os.getpid()
+
+    def current(grant):
+        """Under the grant lock: the grant's operation, which is `op`, asked for and written by nobody else."""
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
         recover(ctx, grant)
-        current = grant.get("source_op") or {}
-        name = sourcestore.op_name(ctx.root, gid, op)
-        if current.get("id") != op or current.get("state") != ASKED:
+        found = grant.get("source_op") or {}
+        if found.get("id") != op or found.get("state") != ASKED:
             raise sourcestore._stale(name)
-        earlier = (current.get("sent_files", 0), current.get("sent_bytes", 0))  # of the contents an ask received
-        pid = os.getpid()
         sourcestore.op_unwritten(ctx, name, op, pid)
+        return found
+    with grants.locked_grant(ctx, gid) as grant:
+        current(grant)
         grants.refresh_activation(ctx, grant)
         runs.workdir_path(ctx, grant)
-        sourcestore.op_writer(ctx, name, op, pid, sourceroom._ticks(ctx, pid))
+        snapshot = dict(grant)
+    # the grant's promise made free before the first write of the put, as `upload`; the grant lock not held
+    room = runs._source_room(ctx, snapshot)
+    with grants.locked_grant(ctx, gid) as grant:
+        found = current(grant)
+        earlier = (found.get("sent_files", 0), found.get("sent_bytes", 0))  # of the contents an ask received
+        _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
         snapshot = dict(grant)
     staging = _staging(ctx, gid, op)
     try:
@@ -367,7 +377,6 @@ def _put(ctx, gid, op, stream, offered=False):
     sizes = None if manifest is None else _contents(manifest.entries)
     if sizes is None or not isinstance(need, list) or any(sha not in sizes for sha in need):
         raise sourcestore._stale(name)
-    room = runs._source_room(ctx, snapshot)  # the grant's promise made free before its first member, as `upload`
     received = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need},
                         sizes if offered else None)
     extra = {"sent_files": earlier[0] + len(received),
@@ -398,6 +407,21 @@ def _put(ctx, gid, op, stream, offered=False):
             "activation_deadline": fresh["activation_deadline"]}
 
 
+def _record_writer(ctx, gid, name, op, pid, ticks):
+    """The writer of operation `name` in its record, written anew beside the old one: reserved first, as every write
+    into the store is."""
+    try:
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1):
+            sourcestore.op_writer(ctx, name, op, pid, ticks)
+    except sourceroom.Refused as exc:
+        raise _no_room(exc) from None
+
+
+def _no_room(exc):
+    return ProgonError(sourcestore.UNAVAILABLE, "the source store has no room for the contents",
+                       {"reason": exc.reason, **exc.details})
+
+
 def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
     """After the offered contents of a publishing `source-ask`: operation `op` asks for `lacking` alone, with the
     counts of what it received so far; the answer `need`. The operation has no writer again, as after a plain ask:
@@ -406,7 +430,7 @@ def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
         current = grant.get("source_op") or {}
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
-        sourcestore.op_writer(ctx, name, op, None, None)
+        _record_writer(ctx, gid, name, op, None, None)
         store.write_json(staging / "need.json", lacking)
         current.update(extra)  # stored as the lock is left
         return _answer(ctx, grant, op=op, action="need", need=lacking, need_bytes=lacking_bytes)
@@ -461,8 +485,7 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
     except (tarfile.TarError, EOFError, zlib.error) as exc:
         raise ProgonError(sourcestore.MISMATCH, "the contents cannot be read: %s" % exc) from None
     except sourceroom.Refused as exc:
-        raise ProgonError(sourcestore.UNAVAILABLE, "the source store has no room for the contents",
-                          {"reason": exc.reason, **exc.details}) from None
+        raise _no_room(exc) from None
     absent = [sha for sha in need if sha not in received]
     if absent and offered is None:
         raise ProgonError(sourcestore.MISSING, "contents asked for were not sent",

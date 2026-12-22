@@ -1147,7 +1147,7 @@ resources alone is decided again so while the source store is on the root's file
 grant's records of both directories with its reserve; each eviction for the grant makes its claim of that pool
 smaller by what it freed as measured.
 
-Every write into the source store (making it, an operation's record, its `incoming/` directory, its pins, each file
+Every write into the source store (making it, an operation's record, that record written again with its writer, its `incoming/` directory, its pins, each file
 received or copied into it) is reserved first, under `ledger.lock`: the ledger must be complete (the image store
 usable; its directory and `reserves/` there; every directory and record readable, each record with its fields; every
 live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger), else

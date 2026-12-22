@@ -450,7 +450,8 @@ class AskAndPutTest(SourceOpsCase):
         self.assertEqual(asking, [(record + sourceroom.pins_need(1)[0], 2)])  # the pin of old.txt
         # the put's portion: new.bin, its pin and the directory objects/<2 hex>/ it makes, which old.txt's is not
         self.assertNotEqual(sha(new)[:2], sha(old)[:2])
-        self.assertEqual(calls, [sourceroom.directory_need(),
+        self.assertEqual(calls, [(sourceops.RECORD_BYTES, 1),  # its writer, in the operation's record
+                                 sourceroom.directory_need(),
                                  (sourceroom.blocks(len(new)) + sourceroom.pins_need(1)[0]
                                   + sourceroom.directory_need()[0], 2)])
 
@@ -1852,7 +1853,7 @@ class WriteRoomTest(SourceOpsCase):
                 return real(*arguments, **keywords)
             return call
         patches = [mock.patch.object(sourcestore, name, watched(name, getattr(sourcestore, name)))
-                   for name in ("create", "op_begin", "incoming_begin", "receive")]
+                   for name in ("create", "op_begin", "op_writer", "incoming_begin", "receive")]
         for patch in patches:
             patch.start()
         try:
@@ -1862,7 +1863,7 @@ class WriteRoomTest(SourceOpsCase):
         finally:
             for patch in patches:
                 patch.stop()
-        self.assertEqual(set(seen), {"create", "op_begin", "incoming_begin", "receive"})
+        self.assertEqual(set(seen), {"create", "op_begin", "op_writer", "incoming_begin", "receive"})
         for name, (names, free, made, writes) in seen.items():
             with self.subTest(name):
                 self.assertEqual(len(names), 1, names)
@@ -1921,7 +1922,7 @@ class WriteRoomTest(SourceOpsCase):
 
     def put_with_a_prefix_changed(self, held, files, change, inodes=1024):
         """A put of `files` over a store that holds `held`; `change(n, prefix)` runs once the n-th content (from 0) is
-        reserved, before it is received. The answer of the put and what it reserved after its incoming directory."""
+        reserved, before it is received. The answer of the put and what it reserved for the contents."""
         if held:
             self.warm([("held%d.txt" % n, "file", data) for n, data in enumerate(held)])
         else:
@@ -1942,7 +1943,8 @@ class WriteRoomTest(SourceOpsCase):
                 mock.patch.object(sourceroom, "reserve_write", reserve), \
                 mock.patch.object(sourcestore, "receive", receive):
             result = self.put(answer["op"], files)
-        return result, claims[claims.index(sourceroom.directory_need()) + 1:]
+        self.assertEqual(claims[:2], [(sourceops.RECORD_BYTES, 1), sourceroom.directory_need()])
+        return result, claims[2:]
 
     @staticmethod
     def content_need(data):
@@ -2014,6 +2016,8 @@ class WriteRoomTest(SourceOpsCase):
                 answer = self.asked(entries)
                 self.assertEqual(answer["action"], "need")
                 before = self.snapshot()  # objects/, incoming/, pins and the operation's record as the ask left them
+                name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+                written = (self.site.source_store / "ops" / (name + ".json")).read_text()
                 if label == "bytes":
                     self.leave(self.site, FLOOR // 2)
                 elif label == "inodes":
@@ -2026,6 +2030,7 @@ class WriteRoomTest(SourceOpsCase):
                 self.assertEqual((code, error.get("code"), (error.get("details") or {}).get("reason")),
                                  (12, "source_store_unavailable", reason), document)
                 self.assertEqual(self.snapshot(), before)
+                self.assertEqual((self.site.source_store / "ops" / (name + ".json")).read_text(), written)
                 self.assertFalse(self.repo().exists())
                 self.assertFalse(self.obj(sha(b"a\n")).exists())
                 self.site.filesystem.added_bytes = self.site.filesystem.added_inodes = 0
