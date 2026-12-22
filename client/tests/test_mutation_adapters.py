@@ -632,6 +632,23 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual(self.lost(self.collect(entries, [gm_line(1, 1, "KILLED", "calc.go:5:7", "x")])), [])
         self.assertEqual(len(self.lost(self.collect(entries, [gm_line(1, 1, "KILLED", "calc.go:5:7", "y")]))), 1)
 
+    def test_an_arrow_in_a_multiline_original_is_part_of_its_first_line(self):
+        first = 'case s == "left → right":'
+        entry = gm_entry(5, 7, first + "\n  next()", "")
+        console = [gm_line(1, 1, "KILLED", "calc.go:5:7", first)]
+        for given in (None, [entry]):
+            with self.subTest(given=given is not None):
+                mutation = self.collect([entry], console, given=given)
+                self.assertEqual([m["status"] for m in mutation["mutants"]], ["Killed"])
+
+    def test_an_ambiguous_first_line_cannot_identify_a_given_entry_as_retested(self):
+        first = 'case s == "left → right":'
+        entries = [gm_entry(5, 7, first + "\n  " + call, "") for call in ("next()", "other()")]
+        console = [gm_line(1, 2, "KILLED", "calc.go:5:7", first)]
+        self.assertEqual(self.lost(self.collect(entries, console)), [])
+        mutation = self.collect(entries, console, given=entries)
+        self.assertEqual(mutation["mutants"], [])
+
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
         # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
         mutation = self.collect([], [gm_line(1, 2, "INFRA ERROR", "calc.go:5:7", "a" + GM_ARROW + "b"),

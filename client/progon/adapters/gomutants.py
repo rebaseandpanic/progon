@@ -692,7 +692,7 @@ def _console_entries(entries, stream):
         fits = [i for i, e in enumerate(entries) if i not in taken and isinstance(e, dict)
                 and (e.get("rel_file"), e.get("line"), e.get("col")) == place
                 and _change_fits(change, e.get("original"), e.get("replacement"))]
-        if fits:
+        if fits and len({(entries[i]["original"], entries[i]["replacement"]) for i in fits}) == 1:
             taken.add(fits[0])
     return taken
 
@@ -700,9 +700,10 @@ def _console_entries(entries, stream):
 def _change_fits(change, original, replacement):
     """Whether a console line's change can be the edit `original` → `replacement` (either may be unknown: None).
     gomutants prints `<original> → <replacement>`; of an original of several lines only its first line, alone."""
+    if isinstance(original, str) and "\n" in original:
+        return original.splitlines()[0].strip() == change.strip()
     if ARROW not in change:
-        return original is None or (isinstance(original, str) and "\n" in original
-                                    and original.splitlines()[0].strip() == change.strip())
+        return original is None
     before, after = change.split(ARROW, 1)
     return (replacement is None or after == replacement) and (original is None or before == original)
 
