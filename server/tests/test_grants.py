@@ -679,6 +679,18 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                                  {} if promise is None else {document["grant_id"]: promise})
                 self.assertEqual(self.records(site, "claims"), {})
 
+    def test_the_activation_of_a_grant_counts_from_its_answer_not_from_its_wait_for_the_ledger(self):
+        site = self.make_site(5120 + 1)
+        self.make_store(site)
+        site.grant(key="first", disk="1")  # the ledger is there
+        site.sample = host_sample(disk_free_mib=5120 + 64)
+        begun = site.clock()
+        (code, document), waits = self.under_held_ledger_lock(site, lambda: site.acquire(key="waits", disk="1"))
+        self.assertEqual((code, waits), (0, [1.0]), document)
+        self.assertGreater(site.clock(), begun)
+        self.assertEqual(document["activation_deadline"], store.iso(site.clock() + 900))
+        self.assertEqual(site.stored(document)["activation_deadline"], document["activation_deadline"])
+
     def unpinned(self, site, count):
         """`count` contents of 1 MiB no pin holds, received by an operation of a grant that then closed."""
         gid = site.grant(key="filler", disk="1")

@@ -442,6 +442,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     else:
         _secure(ctx, gid, requested, *secure)
     source = _source_store(ctx, grant)
+    refresh_activation(ctx, grant)  # the locks waited for above are not the client's time
     store.write_grant(ctx.root, grant)
     result = _acquire_result(ctx, grant, token, source)
     result["replayed"] = False
