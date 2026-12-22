@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: the live progress of a jest run names a test file whose path has a space by its whole path, as the run's report does, instead of cutting it at the first space; the time jest writes after a slow file and the memory of `--logHeapUsage` stay out of it (progon-381)
+- Fixed: the live progress of a pytest run with forced colour (`--color=yes` in `args`) counts its tests, with pytest-xdist too, instead of none (progon-382)
 
 ### 0.31.1 - 2026-12-21
 

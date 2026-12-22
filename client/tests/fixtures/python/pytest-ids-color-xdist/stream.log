@@ -1,0 +1,155 @@
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+==== the sample's own header ====
+rootdir: /work/repo
+plugins: xdist-3.9.0
+created: 2/2 workers
+2 workers [20 items]
+
+scheduling tests via LoadScheduling
+
+pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
+pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
+[gw0][36m [  5%] [0m[32mPASSED[0m pt/test_ids.py::test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7] 
+pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
+[gw0][36m [ 10%] [0m[32mPASSED[0m pt/test_ids.py::test_addresses[10.0.0.2 10.0.0.3] 
+pt/test_ids.py::test_block[[Section]\nKey = 1] 
+[gw0][36m [ 15%] [0m[32mPASSED[0m pt/test_ids.py::test_block[[Section]\nKey = 1] 
+pt/test_ids.py::test_block[[Section]\nOther = 2] 
+[gw1][36m [ 20%] [0m[31mFAILED[0m pt/test_ids.py::test_ipv6[fe80::1 2001:db8::5] 
+pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
+[gw1][36m [ 25%] [0m[31mFAILED[0m pt/test_ids.py::test_ipv6[::1 127.0.0.1] 
+pt/test_ids.py::test_words[x FAILED y] 
+[gw1][36m [ 30%] [0m[32mPASSED[0m pt/test_ids.py::test_words[x FAILED y] 
+pt/test_ids.py::test_words[a SKIPPED (b)] 
+[gw1][36m [ 35%] [0m[32mPASSED[0m pt/test_ids.py::test_words[a SKIPPED (b)] 
+pt/test_ids.py::test_words[c XFAIL d ERROR] 
+[gw1][36m [ 40%] [0m[32mPASSED[0m pt/test_ids.py::test_words[c XFAIL d ERROR] 
+pt/test_ids.py::test_says 
+[gw0][36m [ 45%] [0m[31mFAILED[0m pt/test_ids.py::test_block[[Section]\nOther = 2] 
+[gw1][36m [ 50%] [0m[31mFAILED[0m pt/test_ids.py::test_says 
+pt/test_ids.py::test_words[was PASSED before] 
+pt/test_ids.py::test_marked[one two] 
+[gw1][36m [ 55%] [0m[33mSKIPPED[0m pt/test_ids.py::test_marked[one two] 
+pt/test_ids.py::test_marked[five six] 
+[gw1][36m [ 60%] [0m[33mXPASS[0m pt/test_ids.py::test_marked[five six] 
+[gw0][36m [ 65%] [0m[31mFAILED[0m pt/test_ids.py::test_words[was PASSED before] 
+pt/test_ids.py::test_marked[e XPASS (f)] 
+[gw1][36m [ 70%] [0m[33mSKIPPED[0m pt/test_ids.py::test_marked[e XPASS (f)] 
+pt/test_ids.py::test_marked[three four] 
+pt/test_ids.py::test_with_broken_fixture[a b] 
+[gw1][36m [ 75%] [0m[31mERROR[0m pt/test_ids.py::test_with_broken_fixture[a b] 
+[gw0][36m [ 80%] [0m[33mXFAIL[0m pt/test_ids.py::test_marked[three four] 
+pt/test_ids.py::test_teardown_fails[c d] 
+pt/test_ids.py::test_long_reason[seven eight] 
+[gw1][36m [ 85%] [0m[32mPASSED[0m pt/test_ids.py::test_teardown_fails[c d] 
+[gw0][36m [ 90%] [0m[33mSKIPPED[0m pt/test_ids.py::test_long_reason[seven eight] 
+pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw0][36m [ 95%] [0m[32mPASSED[0m pt/test_ids.py::TestGroup::test_in_class[left right] 
+[gw1][36m [ 95%] [0m[31mERROR[0m pt/test_ids.py::test_teardown_fails[c d] 
+pt/test_ids.py::TestInherited::test_shared 
+[gw1][36m [100%] [0m[31mFAILED[0m pt/test_ids.py::TestInherited::test_shared 
+
+==================================== ERRORS ====================================
+[31m[1m_______________ ERROR at setup of test_with_broken_fixture[a b] ________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    [0m[37m@pytest[39;49;00m.fixture[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mbroken[39;49;00m():[90m[39;49;00m
+>       [94mraise[39;49;00m [96mRuntimeError[39;49;00m([33m"[39;49;00m[33mthe fixture cannot start[39;49;00m[33m"[39;49;00m)[90m[39;49;00m
+[1m[31mE       RuntimeError: the fixture cannot start[0m
+
+[1m[31mpt/test_ids.py[0m:7: RuntimeError
+[31m[1m________________ ERROR at teardown of test_teardown_fails[c d] _________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    [0m[37m@pytest[39;49;00m.fixture[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mbreaks_on_teardown[39;49;00m():[90m[39;49;00m
+        [94myield[39;49;00m[90m[39;49;00m
+>       [94mraise[39;49;00m [96mRuntimeError[39;49;00m([33m"[39;49;00m[33mthe fixture cannot stop[39;49;00m[33m"[39;49;00m)[90m[39;49;00m
+[1m[31mE       RuntimeError: the fixture cannot stop[0m
+
+[1m[31mpt/test_ids.py[0m:68: RuntimeError
+=================================== FAILURES ===================================
+[31m[1m________________________ test_ipv6[fe80::1 2001:db8::5] ________________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+hosts = 'fe80::1 2001:db8::5'
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mhosts[39;49;00m[33m"[39;49;00m, [[33m"[39;49;00m[33mfe80::1 2001:db8::5[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33m::1 127.0.0.1[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_ipv6[39;49;00m(hosts):[90m[39;49;00m
+>       [94massert[39;49;00m [33m"[39;49;00m[33m::[39;49;00m[33m"[39;49;00m [95mnot[39;49;00m [95min[39;49;00m hosts.split()[[94m0[39;49;00m][90m[39;49;00m
+[1m[31mE       AssertionError: assert '::' not in 'fe80::1'[0m
+[1m[31mE         [0m
+[1m[31mE         '::' is contained here:[0m
+[1m[31mE           fe80::1[0m
+[1m[31mE         ?     ++[0m
+
+[1m[31mpt/test_ids.py[0m:23: AssertionError
+[31m[1m___________________________ test_ipv6[::1 127.0.0.1] ___________________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+hosts = '::1 127.0.0.1'
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mhosts[39;49;00m[33m"[39;49;00m, [[33m"[39;49;00m[33mfe80::1 2001:db8::5[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33m::1 127.0.0.1[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_ipv6[39;49;00m(hosts):[90m[39;49;00m
+>       [94massert[39;49;00m [33m"[39;49;00m[33m::[39;49;00m[33m"[39;49;00m [95mnot[39;49;00m [95min[39;49;00m hosts.split()[[94m0[39;49;00m][90m[39;49;00m
+[1m[31mE       AssertionError: assert '::' not in '::1'[0m
+[1m[31mE         [0m
+[1m[31mE         '::' is contained here:[0m
+[1m[31mE           ::1[0m
+
+[1m[31mpt/test_ids.py[0m:23: AssertionError
+[31m[1m_______________________ test_block[[Section]\nOther = 2] _______________________[0m
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+block = '[Section]\nOther = 2'
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mblock[39;49;00m[33m"[39;49;00m, [[33m"[39;49;00m[33m[Section][39;49;00m[33m\n[39;49;00m[33mKey = 1[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33m[Section][39;49;00m[33m\n[39;49;00m[33mOther = 2[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_block[39;49;00m(block):[90m[39;49;00m
+>       [94massert[39;49;00m [33m"[39;49;00m[33mKey[39;49;00m[33m"[39;49;00m [95min[39;49;00m block[90m[39;49;00m
+[1m[31mE       AssertionError: assert 'Key' in '[Section]\nOther = 2'[0m
+
+[1m[31mpt/test_ids.py[0m:29: AssertionError
+[31m[1m__________________________________ test_says ___________________________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_says[39;49;00m():[90m[39;49;00m
+>       [94massert[39;49;00m [94mFalse[39;49;00m, [33m"[39;49;00m[33mPASSED[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: PASSED[0m
+[1m[31mE       assert False[0m
+
+[1m[31mpt/test_ids.py[0m:40: AssertionError
+[31m[1m________________________ test_words[was PASSED before] _________________________[0m
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+word = 'was PASSED before'
+
+    [0m[37m@pytest[39;49;00m.mark.parametrize([33m"[39;49;00m[33mword[39;49;00m[33m"[39;49;00m, [[33m"[39;49;00m[33mwas PASSED before[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33mx FAILED y[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33ma SKIPPED (b)[39;49;00m[33m"[39;49;00m, [33m"[39;49;00m[33mc XFAIL d ERROR[39;49;00m[33m"[39;49;00m])[90m[39;49;00m
+    [94mdef[39;49;00m[90m [39;49;00m[92mtest_words[39;49;00m(word):[90m[39;49;00m
+>       [94massert[39;49;00m word != [33m"[39;49;00m[33mwas PASSED before[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+[1m[31mE       AssertionError: assert 'was PASSED before' != 'was PASSED before'[0m
+
+[1m[31mpt/test_ids.py[0m:35: AssertionError
+[31m[1m__________________________ TestInherited.test_shared ___________________________[0m
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+self = <test_ids.TestInherited object at 0x7f2a2a81c710>
+
+    [0m[94mdef[39;49;00m[90m [39;49;00m[92mtest_shared[39;49;00m([96mself[39;49;00m):[90m[39;49;00m
+>       [94massert[39;49;00m [94mFalse[39;49;00m, [33m"[39;49;00m[33mfrom the shared class[39;49;00m[33m"[39;49;00m[90m[39;49;00m
+               ^^^^^[90m[39;49;00m
+[1m[31mE       AssertionError: from the shared class[0m
+
+[1m[31mpt/shared.py[0m:3: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+[36m[1m=========================== short test summary info ============================[0m
+[31mFAILED[0m pt/test_ids.py::[1mtest_ipv6[fe80::1 2001:db8::5][0m - AssertionError: assert '::' not in 'fe80::1'
+[31mFAILED[0m pt/test_ids.py::[1mtest_ipv6[::1 127.0.0.1][0m - AssertionError: assert '::' not in '::1'
+[31mFAILED[0m pt/test_ids.py::[1mtest_block[[Section]\nOther = 2][0m - AssertionError: assert 'Key' in '[Section]\nOther = 2'
+[31mFAILED[0m pt/test_ids.py::[1mtest_says[0m - AssertionError: PASSED
+[31mFAILED[0m pt/test_ids.py::[1mtest_words[was PASSED before][0m - AssertionError: assert 'was PASSED before' != 'was PASSED before'
+[31mFAILED[0m pt/test_ids.py::[1mTestInherited::test_shared[0m - AssertionError: from the shared class
+[31mERROR[0m pt/test_ids.py::[1mtest_with_broken_fixture[a b][0m - RuntimeError: the fixture cannot start
+[31mERROR[0m pt/test_ids.py::[1mtest_teardown_fails[c d][0m - RuntimeError: the fixture cannot stop
+[31m==== [31m[1m6 failed[0m, [32m8 passed[0m, [33m3 skipped[0m, [33m1 xfailed[0m, [33m1 xpassed[0m, [31m[1m2 errors[0m[31m in 0.54s[0m[31m ====[0m

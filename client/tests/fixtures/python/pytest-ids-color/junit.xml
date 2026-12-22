@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="6" skipped="4" tests="20" time="0.045" timestamp="2026-12-22T10:09:47.971251+00:00" hostname="f0878db23c5a"><testcase classname="pt.test_ids" name="test_addresses[10.0.0.1 192.0.2.7 198.51.100.23 203.0.113.42 10.20.30.40 172.16.0.1 -192.0.2.7]" time="0.000" /><testcase classname="pt.test_ids" name="test_addresses[10.0.0.2 10.0.0.3]" time="0.000" /><testcase classname="pt.test_ids" name="test_ipv6[fe80::1 2001:db8::5]" time="0.000"><failure message="AssertionError: assert '::' not in 'fe80::1'&#10;  &#10;  '::' is contained here:&#10;    fe80::1&#10;  ?     ++">hosts = 'fe80::1 2001:db8::5'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+&gt;       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in 'fe80::1'
+E         
+E         '::' is contained here:
+E           fe80::1
+E         ?     ++
+
+pt/test_ids.py:23: AssertionError</failure></testcase><testcase classname="pt.test_ids" name="test_ipv6[::1 127.0.0.1]" time="0.000"><failure message="AssertionError: assert '::' not in '::1'&#10;  &#10;  '::' is contained here:&#10;    ::1">hosts = '::1 127.0.0.1'
+
+    @pytest.mark.parametrize("hosts", ["fe80::1 2001:db8::5", "::1 127.0.0.1"])
+    def test_ipv6(hosts):
+&gt;       assert "::" not in hosts.split()[0]
+E       AssertionError: assert '::' not in '::1'
+E         
+E         '::' is contained here:
+E           ::1
+
+pt/test_ids.py:23: AssertionError</failure></testcase><testcase classname="pt.test_ids" name="test_block[[Section]\nKey = 1]" time="0.000" /><testcase classname="pt.test_ids" name="test_block[[Section]\nOther = 2]" time="0.000"><failure message="AssertionError: assert 'Key' in '[Section]\nOther = 2'">block = '[Section]\nOther = 2'
+
+    @pytest.mark.parametrize("block", ["[Section]\nKey = 1", "[Section]\nOther = 2"])
+    def test_block(block):
+&gt;       assert "Key" in block
+E       AssertionError: assert 'Key' in '[Section]\nOther = 2'
+
+pt/test_ids.py:29: AssertionError</failure></testcase><testcase classname="pt.test_ids" name="test_words[was PASSED before]" time="0.000"><failure message="AssertionError: assert 'was PASSED before' != 'was PASSED before'">word = 'was PASSED before'
+
+    @pytest.mark.parametrize("word", ["was PASSED before", "x FAILED y", "a SKIPPED (b)", "c XFAIL d ERROR"])
+    def test_words(word):
+&gt;       assert word != "was PASSED before"
+E       AssertionError: assert 'was PASSED before' != 'was PASSED before'
+
+pt/test_ids.py:35: AssertionError</failure></testcase><testcase classname="pt.test_ids" name="test_words[x FAILED y]" time="0.000" /><testcase classname="pt.test_ids" name="test_words[a SKIPPED (b)]" time="0.000" /><testcase classname="pt.test_ids" name="test_words[c XFAIL d ERROR]" time="0.000" /><testcase classname="pt.test_ids" name="test_says" time="0.000"><failure message="AssertionError: PASSED&#10;assert False">def test_says():
+&gt;       assert False, "PASSED"
+E       AssertionError: PASSED
+E       assert False
+
+pt/test_ids.py:40: AssertionError</failure></testcase><testcase classname="pt.test_ids" name="test_marked[one two]" time="0.000"><skipped type="pytest.skip" message="skip: the upstream FAILED">/work/repo/pt/test_ids.py:43: skip: the upstream FAILED</skipped></testcase><testcase classname="pt.test_ids" name="test_marked[three four]" time="0.001"><skipped type="pytest.xfail" message="known PASSED bug" /></testcase><testcase classname="pt.test_ids" name="test_marked[five six]" time="0.000" /><testcase classname="pt.test_ids" name="test_marked[e XPASS (f)]" time="0.000"><skipped type="pytest.skip" message="not today">/work/repo/pt/test_ids.py:43: not today</skipped></testcase><testcase classname="pt.test_ids" name="test_with_broken_fixture[a b]" time="0.000"><error message="failed on setup with &quot;RuntimeError: the fixture cannot start&quot;">@pytest.fixture
+    def broken():
+&gt;       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_ids.py:7: RuntimeError</error></testcase><testcase classname="pt.test_ids" name="test_long_reason[seven eight]" time="0.000"><skipped type="pytest.skip" message="a reason long enough that pytest -vv wraps it onto the next line, after the status word">/work/repo/pt/test_ids.py:59: a reason long enough that pytest -vv wraps it onto the next line, after the status word</skipped></testcase><testcase classname="pt.test_ids" name="test_teardown_fails[c d]" time="0.000"><error message="failed on teardown with &quot;RuntimeError: the fixture cannot stop&quot;">@pytest.fixture
+    def breaks_on_teardown():
+        yield
+&gt;       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_ids.py:68: RuntimeError</error></testcase><testcase classname="pt.test_ids.TestInherited" name="test_shared" time="0.000"><failure message="AssertionError: from the shared class">self = &lt;test_ids.TestInherited object at 0x7fd6cf4e0770&gt;
+
+    def test_shared(self):
+&gt;       assert False, "from the shared class"
+               ^^^^^
+E       AssertionError: from the shared class
+
+pt/shared.py:3: AssertionError</failure></testcase><testcase classname="pt.test_ids.TestGroup" name="test_in_class[left right]" time="0.000" /></testsuite></testsuites>

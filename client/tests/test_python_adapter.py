@@ -304,7 +304,8 @@ class PythonProgressTest(unittest.TestCase):
         # tests/samples/python-pytest-ids: one stream per console_output_style, and -vv, which wraps a long reason and
         # shows ` <- pt/shared.py` after an inherited test; the sample's own `==== ... ====` header comes before the
         # tests
-        for name in ("pytest-ids", "pytest-ids-count", "pytest-ids-times", "pytest-ids-classic", "pytest-ids-vv"):
+        for name in ("pytest-ids", "pytest-ids-count", "pytest-ids-times", "pytest-ids-classic", "pytest-ids-vv",
+                     "pytest-ids-color"):  # --color=yes
             with self.subTest(name):
                 counts, failures = self.run_filter(name)
                 # the run's report counts the same: 8 passed (an xpass among them), 8 failed (a test that passed and
@@ -317,14 +318,14 @@ class PythonProgressTest(unittest.TestCase):
 
     def test_pytest_xdist_stream(self):
         # pytest-xdist writes the status before the id, in the order the workers finish; -vv adds ` <- pt/shared.py`
-        for name in ("pytest-ids-xdist", "pytest-ids-xdist-vv"):
+        for name in ("pytest-ids-xdist", "pytest-ids-xdist-vv", "pytest-ids-color-xdist"):
             with self.subTest(name):
                 counts, failures = self.run_filter(name)
                 self.assertEqual(counts, {"pt/test_ids.py": ("8", "8", "4", "0")})
-                self.assertEqual(failures, ["pt/test_ids.py\t" + n for n in (
+                self.assertEqual(sorted(failures), sorted("pt/test_ids.py\t" + n for n in (
                     "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_says",
                     "test_block[[Section]\\nOther = 2]", "test_words[was PASSED before]",
-                    "test_with_broken_fixture[a b]", "TestInherited::test_shared", "test_teardown_fails[c d]")])
+                    "test_with_broken_fixture[a b]", "TestInherited::test_shared", "test_teardown_fails[c d]")))
 
 
 class DiffMessageTest(unittest.TestCase):

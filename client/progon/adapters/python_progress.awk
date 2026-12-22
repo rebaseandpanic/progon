@@ -100,6 +100,9 @@ BEGIN {
 {
 	print
 	fflush()
+	# forced colour (--color=yes, FORCE_COLOR) stands between the words of a result: read the line without it
+	if (index($0, "\033["))
+		gsub(/\033\[[0-9;]*m/, "")
 	if (index($0, "PROGON-FILE ") == 1) {
 		current = substr($0, 13)
 		sub(/^\.\//, "", current)
