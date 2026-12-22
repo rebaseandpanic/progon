@@ -26,7 +26,9 @@ before shows neither a tag nor a digest reference: the daemon refuses while a co
 as its parent, and such an entry stays for a later pass. An entry whose image is gone, or that someone named meanwhile,
 is dropped without a removal. The file is written, and its images removed, only under the root's preparation flock,
 which every build holds; `gc` and an acquire take that flock without waiting, a step short of disk waits a few seconds
-for it (or reclaims under the one its caller holds), and they leave the cache as it is while another holds it. `status`
+for it (or reclaims under the one its caller holds), and they leave the cache as it is while another holds it. A
+removal also needs that no build of another root on the daemon runs (`builds.lock` of the image store, held shared by
+every build): such a build may have found a step of this root in the layer cache and be about to build on it. `status`
 and admission read it without the flock for the estimate they count (`estimate`, `present`): it is replaced atomically.
 """
 

@@ -832,16 +832,20 @@ def _gc_image_store(ctx, now):
 def _gc_build_cache(ctx, now, left=()):
     """The root's build cache (buildcache), with what the releases of the grants `left` could not remove: its images unused for `build_cache_keep_seconds` removed, children first,
     at most GC_AT_ONCE in a pass and none started later than GC_SECONDS, under the preparation flock taken without
-    waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, or {error} when the daemon
-    does not answer."""
+    waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, {skipped: builds_running}
+    while a build of another root on the daemon runs, or {error} when the daemon does not answer."""
     until = ctx.monotonic() + buildcache.GC_SECONDS
     try:
         with preparation.preparation_lock(ctx.root, None, 0):
             for gid in left:
                 if ctx.monotonic() < until:
                     _take_left(ctx, gid)
-            return buildcache.reclaim(ctx.root, ctx.docker, unused_before=now - ctx.config.build_cache_keep_seconds,
-                                      limit=buildcache.GC_AT_ONCE, enough=lambda: ctx.monotonic() >= until)
+            with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+                if not free_of_builds:
+                    return {"skipped": "builds_running"}
+                return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
+                                          unused_before=now - ctx.config.build_cache_keep_seconds,
+                                          enough=lambda: ctx.monotonic() >= until)
     except preparation.PreparationError as exc:
         return {"skipped": exc.code}
     except ProgonError as exc:

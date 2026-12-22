@@ -589,7 +589,8 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
     without a grant record yet, `gid` None).
     Under the preparation flock: the caller's (`locked`), else taken within `wait_seconds` and skipped while another
-    holds it (the wait is short and ends by itself, so it cannot deadlock with a lock the caller holds). With `seconds`, no
+    holds it (the wait is short and ends by itself, so it cannot deadlock with a lock the caller holds); skipped too
+    while a build of another root on the daemon runs, which may be about to reuse a step (no_build_reuses_steps). With `seconds`, no
     removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves the cache as
     it is."""
     from progon_server.errors import ProgonError
@@ -606,7 +607,9 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
         with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds):
             if not buildcache.read(root):
                 return
-            with evicting():
+            with no_build_reuses_steps(root) as free_of_builds, evicting():
+                if not free_of_builds:
+                    return
                 report = buildcache.reclaim(root, docker, enough=enough)
     except (PreparationError, ProgonError, DockerError, OSError, ValueError):
         return
@@ -614,6 +617,44 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
         record_event(root, gid, "build_cache_evicted", None, None,
                      "removed %d images of the build cache" % report["removed"],
                      details=dict(report, freed_bytes=max(0, free() - before)))
+
+
+def _builds_lock_path(root):
+    """`builds.lock` of the image store the daemon's roots share, or None when the root has none to use."""
+    from progon_server import config, diskledger
+    from progon_server.errors import ProgonError
+    try:
+        path = diskledger.store_path(config.load(root))
+    except (OSError, ValueError, ProgonError):
+        return None
+    return None if path is None else path / "builds.lock"
+
+
+@contextlib.contextmanager
+def _reusing_steps(root, grant):
+    """Held by a classic build while it runs: a step it finds in the daemon's layer cache may be another root's, whose
+    build cache is not removed meanwhile (no_build_reuses_steps). Shared by the builds of every root; waits while a
+    removal runs, checking that the grant is still open. A lock file that cannot be made does not stop a build."""
+    from progon_server import imagestore
+    with contextlib.ExitStack() as stack:
+        path = _builds_lock_path(root)
+        if path is not None:
+            with contextlib.suppress(OSError):
+                stack.enter_context(imagestore.hold(path, shared=True, stop=lambda: _require_active(root, grant)))
+        yield
+
+
+@contextlib.contextmanager
+def no_build_reuses_steps(root):
+    """Yields whether no classic build of any root on the daemon runs (tried once, never waited for); none starts
+    until the end of the block. True as well when the roots share no lock (_builds_lock_path)."""
+    from progon_server import imagestore
+    with contextlib.ExitStack() as stack:
+        path, free = _builds_lock_path(root), True
+        if path is not None:
+            with contextlib.suppress(OSError):
+                free = stack.enter_context(imagestore.attempt(path, shared=False))
+        yield free
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
@@ -1422,8 +1463,9 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
         raise _context_refusal("dockerfile_missing", options.dockerfile)
     refuse_reserved_labels(context, options.dockerfile)
     write = buildcache.StepTap(_swallowing_output(on_output))
-    with preparation_lock(root, grant, wait_seconds):
+    with preparation_lock(root, grant, wait_seconds), contextlib.ExitStack() as stack:
         _admit(root, grant, native)
+        stack.enter_context(_reusing_steps(root, grant))  # after the admission, which may give the cache back
         with budget if budget is not None else contextlib.nullcontext():
             cpu, memory = caps()
             job_id = secrets.token_hex(12)

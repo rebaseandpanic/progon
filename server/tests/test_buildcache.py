@@ -448,6 +448,57 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("7"), image_id("8")])
 
 
+class OtherRootTest(unittest.TestCase):
+    """Two roots on one daemon share the image store's `builds.lock`: while a build of one runs, which may have found a
+    step of the other in the layer cache, the other removes none."""
+
+    def setUp(self):
+        self.roots = [make_root(cpu=4, memory_mib=4096, disk_mib=1024) for _ in range(2)]
+        for root in self.roots:
+            self.addCleanup(remove_root, root)
+            text = (root / "server.toml").read_text()
+            (root / "server.toml").write_text(text.replace(str(root / "image-store"),
+                                                           str(self.roots[0] / "image-store")))
+        self.building, self.reclaiming = self.roots
+        self.docker = FakeDocker(FakeClock())
+        self.docker.info["DockerRootDir"] = str(self.reclaiming)
+        self.docker.images[image_id("6")] = {"Id": image_id("6"), "Config": {}}
+        buildcache.write(self.reclaiming, {image_id("6"): entry(None, 1.0)})
+
+    def reclaim(self):
+        preparation.reclaim_build_cache(self.reclaiming, None, self.docker, os.stat(self.reclaiming).st_dev,
+                                        lambda: 0, 1)
+        return sorted(buildcache.read(self.reclaiming))
+
+    def test_no_step_goes_while_a_build_of_another_root_runs(self):
+        native = FakeNative()
+        during = []
+        native.during_native = lambda: during.append(self.reclaim())
+        grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
+        preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
+                          preparation.parse_build_query({}), native=native, caps=lambda: (1.0, 512 * 1024 * 1024),
+                          network="pg-net", on_output=lambda chunk: None)
+        self.assertEqual(during, [[image_id("6")]])
+        self.assertEqual(self.reclaim(), [])  # the build ended
+
+    def test_a_grant_released_while_its_build_waits_for_a_removal_builds_nothing(self):
+        native = FakeNative()
+        grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
+
+        def released(path):  # the end of the build's admission, while the other root removes steps
+            record = dict(grant, closing="released")
+            (self.building / "state" / "grants" / ("%s.json" % GID)).write_text(json.dumps(record))
+            return 100 * GIB
+
+        native.disk_free = released
+        with preparation.no_build_reuses_steps(self.reclaiming) as free, self.assertRaises(BrokerError) as caught:
+            self.assertTrue(free)
+            preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
+                              preparation.parse_build_query({}), native=native,
+                              caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
+        self.assertEqual((caught.exception.code, native.builds), ("grant_closed", []))
+
+
 class GrantAdmissionTest(unittest.TestCase):
     """The cache counts in `status` room as an estimate; a grant that needs it is admitted only on the free space
     measured after the cache went."""
@@ -535,6 +586,14 @@ class GcTest(unittest.TestCase):
         code, document, _ = self.site.call("gc")
         self.assertEqual((code, document["build_cache"]), (0, {"removed": 1, "kept": 0}))
         self.assertEqual(sorted(buildcache.read(self.site.root)), [image_id("7")])
+
+    def test_gc_leaves_the_cache_while_another_roots_build_runs(self):
+        fd = os.open(self.site.image_store / "builds.lock", os.O_CREAT | os.O_RDWR, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"skipped": "builds_running"}))
+        self.assertEqual(len(buildcache.read(self.site.root)), 2)
 
     def test_gc_leaves_the_cache_while_a_preparation_holds_the_flock(self):
         fd = os.open(preparation.lock_path(self.site.root), os.O_CREAT | os.O_RDWR, 0o600)

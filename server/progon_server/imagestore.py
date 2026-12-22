@@ -30,6 +30,8 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
   contexts/<hex of tree>/, contexts/meta/<hex of tree>.json  a received image folder and its syntactic graph
                          (imagecontext)
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
+  builds.lock            flock of the daemon's layer cache: shared by every root's classic builds, exclusive (tried once,
+                         never waited for) while a root removes steps of its build cache (preparation)
 
 Lock order: a key's lock, then an external image's lock, then evict.lock, then ledger.lock, then oci.lock. A store
 lock is taken after any lock of a root (protocol §2) and no root lock while one is held.
