@@ -438,6 +438,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: with Docker's containerd image store and the system's containerd on a mount of its own, the disk checks of image steps and the reclaim of the build cache look at the filesystem the images are on (`root` of `/etc/containerd/config.toml`, else `/var/lib/containerd`), no longer at `DockerRootDir`'s. (progon-377)
 - Fixed: a cancelled or released image stage no longer goes on removing the root's build cache, holding the preparation flock, when it was short of disk at that moment: it stops after the removal under way. (progon-378)
 - Fixed: an `acquire` short of a part of a MiB of disk no longer removes one image of the root's build cache more than it needs. (progon-379)
+- Fixed: a record of the root's build cache that outgrew 64 MiB read as empty, and the next build replaced it with its own steps alone, so the images of all the others stayed on the VM: a build now makes room in a record that is nearly full, and never writes one longer than is read. (progon-374)
 
 ### 0.18.3 - 2026-12-22
 

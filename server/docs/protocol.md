@@ -167,6 +167,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   root reused it. The output also carries what the build's commands print: what comes between ` ---> Running in <id>` and the
   line that says that container was removed is a command's and counts for nothing (only a command that prints that
   removal line with its own container's id gets past this, and then of a failed stage alone). A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
+- The file is at most 64 MiB: a longer one would read as none. A build that finds it past nine tenths of that first
+  removes entries, least recently used first, none started later than 10 s; steps that still do not fit are not
+  recorded, and the entries there are keep.
 - Removed least recently used first, and an entry only while no other entry names it as its parent (the steps above
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build

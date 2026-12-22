@@ -182,6 +182,31 @@ class BuildRecordTest(unittest.TestCase):
                           caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2")])
 
+    def full_record(self):
+        """A record a build cannot add to: 5 entries, and a limit just above their file's size."""
+        old = {image_id(char): entry(None, float(n)) for n, char in enumerate("56789")}
+        buildcache.write(self.root, old)
+        limit = mock.patch.object(buildcache, "READ_LIMIT", buildcache.path(self.root).stat().st_size + 20)
+        limit.start()
+        self.addCleanup(limit.stop)
+        self.step("2", image_id("0"), self.started + 1)
+        self.native.build_parent = image_id("2")
+        return old
+
+    def test_a_record_as_long_as_it_may_be_is_not_replaced_by_one_nobody_reads(self):
+        old = self.full_record()
+        self.build()
+        self.assertEqual(buildcache.read(self.root), old)
+
+    def test_a_build_makes_room_in_a_record_that_is_nearly_full(self):
+        old = self.full_record()
+        self.native.eviction_docker = docker = FakeDocker(FakeClock())
+        docker.info["DockerRootDir"] = str(self.root)
+        for image in old:
+            docker.images[image] = {"Id": image, "Config": {}}
+        self.build()
+        self.assertEqual(list(buildcache.read(self.root)), [image_id("2")])
+
     def test_a_build_reporting_more_steps_than_the_record_walks_leaves_the_grants_steps_unknown(self):
         self.native.build_output = [" ---> %012x\n" % index for index in range(3)]
         with mock.patch.object(buildcache, "MAX_REPORTED", 2):

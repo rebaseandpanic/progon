@@ -446,9 +446,10 @@ def _take_left(ctx, gid):
                 if not ctx.docker.untag_image(tag) and ctx.docker.image_inspect(tag) is not None]
         if tags:
             grant["images_left"] = dict(left, tags=tags)
-        else:
-            buildcache.adopt(ctx.root, left.get("images") or {}, ctx.now())
+        elif buildcache.adopt(ctx.root, left.get("images") or {}, ctx.now()):
             del grant["images_left"]
+        else:
+            return  # no room in the cache's record: the next pass, which removed some of it, tries again
         store.write_grant(ctx.root, grant)
 
 

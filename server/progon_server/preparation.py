@@ -582,6 +582,7 @@ def _evict_for(root, grant, native, required, locked=False):
 # How long a step short of disk waits for the preparation flock before it leaves the build cache as it is: longer than a
 # gc pass holds it (buildcache.GC_SECONDS and the removal under way), so such a pass refuses no step.
 RECLAIM_WAIT_SECONDS = 5
+RECORD_ROOM_SECONDS = 10  # no removal that makes room in the cache's record starts later than this
 
 
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
@@ -623,6 +624,20 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
         record_event(root, gid, "build_cache_evicted", None, None,
                      "removed %d images of the build cache" % report["removed"],
                      details=dict(report, freed_bytes=max(0, free() - before)))
+
+
+def _make_record_room(root, native):
+    """Under the preparation flock, before a build: when the record of the build cache is nearly as long as it may be,
+    the least recently used of the cache goes, a bounded number, so the steps of this build can be recorded."""
+    from progon_server.errors import ProgonError
+    docker = native.store_docker()
+    if docker is None or not buildcache.nearly_full(root):
+        return
+    until = time.monotonic() + RECORD_ROOM_SECONDS
+    with contextlib.suppress(ProgonError, DockerError, OSError, ValueError), \
+            no_build_reuses_steps(root) as free_of_builds:
+        if free_of_builds:
+            buildcache.reclaim(root, docker, enough=lambda: time.monotonic() >= until)
 
 
 def _builds_lock_path(root):
@@ -1480,6 +1495,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     write = buildcache.StepTap(_swallowing_output(on_output))
     with preparation_lock(root, grant, wait_seconds), contextlib.ExitStack() as stack:
         _admit(root, grant, native)
+        _make_record_room(root, native)
         stack.enter_context(_reusing_steps(root, grant))  # after the admission, which may give the cache back
         with budget if budget is not None else contextlib.nullcontext():
             cpu, memory = caps()

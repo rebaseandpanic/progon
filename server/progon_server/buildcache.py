@@ -79,6 +79,27 @@ def write(root, entries):
     store.write_json(path(root), {"format": FORMAT, "entries": entries})
 
 
+def nearly_full(root):
+    """Whether the file is past nine tenths of what `read` takes: a build then gives some of the cache back first
+    (preparation.build), so that its steps still fit."""
+    try:
+        return os.stat(path(root), follow_symlinks=False).st_size > READ_LIMIT * 0.9
+    except OSError:
+        return False
+
+
+def _write_grown(root, entries, new):
+    """Write `entries` and the `new` ones; without the new ones when the file would be longer than `read` takes, which
+    would lose all of them: those images stay on the VM unrecorded. Whether the new ones are in."""
+    whole = dict(entries, **new)
+    document = {"format": FORMAT, "entries": whole}
+    # two entries a kilobyte at the very least: only a file that may be near the limit is encoded to be measured
+    fits = not new or len(whole) * 512 < READ_LIMIT or \
+        len(json.dumps(document, sort_keys=True, indent=1)) <= READ_LIMIT
+    write(root, whole if fits else entries)
+    return fits
+
+
 class StepTap:
     """The output of a classic build passed through, remembering what it says of its steps:
 
@@ -257,28 +278,25 @@ def record(root, made, reused, now, fs=None):
     if not made and not reused:
         return
     entries = read(root)
-    changed = False
-    for image_id, parent, size in made:
-        if image_id not in entries:
-            entries[image_id] = {"parent": parent, "created_at": now, "used_at": now, "bytes": size, "fs": fs}
-            changed = True
+    new = {image_id: {"parent": parent, "created_at": now, "used_at": now, "bytes": size, "fs": fs}
+           for image_id, parent, size in made if image_id not in entries}
+    changed = bool(new)
     for image_id in reused:
         entry = entries.get(image_id)
         if entry is not None and entry["used_at"] < now:
             entry["used_at"] = now
             changed = True
     if changed:
-        write(root, entries)
+        _write_grown(root, entries, new)
 
 
 def adopt(root, images, now):
     """Under the preparation flock: `images` {id: parent}, images of a finished grant the daemon refused to remove,
-    become entries that were never used, so the next removal takes them first."""
+    become entries that were never used, so the next removal takes them first. Whether they are in (_write_grown)."""
     entries = read(root)
     new = {image_id: {"parent": parent, "created_at": now, "used_at": 0, "bytes": 0, "fs": None}
            for image_id, parent in images.items() if image_id not in entries}
-    if new:
-        write(root, dict(entries, **new))
+    return not new or _write_grown(root, entries, new)
 
 
 def estimate(root, fs):
