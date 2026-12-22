@@ -176,10 +176,12 @@ def _directory(path, info):
     return None
 
 
-def _marked(path, real):
-    """`real` when it holds the mark of a source store of this format, else Unusable."""
+def _marked(path, real, directory=None):
+    """`real` when it holds the mark of a source store of this format, else Unusable; read in the open directory
+    `directory` when given."""
     try:
-        fd = os.open(real / "format", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        fd = os.open(real / "format" if directory is None else "format",
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
     except FileNotFoundError:
         return Unusable(path, "no_marker", "the directory has no mark of a source store")
     except OSError as exc:
@@ -235,14 +237,28 @@ def _for_change(ctx, path):
     `usable` now."""
     if path is None:
         return usable(ctx)
-    path = Path(path)
+    with _guard(path), _opened(Path(path)):
+        return Path(path)
+
+
+@contextlib.contextmanager
+def _opened(path):
+    """A descriptor of the store's directory `path`, still a directory of this user with the mark of a store; else it
+    is refused as `check` refuses it. What is made through the descriptor lands in the directory that was checked,
+    never in one that took its path meanwhile."""
     try:
-        info = os.lstat(path)
+        directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
-        return _usable_or_raise(Absent(path))
+        raise _Gone() from None
     except OSError as exc:
-        raise _unavailable(path, exc) from None
-    return _usable_or_raise(_directory(path, info) or _marked(path, path))
+        if exc.errno in (errno.ENOTDIR, errno.ELOOP):
+            _usable_or_raise(Unusable(path, "not_directory", "the source store is not a directory"))
+        raise
+    try:
+        _usable_or_raise(_directory(path, os.fstat(directory)) or _marked(path, path, directory))
+        yield directory
+    finally:
+        os.close(directory)
 
 
 # ---- making the store ----------------------------------------------------------------------------------------------
@@ -451,20 +467,21 @@ def touch(ctx, shas, path=None):
     """Note a use of the contents `shas` and of the store: their `mtime` and that of `last_use` become now. A
     content that is not there is passed over. `path`: the store as `usable` gave it to the caller's pass, else it is
     checked now."""
-    path = _for_change(ctx, path)
+    path = usable(ctx) if path is None else Path(path)
     now = ctx.now()
-    with _guard(path):
+    with _guard(path), _opened(path) as directory:
         for sha in shas:
             with contextlib.suppress(FileNotFoundError):
-                os.utime(object_path(path, sha), (now, now), follow_symlinks=False)
-        _touch_last_use(ctx, path)
+                os.utime(object_path("", sha), (now, now), dir_fd=directory, follow_symlinks=False)
+        _touch_last_use(ctx, "", directory)
 
 
-def _touch_last_use(ctx, path):
-    target = path / "last_use"
-    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+def _touch_last_use(ctx, path, directory=None):
+    """`last_use` of the store `path` becomes now; with `directory`, the open directory `path` is relative to."""
+    target = os.path.join(path, "last_use")
+    os.close(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory))
     now = ctx.now()
-    os.utime(target, (now, now))
+    os.utime(target, (now, now), dir_fd=directory)
 
 
 # ---- operations ----------------------------------------------------------------------------------------------------
@@ -1358,26 +1375,30 @@ def _recover_busy(ctx, path):
 
 
 def _acquire(ctx, path, timeout):
-    lock = path / "lock"
+    """The descriptor that holds `lock` of the store at `path`: its file made only in a directory checked to be a
+    store, whose mark is read again once the lock is held, so no change goes into a store that lost its mark, or
+    into another directory at its path, while the caller read its input or waited here."""
     start = ctx.monotonic()
     while True:
-        try:
-            fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        except FileNotFoundError:
-            raise _Gone() from None
-        try:
-            while not store.try_flock(fd):
-                elapsed = ctx.monotonic() - start
-                if timeout is not None and elapsed >= timeout:
-                    raise _Timeout()
-                ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
-            on_disk = _lstat(lock)
-            if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:
-                return fd
-        except BaseException:
-            os.close(fd)
-            raise
-        os.close(fd)  # the store was removed, or made again, while this waited: lock the one that is there
+        with _opened(path) as directory:
+            try:
+                fd = os.open("lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
+            except FileNotFoundError:
+                raise _Gone() from None
+            try:
+                while not store.try_flock(fd):
+                    elapsed = ctx.monotonic() - start
+                    if timeout is not None and elapsed >= timeout:
+                        raise _Timeout()
+                    ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
+                on_disk = _lstat(path / "lock")
+                if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:
+                    _usable_or_raise(_marked(path, path, directory))
+                    return fd
+            except BaseException:
+                os.close(fd)
+                raise
+            os.close(fd)  # the store was removed, or made again, while this waited: lock the one that is there
 
 
 @contextlib.contextmanager

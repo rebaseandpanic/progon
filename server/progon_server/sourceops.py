@@ -432,11 +432,11 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
     more ahead than what is still to come."""
     received, seen = set(), set()
     first = stream.read(1)
-    portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES))
+    path = sourcestore.usable(ctx)
+    portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES), path)
     try:
-        with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
+        with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need(), path):
             sourcestore.incoming_begin(ctx, name, op)
-        path = sourcestore.usable(ctx)
         ahead = _Ahead(path, need)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
@@ -520,10 +520,11 @@ class Portions:
     (sourceroom.reserve_write), claiming the write and what comes after it up to `size` (bytes, inodes), and no more
     than `ahead()` (bytes, inodes still to come after the write, looked at now) when the caller knows it. So the
     ledger is read once a portion, not once a write, and each write is reserved before it is made. Refused is raised
-    as reserve_write raises it. A context manager: its end releases the portion held."""
+    as reserve_write raises it. `path`: the store the writes go into. A context manager: its end releases the portion
+    held."""
 
-    def __init__(self, ctx, gid, op, size):
-        self.ctx, self.gid, self.op, self.size = ctx, gid, op, size
+    def __init__(self, ctx, gid, op, size, path=None):
+        self.ctx, self.gid, self.op, self.size, self.path = ctx, gid, op, size, path
         self.held = None  # the reservation now held (an ExitStack)
         self.left = (0, 0)
 
@@ -539,7 +540,7 @@ class Portions:
             want_inodes = min(want_inodes, need_inodes + left_inodes)
         claim = (max(want_bytes, need_bytes), max(want_inodes, need_inodes))
         held = contextlib.ExitStack()
-        held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim))
+        held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim, self.path))
         self.held, self.left = held, (claim[0] - need_bytes, claim[1] - need_inodes)
 
     def close(self):
@@ -653,7 +654,7 @@ class Fill:
                     found = sourcestore.create(self.ctx)
                 if not isinstance(found, Path):
                     return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
-            self.path = found
+            self.path = self.portions.path = found
             pid = os.getpid()
             with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
                 self.begun = True  # from here on `end` removes what of it was made

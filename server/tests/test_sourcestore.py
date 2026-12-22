@@ -1494,7 +1494,7 @@ class FailureTest(StoreTest):
             ("a fill's file", lambda: None, checked(lambda: sourcestore.fill_open(ctx, self.name, "op1")), None),
             ("a receive whose bytes outlast the store", lambda: None,
              lambda: sourcestore.receive(ctx, self.name, "op1", sha(data), len(data), Leaving(data)), None),
-            ("a touch", lambda: None, checked(lambda: sourcestore.touch(ctx, [sha(data)])), "ENOENT"),
+            ("a touch", lambda: None, checked(lambda: sourcestore.touch(ctx, [sha(data)])), None),
             ("a write of the received bytes", lambda: None, failing_write, "EIO"),
         ]
         for label, arrange, call, cause in cases:

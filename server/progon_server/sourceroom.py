@@ -160,17 +160,22 @@ def entry_applies(ctx, grant):
 # ---- a write into the store ------------------------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def reserve_write(ctx, gid, op, need_bytes, need_inodes):
+def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
     """Reserve a write of `need_bytes` and `need_inodes` into the source store for operation `op` of grant `gid`,
     for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space of
     the store's own filesystem (which need not be the root's) must stay at the line there after the write
     (diskledger.line_strict, the root's reserve in it); short, one eviction of what no pin holds, then Refused
     `line` if still short. The record of the write (`source-writes/`, on that filesystem) holds its room for the
-    other writers and admissions until the block ends. `ledger.lock` is held through that one eviction."""
+    other writers and admissions until the block ends. `ledger.lock` is held through that one eviction. `path`: the
+    store the caller's pass writes into; a configured path that names another one now is
+    `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to."""
+    place = store_place(ctx)
+    if path is not None and place != Path(path):
+        raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
+                          {"path": str(path), "reason": "unavailable"})
     path = _ledger(ctx)
     if path is None:
         raise Refused(LEDGER)
-    place = store_place(ctx)
     fs = ctx.device(place)
     with _ledger_lock(ctx, path):
         try:

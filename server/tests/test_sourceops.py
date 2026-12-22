@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon_server import config, diskledger, repotree, runs, sourceops, sourceroom, sourcestore, store
+from progon_server.errors import ProgonError
 from tests import test_sourceroom
 from tests.support import MIB, ControlledStream, WriteBoundary, failing_open, live_process, make_tar
 from tests.test_runs import BIG, PUBLISHED, TREE, _FailOnce, published_tree
@@ -431,9 +432,9 @@ class AskAndPutTest(SourceOpsCase):
     def test_each_write_of_an_ask_and_a_put_reserves_what_it_makes(self):
         calls, real = [], sourceroom.reserve_write
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
             calls.append((need_bytes, need_inodes))
-            return real(ctx, gid, op, need_bytes, need_inodes)
+            return real(ctx, gid, op, need_bytes, need_inodes, *place)
         old, new = b"old\n", b"n" * 5000
         with mock.patch.object(sourceroom, "reserve_write", reserve):
             self.send([("old.txt", "file", old)])  # the store made by the first ask
@@ -1897,10 +1898,10 @@ class WriteRoomTest(SourceOpsCase):
         claims, seen = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
             if op == answer["op"] and (need_bytes, need_inodes) != sourceroom.directory_need():
                 claims.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
 
         def receive(*arguments, **keywords):
             seen.append(self.during()[0])
@@ -2297,6 +2298,96 @@ class StoreChangedMidPassTest(SourceOpsCase):
                 else:
                     self.assertFalse(self.obj(sha(order[1])).exists())
                 self.assertFalse(self.repo().exists())
+
+    def test_a_store_that_changes_while_a_content_is_received_gets_nothing_of_it(self):
+        data = b"one\n"
+        for label in ("mark removed", "replaced"):
+            with self.subTest(label):
+                self.setUp()
+                answer = self.asked([("one.txt", "file", data)])
+                real_receive = sourcestore.receive
+
+                def receive(ctx, name, op, digest, size, stream, *arguments, **keywords):
+                    class Changing:
+                        """The member's bytes; the store changes once they are read."""
+                        def read(_, count=-1):
+                            chunk = stream.read(count)
+                            if not chunk:
+                                self.changed(label)
+                            return chunk
+                    return real_receive(ctx, name, op, digest, size, Changing(), *arguments, **keywords)
+                with mock.patch.object(sourcestore, "receive", receive):
+                    code, document, _ = self.put(answer["op"], [data])
+                self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
+                if label == "replaced":
+                    self.assertEqual(os.listdir(self.site.source_store), [])
+                else:
+                    self.assertFalse(self.obj(sha(data)).exists())
+
+    def test_a_damaged_content_of_a_store_that_changed_while_it_was_read_is_not_moved(self):
+        data = b"content\n"
+        for label in ("mark removed", "replaced"):
+            with self.subTest(label):
+                self.setUp()
+                self.warm([("a.txt", "file", data)])
+                name = sourcestore.op_name(self.site.root, self.grant["grant_id"], "op1")
+                target = self.obj(sha(data))
+                target.chmod(0o600)
+                target.write_bytes(b"damaged\n")
+                with sourcestore.reader(self.ctx(self.site), name, sha(data), len(data)) as source:
+                    source.read(100)
+                    self.changed(label)
+                    with self.assertRaises(ProgonError) as caught:
+                        source.verify()
+                self.assertEqual(caught.exception.code, "source_store_unavailable")
+                if label == "replaced":
+                    self.assertEqual(os.listdir(self.site.source_store), [])
+                else:
+                    self.assertTrue(target.exists())
+
+    def test_a_use_is_not_noted_in_a_directory_that_took_the_stores_place(self):
+        self.warm([("a.txt", "file", b"a\n")])
+        ctx = self.ctx(self.site)
+        path = sourcestore.usable(ctx)
+        real_marked = sourcestore._marked
+
+        def marked(*arguments):
+            found = real_marked(*arguments)
+            self.changed("replaced")  # right after the check
+            return found
+        with mock.patch.object(sourcestore, "_marked", marked):
+            sourcestore.touch(ctx, [sha(b"a\n")], path)
+        self.assertEqual(os.listdir(self.site.source_store), [])
+
+    def test_a_configured_link_switched_to_another_store_midway_reserves_nothing_there(self):
+        # two stores behind one configured link, the second on another filesystem as the ledger names it
+        files = [b"one\n", b"two\n"]
+        first, second = (self.site.root.with_name(self.site.root.name + end) for end in ("-first", "-second"))
+        link = self.site.source_store
+        self.make_store(self.site)
+        os.rename(link, first)
+        shutil.copytree(first, second)
+        self.addCleanup(shutil.rmtree, first)
+        self.addCleanup(shutil.rmtree, second)
+        os.symlink(first, link)
+        answer = self.asked([("f%d.txt" % n, "file", data) for n, data in enumerate(files)])
+        real_receive, real_begin, charged = sourcestore.receive, diskledger.source_write_begin, []
+
+        def receive(*arguments, **keywords):
+            real_receive(*arguments, **keywords)
+            os.unlink(link)
+            os.symlink(second, link)
+
+        def begin(*arguments):
+            charged.append(os.path.realpath(link))
+            return real_begin(*arguments)
+        with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", 1), \
+                mock.patch.object(sourcestore, "receive", receive), \
+                mock.patch.object(diskledger, "source_write_begin", begin):
+            code, document, _ = self.put(answer["op"], files)
+        self.assertEqual((code, document["error"]["code"]), (12, "source_store_unavailable"), document)
+        self.assertEqual(set(charged), {str(first)})
+        self.assertFalse(sourcestore.object_path(first, sha(files[1])).exists())
 
     def test_a_build_refuses_a_store_that_changed_as_unavailable_not_as_a_missing_content(self):
         entries = [("a.txt", "file", b"a\n"), ("b.txt", "file", b"b\n")]

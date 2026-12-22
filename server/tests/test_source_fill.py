@@ -227,11 +227,11 @@ class PortionTest(FillCase):
         portions, seen = [], []
         real_reserve, real_open = sourceroom.reserve_write, sourcestore.fill_open
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
             if op.startswith("fill-") and (need_bytes, need_inodes) not in (
                     (sourceops.RECORD_BYTES + sourceroom.BLOCK, 2),):
                 portions.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
 
         def fill_open(*arguments):
             seen.append(self.leftovers()[2])
