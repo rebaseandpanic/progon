@@ -539,8 +539,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertIsInstance(path, Path)
         return path
 
-    def contents(self, site, gid, op, count, kind="ask", pid=None, pin=True):
-        """`count` contents of 1 MiB each received by operation `op` of grant `gid` (pinned by it with `pin`): their
+    def contents(self, site, gid, op, count, kind="ask", pid=None, pin=True, size=MIB):
+        """`count` contents of `size` bytes each received by operation `op` of grant `gid` (pinned by it with `pin`): their
         shas."""
         import hashlib
         import io
@@ -550,7 +550,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                                     store.grant_path(site.root, gid), pid, None if pid is None else self.LIVE_TICKS)
         shas = []
         for _ in range(count):
-            data = os.urandom(MIB)  # incompressible: its blocks are its size on any filesystem
+            data = os.urandom(size)  # incompressible: its blocks are its size on any filesystem
             digest = hashlib.sha256(data).hexdigest()
             sourcestore.incoming_begin(ctx, name, op)
             sourcestore.receive(ctx, name, op, digest, len(data), io.BytesIO(data))
@@ -685,6 +685,17 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         shas = self.contents(site, gid["grant_id"], "op1", count, kind="fill", pid=self.LIVE_PID, pin=False)
         site.ok(site.call("release", *site.cred(gid)))
         return shas
+
+    def test_a_part_of_a_mib_free_is_not_claimed_from_the_store(self):
+        site = self.make_site(5120 + 1.5)  # 1.5 MiB beyond the reserve
+        self.make_store(site)
+        filler = site.grant(key="filler", disk="1")
+        self.contents(site, filler["grant_id"], "op1", 1, kind="fill", pid=self.LIVE_PID, pin=False, size=768 * 1024)
+        site.ok(site.call("release", *site.cred(filler)))
+        self.assertEqual(self.room(site), 2)  # 1.5 and 0.75 MiB
+        code, document = site.acquire(disk="2")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (MIB // 2, 0)})
 
     def test_the_measure_under_the_lock_decides_the_code_the_resources_and_the_promise(self):
         from progon_server import admission

@@ -476,16 +476,16 @@ def _secure(ctx, gid, requested, sample, grants):
             source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
 
         def shortfall(evictable):
-            """(the nets, the free space less the live writes those nets do not cover, MiB and inodes short)."""
+            """(the nets, the free space less the live writes those nets do not cover, bytes and inodes short)."""
             net = admission.nets(evictable, held, source)
             here = dataclasses.replace(fresh, disk_free_mib=fresh.disk_free_mib - net.writes_left / MIB,
                                        inodes_free=fresh.inodes_free - net.writes_left_inodes)
-            return (net, here, admission.claim_mib(here, grants, reserve, now, floor, requested["disk_mib"]),
+            return (net, here, admission.claim_bytes(here, grants, reserve, requested["disk_mib"]),
                     max(0, admission.MIN_FREE_INODES - here.inodes_free))
         net, here, need, need_inodes = shortfall(0)
         # admitted on the free space measured after the cache went; its target is that measure's free space plus what
         # was short of it, so a writer that takes some meanwhile does not end the reclaim early
-        if need > 0 and _reclaim_cache(ctx, fs, info.f_bavail * info.f_frsize + need * MIB):
+        if need > 0 and _reclaim_cache(ctx, fs, info.f_bavail * info.f_frsize + need):
             info = ctx.statvfs(ctx.root)
             fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                         inodes_free=info.f_favail)
@@ -495,19 +495,19 @@ def _secure(ctx, gid, requested, sample, grants):
             if evictable > 0:
                 net, here, need, need_inodes = shortfall(evictable)
         if need > 0 or need_inodes > 0:
-            short = (["disk_mib"] if need * MIB > net.image + net.source else []) \
+            short = (["disk_mib"] if need > net.image + net.source else []) \
                 + (["inodes"] if need_inodes > net.source_inodes else [])
             if short:
                 raise admission.refusal(
                     admission.TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short), short,
                     admission.room(here, grants, reserve, now, floor, (net.image + net.source) / MIB),
                     admission.static_capacity(fresh, reserve), requested, grants)
-            image_part = min(need * MIB, net.image)
+            image_part = min(need, net.image)
             if image_part > 0:
                 diskledger.claim(path, ctx.root, gid, fs, image_part)
-            if need * MIB - image_part > 0 or need_inodes > 0:
+            if need - image_part > 0 or need_inodes > 0:
                 diskledger.ensure_directories(path)
-                diskledger.source_claim(path, ctx.root, gid, fs, need * MIB - image_part, need_inodes)
+                diskledger.source_claim(path, ctx.root, gid, fs, need - image_part, need_inodes)
         diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
 
 

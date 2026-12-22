@@ -298,7 +298,6 @@ def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
     writes into it its net does not cover."""
     cpu_debt = 0.0
     memory_debt = 0.0
-    disk_claim = 0.0
     for grant in grants:
         if grant["state"] in store.TERMINAL_STATES:
             continue
@@ -309,18 +308,25 @@ def room(sample, grants, reserve, now, cpu_floor, evictable_mib=0):
             memory_debt += max(0.0, grant["memory_mib"] - (usage["memory_mib"] if usage else 0.0))
         elif floored(grant, now, cpu_floor):
             cpu_debt += max(0.0, grant["cpu"] * cpu_floor - (usage["cpu"] if usage else 0.0))
-        disk_claim += max(0.0, grant["disk_mib"] - sample.workdir_mib.get(gid, 0.0))
     return {
         "cpu": round(sample.cpu_total - sample.cpu_busy - reserve.cpu - cpu_debt, 2),
         "memory_mib": math.floor(sample.memory_available_mib - reserve.memory_mib - memory_debt),
-        "disk_mib": math.floor(sample.disk_free_mib - reserve.disk_mib - disk_claim + evictable_mib),
+        "disk_mib": math.floor(_disk_mib(sample, grants, reserve) + evictable_mib),
     }
 
 
-def claim_mib(sample, grants, reserve, now, cpu_floor, disk_mib):
-    """How much of a disk budget of `disk_mib` the room without evictable space does not hold: what the grant's
-    admission counts on eviction for (0 when it fits without)."""
-    return max(0, disk_mib - room(sample, grants, reserve, now, cpu_floor)["disk_mib"])
+def _disk_mib(sample, grants, reserve):
+    """The disk room without evictable space, not rounded: what is free after the reserve and the unused part of the
+    live grants' budgets."""
+    unused = sum(max(0.0, grant["disk_mib"] - sample.workdir_mib.get(grant["grant_id"], 0.0))
+                 for grant in grants if grant["state"] not in store.TERMINAL_STATES)
+    return sample.disk_free_mib - reserve.disk_mib - unused
+
+
+def claim_bytes(sample, grants, reserve, disk_mib):
+    """How many bytes of a disk budget of `disk_mib` the room without evictable space does not hold: what the
+    grant's admission counts on eviction for (0 when it fits without)."""
+    return max(0, math.ceil((disk_mib - _disk_mib(sample, grants, reserve)) * MIB))
 
 
 RESOURCES = ("cpu", "memory_mib", "disk_mib")
