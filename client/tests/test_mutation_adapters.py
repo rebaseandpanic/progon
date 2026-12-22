@@ -646,7 +646,7 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         entries = [gm_entry(5, 7, first + "\n  " + call, "") for call in ("next()", "other()")]
         console = [gm_line(1, 2, "KILLED", "calc.go:5:7", first)]
         self.assertEqual(self.lost(self.collect(entries, console)), [])
-        mutation = self.collect(entries, console, given=entries)
+        mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
 
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
