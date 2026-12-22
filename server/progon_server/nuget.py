@@ -93,11 +93,23 @@ def _transfer(root, source, target):
 def _copy_package(cache_root, version, destination):
     stage = Path(tempfile.mkdtemp(prefix=".nuget-stage-", dir=cache_root))
     try:
+        stage.chmod(0o700)
         staged = stage / "package"
-        shutil.copytree(version, staged, symlinks=True)
+        _copy_private_tree(version, staged)
         os.replace(staged, destination)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def _copy_private_tree(source, destination):
+    store.make_private_dir(destination)
+    with os.scandir(source) as entries:
+        for entry in entries:
+            target = destination / entry.name
+            if entry.is_dir(follow_symlinks=False):
+                _copy_private_tree(entry.path, target)
+            else:
+                shutil.copy2(entry.path, target, follow_symlinks=False)
 
 
 def _safe_tree(directory):

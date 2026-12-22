@@ -233,7 +233,8 @@ docker network rm v6check
 answers `"network_ipv6": "on"`. The daemon's `daemon.json` is not changed for it.
 
 Runs with `nuget_cache = true` start with a copy of the shared NuGet cache `ROOT/cache/nuget`
-(packages whose `.nupkg` matches its `.nupkg.sha512`). Nothing a run restores goes back into it:
+(packages whose `.nupkg` matches its `.nupkg.sha512`). The seeded package directories in the
+grant's cache are private (mode 0700). Nothing a run restores goes back into the shared cache:
 the run writes those files itself, so a package from it could hand any content to later runs.
 The cache is filled by the operator only, as the server's SSH user, by a restore from feeds you
 trust, for example `NUGET_PACKAGES=/srv/progon/cache/nuget dotnet restore` in a project whose

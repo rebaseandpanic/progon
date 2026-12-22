@@ -433,6 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: NuGet seeding makes private package directories instead of inheriting their permissions from the shared cache. (progon-358)
 - Fixed: newly made private state and staging directories retain owner access even when the server's umask masks owner permission bits. (progon-357)
 
 ### 0.19.0 - 2026-12-22

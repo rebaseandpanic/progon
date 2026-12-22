@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,6 +51,21 @@ class NugetTest(unittest.TestCase):
         directory = write_package(nuget.shared_cache(self.root), "leaky.pkg", "1.0.0")
         (directory / "nuget.config").write_text("<configuration/>")
         self.assertEqual(nuget.prepare(self.root, self.workdir), 0)
+
+    def test_seeded_directories_are_private_and_shared_directory_modes_are_preserved(self):
+        source = write_package(nuget.shared_cache(self.root), "good.pkg", "2.0.0")
+        nested = source / "lib"
+        nested.mkdir()
+        (nested / "package.dll").write_bytes(b"package")
+        source.chmod(0o775)
+        nested.chmod(0o750)
+        self.assertEqual(nuget.prepare(self.root, self.workdir), 1)
+        seeded = nuget.private_cache(self.workdir) / "good.pkg" / "2.0.0"
+        self.assertEqual((seeded / "lib" / "package.dll").read_bytes(), b"package")
+        self.assertEqual(stat.S_IMODE(seeded.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((seeded / "lib").stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(source.stat().st_mode), 0o775)
+        self.assertEqual(stat.S_IMODE(nested.stat().st_mode), 0o750)
 
 
 class NugetRunTest(unittest.TestCase):
