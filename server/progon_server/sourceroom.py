@@ -92,8 +92,8 @@ def _ledger(ctx):
     return path if path is not None and path.is_dir() else None
 
 
-def _ledger_lock(ctx, path):
-    return imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep)
+def _ledger_lock(ctx, path, stop=imagestore.never):
+    return imagestore.hold(path / "ledger.lock", shared=False, stop=stop, sleep=ctx.sleep)
 
 
 def sweep_writes(ctx):
@@ -225,29 +225,30 @@ def pin_promised(ctx, gid, name, op, shas):
 
 # ---- making room for a grant -----------------------------------------------------------------------------------------
 
-def _settle(ctx, gid, fs, pool, freed_bytes, freed_inodes=0):
-    """The grant's claim of `pool` there is smaller by what was freed, as measured."""
+def _settle(ctx, gid, fs, pool, freed_bytes, freed_inodes=0, stop=imagestore.never):
+    """The grant's claim of `pool` there is smaller by what was freed, as measured; a wait for the ledger that `stop`
+    ends leaves it as it was, more than it need be."""
     path = _ledger(ctx)
     if path is None or (freed_bytes <= 0 and freed_inodes <= 0):
         return
-    with _ledger_lock(ctx, path):
+    with _ledger_lock(ctx, path, stop):
         diskledger.settle(path, gid, fs, freed_bytes, pool=pool, freed_inodes=freed_inodes)
 
 
-def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None):
+def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None, stop=imagestore.never):
     """One eviction of the source store on `fs` for the grant, measured at `path` (the root by default); its claim
-    settled by what it freed. Whether it removed any."""
+    settled by what it freed. Whether it removed any. `stop` ends its waits (imagestore.Stopped) and the eviction."""
     if not store_on(ctx, fs):
         return False
     before = measure(ctx, path)
     try:
-        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes))
+        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes), stop=stop)
     except ProgonError:
         return False  # the store cannot be used now: nothing of it is evicted
     if not evicted.files:
         return False
     after = measure(ctx, path)
-    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1])
+    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1], stop=stop)
     return True
 
 
@@ -310,37 +311,43 @@ def ensure(ctx, grant):
     return free_up(ctx, gid, fs, target_bytes, target_inodes, grant.get("project"))
 
 
-def free_for_image_step(ctx, gid):
+def free_for_image_step(ctx, gid, stop=imagestore.never):
     """The source store's part of an image step's room (imagedisk.Room `source`): called as (fs, path,
     required_bytes, evicting) when the filesystem `fs` of `path` has less than `required_bytes` free, it evicts the
     source store's contents no pin holds there, under `evicting()`, until they are free or nothing is left, the
     grant's source claim settled by what each eviction freed as measured. Not under `ledger.lock` nor the image
-    store's `evict.lock`."""
+    store's `evict.lock`. A reason `stop()` gives ends it with imagestore.Stopped, a wait for a lock too."""
     def free(fs, path, required_bytes, evicting):
         if store_on(ctx, fs):
-            _evict_source_to(ctx, gid, fs, path, required_bytes, evicting)
+            _evict_source_to(ctx, gid, fs, path, required_bytes, evicting, stop=stop)
     return free
 
 
-def _evict_source_to(ctx, gid, fs, path, target_bytes, evicting):
+def _evict_source_to(ctx, gid, fs, path, target_bytes, evicting, stop=imagestore.never):
     """Evict the source store on `fs` for the grant until `target_bytes` are free at `path` or nothing is left; the
-    mode `evicting()` held only while something is to be evicted."""
+    mode `evicting()` held only while something is to be evicted. imagestore.Stopped once `stop()` gives a reason while
+    it is short, so nothing else is evicted for a step that ended."""
     if measure(ctx, path)[0] >= target_bytes:
         return
     with evicting():
-        while True:
+        going = True
+        while going:
             have = measure(ctx, path)[0]
-            if have >= target_bytes or not _evict_source(ctx, gid, fs, target_bytes - have, 0, path):
+            if have >= target_bytes:
                 return
+            going = _evict_source(ctx, gid, fs, target_bytes - have, 0, path, stop=stop)
+            reason = stop()
+            if reason:
+                raise imagestore.Stopped(reason)
 
 
-def promise_for_image_step(ctx, gid):
+def promise_for_image_step(ctx, gid, stop=imagestore.never):
     """What the grant was promised from the source store, made free before an image step that names no size of its
     own and then writes under the watch, which never evicts (imagedisk.Room `promise`): called as (fs, path,
     line_bytes, evicting), when the grant has a live claim of bytes on the source store on `fs` and the store is there, its
     contents no pin holds are evicted until the line plus the unused part of the grant's own budget there is free on
     the filesystem of `path`, or nothing is left, under `evicting()`; the claim settled by what each eviction freed as
-    measured, as `ensure` does for `upload`. Not under `ledger.lock` nor the image store's `evict.lock`."""
+    measured, as `ensure` does for `upload`; `stop` as in `free_for_image_step`. Not under `ledger.lock` nor the image store's `evict.lock`."""
     def realize(fs, path, line_bytes, evicting):
         ledger = _ledger(ctx)
         if ledger is None or not store_on(ctx, fs):
@@ -351,7 +358,7 @@ def promise_for_image_step(ctx, gid):
         unused = sum(max(0, (document.get("budget_bytes") or 0) - (document.get("used_bytes") or 0))
                      for document in diskledger.reserves(ledger)
                      if document["grant_id"] == gid and document["fs"] == fs)
-        _evict_source_to(ctx, gid, fs, path, line_bytes + unused, evicting)
+        _evict_source_to(ctx, gid, fs, path, line_bytes + unused, evicting, stop=stop)
     return realize
 
 

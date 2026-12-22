@@ -996,15 +996,18 @@ def estimate(ctx, fs):
         return NOTHING
 
 
-def evict_lru(ctx, bytes_wanted, inodes_wanted):
+def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never):
     """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
     (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
-    added to `evicted.json`."""
+    added to `evicted.json`. `stop()` is asked while the lock is waited for, where a reason ends the wait with
+    imagestore.Stopped, and before each content, where it ends the eviction."""
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path) or (bytes_wanted <= 0 and inodes_wanted <= 0):
         return Evicted(0, 0)
     path = found
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
+        if stop():
+            return Evicted(0, 0)
         _drop_dead_pins(ctx, path)
         candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
         chosen, freed_bytes = [], 0
@@ -1019,19 +1022,23 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted):
         # aside instead of `busy` (a change that dies meanwhile leaves none, and the next reader counts it again),
         # and written again, with the count of what was removed, once the contents are gone.
         value = _forget_estimate(ctx, path)
+        freed_bytes = removed = 0
         for sha, info in chosen:
+            if stop():
+                break
             os.unlink(object_path(path, sha))
+            freed_bytes, removed = freed_bytes + _size(info), removed + 1
         with _room_allowing():
             if value is not None:
                 _write_estimate(ctx, path, Estimate(max(0, value.bytes - freed_bytes),
-                                                    max(0, value.inodes - len(chosen))), durable=True)
+                                                    max(0, value.inodes - removed)), durable=True)
             else:
                 _recount(ctx, path)
             evicted = imagestore.read_json(path / "evicted.json")
-            files = _count(evicted, "files") + len(chosen)
+            files = _count(evicted, "files") + removed
             total = _count(evicted, "bytes") + freed_bytes
             _write_quick(path / "evicted.json", {"files": files, "bytes": total})
-    return Evicted(freed_bytes, len(chosen))
+    return Evicted(freed_bytes, removed)
 
 
 def gc(ctx, keep_seconds, max_bytes):
@@ -1391,16 +1398,17 @@ def _held_paths():
 
 
 @contextlib.contextmanager
-def _locked(ctx, path, timeout=None, recover=True):
+def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never):
     """Hold `lock` of the store (again, when this thread holds it already). A `busy` left by a holder that died is
     counted first (`recover`; else the holder calls _recover_busy itself, gc after it read the layout).
-    `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes."""
+    `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes. A
+    reason `stop()` gives before a wait ends it (imagestore.Stopped)."""
     key = str(path)
     held = _held_paths()
     if key in held:
         yield
         return
-    fd = _acquire(ctx, path, timeout)
+    fd = _acquire(ctx, path, timeout, stop)
     held.add(key)
     try:
         if recover:
@@ -1424,7 +1432,7 @@ def _recover_busy(ctx, path):
             os.unlink(path / "busy")
 
 
-def _acquire(ctx, path, timeout):
+def _acquire(ctx, path, timeout, stop=imagestore.never):
     """The descriptor that holds `lock` of the store at `path`: its file made only in a directory checked to be a
     store, whose mark is read again once the lock is held, so no change goes into a store that lost its mark, or
     into another directory at its path, while the caller read its input or waited here."""
@@ -1440,6 +1448,9 @@ def _acquire(ctx, path, timeout):
                     elapsed = ctx.monotonic() - start
                     if timeout is not None and elapsed >= timeout:
                         raise _Timeout()
+                    reason = stop()
+                    if reason:
+                        raise imagestore.Stopped(reason)
                     ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
                 on_disk = _lstat(path / "lock")
                 if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:

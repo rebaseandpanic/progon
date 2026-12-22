@@ -217,9 +217,9 @@ class RoomCacheTest(unittest.TestCase):
         ctx = SimpleNamespace(root=Path("/nonexistent-root"), docker="docker", statvfs=lambda path: None,
                               device=lambda path: 7, sleep=lambda seconds: None, monotonic=lambda: 0.0,
                               now=lambda: 0.0, config=SimpleNamespace(reserve=SimpleNamespace(disk_mib=0)))
-        with mock.patch("progon_server.sourceroom.free_for_image_step", lambda ctx, gid: None), \
+        with mock.patch("progon_server.sourceroom.free_for_image_step", lambda *args: None), \
                 mock.patch("progon_server.sourceroom.lives", lambda ctx: None), \
-                mock.patch("progon_server.sourceroom.promise_for_image_step", lambda ctx, gid: None), \
+                mock.patch("progon_server.sourceroom.promise_for_image_step", lambda *args: None), \
                 mock.patch.object(preparation, "reclaim_build_cache",
                                   lambda *args, locked=False, **kwargs: asked.append(locked)):
             room = imagestage._room(ctx, None, "a" * 32, "demo", lambda: None)

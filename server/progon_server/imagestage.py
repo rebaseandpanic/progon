@@ -452,7 +452,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     preparation flock is free right now), then the source store's contents no pin holds there, before the image
     store's data; a step that writes below its line gets the build cache there back before it is stopped."""
     from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
-    source = sourceroom.free_for_image_step(ctx, gid)
+    source = sourceroom.free_for_image_step(ctx, gid, stop)
 
     def cache(fs, path, required_bytes, evicting):  # under the flock a materialization holds, or taking it now
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
@@ -465,7 +465,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
-                          promise=sourceroom.promise_for_image_step(ctx, gid),
+                          promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
                           cache=cache)
     return room

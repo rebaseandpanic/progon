@@ -5,6 +5,7 @@ root with the store turned off."""
 
 import contextlib
 import errno
+import fcntl
 import hashlib
 import io
 import json
@@ -522,8 +523,8 @@ class UploadEntryTest(SourceRoomCase):
                          {self.other["grant_id"]: (0, 3), gid: (2 * MIB, 0)})
         real = sourcestore.evict_lru
 
-        def less(ctx, *arguments):  # half of each content's blocks stay taken after its removal
-            evicted = real(ctx, *arguments)
+        def less(ctx, *arguments, **keywords):  # half of each content's blocks stay taken after its removal
+            evicted = real(ctx, *arguments, **keywords)
             self.site.filesystem.added_bytes -= (MIB // 2) * evicted.files
             return evicted
         with mock.patch.object(sourcestore, "evict_lru", less):
@@ -805,8 +806,8 @@ class ImageStepSourceTest(SourceRoomCase):
                 mock.patch.object(sourceroom, "_settle") as settle:
             self.assertTrue(sourceroom._evict_source(ctx, "g", 7, 0, 0, "/at"))
         self.assertEqual(log, [("on", 7), ("measure", "/at"), ("measure", "/at")])
-        evict.assert_called_once_with(ctx, 0, 0)
-        settle.assert_called_once_with(ctx, "g", 7, diskledger.SOURCE_CLAIMS, 200, 3)
+        self.assertEqual([call.args for call in evict.call_args_list], [(ctx, 0, 0)])
+        self.assertEqual([call.args for call in settle.call_args_list], [(ctx, "g", 7, diskledger.SOURCE_CLAIMS, 200, 3)])
         cases = [("not on the filesystem", False, None), ("unusable", True, ProgonError("source_store_unavailable", "x")),
                  ("nothing evicted", True, sourcestore.Evicted(0, 0))]
         for label, there, evicted in cases:
@@ -857,7 +858,7 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertEqual(path, "/at")
                 return (next(measures), 0)
 
-            def evict_source(*arguments):
+            def evict_source(*arguments, **_):
                 asked.append(arguments)
                 return evicted.pop(0)
             held.clear()
@@ -901,7 +902,7 @@ class ImageStepSourceTest(SourceRoomCase):
         free = sourceroom.free_for_image_step(ctx, "g" * 32)
         evicting = contextlib.nullcontext
         calls = []
-        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments: calls.append(arguments)):
+        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments, **_: calls.append(arguments)):
             free(fs + 1, "/elsewhere", 5 * MIB, evicting)  # not the store's filesystem
             self.assertEqual(calls, [])
             free(fs, "/step/path", 5 * MIB, evicting)
@@ -1056,7 +1057,7 @@ class ImageStepSourceTest(SourceRoomCase):
             diskledger.source_claim(site.image_store, site.root, gid, fs + 1, 3 * MIB, 0)
             yield "its claim on another filesystem", fs
             yield "a filesystem without the store", fs + 1
-        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments: calls.append(arguments)):
+        with mock.patch.object(sourceroom, "_evict_source_to", lambda *arguments, **_: calls.append(arguments)):
             for label, where in steps():
                 with self.subTest(label):
                     realize(where, site.root, line, evicting)
@@ -1101,6 +1102,51 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertEqual(room.evicted["count"], 0)  # nothing of the image store's data was needed
                 self.assertEqual(room.evicted["freed_bytes"], 0)  # the stage counts the image store's data only
                 self.assertEqual(modes, ["evicting"])  # the store's eviction is shown as the stage's mode
+
+    def test_a_stopped_step_ends_its_wait_for_a_held_lock_and_evicts_nothing_more(self):
+        for name in ("the source store's lock", "ledger.lock", "no lock"):
+            with self.subTest(name):
+                site = self.make_site()
+                bound = self.bind(site)
+                path = self.make_store(site)
+                contents = self.contents(site, 4)
+                gid = site.grant(key="image", disk="3")["grant_id"]
+                diskledger.source_claim(site.image_store, site.root, gid, os.stat(site.root).st_dev, 3 * MIB, 0)
+                self.leave(site, FLOOR)
+                begun, asked = site.clock(), []
+
+                def stop():
+                    """The step is cancelled 0.3 s after it began to wait, or, without a lock to wait for, once its
+                    first content is gone."""
+                    asked.append(True)
+                    late = len(self.present(path, contents)) < 4 if name == "no lock" else site.clock() - begun > 0.3
+                    return "cancelled" if late else None
+                holder = None
+                if name != "no lock":
+                    lock = path / "lock" if name.startswith("the source") else site.image_store / "ledger.lock"
+                    holder = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+                    fcntl.flock(holder, fcntl.LOCK_EX)
+
+                def let_go(now):  # a wait that does not listen ends all the same
+                    nonlocal holder
+                    if holder is not None and now - begun > 5:
+                        os.close(holder)
+                        holder = None
+                site.on_sleep = let_go
+                room = imagestage._room(self.ctx(site), bound, gid, "demo", stop)
+                try:
+                    with self.assertRaises(imagestore.Stopped) as caught:
+                        room.require("context", site.root, 3 * MIB)
+                finally:
+                    site.on_sleep = None
+                    if holder is not None:
+                        os.close(holder)
+                self.assertEqual(caught.exception.reason, "cancelled")
+                self.assertLess(site.clock() - begun, 1.5)
+                self.assertTrue(asked)
+                left = {"the source store's lock": 4, "ledger.lock": 1, "no lock": 3}[name]
+                self.assertEqual(len(self.present(path, contents)), left)
+                self.assertEqual(sourcestore.estimate(self.ctx(site), os.stat(path).st_dev).inodes, left)
 
     @staticmethod
     def bind(site):
