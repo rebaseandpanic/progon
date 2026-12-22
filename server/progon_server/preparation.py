@@ -1604,6 +1604,8 @@ def _record_cache(root, grant, native, tag, tap, started):
         hits = [step for step in made if buildcache.short_id(step[0]) in tap.cached]
         made = [step for step in made if buildcache.short_id(step[0]) not in tap.cached]
         reused.extend(step[0] for step in hits)
+        if tap.truncated:
+            made = []  # which of them were cache hits, maybe on another root's steps, is not known
         buildcache.record(root, made, reused, native.now(), _docker_device(native))
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
         pass

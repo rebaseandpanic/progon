@@ -227,6 +227,14 @@ class BuildRecordTest(unittest.TestCase):
         (job,) = preparation.grant_jobs(self.root, GID)
         self.assertEqual(job["grant_steps_complete"], False)
 
+    def test_a_cache_hit_past_the_steps_the_record_reads_is_not_taken_for_a_step_made(self):
+        self.step("2", image_id("0"), self.started + 1)  # another root's build made it meanwhile
+        self.native.build_parent = image_id("2")
+        self.native.build_output = [shown("0"), HIT, shown("2"), stage_end("2")]
+        with mock.patch.object(buildcache, "MAX_REPORTED", 1):
+            self.build()
+        self.assertEqual(buildcache.read(self.root), {})
+
     def test_a_later_build_that_reuses_a_step_marks_it_used_and_leaves_the_others(self):
         self.step("2", image_id("0"), self.started - 50)
         self.step("3", image_id("2"), self.started - 40)
