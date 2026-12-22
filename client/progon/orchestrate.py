@@ -1248,12 +1248,19 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
     the report. Past it, they are lost as before: `results_no_space`.
     """
     waited, lost = None, None  # when the first attempt found the disk full, and what it lost
+    until = outcome.get("lease_end")
+    last = None  # the time reserved for the last transfer starts here
     while True:
         need = None
-        until = outcome.get("lease_end")
         # a fetch after a wait stops at a cancel and at the lease's end; the first is as it always was
-        retry = {} if waited is None or until is None else {
-            "interrupt": interrupted, "timeout": max(1, int(until - clock.monotonic()))}
+        retry = {}
+        if waited is not None:
+            left = until - clock.monotonic()
+            if left <= 0 or interrupted():
+                outcome["results_no_space"] = lost
+                outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
+                return
+            retry = {"interrupt": interrupted, "timeout": left}
         try:
             with tempfile.TemporaryFile(dir=run_dir) as tar:  # on the cache's disk, which ensure_room asked room of
                 try:
@@ -1273,40 +1280,39 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
             outcome["results_no_space"] = lost
             outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
             return
-        except server.ServerError as exc:
-            if waited is not None:  # a fetch after a wait that failed otherwise: the wait is still the story
-                outcome["results_no_space"] = lost
-                outcome["error"] = outcome["error"] or _error("collection", "%s; then the fetch failed: %s" % (
-                    _gave_up(lost, waited, clock), _server_error("collection", exc)["reason"]))
-                return
-            outcome["error"] = outcome["error"] or _server_error("collection", exc)
-            return
-        except archive.ArchiveError as exc:
-            outcome["error"] = outcome["error"] or _error("collection", "results: %s" % exc)
+        except (server.ServerError, archive.ArchiveError) as exc:
+            if waited is not None:
+                # The disk warning must survive without taking space from the terminal stage's reason.
+                outcome["results_no_space"] = _gave_up(lost, waited, clock)
+            error = (_server_error("collection", exc) if isinstance(exc, server.ServerError)
+                     else _error("collection", "results: %s" % exc))
+            outcome["error"] = outcome["error"] or error
             return
         except OSError as exc:
             if not retention.no_space(exc):
                 raise
             lost = "results: %s" % retention.no_space_text(run_dir)
             floor = _free(run_dir)
-            if until is None or interrupted() or clock.monotonic() >= until - RESULTS_LAST_FETCH:
+            now = clock.monotonic()
+            if until is None or interrupted() or now >= until or (last is not None and now >= last):
                 outcome["results_no_space"] = lost
                 outcome["error"] = outcome["error"] or _error(
                     "collection", lost if waited is None else _gave_up(lost, waited, clock))
                 return
             if waited is None:
-                waited = clock.monotonic()
-            text = _room_text(run_dir, plan, floor, need, until, clock)
+                waited = now
+                last = until - min(RESULTS_LAST_FETCH, (until - now) / 2)
+            text = _room_text(run_dir, plan, floor, need, last, clock)
             emit("results: no room on the client's disk; they stay on the VM, %s; free space, or remove older runs "
                  "with %s" % (text, retention.CLEAN_ADVICE))
-            if not _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
+            if not _await_room(run_dir, plan, floor, need, last, interrupted, printer, started, clock, writes):
                 outcome["results_no_space"] = lost
                 outcome["error"] = outcome["error"] or _error("collection", _gave_up(lost, waited, clock))
                 return
 
 
 def _gave_up(lost, waited, clock):
-    return "%s; waited %s for room until the grant's lease or a cancel" % (
+    return "%s; waited %s for room before giving up" % (
         lost, elapsed_text(int(clock.monotonic() - waited)))
 
 
@@ -1334,25 +1340,24 @@ def _room_text(run_dir, plan, free, need, until, clock):
                time.strftime("%H:%M", time.gmtime(time.time() + left)), plan["run_id"]))
 
 
-def _await_room(run_dir, plan, floor, need, until, interrupted, printer, started, clock, writes):
+def _await_room(run_dir, plan, floor, need, last, interrupted, printer, started, clock, writes):
     """Wait until the results are worth fetching again: the free space on the run's disk has grown by
     RESULTS_ROOM_GROWTH past `floor` (what was free when the last attempt failed; unknown: at the next look), or
     RESULTS_ROOM_RETRY has passed (room freed before `floor` was taken, or a little room that is enough), or the
-    lease's end (`until`) is RESULTS_LAST_FETCH away: one last fetch, with that long to fetch. False on a cancel."""
+    room deadline `last` has arrived: one last fetch with the rest of the lease. False on a cancel."""
     since = clock.monotonic()
-    last = until - RESULTS_LAST_FETCH
     while True:
         if interrupted():
             return False
         if clock.monotonic() >= last:
             return True  # the last fetch before the lease ends; its failure gives them up
         free = _free(run_dir)
-        text = _room_text(run_dir, plan, free, need, until, clock)
+        text = _room_text(run_dir, plan, free, need, last, clock)
         printer.activity = text
         _waiting_state(run_dir, text, writes)
         printer.heartbeat(int(clock.monotonic() - started))
         try:
-            server.pause(max(1, min(RESULTS_ROOM_PAUSE, int(last - clock.monotonic()))), interrupted, clock)
+            server.pause(min(RESULTS_ROOM_PAUSE, last - clock.monotonic()), interrupted, clock)
         except server.Interrupted:
             return False
         free = _free(run_dir)

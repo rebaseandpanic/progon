@@ -4360,6 +4360,24 @@ class ClientDiskFullTest(RunFlowCase):
         [said] = [line for line in self.lines if line.startswith("results: collected after ")]
         self.assertRegex(said, r"^results: collected after 5m 0\ds waiting for room on the client's disk$")
 
+    def test_a_short_lease_still_allows_a_fetch_after_room_returns(self):
+        replies = self.replies()
+        replies["start"] = ok(container_id="c-1", started_at="2026-12-16T10:00:00Z",
+                              lease_deadline="2026-12-16T10:03:00Z")
+        fake = FakeServer(self.clock, replies)
+        unpack = archive.unpack
+
+        def sometimes_full(tar, dest):
+            if fake.commands().count("results") == 1:
+                raise NO_SPACE
+            return unpack(tar, dest)
+
+        with mock.patch.object(archive, "unpack", side_effect=sometimes_full), \
+                mock.patch.object(retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024]):
+            code, report = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, timeout_seconds=120)))
+        self.assertEqual(code, EXIT_GREEN, report["stages"])
+        self.assertEqual(fake.commands().count("results"), 2)
+
     def test_a_cancel_during_a_fetch_after_a_wait_gives_the_results_up(self):
         fake = FakeServer(self.clock, self.replies())
         real_run = fake.run
@@ -4407,7 +4425,7 @@ class ClientDiskFullTest(RunFlowCase):
         until = 660 - orchestrate.LEASE_MARGIN_SECONDS
         times = [when - started for when, _ in fetched]
         self.assertGreaterEqual(len(times), 3, times)
-        for earlier, later in zip(times[1:], times[2:-1]):
+        for earlier, later in zip(times[:-2], times[1:-1]):
             self.assertAlmostEqual(later - earlier, orchestrate.RESULTS_ROOM_RETRY, delta=orchestrate.RESULTS_ROOM_PAUSE)
         last = until - orchestrate.RESULTS_LAST_FETCH
         self.assertGreaterEqual(times[-1], last - 1, times)
@@ -4422,6 +4440,10 @@ class ClientDiskFullTest(RunFlowCase):
         self.assertLessEqual(released[0] - started, until)
 
     def test_a_fetch_after_a_wait_that_fails_otherwise_still_says_the_wait(self):
+        old_path = self.run_dir
+        self.run_dir = old_path.parent / ("long-directory-" * 12) / old_path.name
+        self.run_dir.parent.mkdir()
+        old_path.rename(self.run_dir)
         fake = FakeServer(self.clock, self.replies())
         real_run = fake.run
         calls = []
@@ -4439,8 +4461,28 @@ class ClientDiskFullTest(RunFlowCase):
         self.assertNotEqual(code, EXIT_GREEN)
         failed = self.failed(report)
         self.assertEqual(failed["name"], "collection")
-        self.assertRegex(failed["reason"], r"^results: no space left on the disk of .*; waited .*; then the fetch "
-                                           r"failed: ")
+        self.assertIn("the results call timed out", failed["reason"])
+        self.assertTrue(any("no space left" in w and "waited" in w for w in report["meta"]["warnings"]))
+
+    def test_an_invalid_archive_after_a_wait_keeps_both_diagnostics(self):
+        replies = self.replies()
+        replies["results"] = [replies["results"], (0, b"not a gzip archive", b"")]
+        fake = FakeServer(self.clock, replies)
+        unpack = archive.unpack
+
+        def sometimes_full(tar, dest):
+            if fake.commands().count("results") == 1:
+                raise NO_SPACE
+            return unpack(tar, dest)
+
+        with mock.patch.object(archive, "unpack", side_effect=sometimes_full), \
+                mock.patch.object(retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024]):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        failed = self.failed(report)
+        self.assertEqual(failed["name"], "collection")
+        self.assertIn("not a gzip file", failed["reason"].lower())
+        self.assertTrue(any("no space left" in w and "waited" in w for w in report["meta"]["warnings"]))
 
     def test_a_cancel_while_the_results_wait_for_room_ends_the_wait(self):
         fake = FakeServer(self.clock, self.replies())
