@@ -20,10 +20,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import buildkit, config, imagecontext, imagedisk, imageexternal, imageoci, imagestage, imagestore
-from progon_server import preparation, store
+from progon_server import buildcache, buildkit, config, imagecontext, imagedisk, imageexternal, imageoci, imagestage
+from progon_server import imagestore, preparation, store
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import FOUND, UNAVAILABLE, Answer
 from tests.support import Site
@@ -228,6 +229,69 @@ class RoomCacheTest(unittest.TestCase):
                 room.cache(7, "/x", 1, contextlib.nullcontext)
             room.cache(7, "/x", 1, contextlib.nullcontext)
         self.assertEqual(asked, [False, True, False])
+
+
+class RoomReclaimTest(Case):
+    """A step's real room over a real ledger, short of disk while the root's build cache holds steps."""
+
+    STEP = 1024 ** 2  # what each step of the cache frees
+
+    def setUp(self):
+        super().setUp()
+        docker = self.site.docker
+        docker.info["DockerRootDir"] = str(self.site.root)
+        self.steps = ["sha256:" + char * 64 for char in "678"]
+        for step in self.steps:
+            docker.images[step] = {"Id": step, "Config": {}}
+        buildcache.write(self.site.root, {step: {"parent": None, "created_at": 1.0, "used_at": float(n), "bytes": 1,
+                                                 "fs": None} for n, step in enumerate(self.steps)})
+        self.ctx = self.site.context(self.site.root, config.load(self.site.root))
+        self.line = self.ctx.config.reserve.disk_mib * 1024 ** 2
+        self.free = self.line - self.STEP - self.STEP // 2  # two steps bring it back
+        self.ctx.statvfs = lambda path: SimpleNamespace(f_bavail=self.free, f_frsize=1, f_favail=10 ** 6)
+        remove, self.on_remove = docker.remove_image, lambda: None
+
+        def removing(image_id):
+            self.on_remove()
+            done = remove(image_id)
+            self.free += self.STEP
+            return done
+
+        docker.remove_image = removing
+        self.cancelled = None
+        bound = imagestore.bind(self.ctx.config, docker)
+        self.room = imagestage._room(self.ctx, bound, "a" * 32, "demo", lambda: None)
+        self.watched = self.room.watch(lambda: self.cancelled, [("docker", self.site.root)])
+
+    def left(self):
+        return sorted(buildcache.read(self.site.root))
+
+    def test_a_materialization_short_of_disk_goes_on_once_its_watch_gave_steps_back_under_its_flock(self):
+        with preparation.preparation_lock(self.site.root, None, 0), self.room.holding_preparation():
+            self.assertIsNone(self.watched())
+        self.assertEqual(self.left(), self.steps[2:])
+
+    def test_a_cancel_while_the_watch_gives_the_cache_back_ends_that_and_is_the_answer(self):
+        self.on_remove = lambda: setattr(self, "cancelled", "cancelled")
+        with preparation.preparation_lock(self.site.root, None, 0), self.room.holding_preparation():
+            self.assertEqual(self.watched(), "cancelled")
+        self.assertEqual(self.left(), self.steps[1:])
+
+    def test_a_cancel_ends_the_wait_for_the_flock(self):
+        self.cancelled = None
+        asked = []
+
+        def stop():
+            asked.append(1)
+            return "cancelled" if len(asked) > 3 else None
+
+        watched = self.room.watch(stop, [("docker", self.site.root)])
+        with preparation.preparation_lock(self.site.root, None, 0), \
+                mock.patch.object(preparation, "RECLAIM_WAIT_SECONDS", 30):
+            began = time.monotonic()
+            self.assertEqual(watched(), "cancelled")
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual(self.left(), self.steps)
 
 
 CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\nRUN make\n"}

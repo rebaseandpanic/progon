@@ -277,8 +277,8 @@ class Room:
     (sourceroom.promise_for_image_step). `lives(pid, start_ticks)` says whether the writer of a write into the source
     store, which the line counts, still lives. `refused(code, details)`, when given, is called with every refusal
     `require` raises and every failure `disk_full` gives (diskrefusal.note). `cache(fs, path, required_bytes,
-    evicting)`, when given, is what the watch may give back while a step writes: the root's build cache there
-    (preparation.reclaim_build_cache), the one pool the watch frees."""
+    evicting, stop)`, when given, is what the watch may give back while a step writes: the root's build cache there
+    (preparation.reclaim_build_cache), the one pool the watch frees, until `stop()` gives a reason."""
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
@@ -361,8 +361,12 @@ class Room:
         """`stop` with a watch on the filesystems of `places` [(fs name, path)]: every WATCH_SECONDS (the first call
         measures), DISK_FULL when one of them is below the line once the root's build cache there went (`cache`),
         its numbers kept in `shortage`. A step is given it only once `require` checked those filesystems: the watch
-        evicts nothing of the image store or the source store, so it is no preflight."""
+        evicts nothing of the image store or the source store, so it is no preflight. A reason `stop` gives while the
+        cache goes ends that and is the answer, whatever is free then."""
         measured = []
+
+        def cancelled():
+            return stop() or self.stop()
 
         def watched():
             reason = stop()
@@ -375,7 +379,10 @@ class Room:
             for fs_name, path in places:
                 have, line = available(self.statvfs, path), self.line(path)
                 if have < line and self.cache is not None and not self.stop():
-                    self.cache(self.device(path), path, line, self.evicting)
+                    self.cache(self.device(path), path, line, self.evicting, cancelled)
+                    reason = cancelled()
+                    if reason:
+                        return reason
                     have = available(self.statvfs, path)
                 if have < line:
                     self.shortage = {"fs": fs_name, "available_bytes": have, "required_bytes": line}

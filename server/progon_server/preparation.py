@@ -315,8 +315,9 @@ def _publish(root, grant, job):
 
 
 @contextlib.contextmanager
-def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS):
-    """Hold the VM-wide preparation flock. Waits a bounded time; re-checks the grant (if any) while waiting."""
+def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None):
+    """Hold the VM-wide preparation flock. Waits a bounded time, no longer than until `stop()` gives a reason;
+    re-checks the grant (if any) while waiting."""
     store.make_private_dirs(_state_dir(root))
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
@@ -328,7 +329,7 @@ def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS):
                 break
             except BlockingIOError:
                 now = time.monotonic()
-                if now >= deadline:
+                if now >= deadline or stop():
                     raise PreparationError("preparation_busy", "Another image preparation holds the VM lock; retry later",
                                            EXIT_CAPACITY, details={"waited_seconds": wait_seconds}) from None
                 if grant is not None and now >= next_check:
@@ -584,7 +585,8 @@ RECLAIM_WAIT_SECONDS = 5
 
 
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
-                        seconds=None, monotonic=time.monotonic, wait_seconds=0, short=lambda: False):
+                        seconds=None, monotonic=time.monotonic, wait_seconds=0, short=lambda: False,
+                        stop=lambda: None):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
     `fs`) reaches `required` and `short()` (another shortage there, of inodes) is over, or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
@@ -592,22 +594,23 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
     Under the preparation flock: the caller's (`locked`), else taken within `wait_seconds` and skipped while another
     holds it (the wait is short and ends by itself, so it cannot deadlock with a lock the caller holds); skipped too
     while a build of another root on the daemon runs, which may be about to reuse a step (no_build_reuses_steps). With
-    `seconds`, no removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves
-    the cache as it is."""
+    `seconds`, no removal starts that much later than the call (by `monotonic`). Once `stop()` gives a reason (a
+    cancelled step) the wait ends and Docker is asked nothing more: at most the call under way is waited for. A daemon
+    that does not answer leaves the cache as it is."""
     from progon_server.errors import ProgonError
     def fits():
         return free() >= required and not short()
-    if docker is None or fits():
+    if docker is None or fits() or stop():
         return
     until = None if seconds is None else monotonic() + seconds
 
     def enough():
-        return fits() or (until is not None and monotonic() >= until)
+        return bool(stop()) or fits() or (until is not None and monotonic() >= until)
     try:
         if buildcache.device(docker.daemon_info()) != fs:
             return
         before = free()
-        with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds):
+        with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds, stop):
             if not buildcache.read(root):
                 return
             with no_build_reuses_steps(root) as free_of_builds, evicting():

@@ -605,7 +605,7 @@ class StepsTest(DiskCase):
     def test_the_watch_gives_the_build_cache_back_before_it_stops_a_step(self):
         calls, freeing = [], [True]
 
-        def cache(fs, path, required, evicting):
+        def cache(fs, path, required, evicting, stop):
             calls.append((fs, required))
             if freeing[0]:
                 self.frees[STORE_FS] = lambda: 3 * CAPACITY  # what the cache gave back there

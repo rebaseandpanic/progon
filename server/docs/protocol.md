@@ -1122,7 +1122,8 @@ with `details{fs: docker|image_store, available_bytes, required_bytes, evictable
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
 ask only for a cancel, a closing grant, a lost session or the time limit). One below the line first gets the root's
-build cache there back (§2 "Build cache"; the watch evicts nothing else) and is measured again; still below, it stops the step with
+build cache there back (§2 "Build cache"; the watch evicts nothing else; a cancel meanwhile ends that after the
+Docker call under way and stops the step) and is measured again; still below, it stops the step with
 `image_disk_full`, `details{fs, available_bytes, required_bytes}` of that filesystem as measured, its partial result
 removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
 publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the

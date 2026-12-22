@@ -449,15 +449,15 @@ def _bind(ctx):
 def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     """The grant's room for its image steps (imagedisk.Room); `evicting` is held while its eviction runs. Short of
     room, the root's build cache on that filesystem goes first (preparation.reclaim_build_cache, when the
-    preparation flock is free within a few seconds), then the source store's contents no pin holds there, before the image
-    store's data; a step that writes below its line gets the build cache there back before it is stopped."""
+    preparation flock is free within a few seconds), then the source store's contents no pin holds there, before the
+    image store's data; a step that writes below its line gets the build cache there back before it is stopped."""
     from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
     source = sourceroom.free_for_image_step(ctx, gid, stop)
 
-    def cache(fs, path, required_bytes, evicting):  # under the flock a materialization holds, or taking it now
+    def cache(fs, path, required_bytes, evicting, stop=stop):  # under the flock a materialization holds, or taking it now
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
                                         required_bytes, locked=room.preparation_held, evicting=evicting,
-                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS)
+                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop)
 
     def free(fs, path, required_bytes, evicting):
         cache(fs, path, required_bytes, evicting)
