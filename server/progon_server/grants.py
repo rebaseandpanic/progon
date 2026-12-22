@@ -467,12 +467,15 @@ def _secure(ctx, gid, requested, sample, grants):
         if path is not None:
             store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
             stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
+        fs = ctx.device(ctx.root)
+        # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
+        # counted by both, never by neither.
+        held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
         info = ctx.statvfs(ctx.root)
         fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                     inodes_free=info.f_favail)
         now = ctx.now()
-        fs, source = _source_estimate(ctx)
-        held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
+        _, source = _source_estimate(ctx)
         if path is None:
             source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
 

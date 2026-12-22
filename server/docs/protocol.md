@@ -1143,7 +1143,7 @@ version makes all four directories (mode 0700) with every reserve it writes. Its
 `ledger.lock`: there the free bytes and inodes and `src_ev` are measured again (and `img_ev` with Docker when the free
 bytes do not hold the budget), the room is checked again, and the part of the budget the free bytes do not hold is
 claimed: `min(short, img_net)` in `claims/`, the rest in `source-claims/` (`bytes`), with the inodes short of the
-floor (`inodes`), the free bytes and inodes taken less the uncovered live writes whether the budget is short or not; when that cannot be covered, the acquire is refused as `insufficient_capacity`
+floor (`inodes`), the free bytes and inodes taken less the uncovered live writes whether the budget is short or not (the writes read before the free space, so one that ends meanwhile is never missed by both); when that cannot be covered, the acquire is refused as `insufficient_capacity`
 (`transient_shortage`, `resources` `disk_mib`, `inodes` or both) and no grant is made. An admission refusal for those
 resources alone is decided again so while the source store is on the root's filesystem. A cleanup removes the
 grant's records of both directories with its reserve; each eviction for the grant makes its claim of that pool

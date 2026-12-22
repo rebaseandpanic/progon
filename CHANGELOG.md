@@ -431,6 +431,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a content still being received or copied into the source store when its operation or grant ends is written no further; its remaining blocks took room on the disk until the whole of it was read. (progon-294)
 - Fixed: `acquire` counts what a disk budget needs of the evictable space in bytes, not from the free space rounded down to a MiB: it could refuse a request `status` showed room for. (progon-292)
 - Fixed: the activation time of a new grant counts from when it is made, not from before its `acquire` waited for the disk ledger and evicted. (progon-293)
+- Fixed: `acquire` no longer grants room that a write into the source store took while the free space was measured. (progon-296)
 
 ### 0.18.2 - 2026-12-21
 

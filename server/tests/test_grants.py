@@ -773,6 +773,40 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, document)
         self.assertEqual(self.records(site, "source-claims"), {})
 
+    def test_a_write_that_lands_between_the_two_measures_is_seen_by_one_of_them(self):
+        from progon_server import diskledger, grants
+        site = self.make_site(5120 + 1 + 3)  # the writer's 1 MiB and 3 MiB beyond the reserve
+        self.make_store(site)
+        writer = site.grant(key="writer", disk="1")
+        record = self.live_write(site, writer["grant_id"], 2 * MIB, 0)
+        landed, under = [], []
+
+        def land():
+            """After the first of the two measures under ledger.lock: the write is on the disk, its record gone."""
+            if under and not landed:
+                landed.append(True)
+                diskledger.source_write_end(record)
+
+        def measure(path=None):
+            free = int(site.sample.disk_free_mib * MIB) - (2 * MIB if landed else 0)
+            land()
+            return SimpleNamespace(f_bavail=free, f_bfree=free, f_frsize=1, f_bsize=1, f_blocks=free,
+                                   f_favail=1_000_000, f_ffree=1_000_000, f_files=1_000_000)
+        real_pools, real_secure = diskledger.pools, grants._secure
+
+        def pools(*arguments):
+            found = real_pools(*arguments)
+            land()
+            return found
+
+        def secure(*arguments):
+            under.append(True)
+            return real_secure(*arguments)
+        site.sampled_statvfs = measure
+        with mock.patch.object(diskledger, "pools", pools), mock.patch.object(grants, "_secure", secure):
+            self.refusal(site.acquire(key="second", disk="2"), ["disk_mib"])  # 3 MiB less the write's 2
+        self.assertEqual(landed, [True])
+
     def test_a_live_writes_inodes_are_not_counted_on_by_another_roots_admission(self):
         from progon_server import admission, diskledger
         first = self.make_site(5120 + 1 + 1)
