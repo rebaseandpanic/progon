@@ -502,6 +502,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged["Id"], self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
+    def test_a_cached_step_under_an_untagged_image_the_listing_names_stays(self):
+        cached, head = "sha256:" + "8" * 64, "sha256:" + "9" * 64
+        for image_id, parent in ((cached, None), (head, cached)):
+            self.site.docker.images[image_id] = {"Id": image_id, "Parent": parent,
+                                                 "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        now = self.site.clock.now
+        buildcache.write(self.site.root, {cached: {"parent": None, "created_at": now, "used_at": now}})
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(self.site.docker.removed_by_id, [head])
+
     def test_a_step_of_another_build_that_names_this_grant_stays_also_when_the_grants_build_reused_it(self):
         final, grant_step, _ = self.grant_build()
         forged = "sha256:" + "8" * 64

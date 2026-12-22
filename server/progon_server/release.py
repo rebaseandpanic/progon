@@ -366,7 +366,8 @@ def _remove_images(ctx, grant, label):
             listed = []
         listed = [image_id for image_id in listed if image_id not in cached]
         # a listing names the heads of untagged chains only: the steps under them are walked
-        own = _merged(own, listed, _walk_down(ctx, grant, [i for i in listed if i not in own]))
+        walked = _walk_down(ctx, grant, [i for i in listed if i not in own])
+        own = _merged(own, listed, [image_id for image_id in walked if image_id not in cached])
     done, kept, refused, parents = set(), set(), {}, {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
