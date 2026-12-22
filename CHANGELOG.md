@@ -433,6 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: long valid Unicode wait announcements are shown by status and retained until expiry. (progon-325)
 - Fixed: broker startup preserves existing directory permissions and reports an unsafe path when the permissions prevent safe use by the broker or runner. (progon-359)
 - Fixed: NuGet seeding makes private package directories instead of inheriting their permissions from the shared cache. (progon-358)
 - Fixed: newly made private state and staging directories retain owner access even when the server's umask masks owner permission bits. (progon-357)

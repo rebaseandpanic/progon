@@ -217,6 +217,18 @@ class ArgumentsTest(unittest.TestCase):
 
 
 class StoreTest(unittest.TestCase):
+    def test_long_valid_unicode_announcement_survives_listing_and_gc(self):
+        site = Site(self)
+        name, kind = "🚀" * 128, "🧪" * 64
+        code, result = announce(site, owner=name, project=name, kind=kind,
+                                cpu="1.7976931348623157e308", memory_mib=str(2 ** 63 - 1),
+                                disk_mib=str(2 ** 63 - 1), seconds=str(2 ** 31 - 1))
+        self.assertEqual(code, 0, result)
+        self.assertFalse(result["waiting_incomplete"])
+        site.ok(site.call("gc"))
+        row = entries(observe(site))[(name, ANNOUNCEMENT["key_hash"])]
+        self.assertEqual((row["project"], row["kind"]), (name, kind))
+
     def test_one_file_per_pair_a_repeat_replaces_it_and_waited_seconds_count_by_the_vms_clock(self):
         site = Site(self)
         self.assertEqual(announce(site, key_hash=h("one"), seconds="20")[0], 0)

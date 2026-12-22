@@ -27,7 +27,9 @@ TTL_LIMIT = 300
 SECONDS_LIMIT = 2 ** 31 - 1
 MIB_LIMIT = 2 ** 63 - 1
 KIND_LIMIT = 64
-FILE_LIMIT = 4096  # bytes of an announcement file read; a larger one is not one
+# The three text fields can occupy 3840 bytes in ASCII-escaped JSON (two escapes per non-BMP character).
+# Allow for the numeric fields, timestamps, field names and indentation as well.
+FILE_LIMIT = 8192
 LOCK_WAIT_SECONDS = 2.0
 LOCK_STEP_SECONDS = 0.1
 LOCK_TRIES = round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)
