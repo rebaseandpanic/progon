@@ -971,6 +971,34 @@ class GomutantsCollectSourcesTest(GomutantsPartialCase):
         (report / "gomutants-run-cache.json").write_text("{cut")
         self.assertEqual(self.collect(report)["completeness"], "none")
 
+    def test_baseline_reads_its_kept_cache_without_a_channel_marker(self):
+        for marker in (None, ""):
+            with self.subTest(marker=marker):
+                report = self.copy(GOMUTANTS_SIGTERM, without=("mutation.json", "gomutants.json"))
+                kept = report.parent / "progon/state/gomutants-cache.json"
+                kept.parent.mkdir(parents=True)
+                (report / "gomutants-run-cache.json").rename(kept)
+                if marker is not None:
+                    (report / "progon-channel.txt").write_text(marker)
+                mutation = GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+                self.assertEqual(mutation["source"], "per-mutant")
+                self.assertTrue(any(m["status"] == "Killed" for m in mutation["mutants"]))
+
+    def test_a_truncated_cache_diagnostic_names_the_gomutants_version(self):
+        report = self.copy(GOMUTANTS_SIGTERM, without=("mutation.json", "gomutants.json"))
+        (report / "gomutants-version.txt").write_text("gomutants v0.7.4\n")
+        (report / "gomutants-run-cache.json").write_text('{"entries": [')
+        mutation = self.collect(report)
+        self.assertEqual(mutation["completeness"], "none")
+        self.assertIn("gomutants v0.7.4", mutation["incomplete_reason"])
+
+    def test_an_own_report_with_malformed_file_records_gives_way_to_the_cache(self):
+        for files in ([{"mutations": 3}], [True]):
+            with self.subTest(files=files):
+                report = self.copy(GOMUTANTS_SIGTERM, without=("mutation.json",))
+                (report / "gomutants.json").write_text(json.dumps({"files": files}))
+                self.assertEqual(self.collect(report)["source"], "per-mutant")
+
     def test_gomutants_own_report_that_changed_while_read_is_partial(self):
         from progon.adapters.base import Export
         report = self.copy(FIXTURES / "gomutants")

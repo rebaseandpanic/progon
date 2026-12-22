@@ -329,11 +329,11 @@ class GomutantsAdapter(MutationAdapter):
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
         baseline = bool((selection or {}).get("baseline"))
+        cache_file = "../" + STATE_RESULTS + "/" + CACHE if baseline else RUN_CACHE
         if decision != DISABLED:
             # the decision to read the cache stands by its format, whatever gomutants' version (a run without the
             # runner's decision included)
-            reason = cache_not_read(report_dir.parent / STATE_RESULTS / CACHE if baseline else report_dir / RUN_CACHE,
-                                    version)
+            reason = cache_not_read(report_dir / cache_file, version)
             decision = DISABLED if reason else decision
         if decision == DISABLED:
             notes.append("gomutants: no result of a mutant is kept on the way (%s): a run that dies before its "
@@ -371,22 +371,19 @@ class GomutantsAdapter(MutationAdapter):
         # a cache is this run's results only when gomutants got to its mutants: before them the kept cache is the
         # one the run was given, and a fatal error is the tool's failure, whatever its version and the run's state
         reached = reached_mutants(stream, report_dir.parent / MUTANTS_FILE)
-        if result is None and baseline and decision == ENABLED and reached:
-            # the kept cache this run updated, against the one it was given (sent with the snapshot): read_cache
-            restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
+        if result is None and reached and decision != DISABLED:
             try:
-                count = REUSED_RE.search(stream)
-                result = read_cache(report_dir.parent / STATE_RESULTS / CACHE, stream, restored_entries(restored),
-                                    int(count.group(1)) if count else None)
-                used.append("../" + STATE_RESULTS + "/" + CACHE)
+                if baseline:
+                    # The kept cache is read against the one sent with the snapshot, even without a channel marker.
+                    restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
+                    count = REUSED_RE.search(stream)
+                    result = read_cache(report_dir / cache_file, stream, restored_entries(restored),
+                                        int(count.group(1)) if count else None)
+                else:
+                    result = read_cache(report_dir / cache_file, stream)
+                used.append(cache_file)
             except (OSError, ValueError) as exc:
-                problems.append("the kept cache cannot be read: %s" % exc)
-        elif result is None and reached and decision != DISABLED:
-            try:
-                result = read_cache(report_dir / RUN_CACHE, stream)
-                used.append(RUN_CACHE)
-            except (OSError, ValueError) as exc:
-                problems.append("the run's cache cannot be read: %s" % exc)
+                problems.append("the %s cache cannot be read: %s" % ("kept" if baseline else "run's", exc))
         # every input the server read while the runner still wrote it: what it holds is not known to be whole
         # (the console is always used: the plan, R, the evidence of killed test runs)
         changed = changed_inputs(export, report_dir, used + [STREAM])
@@ -524,9 +521,15 @@ def read_own_report(path):
         raise ValueError("%s: not a gomutants report (no files)" % path)
     mutants, unreadable, unlisted = [], 0, 0
     for entry in files:
-        for item in (entry or {}).get("mutations") or []:
+        if not isinstance(entry, dict):
+            raise ValueError("%s: a file record is not an object" % path)
+        mutations = entry.get("mutations")
+        if mutations is not None and not isinstance(mutations, list):
+            raise ValueError("%s: a file record has no list of mutations" % path)
+        for item in mutations or []:
             item = item if isinstance(item, dict) else {}
-            status = STATUSES.get(item.get("status"))
+            raw_status = item.get("status")
+            status = STATUSES.get(raw_status) if isinstance(raw_status, str) else None
             if not item.get("id"):
                 # a mutant of the plan whose identity is not known: counted, not measured
                 unreadable, unlisted = unreadable + 1, unlisted + 1
@@ -832,12 +835,15 @@ def cache_format_problem(document):
 
 def cache_not_read(path, version):
     """The reason a decision to read gomutants' cache at `path` turns into one not to, by the cache's format
-    (cache_format_problem); None when it is read, or when there is no cache or it is not JSON (reading it says so)."""
+    (cache_format_problem); None when it is read or could not be opened (the reader handles that)."""
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError:
         return None
-    problem = cache_format_problem(document)
+    except ValueError as exc:
+        problem = "it cannot be decoded as JSON (%s)" % exc
+    else:
+        problem = cache_format_problem(document)
     if problem is None:
         return None
     return "the cache %s wrote is not in a format progon reads: %s" % (
