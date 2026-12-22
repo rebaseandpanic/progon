@@ -434,6 +434,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: `acquire` no longer grants room that a write into the source store took while the free space was measured. (progon-296)
 - Fixed: a directory of the disk ledger that cannot be read no longer fails every `acquire`: a grant that fits the free space alone is made, and no evictable space is counted on. (progon-298)
 - Fixed: an image stage that is cancelled while it evicts from the source store stops within a second, also while it waits for a lock another command holds, and evicts no more. (progon-297)
+- Fixed: `upload` and `source-put` on a disk without free inodes go on evicting from the source store when the grant's claim cannot be written smaller; they failed after the first content. (progon-299)
 
 ### 0.18.2 - 2026-12-21
 

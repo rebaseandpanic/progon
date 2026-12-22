@@ -36,6 +36,7 @@ never below the threshold of any live grant's ordinary preparation steps.
 """
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -230,13 +231,16 @@ def claim(store_dir, root, gid, fs, claimed_bytes):
 def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
     """After eviction for the grant freed `freed_bytes` (and `freed_inodes`) on `fs` (measured, not estimated): its
     claim of that pool there (`claims/` for the image store's data, `source-claims/` for the source store's) is that
-    much smaller, and gone at zero. Under `ledger.lock`; a grant without such a claim on `fs` has nothing to settle."""
+    much smaller, and gone at zero. Under `ledger.lock`; a grant without such a claim on `fs` has nothing to settle.
+    A claim that stays as it was is not written, and one the full disk does not take stays: it holds more, never less,
+    and the eviction it is for goes on."""
     if freed_bytes <= 0 and freed_inodes <= 0:
         return
     for path in sorted((Path(store_dir) / pool).glob("*-%s.json" % gid)):
         document = _read(path)
         if document is None or document["grant_id"] != gid or document["fs"] != fs:
             continue
+        before = (_count(document, "bytes"), _count(document, "inodes"))
         left = _count(document, "bytes") - max(0, int(freed_bytes))
         if pool == CLAIMS:
             gone = left <= 0
@@ -249,7 +253,13 @@ def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
                 os.unlink(path)
         else:
             document["bytes"] = max(0, left)
-            store.write_json(path, document)
+            if (document["bytes"], _count(document, "inodes")) == before:
+                continue
+            try:
+                store.write_json(path, document)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, errno.EDQUOT):
+                    raise
 
 
 def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES, lives=None):

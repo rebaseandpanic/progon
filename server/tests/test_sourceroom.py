@@ -1403,6 +1403,41 @@ class FullDiskTest(SourceRoomCase):
                 self.assertEqual((repo / "main.py").read_bytes(), b"print(1)\n")
 
 
+    def test_a_claim_that_cannot_be_written_smaller_is_kept_and_the_writer_evicts_on(self):
+        site = self.make_site()
+        path = self.make_store(site)
+        contents = self.contents(site, 4)
+        grant = site.grant(disk="1")
+        gid, fs = grant["grant_id"], os.stat(site.root).st_dev
+        diskledger.source_claim(site.image_store, site.root, gid, fs, 16 * MIB, 50)
+        real = store.write_json
+
+        def write(target, document, *arguments, **keywords):
+            if Path(target).parent.name == diskledger.SOURCE_CLAIMS:
+                raise OSError(errno.ENOSPC, "injected")  # the inodes one content freed are taken again
+            return real(target, document, *arguments, **keywords)
+
+        def action():
+            if len(self.present(path, contents)) > 2:
+                raise OSError(errno.ENOSPC, "injected")
+            return "made"
+        with mock.patch.object(store, "write_json", write):
+            self.assertEqual(sourceroom.Room(self.ctx(site), site.stored(grant)).run(action), "made")
+        self.assertEqual(len(self.present(path, contents)), 2)
+        self.assertEqual(self.records(site, "source-claims"), {gid: (16 * MIB, 50)})  # more than it need be, never less
+
+    def test_a_claim_its_eviction_did_not_change_is_not_written_again(self):
+        site = self.make_site()
+        gid = site.grant(disk="1")["grant_id"]
+        cases = ((diskledger.SOURCE_CLAIMS, (0, 5), 2 * MIB, 0), (diskledger.SOURCE_CLAIMS, (2 * MIB, 0), 0, 5))
+        for pool, (claimed, inodes), freed, freed_inodes in cases:
+            with self.subTest(claimed=claimed, inodes=inodes):
+                diskledger.source_claim(site.image_store, site.root, gid, 7, claimed, inodes)
+                with mock.patch.object(store, "write_json", side_effect=AssertionError("written")):
+                    diskledger.settle(site.image_store, gid, 7, freed, pool=pool, freed_inodes=freed_inodes)
+                self.assertEqual(self.records(site, "source-claims"), {gid: (claimed, inodes)})
+
+
 class TurnedOffRootTest(SourceRoomCase):
     """A root with `source_store_enabled = false` on a filesystem where another root made the store counts it,
     promises from it and makes its promise free; it never makes the store nor puts anything in it."""
