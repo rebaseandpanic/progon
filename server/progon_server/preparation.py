@@ -1314,7 +1314,7 @@ _BUILD_QUERY_KEYS = {"dockerfile", "t", "rm", "forcerm", "nocache", "pull", "bui
                      "platform", "version", "networkmode", "q", "session"}
 _TRUE = ("1", "true", "True")
 RESERVED_LABELS = "progon."  # the namespace of the server's own labels
-MAX_DOCKERFILE_SCAN = 4 * 1024 * 1024  # bytes of a Dockerfile read for its labels
+MAX_DOCKERFILE = 4 * 1024 * 1024  # bytes; it is read whole for its labels
 
 
 def _build_refusal(code, message, field_name=None):
@@ -1435,9 +1435,11 @@ def refuse_reserved_labels(raw, dockerfile_name):
     try:
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
             member = next((m for m in archive if m.isfile() and posixpath.normpath(m.name) == dockerfile_name), None)
-            data = archive.extractfile(member).read(MAX_DOCKERFILE_SCAN) if member is not None else b""
+            data = archive.extractfile(member).read(MAX_DOCKERFILE + 1) if member is not None else b""
     except (tarfile.TarError, OSError, ValueError, EOFError):
         raise _context_refusal("malformed_archive") from None
+    if len(data) > MAX_DOCKERFILE:
+        raise _build_refusal("invalid_build", "The Dockerfile is longer than %d bytes" % MAX_DOCKERFILE, "dockerfile")
     for key in dockerfile.label_keys(data.decode("utf-8", errors="replace")):
         if key.startswith(RESERVED_LABELS):
             raise _build_refusal("invalid_build", f"Labels in the progon. namespace are reserved: LABEL {key[:64]}",

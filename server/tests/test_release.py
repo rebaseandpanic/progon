@@ -482,6 +482,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged["Id"], self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
+    def test_a_step_of_another_build_that_names_this_grant_stays_also_when_the_grants_build_reused_it(self):
+        final, grant_step, _ = self.grant_build()
+        forged = "sha256:" + "8" * 64
+        self.site.docker.images[forged] = {"Id": forged, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        now = self.site.clock.now
+        buildcache.write(self.site.root, {forged: {"parent": None, "created_at": now, "used_at": now}})
+        self.built("a" * 24, final, grant_step, forged)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertIn(forged, self.site.docker.images)
+        self.assertEqual(self.site.docker.removed_by_id, [grant_step])
+
     def test_a_chain_beside_the_result_is_walked_down_from_the_head_the_listing_names(self):
         # a listing names the head of an untagged chain only; the grant's steps under it are walked, the cache stays
         final, grant_step, run_step = self.grant_build()

@@ -1548,7 +1548,8 @@ The `docker` shim sends `docker build` (and, without `buildkit`, `docker buildx 
 build: with the run image's `python3` through the build transport, else through the real CLI with
 `DOCKER_BUILDKIT=0`. A build that names a label of the `progon.` namespace, in its query or written out in a `LABEL`
 (also `ONBUILD LABEL`) of its Dockerfile, is refused before the daemon sees it: `invalid_build` (400,
-`details{field: labels}`). A quiet build (`q=1`) is asked of the daemon as any other, whose output names the steps
+`details{field: labels}`), and so is a Dockerfile longer than 4 MiB (`details{field: dockerfile}`), which is read whole for
+them. A quiet build (`q=1`) is asked of the daemon as any other, whose output names the steps
 to record (§2 "Build cache"); the broker answers as the daemon answers a quiet one: on success the image's id alone
 (one `stream` line, and the `aux` message every build's answer ends with), on failure the end of the build's output, at
 most 1 MiB of it, and the error. `docker compose` runs with `DOCKER_BUILDKIT=0` unless the run sets it. The real CLI is

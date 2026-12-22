@@ -346,6 +346,10 @@ def _remove_images(ctx, grant, label):
         roots = own + [info["Id"] for info in map(ctx.docker.image_inspect, tags)
                        if info is not None and isinstance(info.get("Id"), str)]
         own = _merged(own, roots, _walk_down(ctx, grant, roots))
+    # a step the root's build cache holds is another build's, whatever its Dockerfile named it, also when a build of
+    # this grant reused it
+    cached = buildcache.read(ctx.root) if own or not known else {}
+    own = [image_id for image_id in own if image_id not in cached]
     tags_left, waiting_for = [], set()
     for tag, image_id, under in _untag_order(ctx, grant, tags, own):
         if image_id in waiting_for or not ctx.docker.untag_image(tag):
@@ -359,7 +363,6 @@ def _remove_images(ctx, grant, label):
         except ProgonError as exc:
             grants.record(ctx, grant, "image_list_failed", exc.message[:80], "image_list_failed")
             listed = []
-        cached = buildcache.read(ctx.root)
         listed = [image_id for image_id in listed if image_id not in cached]
         # a listing names the heads of untagged chains only: the steps under them are walked
         own = _merged(own, listed, _walk_down(ctx, grant, [i for i in listed if i not in own]))

@@ -184,6 +184,12 @@ class BuildRecordTest(unittest.TestCase):
                           caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda chunk: None)
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2")])
 
+    def test_a_dockerfile_too_long_to_be_read_for_its_labels_is_refused(self):
+        self.context = tar_bytes([("Dockerfile", "file", b"FROM python:3\n" + b"#" * 64 + b"\nLABEL progon.grant=x\n")])
+        with mock.patch.object(preparation, "MAX_DOCKERFILE", 64), self.assertRaises(BrokerError) as caught:
+            self.build()
+        self.assertEqual((caught.exception.code, caught.exception.details["field"]), ("invalid_build", "dockerfile"))
+
     def full_record(self):
         """A record a build cannot add to: 5 entries, and a limit just above their file's size."""
         old = {image_id(char): entry(None, float(n)) for n, char in enumerate("56789")}
