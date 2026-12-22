@@ -15,6 +15,7 @@ import json
 import math
 import os
 import re
+import stat
 from pathlib import Path
 
 from . import store
@@ -33,6 +34,7 @@ LOCK_WAIT_SECONDS = 2.0
 LOCK_STEP_SECONDS = 0.1
 LOCK_TRIES = round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)
 HASH = re.compile(r"[0-9a-f]{64}")
+CPU_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 # The arguments of an announcement in `status` (`--wait-<name>`, protocol §3), all of them together.
 ANNOUNCEMENT = ("key_hash", "project", "kind", "cpu", "memory_mib", "disk_mib", "seconds", "ttl")
 ARGUMENTS = ANNOUNCEMENT + ("withdraw",)
@@ -74,7 +76,8 @@ def _renamed(name, call, *arguments):
     except ProgonError as exc:
         if exc.code != "invalid_arguments":
             raise
-        raise _invalid(name, exc.message) from None
+        option = "--wait-" + name.replace("_", "-")
+        raise _invalid(name, option + " " + exc.message.removeprefix(name + " ")) from None
 
 
 def _decimal(name, text):
@@ -85,7 +88,8 @@ def _decimal(name, text):
         if len(digits) <= grants.MIB_DIGITS:
             with contextlib.suppress(ValueError):
                 return int(digits)
-    raise _invalid(name, "%s must be a whole number with at most %d decimal digits" % (name, grants.MIB_DIGITS))
+    option = "--wait-" + name.replace("_", "-")
+    raise _invalid(name, "%s must be a whole number with at most %d decimal digits" % (option, grants.MIB_DIGITS))
 
 
 def validate(arguments):
@@ -109,10 +113,10 @@ def validate(arguments):
     kind = _renamed("kind", grants.validate_text, "kind", arguments["kind"], KIND_LIMIT)
     if not kind.isprintable():
         raise _invalid("kind", "--wait-kind must be 1..%d printable characters" % KIND_LIMIT)
-    try:
-        cpu = float(arguments["cpu"])
-    except ValueError:
-        raise _invalid("cpu", "--wait-cpu must be a positive number") from None
+    cpu_text = arguments["cpu"]
+    if not isinstance(cpu_text, str) or not CPU_NUMBER.fullmatch(cpu_text):
+        raise _invalid("cpu", "--wait-cpu must be a positive finite number in ASCII decimal notation")
+    cpu = float(cpu_text)
     memory_mib = _decimal("memory_mib", arguments["memory_mib"])
     disk_mib = _decimal("disk_mib", arguments["disk_mib"])
     for name, value in (("cpu", cpu), ("memory_mib", memory_mib), ("disk_mib", disk_mib)):
@@ -120,9 +124,7 @@ def validate(arguments):
         budget = {"cpu": 1.0, "memory_mib": 6, "disk_mib": 1, name: value}
         _renamed(name, grants._budget, budget["cpu"], budget["memory_mib"], budget["disk_mib"])
     seconds = _renamed("seconds", grants._whole, "seconds", arguments["seconds"], SECONDS_LIMIT)
-    ttl = _renamed("ttl", grants._whole, "ttl", arguments["ttl"], TTL_LIMIT)
-    if ttl < 1:
-        raise _invalid("ttl", "--wait-ttl must be a whole number 1..%d" % TTL_LIMIT)
+    ttl = _renamed("ttl", grants._whole, "ttl", arguments["ttl"], TTL_LIMIT, 1)
     return "announce", {"request_key_hash": key_hash, "project": project, "kind": kind, "cpu": cpu,
                         "memory_mib": memory_mib, "disk_mib": disk_mib, "seconds": seconds, "ttl": ttl}
 
@@ -161,7 +163,15 @@ def _locked(ctx):
 
 
 def _files(directory):
-    return sum(1 for entry in os.scandir(directory) if entry.name.endswith(".json"))
+    with os.scandir(directory) as entries:
+        return sum(1 for entry in entries if entry.name.endswith(".json") and entry.is_file(follow_symlinks=False))
+
+
+def _regular_file(path):
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except FileNotFoundError:
+        return False
 
 
 def announce(ctx, owner, fields):
@@ -176,7 +186,7 @@ def announce(ctx, owner, fields):
         directory = _directory(ctx.root)
         path = pair_path(ctx.root, owner, fields["request_key_hash"])
         with _locked(ctx) as held:
-            if held and (path.exists() or _files(directory) < LIMIT):
+            if held and (_regular_file(path) or _files(directory) < LIMIT):
                 now = ctx.now()
                 store.write_json(path, {
                     "v": VERSION, "owner": owner, "project": fields["project"], "kind": fields["kind"],
@@ -227,6 +237,8 @@ def sweep(ctx, now):
             path = Path(entry.path)
             with contextlib.suppress(OSError):
                 if entry.name.endswith(".json"):
+                    if entry.is_dir(follow_symlinks=False):
+                        continue
                     record = _record(_read(path))
                     if record is None or store.epoch(record["expires_at"]) <= now:
                         os.unlink(path)
@@ -241,6 +253,8 @@ def _read(path):
     """The JSON of an announcement file, None when it is not one (too large, not JSON, not a regular file)."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
         data = handle.read(FILE_LIMIT + 1)
     if len(data) > FILE_LIMIT:
         return None
@@ -300,8 +314,10 @@ def listing(ctx, now):
     for entry in entries:
         if not entry.name.endswith(".json"):
             continue
-        files += 1
         try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            files += 1
             record = _record(_read(Path(entry.path)))
         except OSError:
             continue

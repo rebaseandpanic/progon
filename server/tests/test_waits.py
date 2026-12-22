@@ -218,6 +218,11 @@ class ArgumentsTest(unittest.TestCase):
                 self.assertTrue(pair(self.site, key_hash=key).exists())
                 self.assertIn(("alice", key), entries(document))  # valid as written: listed too
 
+    def test_cpu_uses_ascii_number_syntax(self):
+        for value in (" 2 ", "1_0", "٢"):
+            with self.subTest(value=value):
+                self.refused("wait_cpu", wait_arguments(dict(ANNOUNCEMENT, cpu=value)))
+
 
 class StoreTest(unittest.TestCase):
     def test_long_valid_unicode_announcement_survives_listing_and_gc(self):
@@ -312,6 +317,17 @@ class LockDeadlineTest(unittest.TestCase):
 
 
 class LimitTest(unittest.TestCase):
+    def test_nonregular_entries_do_not_use_announcement_slots(self):
+        site = Site(self)
+        site.spawned = []
+        lay(site, 1022)
+        (directory(site) / "foreign.json").mkdir()
+        os.mkfifo(directory(site) / "fifo.json")
+        self.assertFalse(observe(site)["waiting_incomplete"])
+        code, document = announce(site)
+        self.assertEqual((code, document["waiting_incomplete"]), (0, False))
+        self.assertIn(("alice", ANNOUNCEMENT["key_hash"]), entries(document))
+
     def test_1024_files_expired_ones_included_refuse_a_new_pair_but_not_a_replacement(self):
         site = Site(self)
         site.spawned = []  # the pass a root at the limit starts is only recorded

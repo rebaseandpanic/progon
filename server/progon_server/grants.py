@@ -796,13 +796,14 @@ COUNTERS = ("passed", "failed", "skipped", "other")
 DIGITS = re.compile(r"[0-9]+")
 
 
-def _whole(name, text, limit):
-    """`text` as a whole number 0..limit, written in decimal digits only (no sign, point or exponent)."""
+def _whole(name, text, limit, minimum=0):
+    """`text` as a whole number in the given range, written in decimal digits only."""
     if isinstance(text, str) and DIGITS.fullmatch(text):
         digits = text.lstrip("0") or "0"
-        if len(digits) <= len(str(limit)) and (value := int(digits)) <= limit:
+        if len(digits) <= len(str(limit)) and minimum <= (value := int(digits)) <= limit:
             return value
-    raise ProgonError("invalid_arguments", "%s must be a whole number 0..%d" % (name, limit), {"field": name})
+    raise ProgonError("invalid_arguments", "%s must be a whole number %d..%d" % (name, minimum, limit),
+                      {"field": name})
 
 
 def client_outcome(verdict, waited_seconds, base, counters):
