@@ -113,6 +113,23 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, "unsafe_path")
         self.assertEqual(stat.S_IMODE(tools.stat().st_mode), 0o700)
 
+    def test_start_refuses_an_existing_unsafe_broker_path(self):
+        for reason in ("file", "group-writable"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                path = self.root / "proxies"
+                if reason == "file":
+                    path = path / GID / "tools"
+                    path.parent.mkdir(mode=0o711)
+                    path.write_text("owner data")
+                else:
+                    path.chmod(0o770)
+                before = path.lstat().st_mode
+                with self.assertRaises(BrokerError) as caught:
+                    self.start()
+                self.assertEqual(caught.exception.code, "unsafe_path")
+                self.assertEqual(path.lstat().st_mode, before)
+
     def test_buildkit_adds_the_hosts_buildx_to_the_tools(self):
         tools = Path(self.start(spec=dict(SPEC, buildkit={"cpu": 1.0, "memory_mib": 512}))["tools_dir"])
         self.assertEqual((tools / "docker-buildx").read_text(), "#!/bin/sh\necho docker-buildx\n")
