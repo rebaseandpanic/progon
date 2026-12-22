@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="5" failures="2" skipped="7" tests="14" time="0.037" timestamp="2026-12-22T10:09:38.842647+00:00" hostname="c5fbb7129de1"><testcase classname="pt.test_outcomes" name="test_passes" time="0.000" /><testcase classname="pt.test_outcomes" name="test_passes_then_skips" time="0.000"><skipped type="pytest.skip" message="nothing to clean">/work/repo/pt/test_outcomes.py:10: nothing to clean</skipped></testcase><testcase classname="pt.test_outcomes" name="test_passes_then_breaks" time="0.000"><error message="failed on teardown with &quot;RuntimeError: the fixture cannot stop&quot;">@pytest.fixture
+    def breaks_after():
+        yield
+&gt;       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError</error></testcase><testcase classname="pt.test_outcomes" name="test_skips_then_skips" time="0.000"><skipped type="pytest.skip" message="not today">/work/repo/pt/test_outcomes.py:37: not today</skipped><skipped type="pytest.skip" message="nothing to clean">/work/repo/pt/test_outcomes.py:10: nothing to clean</skipped></testcase><testcase classname="pt.test_outcomes" name="test_skips_then_breaks" time="0.000"><skipped type="pytest.skip" message="not today">/work/repo/pt/test_outcomes.py:41: not today</skipped><error message="failed on teardown with &quot;RuntimeError: the fixture cannot stop&quot;">@pytest.fixture
+    def breaks_after():
+        yield
+&gt;       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError</error></testcase><testcase classname="pt.test_outcomes" name="test_xfails_then_breaks" time="0.000"><skipped type="pytest.xfail" message="known bug" /><skipped type="pytest.xfail" message="known bug" /></testcase><testcase classname="pt.test_outcomes" name="test_fails_then_skips" time="0.000"><failure message="assert False">skips_after = None
+
+    def test_fails_then_skips(skips_after):
+&gt;       assert False
+E       assert False
+
+pt/test_outcomes.py:50: AssertionError</failure><skipped type="pytest.skip" message="nothing to clean">/work/repo/pt/test_outcomes.py:10: nothing to clean</skipped></testcase><testcase classname="pt.test_outcomes" name="test_fails_then_breaks" time="0.000"><failure message="assert False">breaks_after = None
+
+    def test_fails_then_breaks(breaks_after):
+&gt;       assert False
+E       assert False
+
+pt/test_outcomes.py:54: AssertionError</failure></testcase><testcase classname="pt.test_outcomes" name="test_fails_then_breaks" time="0.000"><error message="failed on teardown with &quot;RuntimeError: the fixture cannot stop&quot;">@pytest.fixture
+    def breaks_after():
+        yield
+&gt;       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError</error></testcase><testcase classname="pt.test_outcomes" name="test_setup_and_teardown_break" time="0.000"><error message="failed on setup with &quot;RuntimeError: the fixture cannot start&quot;">@pytest.fixture
+    def broken():
+&gt;       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_outcomes.py:21: RuntimeError</error><error message="failed on teardown with &quot;RuntimeError: the fixture cannot stop&quot;">@pytest.fixture
+    def breaks_after():
+        yield
+&gt;       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError</error></testcase></testsuite></testsuites>

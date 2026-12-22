@@ -1,0 +1,98 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+collecting ... collected 9 items
+
+pt/test_outcomes.py::test_passes PASSED                                  [ 11%]
+pt/test_outcomes.py::test_passes_then_skips PASSED                       [ 22%]
+pt/test_outcomes.py::test_passes_then_skips SKIPPED (nothing to clean)   [ 22%]
+pt/test_outcomes.py::test_passes_then_breaks PASSED                      [ 33%]
+pt/test_outcomes.py::test_passes_then_breaks ERROR                       [ 33%]
+pt/test_outcomes.py::test_skips_then_skips SKIPPED (not today)           [ 44%]
+pt/test_outcomes.py::test_skips_then_skips SKIPPED (nothing to clean)    [ 44%]
+pt/test_outcomes.py::test_skips_then_breaks SKIPPED (not today)          [ 55%]
+pt/test_outcomes.py::test_skips_then_breaks ERROR                        [ 55%]
+pt/test_outcomes.py::test_xfails_then_breaks XFAIL (known bug)           [ 66%]
+pt/test_outcomes.py::test_xfails_then_breaks XFAIL (known bug)           [ 66%]
+pt/test_outcomes.py::test_fails_then_skips FAILED                        [ 77%]
+pt/test_outcomes.py::test_fails_then_skips SKIPPED (nothing to clean)    [ 77%]
+pt/test_outcomes.py::test_fails_then_breaks FAILED                       [ 88%]
+pt/test_outcomes.py::test_fails_then_breaks ERROR                        [ 88%]
+pt/test_outcomes.py::test_setup_and_teardown_break ERROR                 [100%]
+pt/test_outcomes.py::test_setup_and_teardown_break ERROR                 [100%]
+
+==================================== ERRORS ====================================
+_________________ ERROR at teardown of test_passes_then_breaks _________________
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_skips_then_breaks __________________
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_fails_then_breaks __________________
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_______________ ERROR at setup of test_setup_and_teardown_break ________________
+
+    @pytest.fixture
+    def broken():
+>       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_outcomes.py:21: RuntimeError
+______________ ERROR at teardown of test_setup_and_teardown_break ______________
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+=================================== FAILURES ===================================
+____________________________ test_fails_then_skips _____________________________
+
+skips_after = None
+
+    def test_fails_then_skips(skips_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:50: AssertionError
+____________________________ test_fails_then_breaks ____________________________
+
+breaks_after = None
+
+    def test_fails_then_breaks(breaks_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:54: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_outcomes.py::test_fails_then_skips - assert False
+FAILED pt/test_outcomes.py::test_fails_then_breaks - assert False
+ERROR pt/test_outcomes.py::test_passes_then_breaks - RuntimeError: the fixtur...
+ERROR pt/test_outcomes.py::test_skips_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_fails_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+========= 2 failed, 3 passed, 5 skipped, 2 xfailed, 5 errors in 0.03s ==========

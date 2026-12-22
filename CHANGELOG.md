@@ -11,6 +11,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the live progress of a jest run names a test file whose path has a space by its whole path, as the run's report does, instead of cutting it at the first space; the time jest writes after a slow file and the memory of `--logHeapUsage` stay out of it (progon-381)
 - Fixed: the live progress of a pytest run with forced colour (`--color=yes` in `args`) counts its tests, with pytest-xdist too, instead of none (progon-382)
 - Fixed: the live progress of a pytest run no longer takes a test whose parameter id holds ` ... skipped`, ` ... ok` or another end of a unittest line for a unittest result in a suite `tests`; each `mode` of the python adapter reads only its own runner's lines (progon-383)
+- Fixed: the live progress of a pytest run counts a test whose teardown skips or errs as the run's report does, once and by its final outcome, also with pytest-xdist's `--dist each` (progon-384)
 
 ### 0.31.1 - 2026-12-21
 

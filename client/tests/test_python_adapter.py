@@ -329,6 +329,18 @@ class PythonProgressTest(unittest.TestCase):
                     "test_block[[Section]\\nOther = 2]", "test_words[was PASSED before]",
                     "test_with_broken_fixture[a b]", "TestInherited::test_shared", "test_teardown_fails[c d]")))
 
+    def test_a_test_with_a_line_for_its_body_and_another_for_its_teardown(self):
+        # tests/samples/python-pytest-live/pt/test_outcomes.py, serial and on two xdist workers that each run every test
+        failed = ["test_passes_then_breaks", "test_skips_then_breaks", "test_fails_then_skips",
+                  "test_fails_then_breaks", "test_fails_then_breaks", "test_setup_and_teardown_break"]
+        for name, times in (("pytest-outcomes", 1), ("pytest-outcomes-each", 2)):
+            with self.subTest(name):
+                counts, failures = self.run_filter(name)
+                self.assertEqual(counts, {"pt/test_outcomes.py": tuple(str(n * times) for n in (1, 6, 3)) + ("0",)})
+                self.assertEqual(sorted(failures), sorted("pt/test_outcomes.py\t" + n for n in failed * times))
+                _, overall = model.totals(PythonAdapter().collect(FIXTURES / name, {"mode": "pytest"}, {})[0])
+                self.assertEqual([overall[k] for k in ("passed", "failed", "skipped")], [n * times for n in (1, 6, 3)])
+
     def test_a_pytest_id_that_ends_like_a_unittest_line(self):
         counts, failures = self.run_filter("pytest-dots")
         self.assertEqual(counts, {"pt/test_dots.py": ("1", "1", "0", "0")})

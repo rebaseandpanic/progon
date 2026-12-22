@@ -163,6 +163,7 @@ mode == "pytest" {
 		# pytest-xdist: `[gwN][ <progress>] <WORD> <nodeid> `, the id after the status
 		result = substr($0, 1, RLENGTH - 1)
 		sub(/.* /, "", result)
+		worker = substr($0, 1, index($0, "]"))
 		line = substr($0, RLENGTH + 1)
 		sub(/ +$/, "", line)
 		if ((k = index(line, "::")) <= 1)
@@ -170,26 +171,38 @@ mode == "pytest" {
 		name = pytest_id(substr(line, k + 2))
 		if (name == "")
 			name = substr(line, k + 2)
-	} else if ((k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2)))
+	} else if ((k = index($0, "::")) > 1 && pytest_result(substr($0, k + 2))) {
 		line = $0
-	else
+		worker = ""
+	} else
 		next
 	s = substr(line, 1, k - 1)
 	suite(s)
 	# as pytest's JUnit report has them, and so the run's report: an xpass passed (a strict one is FAILED),
-	# an xfail skipped; a test that passed and then errs in its teardown is one test that failed (junitxml.py)
-	key = s SUBSEP name
+	# an xfail skipped. A test has a second line when its teardown skips or errs: that is the same test, except an
+	# error after a failed body, which is a test of its own (junitxml.py). Each xdist worker's test is its own
+	# (--dist each). `last` is what the test is counted as: passed, skipped, failed (its body) or error.
+	key = worker SUBSEP s SUBSEP name
+	was = (key in last) ? last[key] : ""
 	if (result == "PASSED" || result == "XPASS") {
 		pass[s]++
-		passed[key] = 1
-	} else if (result == "SKIPPED" || result == "XFAIL")
-		skip[s]++
-	else {
-		if (result == "ERROR" && key in passed) {
-			pass[s]--
-			delete passed[key]
-		}
+		last[key] = "passed"
+	} else if (result == "FAILED") {
 		failure(s, name)
+		last[key] = "failed"
+	} else if (result == "ERROR") {
+		if (was == "passed")
+			pass[s]--
+		else if (was == "skipped")
+			skip[s]--
+		if (was != "error")
+			failure(s, name)
+		last[key] = "error"
+	} else if (was == "" || was == "passed") {
+		if (was == "passed")
+			pass[s]--
+		skip[s]++
+		last[key] = "skipped"
 	}
 	writecounts()
 }

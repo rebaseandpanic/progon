@@ -1,0 +1,218 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+created: 2/2 workers
+2 workers [9 items]
+
+scheduling tests via EachScheduling
+
+pt/test_outcomes.py::test_passes 
+[gw1] [ 11%] PASSED pt/test_outcomes.py::test_passes 
+pt/test_outcomes.py::test_passes_then_skips 
+[gw0] [ 11%] PASSED pt/test_outcomes.py::test_passes 
+pt/test_outcomes.py::test_passes_then_skips 
+[gw1] [ 22%] PASSED pt/test_outcomes.py::test_passes_then_skips 
+[gw0] [ 22%] PASSED pt/test_outcomes.py::test_passes_then_skips 
+[gw0] [ 22%] SKIPPED pt/test_outcomes.py::test_passes_then_skips 
+pt/test_outcomes.py::test_passes_then_breaks 
+[gw0] [ 33%] PASSED pt/test_outcomes.py::test_passes_then_breaks 
+[gw1] [ 33%] SKIPPED pt/test_outcomes.py::test_passes_then_skips 
+pt/test_outcomes.py::test_passes_then_breaks 
+[gw1] [ 33%] PASSED pt/test_outcomes.py::test_passes_then_breaks 
+[gw1] [ 33%] ERROR pt/test_outcomes.py::test_passes_then_breaks 
+pt/test_outcomes.py::test_skips_then_skips 
+[gw0] [ 33%] ERROR pt/test_outcomes.py::test_passes_then_breaks 
+pt/test_outcomes.py::test_skips_then_skips 
+[gw0] [ 44%] SKIPPED pt/test_outcomes.py::test_skips_then_skips 
+[gw0] [ 44%] SKIPPED pt/test_outcomes.py::test_skips_then_skips 
+pt/test_outcomes.py::test_skips_then_breaks 
+[gw0] [ 55%] SKIPPED pt/test_outcomes.py::test_skips_then_breaks 
+[gw1] [ 55%] SKIPPED pt/test_outcomes.py::test_skips_then_skips 
+[gw1] [ 55%] SKIPPED pt/test_outcomes.py::test_skips_then_skips 
+pt/test_outcomes.py::test_skips_then_breaks 
+[gw1] [ 55%] SKIPPED pt/test_outcomes.py::test_skips_then_breaks 
+[gw1] [ 55%] ERROR pt/test_outcomes.py::test_skips_then_breaks 
+pt/test_outcomes.py::test_xfails_then_breaks 
+[gw0] [ 55%] ERROR pt/test_outcomes.py::test_skips_then_breaks 
+pt/test_outcomes.py::test_xfails_then_breaks 
+[gw1] [ 66%] XFAIL pt/test_outcomes.py::test_xfails_then_breaks 
+[gw0] [ 66%] XFAIL pt/test_outcomes.py::test_xfails_then_breaks 
+[gw1] [ 66%] XFAIL pt/test_outcomes.py::test_xfails_then_breaks 
+pt/test_outcomes.py::test_fails_then_skips 
+[gw0] [ 66%] XFAIL pt/test_outcomes.py::test_xfails_then_breaks 
+pt/test_outcomes.py::test_fails_then_skips 
+[gw1] [ 77%] FAILED pt/test_outcomes.py::test_fails_then_skips 
+[gw0] [ 77%] FAILED pt/test_outcomes.py::test_fails_then_skips 
+[gw1] [ 77%] SKIPPED pt/test_outcomes.py::test_fails_then_skips 
+pt/test_outcomes.py::test_fails_then_breaks 
+[gw0] [ 77%] SKIPPED pt/test_outcomes.py::test_fails_then_skips 
+pt/test_outcomes.py::test_fails_then_breaks 
+[gw1] [ 88%] FAILED pt/test_outcomes.py::test_fails_then_breaks 
+[gw0] [ 88%] FAILED pt/test_outcomes.py::test_fails_then_breaks 
+[gw1] [ 88%] ERROR pt/test_outcomes.py::test_fails_then_breaks 
+pt/test_outcomes.py::test_setup_and_teardown_break 
+[gw0] [ 88%] ERROR pt/test_outcomes.py::test_fails_then_breaks 
+pt/test_outcomes.py::test_setup_and_teardown_break 
+[gw1] [100%] ERROR pt/test_outcomes.py::test_setup_and_teardown_break 
+[gw0] [100%] ERROR pt/test_outcomes.py::test_setup_and_teardown_break 
+[gw1] [100%] ERROR pt/test_outcomes.py::test_setup_and_teardown_break 
+[gw0] [100%] ERROR pt/test_outcomes.py::test_setup_and_teardown_break 
+
+==================================== ERRORS ====================================
+_________________ ERROR at teardown of test_passes_then_breaks _________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_passes_then_breaks _________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_skips_then_breaks __________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_skips_then_breaks __________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_fails_then_breaks __________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_________________ ERROR at teardown of test_fails_then_breaks __________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+_______________ ERROR at setup of test_setup_and_teardown_break ________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def broken():
+>       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_outcomes.py:21: RuntimeError
+_______________ ERROR at setup of test_setup_and_teardown_break ________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def broken():
+>       raise RuntimeError("the fixture cannot start")
+E       RuntimeError: the fixture cannot start
+
+pt/test_outcomes.py:21: RuntimeError
+______________ ERROR at teardown of test_setup_and_teardown_break ______________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+______________ ERROR at teardown of test_setup_and_teardown_break ______________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+    @pytest.fixture
+    def breaks_after():
+        yield
+>       raise RuntimeError("the fixture cannot stop")
+E       RuntimeError: the fixture cannot stop
+
+pt/test_outcomes.py:16: RuntimeError
+=================================== FAILURES ===================================
+____________________________ test_fails_then_skips _____________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+skips_after = None
+
+    def test_fails_then_skips(skips_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:50: AssertionError
+____________________________ test_fails_then_skips _____________________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+skips_after = None
+
+    def test_fails_then_skips(skips_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:50: AssertionError
+____________________________ test_fails_then_breaks ____________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python3
+
+breaks_after = None
+
+    def test_fails_then_breaks(breaks_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:54: AssertionError
+____________________________ test_fails_then_breaks ____________________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python3
+
+breaks_after = None
+
+    def test_fails_then_breaks(breaks_after):
+>       assert False
+E       assert False
+
+pt/test_outcomes.py:54: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_outcomes.py::test_fails_then_skips - assert False
+FAILED pt/test_outcomes.py::test_fails_then_skips - assert False
+FAILED pt/test_outcomes.py::test_fails_then_breaks - assert False
+FAILED pt/test_outcomes.py::test_fails_then_breaks - assert False
+ERROR pt/test_outcomes.py::test_passes_then_breaks - RuntimeError: the fixtur...
+ERROR pt/test_outcomes.py::test_passes_then_breaks - RuntimeError: the fixtur...
+ERROR pt/test_outcomes.py::test_skips_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_skips_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_fails_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_fails_then_breaks - RuntimeError: the fixture...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+ERROR pt/test_outcomes.py::test_setup_and_teardown_break - RuntimeError: the ...
+======== 4 failed, 6 passed, 10 skipped, 4 xfailed, 10 errors in 0.50s =========
