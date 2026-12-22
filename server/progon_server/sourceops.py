@@ -767,6 +767,7 @@ class Fill:
                         block = source.read(READ_CHUNK)
                         if not block:
                             break
+                        sourcestore.op_active(self.path, self.name, self.op)  # its grant may have been released
                         view = memoryview(block)
                         while view:
                             view = view[os.write(fd, view):]

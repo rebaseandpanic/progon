@@ -1429,6 +1429,26 @@ class FenceTest(StoreTest):
                                            len(self.data), Ending(self.data), pin=pin), "source_stale")
                 self.nothing_new()
 
+    def test_an_operation_that_ends_while_its_input_is_read_writes_none_of_what_came_after(self):
+        data = os.urandom(2 * sourcestore.CHUNK + 100)
+        reads, written, ctx, name = [], [], self.ctx, self.name
+        real = sourcestore._write_all
+
+        class Ending(io.BytesIO):
+            def read(self, *args):
+                reads.append(1)
+                if len(reads) == 2:
+                    sourcestore.op_tombstone(ctx, name)
+                return super().read(*args)
+
+        def write(fd, chunk):
+            written.append(len(chunk))
+            return real(fd, chunk)
+        with mock.patch.object(sourcestore, "_write_all", write):
+            self.assertEqual(self.code(sourcestore.receive, ctx, name, "op1", sha(data), len(data), Ending(data)),
+                             "source_stale")
+        self.assertEqual((len(reads), written), (2, [sourcestore.CHUNK]))
+
     def test_a_removed_incoming_directory_is_not_made_again(self):
         shutil.rmtree(self.path / "incoming" / self.name)
         self.assertEqual(self.code(self.changes("op1")[0][1]), "source_stale")

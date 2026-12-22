@@ -620,6 +620,15 @@ def op_check(ctx, name, op):
         _check_op(path, name, op)
 
 
+def op_active(path, name, op):
+    """As `op_check` on the store at `path`, without its lock: asked between two blocks of a copy, which its end
+    then stops; the commit asks again under the lock."""
+    with _guard(path):
+        if _lstat(path / "format") is None:
+            raise _Gone()
+        _check_op(path, name, op)
+
+
 def op_tombstone(ctx, name):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
     path = usable(ctx)
@@ -699,7 +708,7 @@ def _read_op(path, name):
 
 
 def _check_op(path, name, op):
-    """Under the lock: `source_stale` unless operation `name` is there, active and `op`."""
+    """`source_stale` unless operation `name` is there, active and `op`."""
     found = _read_op(path, name)
     if not isinstance(found, dict) or found.get("state") != ACTIVE or found.get("op") != op:
         raise _stale(name)
@@ -811,6 +820,7 @@ def receive(ctx, name, op, sha, size, stream, pin=False, path=None, new_director
                     break
                 digest.update(chunk)
                 received += len(chunk)
+                op_active(path, name, op)  # it may have ended while the input was waited for
                 with _guard(path):
                     _write_all(fd, chunk)
             with _guard(path):

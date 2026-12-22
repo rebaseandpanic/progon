@@ -405,7 +405,8 @@ open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or,
 (`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read, a marker
 that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
 eviction, a new operation or pin, gc) removes its pins. Each change of the store for an operation (a content received,
-linked, pinned) goes through only while its record is active and names that operation (else `source_stale`).
+linked, pinned) goes through only while its record is active and names that operation (else `source_stale`); a content
+being received is checked so before each block of at most 1 MiB is written.
 
 The estimate. `evictable.json` is what eviction may free: the blocks and the number of the contents with
 `st_nlink == 1`. Every change keeps it: a decrease (a pin, a content removed) is written before the change on the

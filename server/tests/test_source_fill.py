@@ -234,6 +234,24 @@ class ReleasedMidwayTest(FillCase):
         self.assertEqual(self.objects(), {})
         self.assertEqual(self.leftovers(), ([], [], []))
 
+    def test_a_copy_under_way_when_the_grant_is_released_writes_no_more(self):
+        self.make_store(self.site)
+        payload = os.urandom(3 * sourceops.READ_CHUNK)
+        real, sizes = os.write, []
+
+        def write(fd, data):
+            count = real(fd, data)
+            if "/incoming/" in os.readlink("/proc/self/fd/%d" % fd):
+                sizes.append(count)
+                if len(sizes) == 1:
+                    self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+            return count
+        with mock.patch("os.write", write):
+            code, document, _ = self.upload_tree([("big.bin", "file", payload)])
+        self.assertNotEqual(code, 0, document)
+        self.assertEqual(sizes, [sourceops.READ_CHUNK])
+        self.assertEqual((self.objects(), self.leftovers()), ({}, ([], [], [])))
+
     def test_a_fill_that_begins_after_the_release_records_nothing(self):
         self.make_store(self.site)
         real, begun = sourceops.Fill.begin, []
