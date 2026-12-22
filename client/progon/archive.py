@@ -45,7 +45,9 @@ def entries(src):
             for name in sorted(os.listdir(fd)):
                 path = parts + (name,)
                 relative = "/".join(path)
-                info = os.stat(name, dir_fd=tree.directory(parts), follow_symlinks=False)
+                info = tree.lstat(path)
+                if info is None:
+                    raise ArchiveError("%s: changed while it was packed" % relative)
                 if stat.S_ISDIR(info.st_mode):
                     yield member(relative, info, tarfile.DIRTYPE), None
                     yield from walk(path)
@@ -76,12 +78,29 @@ def entries(src):
         yield from walk(())
 
 
+class _MemberReader:
+    def __init__(self, source, name):
+        self.source = source
+        self.name = name
+
+    def read(self, size):
+        data = self.source.read(size)
+        if len(data) != size:
+            raise ArchiveError("%s: changed while it was packed" % self.name)
+        return data
+
+
+def add_member(tar, entry, source):
+    """Write a member, distinguishing a shortened source from errors writing the archive."""
+    tar.addfile(entry, _MemberReader(source, entry.name) if source is not None else None)
+
+
 def pack(src, output):
     """Write the tree `src` (directories, regular files and symlinks inside it) as tar.gz to the binary file
     `output`, its members as `entries` gives them."""
     with tarfile.open(fileobj=output, mode="w:gz") as tar:
         for entry, source in entries(src):
-            tar.addfile(entry, source)
+            add_member(tar, entry, source)
 
 
 def _member_path(name):

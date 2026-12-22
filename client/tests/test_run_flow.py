@@ -3878,6 +3878,48 @@ class SourceStoreRunTest(RunFlowCase):
         stage = self.failed(report)
         return stage["name"], stage["reason"]
 
+    def test_a_file_shortened_after_its_size_was_read_fails_the_snapshot_stage(self):
+        entries = archive.entries
+        for checked in (False, True):
+            with self.subTest(checked=checked):
+                walk = 0
+
+                def truncate(src):
+                    nonlocal walk
+                    walk += 1
+                    for info, source in entries(src):
+                        if source is not None and info.size and walk == (2 if checked else 1):
+                            (Path(src) / info.name).write_bytes(b"")
+                        yield info, source
+
+                replies = store_replies(**{"source-ask": ok(action="archive", reason="miss", activation_seconds=900,
+                                                           activation_deadline="d")}) if checked else default_replies()
+                fake = self.fake(replies)
+                with mock.patch.object(archive, "entries", side_effect=truncate):
+                    code, report = self.run_with(fake)
+                self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                self.assertEqual(self.failed_stage(report)[0], "snapshot")
+                self.assertNotIn("upload", fake.commands())
+                self.assertNotIn("start", fake.commands())
+                self.assertEqual(fake.commands().count("release"), 1)
+
+    def test_a_vanished_directory_entry_fails_the_snapshot_stage(self):
+        fake = self.fake(default_replies())
+        stat = os.stat
+
+        def vanished(path, *args, **kwargs):
+            if kwargs.get("dir_fd") is not None and path == "a.txt":
+                raise FileNotFoundError(2, "file disappeared", path)
+            return stat(path, *args, **kwargs)
+
+        with mock.patch.object(archive.os, "stat", side_effect=vanished):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed_stage(report)[0], "snapshot")
+        self.assertNotIn("upload", fake.commands())
+        self.assertNotIn("start", fake.commands())
+        self.assertEqual(fake.commands().count("release"), 1)
+
     def test_a_server_with_the_store_takes_the_sources_without_upload(self):
         fake = self.fake(store_replies())
         code, report = self.run_with(fake)

@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a failed gomutants baseline test whose package summary was omitted from the log is no longer attributed to the next package. (progon-364)
 - Fixed: gomutants can recover outcomes from the kept cache without a channel marker or with a malformed tool report, and diagnostics for a truncated cache identify the gomutants version. (progon-365)
 - Fixed: the client retries final report, summary and state writes on a full disk after releasing the grant. If it still cannot finish, it reports the disk error and keeps the raw results. (progon-348)
+- Fixed: a snapshot file that disappears or shrinks during packing is reported as a local snapshot failure and the grant is released without uploading the archive. (progon-353)
 
 ### 0.32.2 - 2026-12-22
 

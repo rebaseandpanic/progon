@@ -169,7 +169,7 @@ def _pack_checked(src, output, expected):
         for info, source in archive.entries(src):
             entry = _member(info)
             reader = None if source is None else _Digest(source)
-            tar.addfile(info, reader)
+            archive.add_member(tar, info, reader)
             if reader is not None:
                 entry["h"] = reader.digest.hexdigest()
             if entry != next(left, None):
