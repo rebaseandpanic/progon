@@ -1114,6 +1114,24 @@ class WeekCoverageTest(unittest.TestCase):
                  for entry in document["days"]},
                 (document["top"]["coverage"]["state"], document["top"]["coverage"]["reasons"]))
 
+    def test_missing_history_leaves_a_day_unknown_without_retained_records(self):
+        site = StatsSite(self)
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        document = week(site, "2027-01-07")
+        uncovered = day_of(document, "2027-01-07")
+        retained = day_of(document, "2027-01-08")
+        self.assertEqual((uncovered["coverage"]["state"], uncovered["cpu_hours"], uncovered["wait"]),
+                         ("none", None, None))
+        self.assertEqual((retained["coverage"]["state"], retained["cpu_hours"], retained["wait"]),
+                         ("partial", 0.0, EMPTY_WAIT))
+
+        site.spawned = []  # leave the missing history file and the retained grant as they are
+        site.clock.now = at("2027-01-07T23:00:00Z")
+        site.grant(cpu="2")
+        site.clock.now = at("2027-01-15T08:00:00Z")
+        surviving = day_of(week(site, "2027-01-07"), "2027-01-07")
+        self.assertEqual((surviving["coverage"]["state"], surviving["cpu_hours"]), ("partial", 2.0))
+
     def test_each_reason_on_the_windows_it_touches(self):
         full = ("full", [])
         site = StatsSite(self)  # no history: the records cover from now - 7 days, 2027-01-08T08:00Z
@@ -1142,7 +1160,7 @@ class WeekCoverageTest(unittest.TestCase):
                         days, top = self.states(stats.week(site.ctx(), at("2026-12-30T00:00:00Z")))
                 else:
                     days, top = self.states(week(site, "2026-12-30"))
-                marked = ("partial", ["history_month_" + reason])
+                marked = ("none", ["history_month_" + reason])
                 self.assertEqual(days, {"2026-12-30": marked, "2026-12-31": marked, "2027-01-01": full,
                                         "2027-01-02": full, "2027-01-03": full, "2027-01-04": full,
                                         "2027-01-05": full, "2027-01-06": full})
@@ -1171,7 +1189,7 @@ class WeekCoverageTest(unittest.TestCase):
                         site.write_month(month, [])
                 days, _ = self.states(week(site, "2026-10-28"))
                 self.assertEqual(days, dict({day: full for day in other_days},
-                                            **{day: ("partial", ["history_month_missing"]) for day in marked_days}))
+                                            **{day: ("none", ["history_month_missing"]) for day in marked_days}))
         with self.subTest(skipped="2027-01"):
             site = StatsSite(self)
             site.meta("2026-10-01T00:00:00Z", months)

@@ -881,7 +881,9 @@ of the pass starts at the earlier of `D` and `now` − 7 × 24 h), without any l
   `before_data` (the window starts before the sources' `data_since`; `none` when it ends at or before it),
   `history_month_missing`, `history_month_unreadable` (a month of the window in `incomplete`), `skipped_lines` (the
   pass skipped history lines whose day cannot be told: every window of the months it read is incomplete) and
-  `after_now` (the window does not start before `now`: `none`).
+  `after_now` (the window does not start before `now`: `none`). With missing or unreadable history, a window is
+  `none` when it has no usable history, falls outside the grant record retention window and no surviving grant
+  contributes to it.
 
 The answer holds 8 days and one entry per project of the 7 × 24 h window, however many grants the root had.
 

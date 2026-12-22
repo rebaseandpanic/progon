@@ -582,7 +582,7 @@ def _months(since, until):
 def window_coverage(collected, since, until, read_months):
     """What the sources cover of the window `[since, until)` of the week (protocol §3 `stats --week`): {state,
     reasons}. `read_months`: the months of history the pass read (`skipped_lines` makes every window of them
-    incomplete). `none` when the window lies wholly before the data or does not start before `now`."""
+    incomplete). `none` when no source covers any of the window."""
     now, cov = collected["now"], collected["coverage"]
     reasons = []
     if since >= now:
@@ -593,11 +593,17 @@ def window_coverage(collected, since, until, read_months):
         if until <= data_since:
             return {"state": NONE, "reasons": reasons}
     months = set(_months(since, until))
-    incomplete = {entry["reason"] for entry in cov["incomplete"] if entry["month"] in months}
-    if "missing" in incomplete:
+    incomplete = {entry["month"]: entry["reason"] for entry in cov["incomplete"] if entry["month"] in months}
+    if "missing" in incomplete.values():
         reasons.append("history_month_missing")
-    if "unreadable" in incomplete:
+    if "unreadable" in incomplete.values():
         reasons.append("history_month_unreadable")
+    if incomplete and until <= moment_of(cov["records"]["since"]):
+        history_since = moment_of(cov["history"]["since"])
+        available = history_since is not None and set(_months(max(since, history_since), until)) - incomplete.keys()
+        if not available and not any(holding(grant, since, until) or ended_in(grant, since, until)
+                                     for grant in collected["grants"]):
+            return {"state": NONE, "reasons": reasons}
     if cov["skipped_lines"] and months & set(read_months):
         reasons.append("skipped_lines")
     return {"state": PARTIAL if reasons else FULL, "reasons": reasons}

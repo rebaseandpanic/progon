@@ -437,6 +437,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: `stats --week` reports unknown usage when missing history leaves a day without any coverage. (progon-330)
 - Fixed: `stats --week` zero-pads early years and rejects a week that would extend past year 9999. (progon-329)
 - Added: `stats --week` reports each ranked project's exact CPU-seconds alongside its rounded CPU-hours. (progon-324)
 - Fixed: status marks grants overdue using the whole second it reports as its observation time. (progon-328)
