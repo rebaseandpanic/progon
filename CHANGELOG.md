@@ -433,6 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: the detached cleanup requested by status sees deadlines reached during host sampling, even when the image snapshot also needs refreshing. (progon-327)
 - Fixed: wait announcements accept leading zeros in whole numbers and reject nonprintable run kinds. Waits and acquire requests share the same memory and disk budget bounds. (progon-326)
 - Fixed: long valid Unicode wait announcements are shown by status and retained until expiry. (progon-325)
 - Fixed: broker startup preserves existing directory permissions and reports an unsafe path when the permissions prevent safe use by the broker or runner. (progon-359)

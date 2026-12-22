@@ -702,13 +702,6 @@ def status(ctx, owner, wait=None):
         forced_incomplete = waits.announce(ctx, owner, request[1])
     elif request is not None:
         waits.withdraw(ctx, owner, request[1])
-    from . import release  # release depends on this module
-    spawned = _snapshot_stale(ctx, ctx.now())
-    if spawned:
-        # Nothing else refreshes the snapshot on an idle VM, and a room that counts nothing evictable keeps clients
-        # from its acquire: the detached gc pass of `acquire` (one at a time) measures it, and a later `status` counts
-        # it. This answer is not held up and asks Docker nothing.
-        (ctx.spawn_gc or release.spawn_gc)(ctx)
     grants = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, grants)
     grants = store.list_grants(ctx.root)
@@ -716,11 +709,6 @@ def status(ctx, owner, wait=None):
     live = [g for g in grants if not is_terminal(g)]
     pool = pool_grants(ctx, live, now)
     waiting, waiting_incomplete, waits_at_limit = waits.listing(ctx, now)
-    if not spawned and (waits_at_limit or any(entry["overdue"] for entry in pool)):
-        # A grant past its deadline is expired, and expired announcements are swept, by a gc pass only; on a root
-        # nobody acquires on, nothing else starts one. Started here, not waited for: this answer shows the grant as
-        # overdue and the announcements as they are, a later one no more.
-        (ctx.spawn_gc or release.spawn_gc)(ctx)
     own = [{
         "grant_id": g["grant_id"], "project": g["project"], "repository": g.get("repository"), "task": g["task"],
         "state": g["state"],
@@ -729,7 +717,7 @@ def status(ctx, owner, wait=None):
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
     fs, source = _source_estimate(ctx)
-    return {"room": admission.room(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
+    document = {"room": admission.room(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
                                    _evictable_mib(ctx, now, fs, source)),
             "room_provisional": ["disk_mib"] if _cache_present(ctx) else [],
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
@@ -740,6 +728,11 @@ def status(ctx, owner, wait=None):
             "features": list(FEATURES),
             "now": store.iso(now), "host": admission.host_load(ctx, sample), "grants": pool,
             "waiting": waiting, "waiting_incomplete": waiting_incomplete or forced_incomplete}
+    if waits_at_limit or any(entry["overdue"] for entry in pool) or _snapshot_stale(ctx, now):
+        # A single detached pass covers everything observed after sampling, including deadlines crossed during it.
+        from . import release  # release depends on this module
+        (ctx.spawn_gc or release.spawn_gc)(ctx)
+    return document
 
 
 def pool_grants(ctx, live, now):

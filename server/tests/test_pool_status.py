@@ -179,6 +179,20 @@ class OverdueGcTest(unittest.TestCase):
         self.assertEqual((document["grants"], document["active_grants"]), ([], 0))
         self.assertEqual(site.stored(theirs)["state"], "expired")
 
+    def test_a_stale_snapshot_and_a_deadline_crossed_during_sampling_share_the_pass(self):
+        site, grant = self.overdue_site(bind=True)
+        site.clock.now = START + 900
+        site.spawned = None  # run the requested pass in place, at the clock time of the request
+
+        def sample(ctx, grants):
+            site.clock.advance(1)
+            return site.sample
+
+        with_context(site, lambda ctx: setattr(ctx, "sampler", sample))
+        document = status(site)
+        self.assertEqual(pool(document)[grant["grant_id"]]["overdue"], "activation")
+        self.assertEqual(site.stored(grant)["state"], "expired")
+
     def test_a_skipped_pass_leaves_the_grant_overdue_not_running(self):
         site = Site(self)
         theirs = site.grant(owner="bob", key="b1")
