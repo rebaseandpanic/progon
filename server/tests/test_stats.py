@@ -1009,6 +1009,8 @@ class WeekCpuHoursTest(unittest.TestCase):
                        ended_at="2027-01-12T05:00:00Z"),
             grant_line(GID % 5, project="tiny", cpu=1, acquired_at="2027-01-12T06:00:00Z",
                        ended_at="2027-01-12T06:00:01Z"),  # one second: 1/3600 CPU·h, to 6 decimals
+            grant_line(GID % 6, project="zero", cpu=0, acquired_at="2027-01-12T06:00:00Z",
+                       ended_at="2027-01-12T06:00:01Z"),
         ])
         ranked = [{"project": "omega", "cpu_hours": 2.0, "cpu_seconds": "7200"},
                   {"project": "alpha", "cpu_hours": 1.0, "cpu_seconds": "3600"},
