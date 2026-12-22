@@ -406,6 +406,8 @@ class UnusableTest(GcCase):
             ("a link in place of a file of the layout", "last_use", "link"),
             ("a link in place of the mark of a holder that died", "busy", "link"),
             ("a directory in place of the mark of a holder that died", "busy", "dir"),
+            ("a link in place of the lock", "lock", "link"),
+            ("a directory in place of the lock", "lock", "dir"),
             ("a file in place of a subdirectory", "pins", "file"),
             ("a directory of objects/ not two hex digits", "objects/zz", "dir"),
             ("a file directly in objects/", "objects/readme", "file"),
@@ -442,6 +444,21 @@ class UnusableTest(GcCase):
                 self.assertEqual(self.gc(), {"unusable": "foreign"})
                 self.assertEqual(self.tree(), before)
                 self.assertTrue((self.site.source_store / "format").is_file())
+
+    def test_foreign_data_in_a_store_without_its_lock_gains_no_lock(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        (self.site.source_store / "lock").unlink()
+        (self.site.source_store / "notes.txt").write_bytes(b"theirs\n")
+        before = self.tree()
+        self.assertEqual(self.gc(), {"unusable": "foreign"})
+        self.assertEqual(self.tree(), before)
+
+    def test_a_store_of_its_layout_without_its_lock_is_cleaned(self):
+        self.make_store(self.site)
+        self.end(gid="f" * 32)
+        (self.site.source_store / "lock").unlink()
+        self.assertIn("removed", self.gc())
 
     def test_a_change_left_by_a_holder_that_died_is_not_recovered_in_a_store_with_foreign_data(self):
         self.make_store(self.site)

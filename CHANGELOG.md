@@ -413,6 +413,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: `start` no longer runs on an empty `repo/` when a replacement of the sources was cut short and the previous tree is gone too: it is refused with `upload_required` (exit 4) until the sources are sent again. (progon-386)
 - Fixed: a repeat `source-ask` answers `published` only while `repo/` is the tree its operation published; a grant whose `repo/` is another tree or gone (left so by an older server, or removed by hand) is asked for its sources again. (progon-387)
 - Fixed: when the previous `repo/` cannot be put back after a replacement cut short (an input or output error), the command fails and the next one tries again; before, the replacement was forgotten and `start` could run on a tree the grant record does not name. (progon-391)
+- Fixed: `gc` no longer makes a `lock` in a source store that holds anything else, and answers `foreign`, not `unavailable`, when its `lock` is a directory or a link. (progon-390)
 
 ### 0.18.2 - 2026-12-21
 

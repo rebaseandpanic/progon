@@ -976,6 +976,12 @@ def gc(ctx, keep_seconds, max_bytes):
     path = found
     now = ctx.now()
     removed = {"expired": _tally(), "cap": _tally(), "pressure": _tally(), "leftovers": _tally()}
+    with _guard(path):
+        # Taking the lock makes its file, and fails on one that is not a file: a store with strangers in it must
+        # gain nothing, so without its lock the layout is read before it, too.
+        lock = _lstat(path / "lock")
+        if (_foreign(path) is not None) if lock is None else not stat.S_ISREG(lock.st_mode):
+            return {"unusable": "foreign"}
     with _guard(path), _locked(ctx, path, recover=False):
         if _foreign(path) is not None:
             return {"unusable": "foreign"}  # read before anything is written, `busy` and the estimate too
