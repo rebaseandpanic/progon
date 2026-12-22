@@ -423,6 +423,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Fixed: a project's Dockerfile can no longer pass a step of its own build off as another grant's: a `LABEL` (or `ONBUILD LABEL`) that writes out a key of the `progon.` namespace is refused with `invalid_build`, as the same label in `--label` was; a step that gets such a label through a variable or from its base image is kept in the root's build cache like any other step of the build (it was recorded nowhere and stayed on the VM), and the release of the grant it names leaves it alone. (progon-375)
 - Fixed: a step short of disk is no longer refused because a `gc` pass holds the preparation flock at that moment: an image step and a `docker load` wait up to 5 s for it before they leave the build cache as it is, and a `gc` pass starts no removal of the build cache later than 2 s after it began. (progon-367)
+- Fixed: a tag or an untagged image of a grant that Docker refused to remove at its release (another container used it) no longer stays on the VM for good: later `gc` passes try it again, unforced and children first, also after the grant's record is deleted for an untagged one. (progon-368)
 
 ### 0.18.3 - 2026-12-22
 

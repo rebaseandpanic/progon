@@ -332,8 +332,9 @@ def _remove_images(ctx, grant, label):
     it. Removing one makes the step under it free, so a pass goes on with that step, and a pass is repeated while it
     removes something: an image the daemon refused is tried again then. Unforced, the daemon refuses while something
     uses the image or several references name it, but takes a single reference along, so one added since the inspect
-    must stop the removal. An image still refused at the end is recorded as a diagnostics event and does not fail the
-    cleanup; it is tried again only when a cleanup of the grant runs again for another reason."""
+    must stop the removal. A tag or an image still refused at the end is recorded as a diagnostics event and does not
+    fail the cleanup; the grant's record keeps it (`images_left` {tags, images {id: parent}}) for gc (_take_left)."""
+    grant.pop("images_left", None)
     own, known = _own_images(ctx, grant)
     tags = ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*")
     if not known:
@@ -341,9 +342,9 @@ def _remove_images(ctx, grant, label):
         roots = own + [info["Id"] for info in map(ctx.docker.image_inspect, tags)
                        if info is not None and isinstance(info.get("Id"), str)]
         own = _merged(own, roots, _walk_down(ctx, grant, roots))
-    for tag in tags:
-        if not ctx.docker.untag_image(tag):
-            grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
+    tags_left = [tag for tag in tags if not ctx.docker.untag_image(tag)]
+    for tag in tags_left:
+        grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
         try:
             listed = ctx.docker.list_dangling_images([label])
@@ -355,6 +356,7 @@ def _remove_images(ctx, grant, label):
         # a listing names the heads of untagged chains only: the steps under them are walked
         own = _merged(own, listed, _walk_down(ctx, grant, [i for i in listed if i not in own]))
     done, kept, refused, parents = set(), set(), {}, {}
+    live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
         removed = False
         live = {}
@@ -368,6 +370,8 @@ def _remove_images(ctx, grant, label):
             parents[image_id] = info.get("Parent") or None
             if state == "kept":
                 kept.add(image_id)
+                if tags_left and _named_by_the_grant_alone(grant, info):
+                    waiting.add(image_id)
             else:
                 live[image_id] = parents[image_id]
         _keep_ancestors(live, kept, parents)
@@ -399,6 +403,53 @@ def _remove_images(ctx, grant, label):
     for image_id in refused:
         if image_id not in done:
             grants.record(ctx, grant, "image_remove_failed", image_id[:19], "image_remove_failed")
+    # the refused ones and what waits for them: the steps under a refused image, and under one of `waiting`
+    # ... but never what an image that stays for another's sake was built on
+    below = _with_ancestors(waiting, parents)
+    held = _with_ancestors(kept - below, parents)
+    images_left = [i for i in own if (i in live or i in below) and i not in done and i not in held]
+    if tags_left or images_left:
+        grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left}}
+
+
+def _named_by_the_grant_alone(grant, info):
+    """Whether an image with the grant's labels has no reference but those in the grant's namespace."""
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    names = (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])
+    return bool(names) and all(name.startswith(image_namespace(grant["grant_id"]) + "/") for name in names) \
+        and labels.get(grants.LABEL_GRANT) == grant["grant_id"] \
+        and labels.get(grants.LABEL_OWNER) in (None, grant["owner"])
+
+
+def _with_ancestors(images, parents):
+    """`images` and every image under them, by `parents` ({id: parent} of the images inspected)."""
+    found = set()
+    for image_id in images:
+        while image_id is not None and image_id not in found:
+            found.add(image_id)
+            image_id = parents.get(image_id)
+    return found
+
+
+def _take_left(ctx, gid):
+    """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
+    untagged now; once none is left, its untagged images become entries of the root's build cache, unused since ever,
+    so this pass and the later ones remove them as they remove the others, by id, unforced, children first, however
+    long something uses them (the grant's record may be deleted meanwhile). While a tag is still refused, the record
+    keeps it and the images for the next pass: an image it names would be dropped from the cache as someone's."""
+    with store.grant_lock(ctx.root, gid):
+        grant = store.read_grant(ctx.root, gid)
+        left = (grant or {}).get("images_left")
+        if not isinstance(left, dict) or not grants.is_terminal(grant):
+            return
+        tags = [tag for tag in left.get("tags") or []
+                if not ctx.docker.untag_image(tag) and ctx.docker.image_inspect(tag) is not None]
+        if tags:
+            grant["images_left"] = dict(left, tags=tags)
+        else:
+            buildcache.adopt(ctx.root, left.get("images") or {}, ctx.now())
+            del grant["images_left"]
+        store.write_grant(ctx.root, grant)
 
 
 def _merged(*lists):
@@ -666,12 +717,15 @@ def gc(ctx):
     errors = {}  # grant id -> the code of the history write that failed for it this pass
     now = ctx.now()
     retention = ctx.config.retention_days * SECONDS_PER_DAY
+    left = []  # finished grants whose release left images it could not remove
     leftovers = None  # grant ids that Docker objects carry, read once when a finished grant is there to check
     for gid in store.list_grant_ids(ctx.root):
         try:
             grant = store.read_grant(ctx.root, gid)
             if grant is None:
                 continue
+            if grant.get("images_left"):
+                left.append(gid)
             if not (grant.get("open_file") or grant.get("closing") or grant.get("cleanup_pending")
                     or grants.is_terminal(grant)):
                 _adopt_open_marker(ctx, gid)
@@ -736,7 +790,7 @@ def gc(ctx):
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
             "image_store": _gc_image_store(ctx, now), "source_store": _gc_source_store(ctx),
-            "build_cache": _gc_build_cache(ctx, now)}
+            "build_cache": _gc_build_cache(ctx, now, left)}
 
 
 def _sweep_stages(ctx):
@@ -775,14 +829,17 @@ def _gc_image_store(ctx, now):
         return {"error": "image_store_unavailable"}
 
 
-def _gc_build_cache(ctx, now):
-    """The root's build cache (buildcache): its images unused for `build_cache_keep_seconds` removed, children first,
+def _gc_build_cache(ctx, now, left=()):
+    """The root's build cache (buildcache), with what the releases of the grants `left` could not remove: its images unused for `build_cache_keep_seconds` removed, children first,
     at most GC_AT_ONCE in a pass and none started later than GC_SECONDS, under the preparation flock taken without
     waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, or {error} when the daemon
     does not answer."""
     until = ctx.monotonic() + buildcache.GC_SECONDS
     try:
         with preparation.preparation_lock(ctx.root, None, 0):
+            for gid in left:
+                if ctx.monotonic() < until:
+                    _take_left(ctx, gid)
             return buildcache.reclaim(ctx.root, ctx.docker, unused_before=now - ctx.config.build_cache_keep_seconds,
                                       limit=buildcache.GC_AT_ONCE, enough=lambda: ctx.monotonic() >= until)
     except preparation.PreparationError as exc:

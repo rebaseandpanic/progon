@@ -18,6 +18,8 @@ it, and is then marked used. Walking stops at an image with a tag or a digest re
 MAX_DEPTH steps (a bound, not a limit of builds: a walk also ends at an image it saw); a step that carries the
 label `progon.grant` of the build's own grant goes with the grant and is never recorded.
 
+An image of a grant that its release could not remove (something used it) joins them later (`adopt`), as never used.
+
 Removal (`reclaim`) takes the entries least recently used first, each only while no other entry names it as its
 parent (the steps above go first), and removes an image by id, unforced and with `--no-prune` once an inspect right
 before shows neither a tag nor a digest reference: the daemon refuses while a container uses it or another image has it
@@ -200,6 +202,16 @@ def record(root, made, reused, now, fs=None):
             changed = True
     if changed:
         write(root, entries)
+
+
+def adopt(root, images, now):
+    """Under the preparation flock: `images` {id: parent}, images of a finished grant the daemon refused to remove,
+    become entries that were never used, so the next removal takes them first."""
+    entries = read(root)
+    new = {image_id: {"parent": parent, "created_at": now, "used_at": 0, "bytes": 0, "fs": None}
+           for image_id, parent in images.items() if image_id not in entries}
+    if new:
+        write(root, dict(entries, **new))
 
 
 def estimate(root, fs):

@@ -225,6 +225,40 @@ class ReleaseTest(unittest.TestCase):
         events = [event["code"] for event in self.site.stored(self.grant)["events"]]
         self.assertEqual(events.count("image_remove_failed"), 1)
 
+    def test_gc_removes_what_the_release_could_not_once_nothing_uses_it(self):
+        final, grant_step, run_step = self.grant_build()
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        self.built("a" * 24, final, grant_step)
+        untag = self.site.docker.untag_image
+        self.site.docker.untag_image = lambda reference: False  # another's container uses the tagged result
+        self.site.docker.images_in_use.add(final)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
+        self.assertIn(tag, self.site.docker.images)
+        self.site.docker.untag_image = untag  # the container is gone
+        self.site.docker.images_in_use.clear()
+        self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 1, "kept": 0})
+        ids = {info["Id"] for info in self.site.docker.images.values()}
+        self.assertEqual(ids & {final, grant_step, run_step}, {run_step})
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+        self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
+
+    def test_gc_removes_the_steps_a_release_left_children_first_after_the_grants_record_is_gone(self):
+        self.site.docker.parent_with_child_refused = False
+        steps = [{"Id": "sha256:" + char * 64, "Parent": parent and "sha256:" + parent * 64,
+                  "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}} for char, parent in (("4", None), ("5", "4"))]
+        for step in steps:
+            self.site.docker.images[step["Id"]] = step
+            self.site.docker.images_in_use.add(step["Id"])
+        self.built("a" * 24, steps[1]["Id"], steps[0]["Id"])
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.site.call("gc")
+        store.delete_grant(self.site.root, self.gid)
+        self.site.docker.images_in_use.clear()
+        self.site.docker.removed_by_id.clear()
+        self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 2, "kept": 0})
+        self.assertEqual(self.site.docker.removed_by_id, [steps[1]["Id"], steps[0]["Id"]])
+
     def grant_build(self):
         """The grant's build on the layer cache: its result (tagged) on its `LABEL progon.grant` step on a RUN step
         without a label of progon. Returns (result id, label step id, RUN step id)."""

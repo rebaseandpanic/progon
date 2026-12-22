@@ -168,6 +168,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   of anyone that reused it), and the entry stays for a later pass. An entry whose image is gone, or that someone
   named meanwhile, is dropped without a removal. As at release (§6), a tag someone adds between that inspect and the
   removal can go with the image: only a user of the daemon tagging an untagged step of the root's builds meets it.
+- An untagged image of a finished grant that its release could not remove (a container of another used it) becomes an
+  entry with `used_at` 0 in the next `gc` pass (§6 "Loading images"), so every later removal tries it first.
 - `gc` removes the entries unused for `build_cache_keep_seconds`, at most 64 in a pass and none started later than 2 s
   after it began (§3 `gc`, `build_cache`), so the flock below is soon free again.
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
@@ -1733,7 +1735,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
   removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
-  the cleanup; it is not retried once the grant is finished.
+  the cleanup: the grant's record keeps it (`images_left{tags[], images{id: parent}}`), and the `gc` passes after it
+  try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
+  the root's build cache (§2 "Build cache") that were never used.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 
