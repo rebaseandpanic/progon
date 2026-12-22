@@ -24,6 +24,7 @@ LABEL_OWNER = "progon.owner"
 NAME_LIMIT = 128
 REQUEST_KEY_LIMIT = 256
 REPOSITORY_LIMIT = 256
+REPOSITORY_NAME_RULE = "1..%d characters with no control character or line or paragraph separator" % REPOSITORY_LIMIT
 TEXT_PATTERN = re.compile(r"[^\x00-\x1f\x7f]+")
 WAITING_STATES = ("offered",)
 STARTED_STATES = ("running", "exited")
@@ -146,13 +147,10 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
     validate_text("request_key", request_key, REQUEST_KEY_LIMIT)
     validate_text("project", project)
     validate_text("task", task)
-    if repository is not None:
-        validate_text("repository", repository, REPOSITORY_LIMIT)
-        # nor a C1 control or a line or paragraph separator, which a text line would break at; only categories that
-        # stay the same in every Unicode version, so a client's newer Python never sends what this one refuses
-        if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in repository):
-            raise ProgonError("invalid_arguments", "repository must be 1..%d printable characters" % REPOSITORY_LIMIT,
-                              {"field": "repository"})
+    # These categories are stable across Unicode versions, so a newer client never sends a name this VM refuses.
+    if repository is not None and (not isinstance(repository, str) or not 1 <= len(repository) <= REPOSITORY_LIMIT
+                                   or any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in repository)):
+        raise ProgonError("invalid_arguments", "repository must be " + REPOSITORY_NAME_RULE, {"field": "repository"})
     requested = _budget(cpu, memory_mib, disk_mib)
     key_hash = request_key_hash(owner, request_key)
     request = {"project": project, "task": task, **requested}

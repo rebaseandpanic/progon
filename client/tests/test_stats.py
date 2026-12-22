@@ -1103,6 +1103,36 @@ class FullAndJsonTest(unittest.TestCase):
                         self.assertNotIn("broken", "\n".join(out))
                         self.assertIn("usage by repository: healthy 3 cpu·h 4 GiB·h", out)
 
+    def test_a_repository_is_pooled_across_two_vms_that_report_it(self):
+        repository = "git.example.org:team/app.git"
+        first = full_document(
+            mine=mine(3, 0, 0), repositories={"items": [{"repository": repository, "grants": 2}],
+                                            "rest": 0, "truncated": False},
+            verdicts_by_repository=[{"repository": repository, "started": cell(green=2), "not_started": cell(infra=1)}],
+            expired_by_repository=[{"repository": repository, "activation": 1, "lease": 0}],
+            usage={"by_repository": [{"repository": repository, "cpu_hours": 1.25, "gib_hours": 3}]})
+        second = full_document(
+            mine=mine(5, 0, 0), repositories={"items": [{"repository": repository, "grants": 4}],
+                                            "rest": 0, "truncated": False},
+            verdicts_by_repository=[{"repository": repository, "started": cell(green=3, failed=1),
+                                     "not_started": cell(infra=2)}],
+            expired_by_repository=[{"repository": repository, "activation": 2, "lease": 4}],
+            usage={"by_repository": [{"repository": repository, "cpu_hours": 3.5, "gib_hours": 2.25}]})
+        polls = [stats.Poll("vm1", stats.VALID, document=first), stats.Poll("vm2", stats.VALID, document=second)]
+        code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+        self.assertEqual((code, err), (0, []))
+        pooled = json.loads(out[0])["pool"]
+        self.assertEqual(pooled["mine"]["repositories"], [
+            {"repository": repository, "grants": {"numerator": 6, "denominator": 8}}])
+        [row] = pooled["verdicts_by_repository"]
+        self.assertEqual(row["repository"], repository)
+        self.assertEqual(row["started"]["verdicts"]["green"], 5)
+        self.assertEqual(row["started"]["verdicts"]["failed"], 1)
+        self.assertEqual(row["not_started"]["verdicts"]["infra"], 3)
+        self.assertEqual(pooled["expired_by_repository"], [{"repository": repository, "activation": 3, "lease": 4}])
+        self.assertEqual(pooled["usage"]["by_repository"], [
+            {"repository": repository, "cpu_hours": 4.75, "gib_hours": 5.25}])
+
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]
         polls = [stats.Poll("vm1", stats.VALID, document=full_document()),

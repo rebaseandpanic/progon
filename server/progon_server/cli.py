@@ -76,7 +76,7 @@ def build_parser():
     acquire.add_argument("--image-build", action="store_true",
                          help="the grant builds project images: refused unless this VM can (protocol §3)")
     acquire.add_argument("--repository", help="where the run's sources come from, kept in the grant's record "
-                         "(1..%d printable characters)" % grants.REPOSITORY_LIMIT)
+                         "(%s)" % grants.REPOSITORY_NAME_RULE)
     image = commands.add_parser("image", parents=[common, credential])
     image.add_argument("--image", required=True)
     image.add_argument("--setup", action="store_true",
