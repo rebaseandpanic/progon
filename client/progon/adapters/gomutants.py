@@ -324,7 +324,8 @@ class GomutantsAdapter(MutationAdapter):
             return path if path.endswith(".go") and path.endswith(key) else key
         report_dir = Path(report_dir)
         stream = read_stream(report_dir / STREAM)
-        tests = initial_failures(stream) or baseline_failures(stream, report_dir)
+        version = self.tool_version(report_dir)
+        tests = initial_failures(stream) or baseline_failures(stream, report_dir, version)
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
         baseline = bool((selection or {}).get("baseline"))
@@ -332,7 +333,7 @@ class GomutantsAdapter(MutationAdapter):
             # the decision to read the cache stands by its format, whatever gomutants' version (a run without the
             # runner's decision included)
             reason = cache_not_read(report_dir.parent / STATE_RESULTS / CACHE if baseline else report_dir / RUN_CACHE,
-                                    self.tool_version(report_dir))
+                                    version)
             decision = DISABLED if reason else decision
         if decision == DISABLED:
             notes.append("gomutants: no result of a mutant is kept on the way (%s): a run that dies before its "
@@ -911,6 +912,7 @@ SHOWN_STATUS = "shown"  # RERUN_STATUS of a gomutants that prints its failed bas
 # v0.8.0 introduced both ratchet flags and the output of a failed baseline.
 V08_AWK = ('{ v = $2; if (v !~ /^v[0-9]+[.][0-9]+[.][0-9]+/) exit; sub(/^v/, "", v); split(v, p, "."); '
            'if (p[1] + 0 > 0 || p[2] + 0 >= 8) print "yes" }')
+VERSION_RE = re.compile(r"^v([0-9]+)\.([0-9]+)\.[0-9]+")
 
 
 def _baseline_rerun(args, targets, report_dir):
@@ -1022,7 +1024,7 @@ def initial_failures(text):
 SHOWN_RERUN_LINES = 10
 
 
-def baseline_failures(text, report_dir):
+def baseline_failures(text, report_dir, version):
     """gomutants runs `go test` a second time before any mutant, its baseline: when it fails, the console has
     `gomutants: baseline test failed: <error>`, then what gomutants shows of its output (from v0.8.0 on, go
     test's output, its first and last MiB; before, nothing or its standard error). That is a failed test of the initial
@@ -1039,6 +1041,11 @@ def baseline_failures(text, report_dir):
         status = ""
     if status == SHOWN_STATUS:
         return _shown_baseline(error)
+    if not status and len(error) > 1:
+        # A full disk can leave the status absent or empty after the log was written.
+        match = VERSION_RE.match(version or "")
+        if match and (int(match[1]), int(match[2])) >= (0, 8):
+            return _shown_baseline(error)
     message = ["gomutants' baseline, its second run of the tests after the coverage run, failed, and gomutants does "
                "not show its output: %s" % (error[0] if error else "no error given")]
     message += error[1:]

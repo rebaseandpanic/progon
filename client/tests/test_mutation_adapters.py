@@ -6167,6 +6167,22 @@ class InitialTestRunTest(unittest.TestCase):
         self.assertNotIn("baseline-rerun.log", tests[0]["message"])
         self.assertNotIn("--- FAIL", tests[0]["message"])  # its tests are listed, not quoted
 
+    def test_recorded_version_recovers_shown_baseline_when_its_status_is_missing(self):
+        for status, named in ((None, ["TestSaveOnce"]), ("", ["TestSaveOnce"]),
+                              ("skipped: custom config", []), ("exit 0", [])):
+            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+                report = Path(directory)
+                for name in ("stream.log", "gomutants-version.txt"):
+                    shutil.copyfile(GOMUTANTS_BASELINE_SHOWN / name, report / name)
+                if status is not None:
+                    (report / "baseline-rerun.status").write_text(status)
+                (report / "baseline-rerun.log").write_text("ok\texample.com/mgo/calc\t0.001s\n")
+                tests, _, _ = GomutantsAdapter().collect(report, {}, {"targets": []})
+                self.assertEqual([test["name"] for test in tests], ["baseline test run"] + named)
+                if named:
+                    self.assertEqual((tests[1]["suite"], tests[1]["filePath"], tests[1]["line"]),
+                                     (["example.com/mgo/calc"], "store_test.go", 14))
+
     def test_gomutants_v0_8_baseline_failure_says_what_its_output_gave(self):
         head = "Measuring baseline...gomutants: baseline test failed: exit status 1\n"
         build = "# example.com/mgo/calc\ncalc/x.go:3:1: syntax error\nFAIL\texample.com/mgo/calc [build failed]\n"
