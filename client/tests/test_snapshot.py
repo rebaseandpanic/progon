@@ -85,7 +85,7 @@ class RepositoryNameTest(unittest.TestCase):
 
     def test_without_a_usable_origin_the_name_of_the_top_level_directory(self):
         for name, origin in (("plain", None), ("long-origin", "https://git.example.org/" + "a" * 300),
-                             ("local-origin", "/home/someone/private/demo.git")):
+                             ("local-origin", "/home/someone/private/demo.git"), ("calc ", None), ("   ", None)):
             with self.subTest(name=name):
                 repo = self.repo(name, origin)
                 self.assertEqual((repository_name(repo), repository_name(repo / "sub")), (name, name))

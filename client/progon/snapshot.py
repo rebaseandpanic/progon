@@ -107,14 +107,14 @@ def strip_credentials(url):
 
 
 def _git_text(repo, *args):
-    """The output of a git command that may fail, stripped; None when it fails or git is missing."""
+    """The output of a git command without its final newline; None when it fails or git is missing."""
     try:
         result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False)
     except OSError:
         return None
     if result.returncode != 0:
         return None
-    return result.stdout.decode("utf-8", errors="replace").strip() or None
+    return result.stdout.decode("utf-8", errors="replace").removesuffix("\n") or None
 
 
 def _usable_name(text):
@@ -128,7 +128,7 @@ def repository_name(repo):
     directory of the git working tree around `repo` (of `repo` itself outside one). None when neither is 1..256
     printable characters."""
     url = _git_text(repo, "remote", "get-url", "origin")  # the URL git fetches from: the first of several
-    stripped = strip_credentials(url) if url is not None else None
+    stripped = strip_credentials(url.strip()) if url is not None else None
     if _usable_name(stripped):
         return stripped
     top = _git_text(repo, "rev-parse", "--show-toplevel")
