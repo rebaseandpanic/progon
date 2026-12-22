@@ -189,6 +189,29 @@ class StrictEntriesTest(unittest.TestCase):
                     finally:
                         path.unlink()
 
+    def test_a_marker_that_cannot_be_looked_at_holds_what_its_records_say_and_no_write_is_reserved(self):
+        marker, real = str(store.open_path(self.root, self.gid)), os.stat
+        numbers = diskledger.line(self.store, self.fs)
+        self.assertGreater(numbers, FLOOR)  # the reserve of the grant is in it
+
+        def failing(name, *args, **kwargs):
+            if not isinstance(name, int) and os.fspath(name) == marker:
+                raise OSError(5, "injected")
+            return real(name, *args, **kwargs)
+        with mock.patch("os.stat", failing), mock.patch("os.lstat", failing):
+            self.assertEqual(diskledger.line(self.store, self.fs), numbers)
+            self.assertEqual(self.unavailable(), "marker")
+
+    def test_a_write_whose_writer_has_no_start_on_record_counts_while_a_process_has_its_pid(self):
+        from progon_server import sourceroom
+        ctx = self.site.context(self.root, self.config)
+        diskledger.source_write_begin(self.store, self.root, self.gid, "op1", self.fs, 4096, 1, 4242, None)
+        for ticks, count in (("77", 1), (None, 0)):
+            with self.subTest(ticks=ticks):
+                self.site.ticks[4242] = ticks
+                entries = diskledger.strict_entries(self.config, self.root, sourceroom.lives(ctx))
+                self.assertEqual(len(entries.writes), count)
+
     def test_a_live_grant_of_the_root_without_its_reserve_is_a_separate_ledger(self):
         diskledger.reserve_path(self.store, self.root, self.gid).unlink()
         self.assertEqual(self.unavailable(), "separate")

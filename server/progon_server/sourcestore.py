@@ -544,7 +544,7 @@ def op_unwritten(ctx, name, op, pid):
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
         found = _read_op(path, name)
-        if found.get("pid") != pid and _lives(ctx, found.get("pid"), found.get("start_ticks")):
+        if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
             raise ProgonError(STALE, "another command is receiving the contents of the operation",
                               {"operation": name, "reason": "writing"})
 
@@ -704,14 +704,14 @@ def _check_op(path, name, op):
 def _dead(ctx, record):
     """Whether an operation's record says it is over: a tombstone, its grant's open marker gone, its writer gone, or
     (an `ask` operation) its grant terminal or waiting past its activation deadline. A grant record that cannot be
-    read keeps the operation alive."""
+    read, a marker that cannot be looked at and a writer that may live keep the operation alive."""
     if record.get("state") != ACTIVE:
         return True
     marker = record.get("marker_path")
-    if not isinstance(marker, str) or not os.path.lexists(marker):
+    if not isinstance(marker, str) or not store.marker_may_be_there(marker):
         return True
     pid = record.get("pid")
-    if pid is not None and not _lives(ctx, pid, record.get("start_ticks")):
+    if pid is not None and not writer_may_live(ctx, pid, record.get("start_ticks")):
         return True
     if record.get("kind") == "ask":
         grant_path = record.get("grant_path")
@@ -726,15 +726,26 @@ def process_lives(ctx, pid, start_ticks):
     return _lives(ctx, pid, start_ticks)
 
 
+def writer_may_live(ctx, pid, start_ticks):
+    """Whether the writer on record may still live: as `process_lives`, and one recorded without its start while any
+    process has its pid (never enough to signal that process)."""
+    return _lives(ctx, pid, start_ticks) or (start_ticks is None and _ticks(ctx, pid) is not None)
+
+
 def _lives(ctx, pid, start_ticks):
+    ticks = _ticks(ctx, pid)
+    return ticks is not None and start_ticks is not None and str(ticks) == str(start_ticks)
+
+
+def _ticks(ctx, pid):
+    """The start of the process `pid`, or None when there is none."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
+        return None
     ticks_of = ctx.process_ticks
     if ticks_of is None:
         from .broker.context import process_start_ticks
         ticks_of = process_start_ticks
-    ticks = ticks_of(pid)
-    return ticks is not None and start_ticks is not None and str(ticks) == str(start_ticks)
+    return ticks_of(pid)
 
 
 def _grant_over(ctx, grant):
@@ -1118,7 +1129,7 @@ def _over(ctx, record):
     """Whether an operation is over for good: dead, and its writer not alive."""
     if not isinstance(record, dict):
         return record is None  # no record: nothing names its files; an unreadable one is kept
-    return _dead(ctx, record) and not _lives(ctx, record.get("pid"), record.get("start_ticks"))
+    return _dead(ctx, record) and not writer_may_live(ctx, record.get("pid"), record.get("start_ticks"))
 
 
 def _remove_leftovers(ctx, path, tally):

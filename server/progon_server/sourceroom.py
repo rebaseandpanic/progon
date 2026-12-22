@@ -23,7 +23,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import diskledger, imagedisk, imagestore, sourcestore
+from . import diskledger, imagedisk, imagestore, sourcestore, store
 from .admission import MIB, MIN_FREE_INODES
 from .errors import ProgonError
 
@@ -74,8 +74,8 @@ def measure(ctx, path=None):
 
 
 def lives(ctx):
-    """Whether the writer `pid` started at `start_ticks` still lives, for the ledger's reads."""
-    return lambda pid, start_ticks: sourcestore.process_lives(ctx, pid, start_ticks)
+    """Whether the writer `pid` started at `start_ticks` still lives or may, for the ledger's reads."""
+    return lambda pid, start_ticks: sourcestore.writer_may_live(ctx, pid, start_ticks)
 
 
 def _ticks(ctx, pid):
@@ -112,8 +112,8 @@ def sweep_writes(ctx):
             if not isinstance(document, dict):
                 continue
             marker, pid = document.get("marker_path"), document.get("pid")
-            if (isinstance(marker, str) and os.path.lexists(marker)
-                    and (pid is None or sourcestore.process_lives(ctx, pid, document.get("start_ticks")))):
+            if (isinstance(marker, str) and store.marker_may_be_there(marker)
+                    and (pid is None or sourcestore.writer_may_live(ctx, pid, document.get("start_ticks")))):
                 continue
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(target)

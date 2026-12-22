@@ -1059,6 +1059,31 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
 
 
+    def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
+        def unreadable():
+            marker, real = str(store.open_path(self.site.root, GID_A)), os.lstat
+
+            def lstat(name, *args, **kwargs):
+                if not isinstance(name, int) and os.fspath(name) == marker:
+                    raise OSError(errno.EIO, "injected")
+                return real(name, *args, **kwargs)
+            return mock.patch("os.lstat", lstat)
+
+        def unidentified():
+            self.site.ticks[4242] = "77"
+            sourcestore.op_writer(self.ctx, self.a, "opa", 4242, None)
+            return contextlib.nullcontext()
+        for label, arrange in (("an unreadable marker", unreadable), ("a writer without its start", unidentified)):
+            with self.subTest(label):
+                self.setUp()
+                self.arrange()
+                with arrange():
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
+        del self.site.ticks[4242]  # no process has the pid any more: that writer is gone
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(self.own_blocks(), 1))
+
+
 class ConservativeOrderTest(StoreTest):
     def arrange(self):
         self.make()

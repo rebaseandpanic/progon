@@ -178,7 +178,7 @@ def _read(path):
 
 
 def _live(directory):
-    """The readable records of `directory` whose grant is still open."""
+    """The readable records of `directory` whose grant is still open, or may be (its marker cannot be looked at)."""
     try:
         names = sorted(os.listdir(directory))
     except FileNotFoundError:
@@ -188,7 +188,7 @@ def _live(directory):
         if not name.endswith(".json"):
             continue
         document = _read(Path(directory) / name)
-        if document is not None and os.path.exists(document["marker_path"]):
+        if document is not None and store.marker_may_be_there(document["marker_path"]):
             found.append(document)
     return found
 
@@ -386,8 +386,11 @@ def _strict(directory, kind, required):
             raise Unavailable("record", Path(directory) / name) from None
         if not _valid(document, kind):
             raise Unavailable("record", Path(directory) / name)
-        if os.path.exists(document["marker_path"]):
-            found.append(document)
+        try:
+            if store.marker_there(document["marker_path"]):
+                found.append(document)
+        except OSError:
+            raise Unavailable("marker", document["marker_path"]) from None
     return found
 
 

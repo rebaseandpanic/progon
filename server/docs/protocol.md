@@ -402,8 +402,8 @@ Pins. A content with `st_nlink > 1` is pinned and is never evicted; one with `st
 the contents it is going to read by hard links in its own `pins/` directory, so two operations pinning one content
 hold it until both have let it go. An operation is dead when its record is a tombstone, its `marker_path` (its grant's
 open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or, for an `ask` operation, its grant
-(`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read
-keeps the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
+(`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read, a marker
+that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
 eviction, a new operation or pin, gc) removes its pins. Each change of the store for an operation (a content received,
 linked, pinned) goes through only while its record is active and names that operation (else `source_stale`).
 

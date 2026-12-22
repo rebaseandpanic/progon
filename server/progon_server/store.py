@@ -254,6 +254,24 @@ def open_path(root, gid):
     return grants_dir(root) / (gid + ".open")
 
 
+def marker_there(path):
+    """Whether the open marker `path` is there; one that cannot be looked at raises the OSError, since what it stands
+    for may be live."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError, ValueError):  # ValueError: no path at all
+        return False
+    return True
+
+
+def marker_may_be_there(path):
+    """Whether the open marker `path` is there or cannot be looked at."""
+    try:
+        return marker_there(path)
+    except OSError:
+        return True
+
+
 def make_grant_files(root, gid):
     """The files a new grant needs for its cleanup, made before its record: its record lock, its cleanup lock and its
     open marker, so a cleanup on a full disk never has to make a file before it can remove anything."""
