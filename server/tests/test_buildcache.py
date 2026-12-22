@@ -2,6 +2,7 @@
 marked used; they go least recently used first and children first, by gc once unused for `build_cache_keep_seconds`
 and before an ordinary preparation step is refused for disk; never an image someone named, uses or built on."""
 
+import contextlib
 import fcntl
 import json
 import os
@@ -16,6 +17,20 @@ from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root
 from tests.support import FakeClock, FakeDocker, Site, host_sample
 
 GIB = 1024 ** 3
+
+
+RUNNING, REMOVED = " ---> Running in 0123456789ab\n", " ---> Removed intermediate container 0123456789ab\n"
+HIT = " ---> Using cache\n"
+
+
+def shown(char):
+    """The image line the classic builder prints after a step."""
+    return " ---> %s\n" % (char * 12)
+
+
+def stage_end(char):
+    """The daemon's message at the end of a stage."""
+    return {"aux": {"ID": image_id(char)}}
 
 
 def entry(parent, used_at):
@@ -109,7 +124,7 @@ class BuildRecordTest(unittest.TestCase):
 
     def test_a_build_the_daemon_failed_records_the_grants_steps_its_output_reported(self):
         self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
-        self.native.build_output = [" ---> " + image_id("4")[7:19] + "\n"]
+        self.native.build_output = [shown("0"), shown("4")]
         self.native.build_error = "RUN failed"
         with self.assertRaises(BrokerError):
             self.build()
@@ -132,7 +147,8 @@ class BuildRecordTest(unittest.TestCase):
         self.step("4", image_id("0"), self.started + 1, {"progon.grant": GID})
 
         def cut_after_a_step(query, context, on_output, timeout):
-            on_output(json.dumps({"stream": " ---> " + image_id("4")[7:19] + "\n"}).encode() + b"\n")
+            for line in (shown("0"), shown("4")):
+                on_output(json.dumps({"stream": line}).encode() + b"\n")
             raise TimeoutError("build deadline")
 
         self.native.build = cut_after_a_step
@@ -175,7 +191,7 @@ class BuildRecordTest(unittest.TestCase):
     def test_a_failed_build_records_the_steps_under_the_last_step_it_reported(self):
         self.step("2", image_id("0"), self.started + 1)
         self.step("3", image_id("2"), self.started + 2)
-        self.native.build_output = [" ---> Running in 0123456789ab\n", " ---> %s\n" % ("3" * 12)]
+        self.native.build_output = [shown("0"), RUNNING, REMOVED, shown("2"), RUNNING, REMOVED, shown("3"), RUNNING]
         self.native.build_error = "The command '/bin/sh -c make' returned a non-zero code: 2"
         with self.assertRaises(BrokerError):
             self.build()
@@ -212,6 +228,50 @@ class BuildRecordTest(unittest.TestCase):
                                     " ---> %s\n" % ("2" * 12), " ---> %s\n" % ("0" * 12), " ---> Using cache\n",
                                     " ---> %s\n" % ("2" * 12), " ---> %s\n" % ("3" * 12)]
         self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3")])
+
+    def test_lines_a_command_prints_change_nothing_of_the_record(self):
+        # 5 is a step another root's build made meanwhile; a RUN step names it as an image of the build, and then says
+        # its own step was a cache hit
+        self.step("5", image_id("0"), self.started + 1)
+        self.step("2", image_id("0"), self.started + 1)
+        printed = [shown("5"), HIT, "no end of line"]
+        for name, error, end in (("a build that succeeds", None, [stage_end("2")]),
+                                 ("one that fails", "RUN failed", [RUNNING, *printed])):
+            with self.subTest(name):
+                buildcache.write(self.root, {})
+                self.native.build_parent, self.native.build_error = image_id("2"), error
+                self.native.images.pop("pg-0123456789ab/build:result", None)
+                self.native.build_output = [shown("0"), RUNNING, *printed, REMOVED, shown("2"), *end]
+                with contextlib.suppress(BrokerError):
+                    self.build()
+                self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2")])
+
+    def test_of_inherited_triggers_the_steps_after_the_cache_hits_are_the_builds(self):
+        # the base has three ONBUILD triggers and one image line follows them all: the first was a hit on 2, which
+        # another build made after this one started, the others made 3 and 4; the header takes three messages
+        for char, parent in (("2", "0"), ("3", "2"), ("4", "3"), ("6", "4")):
+            self.step(char, image_id(parent), self.started + 1)
+        header = ["# Executing 3 build trigger", "s", "\n"]
+        for name, lines, made in (("hits, then steps", [HIT, RUNNING, REMOVED], "346"),
+                                  ("hits alone", [HIT, HIT, HIT], "6"), ("steps alone", [RUNNING, REMOVED], "2346")):
+            for error in (None, "RUN failed"):
+                with self.subTest(name, error=error):
+                    buildcache.write(self.root, {})
+                    self.native.build_parent, self.native.build_error = image_id("6"), error
+                    self.native.build_output = [*header, *lines, shown("4"), RUNNING, REMOVED, shown("6")] \
+                        + ([] if error else [stage_end("6")])
+                    with contextlib.suppress(BrokerError):
+                        self.build()
+                    self.assertEqual(sorted(buildcache.read(self.root)), [image_id(char) for char in made])
+
+    def test_a_failed_builds_steps_on_an_empty_base_are_recorded(self):
+        self.step("2", None, self.started + 1)
+        self.step("3", image_id("2"), self.started + 1)
+        self.native.build_output = [" ---> \n", shown("2"), shown("2"), shown("3")]  # the second is an ARG's
+        self.native.build_error = "RUN failed"
+        with self.assertRaises(BrokerError):
+            self.build()
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2"), image_id("3")])
 
     def test_a_daemon_that_does_not_say_its_filesystem_still_gets_the_steps_recorded(self):

@@ -150,18 +150,22 @@ write): `{format: 1, entries: {<image id>: {parent, created_at, used_at, bytes, 
 an earlier version without `bytes` or `fs` counts nothing in the estimate below.
 
 - Recorded under the preparation flock right after each build, a failed one too: from the build's result and from
-  every step its output reported (the classic builder writes ` ---> <12 hex>` after each step, so the stages a
-  multi-stage build leaves beside its result, and the steps of a failed build, are walked too), each down the chain of
+  the image each of its stages ended with, as the daemon names them in the `aux` messages of its output (so the stages a
+  multi-stage build leaves beside its result are walked too), for a failed build also from the last step of the stage it
+  stopped in (the classic builder writes ` ---> <12 hex>` after each step: the lines count while each image has the
+  one before it as its `Parent`, from the stage's first line on); a build whose daemon named no stage is walked from
+  every step its output reported; each down the chain of
   `Parent`s to the first image with a tag or a digest reference (a reported step that has one is no start), at most
   100000 steps a walk (a bound against a broken answer, ending also at an image the record saw); an untagged step without the grant's `progon.grant` that the daemon created (`Created`) at or after the moment
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
-  line, and the build reported it before without one: a later stage that hits a step an earlier stage of the same
-  build made keeps it the build's); an older one, or a cache hit, that is an entry already is marked used now. `fs`
+  line and no container run between, and the build had not reported it before without one: a later stage that hits a step
+  an earlier stage of the same build made keeps it the build's; of the ONBUILD triggers a stage inherits, which share
+  one line, the steps of the first as many as were hits); an older one, or a cache hit, that is an entry already is marked used now. `fs`
   is null when the daemon does not answer `docker info` right after the build: the steps are recorded all the same. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
-  root reused it. The output also carries what the build's commands print: a command that prints such lines can keep
-  a step of its own build out of the record, or add a start whose walk still records only images created after the
-  build started. A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
+  root reused it. The output also carries what the build's commands print: what comes between ` ---> Running in <id>` and the
+  line that says that container was removed is a command's and counts for nothing (only a command that prints that
+  removal line with its own container's id gets past this, and then of a failed stage alone). A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
 - Removed least recently used first, and an entry only while no other entry names it as its parent (the steps above
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build

@@ -12,8 +12,8 @@ variable or inherited from a base image, makes no step anyone else's: the build 
                           "used_at": <epoch>, "bytes": <estimate>, "fs": <st_dev or null>}}}
 
 An image is the root's when a build of the root made it: it lies on the chain of parents under the build's result
-(or, of a failed build, under the last step the builder reported) and the daemon created it at or after the moment
-the build started. A step the build reused is older; it is the root's only when an earlier build of the root made
+(or under the end of one of its stages, or under the last step of the stage a failed build stopped in) and the daemon
+created it at or after the moment the build started. A step the build reused is older; it is the root's only when an earlier build of the root made
 it, and is then marked used. Walking stops at an image with a tag or a digest reference (the base) and after
 MAX_DEPTH steps (a bound, not a limit of builds: a walk also ends at an image it saw); a step that carries the
 label `progon.grant` of the build's own grant goes with the grant and is never recorded.
@@ -47,7 +47,10 @@ READ_LIMIT = 64 * 1024 * 1024  # bytes of the file read at most; a longer one is
 MAX_DEPTH = 100_000  # steps walked from one start at most: only a bound against a daemon's broken answers
 GC_AT_ONCE = 64  # removals one gc pass makes at most, so the preparation flock it holds is soon free again
 GC_SECONDS = 2  # no removal of a gc pass starts later than this: a step short of disk waits longer for the flock
-_STEP_LINE = re.compile(rb"^ ---> ([0-9a-f]{12})\s*$")
+_STEP_LINE = re.compile(rb"^ ---> ([0-9a-f]{12})?\s*$")
+_RUNNING_LINE = re.compile(rb"^ ---> Running in ([0-9a-f]{12})\s*$")
+_REMOVED_LINE = re.compile(rb"(?: ---> Removed|Removing) intermediate container ([0-9a-f]{12})\b")  # may follow output
+_TRIGGERS_LINE = re.compile(rb"^# Executing (\d{1,6}) build triggers?\s*$")
 _CACHE_LINE = re.compile(rb"^ ---> Using cache\s*$")
 MAX_REPORTED = 4096  # the step images of one build the record walks from
 
@@ -77,24 +80,29 @@ def write(root, entries):
 
 
 class StepTap:
-    """The output of a classic build passed through, remembering what its `stream` lines report: `reported` the step
-    images in order (` ---> <12 hex>` after each step, Moby's classic builder), `cached` those of them a cache hit gave
-    (the step's ` ---> Using cache` line comes before its image line) and the build had not made itself before (a
-    later stage may hit a step an earlier stage made: it stays made), `last_step` the last reported (where the walk
-    starts when the build fails before its result).
+    """The output of a classic build passed through, remembering what it says of its steps:
 
-    The lines of a RUN step's own output are in the same stream: a command can print such lines. A false ` ---> Using
-    cache` only keeps a step of the build out of the record; a false image line only adds a start for the walk, which
-    still records an image only when the daemon created it after the build started (`steps`)."""
+      stages    the ids of the images its finished stages ended with, from the daemon's `aux` messages, which no command
+                of the build can print
+      reported  the step images its `stream` lines name, in order (` ---> <12 hex>` after each step)
+      cached    those of them a cache hit gave (` ---> Using cache` before the image line) and the build had not made
+                itself before (a later stage may hit a step an earlier stage made: it stays made)
+      made_of   {image: n} of a stage's start that ran inherited ONBUILD triggers: one image line follows them all, and
+                only the last n of their steps were made, those before them were cache hits
+
+    The lines of a RUN step's own output are in the same stream, so a command can print such lines. What comes between
+    the builder's lines around a container (`Running in <id>`, `Removed intermediate container <id>`: every build asks
+    the daemon to remove them, preparation.Native.build) is the command's and says nothing. Only a command that prints
+    the second line itself, with the id of its own container, gets past that; what it names then counts as the top of a
+    failed stage only while it continues the stage's chain of images (`unfinished`)."""
 
     def __init__(self, write):
-        self._write, self._pending = write, b""
-        self.reported, self.cached, self._fresh, self._hit = [], set(), set(), False
+        self._write, self._pending, self._text = write, b"", b""
+        self.stages, self.reported, self.cached, self.made_of = [], [], set(), {}
+        self._open = []  # the image lines since the last finished stage, "" for `FROM scratch`
+        self._fresh, self._hits, self._ran, self._triggers = set(), 0, False, None
+        self._container = None  # the container whose command prints now
         self.truncated = False  # a step line came past MAX_REPORTED: the steps reported are not all of the build's
-
-    @property
-    def last_step(self):
-        return self.reported[-1] if self.reported else None
 
     def __call__(self, chunk):
         self._write(chunk)
@@ -110,38 +118,91 @@ class StepTap:
             message = json.loads(line)
         except ValueError:
             return
-        stream = message.get("stream") if isinstance(message, dict) else None
+        if not isinstance(message, dict):
+            return
+        aux = message.get("aux")
+        if isinstance(aux, dict) and isinstance(aux.get("ID"), str) and len(self.stages) < MAX_REPORTED:
+            self.stages.append(aux["ID"])
+            self._open = []
+        stream = message.get("stream")
         if not isinstance(stream, str):
             return
-        for text in stream.encode(errors="replace").split(b"\n"):
-            if _CACHE_LINE.match(text):
-                self._hit = True
-                continue
+        *texts, self._text = (self._text + stream.encode(errors="replace")).split(b"\n")  # a line may take several
+        self._text = self._text[-4096:]
+        for text in texts:
+            self._line(text)
+
+    def _line(self, text):
+        if self._container is not None:
+            if self._container in _REMOVED_LINE.findall(text):
+                self._container = None
+            return
+        triggers, running = _TRIGGERS_LINE.match(text), _RUNNING_LINE.match(text)
+        if triggers:
+            self._triggers = int(triggers.group(1))
+        elif running:
+            self._container, self._ran = running.group(1), True
+        elif _CACHE_LINE.match(text):
+            self._hits += not self._ran
+        else:
             match = _STEP_LINE.match(text)
-            if match and len(self.reported) >= MAX_REPORTED:
-                self.truncated = True
-            elif match:
-                step = match.group(1).decode()
-                self.reported.append(step)
-                if not self._hit:
-                    self._fresh.add(step)
-                elif step not in self._fresh:  # a later stage's hit on a step this build made keeps it made
-                    self.cached.add(step)
-                self._hit = False
+            if match:
+                self._step((match.group(1) or b"").decode())
+
+    def _step(self, step):
+        """The image line of a step (of a stage's start with all its triggers); "" is the empty image of `scratch`."""
+        hits, count, grouped = self._hits, self._triggers or 1, self._triggers is not None
+        ran, self._hits, self._ran, self._triggers = self._ran, 0, False, None
+        if len(self.reported) >= MAX_REPORTED:
+            self.truncated = True
+            return
+        self._open.append(step)
+        if not step:
+            return
+        self.reported.append(step)
+        if hits >= count and not ran:
+            if step not in self._fresh:  # a later stage's hit on a step this build made keeps it made
+                self.cached.add(step)
+        else:
+            self._fresh.add(step)
+        if grouped:  # as the first stage that started so says: a later one hits what that one made
+            self.made_of.setdefault(step, count - min(hits, count))
+
+    def unfinished(self, inspect):
+        """The top step image of the stage a failed build stopped in, or None: the last image line that continues the
+        chain of the stage by the daemon's own `Parent`s from the image the stage started on (its first line, printed
+        before any command of the stage ran)."""
+        if not self._open:
+            return None
+        tip = self._open[0]
+        top = tip if tip in self.made_of else None
+        for step in self._open[1:]:
+            info = inspect(step) if step and step != tip else None
+            if info is not None and short_id(info.get("Parent") or "") == tip:
+                tip = top = step
+        return top
 
 
-def steps(inspect, start, started, *, grant_id, named_start=True, seen=None, labelled=None):
+def short_id(image_id):
+    """The 12 hex digits the classic builder reports for an image id (Moby's stringid.TruncateID)."""
+    return image_id.split(":", 1)[-1][:12]
+
+
+def steps(inspect, start, started, *, grant_id, named_start=True, seen=None, labelled=None, tap=None):
     """(made, reused) on the chain under the image `start` (an id, a tag or a short id): `made` [(id, parent, bytes)]
     the untagged steps created at or after `started` (epoch seconds), `bytes` the estimate of what the step itself
     adds (its `Size` less its parent's, which the daemon counts with the parents'), `reused` the ids of the older
     untagged steps, both from the top down; steps labelled `progon.grant=<grant_id>` are in neither. `named_start`: `start` may
     carry a tag (the build's result); else a named `start` ends the walk at once. `seen`: the ids walked already by
     this record, where the walk stops (and to which it adds). `labelled`: a list the ids of the walked images that
-    carry that label are added to, from the top down (the grant's own, which go with it: release)."""
+    carry that label are added to, from the top down (the grant's own, which go with it: release).
+    `tap`: the build's StepTap; what its output says of a stage's triggers (`made_of`) makes the steps under the last n
+    of them reused, however new another build made them."""
     made, reused = [], []
     seen = set() if seen is None else seen
     info = inspect(start)
     first, below = named_start, None
+    left = None  # how many steps from here down the triggers of a stage made; None: not within a stage's triggers
     for _ in range(MAX_DEPTH):
         if info is None:
             break
@@ -161,12 +222,16 @@ def steps(inspect, start, started, *, grant_id, named_start=True, seen=None, lab
                 labelled.append(image_id)
         elif isinstance(image_id, str):
             created = _created(info)
-            if created is not None and created >= started:
+            step = short_id(image_id)
+            if tap is not None and (step in tap.made_of or step in tap.reported):
+                left = tap.made_of.get(step)
+            if created is not None and created >= started and left != 0:
                 below = [image_id, parent, _size(info)]
                 made.append(below)
             else:
                 reused.append(image_id)
         first = False
+        left = left and left - 1
         if not parent:
             break
         info = inspect(parent)

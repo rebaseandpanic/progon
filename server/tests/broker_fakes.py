@@ -605,7 +605,8 @@ class FakeNative:
         self.loads = []  # the archives the daemon received
         self.load_error = None  # set: the daemon refuses a load with this message
         self.build_error = None  # set: the daemon's build stream ends with this error
-        self.build_output = []  # stream lines (str) a build writes before its end, as the classic builder's
+        # what a build writes before its end, as the classic builder: stream texts (str) and whole messages (dict)
+        self.build_output = []
         self.build_parent = None  # set: the id of the built image's `Parent` (the last step under it)
         self.during_native = None  # callable run while the native operation is in progress
         self.after_pull = None  # callable run once a pull has done what it does to the daemon
@@ -659,7 +660,7 @@ class FakeNative:
             self.during_native()
         on_output(b'{"stream":"Step 1/1 : FROM scratch\\n"}\n')
         for line in self.build_output:
-            on_output(json.dumps({"stream": line}).encode() + b"\n")
+            on_output(json.dumps(line if isinstance(line, dict) else {"stream": line}).encode() + b"\n")
         if self.build_error:
             from progon_server.preparation import BuildFailed
             on_output(json.dumps({"errorDetail": {"message": self.build_error}, "error": self.build_error}).encode()
