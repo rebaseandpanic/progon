@@ -6196,12 +6196,21 @@ class InitialTestRunTest(unittest.TestCase):
         self.assertNotIn("--- FAIL", tests[0]["message"])  # its tests are listed, not quoted
 
     def test_recorded_version_recovers_shown_baseline_when_its_status_is_missing(self):
-        for status, named in ((None, ["TestSaveOnce"]), ("", ["TestSaveOnce"]),
-                              ("skipped: custom config", []), ("exit 0", [])):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
+        cases = (
+            ("v0.8.0", None, ["TestSaveOnce"]),
+            ("v0.8.0", "", ["TestSaveOnce"]),
+            ("v1.0.0", None, ["TestSaveOnce"]),
+            ("v0.7.5", None, []),
+            (None, None, []),
+            ("v0.8.0", "skipped: custom config", []),
+            ("v0.8.0", "exit 0", []),
+        )
+        for version, status, named in cases:
+            with self.subTest(version=version, status=status), tempfile.TemporaryDirectory() as directory:
                 report = Path(directory)
-                for name in ("stream.log", "gomutants-version.txt"):
-                    shutil.copyfile(GOMUTANTS_BASELINE_SHOWN / name, report / name)
+                shutil.copyfile(GOMUTANTS_BASELINE_SHOWN / "stream.log", report / "stream.log")
+                if version is not None:
+                    (report / "gomutants-version.txt").write_text("gomutants %s\n" % version)
                 if status is not None:
                     (report / "baseline-rerun.status").write_text(status)
                 (report / "baseline-rerun.log").write_text("ok\texample.com/mgo/calc\t0.001s\n")
