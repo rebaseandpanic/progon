@@ -15,6 +15,7 @@ import shutil
 import signal
 import stat
 import tarfile
+import threading
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -1036,6 +1037,48 @@ class SlowPutTest(SourceOpsCase):
         process.kill()
         process.wait()
         self.site.ok(self.put(answer["op"], list(payloads(self.ENTRIES).values())))
+
+    def retried_put(self, making_room, reserve=None):
+        """A put of an operation whose first put was killed, `making_room(ctx)` run where it makes the grant's room:
+        it publishes."""
+        self.warm([("held.txt", "file", b"held\n")])
+        entries = [("held.txt", "file", b"held\n"), ("new.txt", "file", b"new\n")]
+        answer = self.asked(entries)
+        self.assertEqual(answer["need"], [sha(b"new\n")])  # the held content is only pinned
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        process = live_process(self)
+        sourcestore.op_writer(self.ctx(self.site), name, answer["op"], process.pid,
+                              self.site.process_ticks(process.pid))
+        process.kill()
+        process.wait()
+        made = []
+
+        def ensure(ctx, grant):
+            made.append(grant["grant_id"])
+            making_room(ctx)
+        with mock.patch.object(sourceroom, "ensure", side_effect=ensure), \
+                mock.patch.object(sourceroom, "reserve_write", side_effect=reserve or sourceroom.reserve_write):
+            self.site.ok(self.put(answer["op"], [b"new\n"]))
+        self.assertEqual(made, [self.grant["grant_id"]])
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
+    def test_a_retried_put_keeps_its_pins_while_another_command_reads_the_store(self):
+        def elsewhere(ctx):  # a command of another process, which knows only what the operation's record says
+            thread = threading.Thread(target=sourcestore.evict_lru, args=(ctx, 1 << 40, 1 << 30))
+            thread.start()
+            thread.join()
+        self.retried_put(elsewhere)
+
+    def test_a_retried_put_too_short_of_room_to_be_on_record_keeps_its_pins_as_it_evicts(self):
+        real, refused = sourceroom.reserve_write, []
+
+        def reserve(*args, **kwargs):
+            if not refused:
+                refused.append(True)
+                raise sourceroom.Refused(sourceroom.LINE)
+            return real(*args, **kwargs)
+        self.retried_put(lambda ctx: sourcestore.evict_lru(ctx, 1 << 40, 1 << 30), reserve)
+        self.assertEqual(refused, [True])
 
     def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
         self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))

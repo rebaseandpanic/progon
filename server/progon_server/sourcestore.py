@@ -540,7 +540,8 @@ def grant_ops(ctx, root, gid):
 def op_unwritten(ctx, name, op, pid):
     """`source_stale` unless operation `name` is active, is `op` and has no other living writer than `pid`: one
     process at a time receives into an operation, whose reservations go by its name. The caller holds the grant lock
-    until its own `op_writer`, so no other writer comes between."""
+    until its own `op_writer`, so no other writer comes between. Returns whether the record names a writer already:
+    one that ended, whose operation the caller takes over (`taking_over`)."""
     path = usable(ctx)
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
@@ -548,6 +549,22 @@ def op_unwritten(ctx, name, op, pid):
         if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
             raise ProgonError(STALE, "another command is receiving the contents of the operation",
                               {"operation": name, "reason": "writing"})
+        return found.get("pid") is not None
+
+
+_taken = threading.local()
+
+
+@contextlib.contextmanager
+def taking_over(op):
+    """For the block's time, this thread does not take operation `op` for dead because the writer on its record
+    ended: it goes on with the operation, and what it evicts before it is on record itself must not cost its pins."""
+    before = getattr(_taken, "op", None)
+    _taken.op = op
+    try:
+        yield
+    finally:
+        _taken.op = before
 
 
 def op_writer(ctx, name, op, pid, start_ticks):
@@ -717,14 +734,16 @@ def _check_op(path, name, op):
 def _dead(ctx, record):
     """Whether an operation's record says it is over: a tombstone, its grant's open marker gone, its writer gone, or
     (an `ask` operation) its grant terminal or waiting past its activation deadline. A grant record that cannot be
-    read, a marker that cannot be looked at and a writer that may live keep the operation alive."""
+    read, a marker that cannot be looked at, a writer that may live and one this thread follows (`taking_over`) keep the
+    operation alive."""
     if record.get("state") != ACTIVE:
         return True
     marker = record.get("marker_path")
     if not isinstance(marker, str) or not store.marker_may_be_there(marker):
         return True
     pid = record.get("pid")
-    if pid is not None and not writer_may_live(ctx, pid, record.get("start_ticks")):
+    if pid is not None and not writer_may_live(ctx, pid, record.get("start_ticks")) \
+            and record.get("op") != getattr(_taken, "op", None):
         return True
     if record.get("kind") == "ask":
         grant_path = record.get("grant_path")

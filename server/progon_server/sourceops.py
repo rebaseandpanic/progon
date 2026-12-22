@@ -361,27 +361,39 @@ def _put(ctx, gid, op, stream, offered=False):
     pid = os.getpid()
 
     def current(grant):
-        """Under the grant lock: the grant's operation, which is `op`, asked for and written by nobody else."""
+        """Under the grant lock: the grant's operation, which is `op`, asked for and written by nobody else, and
+        whether its record names a writer that ended."""
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
         recover(ctx, grant)
         found = grant.get("source_op") or {}
         if found.get("id") != op or found.get("state") != ASKED:
             raise sourcestore._stale(name)
-        sourcestore.op_unwritten(ctx, name, op, pid)
-        return found
-    with grants.locked_grant(ctx, gid) as grant:
-        current(grant)
-        grants.refresh_activation(ctx, grant)
-        runs.workdir_path(ctx, grant)
-        snapshot = dict(grant)
-    # the grant's promise made free before the first write of the put, as `upload`; the grant lock not held
-    room = runs._source_room(ctx, snapshot)
-    with grants.locked_grant(ctx, gid) as grant:
-        found = current(grant)
-        earlier = (found.get("sent_files", 0), found.get("sent_bytes", 0))  # of the contents an ask received
-        _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
-        snapshot = dict(grant)
+        return found, sourcestore.op_unwritten(ctx, name, op, pid)
+    recorded = False
+    with sourcestore.taking_over(op):
+        with grants.locked_grant(ctx, gid) as grant:
+            _, left = current(grant)
+            grants.refresh_activation(ctx, grant)
+            runs.workdir_path(ctx, grant)
+            if left:
+                # After a put that was killed the operation is dead to every other command, which removes its pins:
+                # this put is its writer on record before it makes room, unless that takes the room first.
+                try:
+                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
+                    recorded = True
+                except ProgonError as exc:
+                    if (exc.details or {}).get("reason") != sourceroom.LINE:
+                        raise
+            snapshot = dict(grant)
+        # the grant's promise made free before the first write of the put, as `upload`; the grant lock not held
+        room = runs._source_room(ctx, snapshot)
+        with grants.locked_grant(ctx, gid) as grant:
+            found, _ = current(grant)
+            earlier = (found.get("sent_files", 0), found.get("sent_bytes", 0))  # of the contents an ask received
+            if not recorded:
+                _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
+            snapshot = dict(grant)
     staging = _staging(ctx, gid, op)
     try:
         with open(staging / "manifest.gz", "rb") as kept:

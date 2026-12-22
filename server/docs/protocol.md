@@ -404,7 +404,7 @@ hold it until both have let it go. An operation is dead when its record is a tom
 open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or, for an `ask` operation, its grant
 (`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read, a marker
 that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
-eviction, a new operation or pin, gc) removes its pins. Each change of the store for an operation (a content received,
+eviction, a new operation or pin, gc) removes its pins; a `source-put` that goes on with an operation whose writer ended keeps them in what it evicts itself. Each change of the store for an operation (a content received,
 linked, pinned) goes through only while its record is active and names that operation (else `source_stale`); a content
 being received is checked so before each block of at most 1 MiB is written.
 
