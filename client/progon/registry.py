@@ -121,7 +121,7 @@ def owner(context, memo=None):
     prepared = context.get("registry_profile")
     if isinstance(prepared, str) and os.path.isabs(prepared) and prepared.endswith(".toml"):
         return prepared, None
-    profile_dir = os.path.dirname(os.path.realpath(profile))
+    profile_dir = os.path.dirname(profile)
     if not os.path.isdir(profile_dir) or _tree_root(profile_dir, memo) is not None:
         return profile, None  # gone, or in a working tree: the repository's own, or a workspace's
     source = next((s for s in context.get("sources") or () if isinstance(s, dict) and isinstance(s.get("dest"), str)
@@ -163,7 +163,7 @@ def owned(context, memo=None):
     own, _ = owner(context, memo)
     if own is None or own == context["profile"]:
         return context
-    used, base = os.path.dirname(os.path.realpath(context["profile"])), os.path.dirname(own)
+    used, base = os.path.dirname(context["profile"]), os.path.dirname(own)
     sources = []
     for source in context.get("sources") or ():
         if isinstance(source, dict) and isinstance(source.get("repo"), str):

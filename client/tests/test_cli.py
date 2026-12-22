@@ -21,6 +21,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from progon import model, store
@@ -1844,6 +1845,31 @@ class TemporaryProfileTest(ShowSurvivedCase):
         handle = literal_handle(None, 1)
         self.assertEqual(self.line_of(self.lines("demo-b", "--survived"), handle),
                          "  %s 3 Boundary [killed demo-k]" % handle)
+        used = Path(self.temporary()["profile"])
+        used.parent.mkdir()
+        used.symlink_to(self.profile)
+        self.assertIn("[killed demo-k]", self.line_of(self.lines("demo-b", "--survived"), handle))
+
+    def test_an_older_cleanup_preserves_a_new_temporary_profile_runs_kill(self):
+        from progon import registry, retention
+        from progon.orchestrate import run_context
+
+        used = Path(self.temporary()["profile"])
+        profile = SimpleNamespace(
+            file=used, registry_profile=self.profile, project="demo", kind="mutation", workdir_as_written="app",
+            sources=[dict(source, repo=self.profile.parent / source["repo"]) for source in self.context()["sources"]],
+        )
+        self.write(self.entry_of(1))
+        captured = run_context(profile, SimpleNamespace(name="mutmut"), {"mode": "full"})
+        killed = self.finish_at(self.add_run("demo-k", [self.mutant(1, "Killed")], **captured), time.time())
+        later = time.time() + 3600
+        for number in range(5):
+            self.finish_at(self.add_run("demo-new-%d" % number, [self.mutant(1)]), later + number)
+        # Older cleanup reads the format-1 context as written, without rebasing it using registry_profile.
+        with mock.patch.object(registry, "owned", side_effect=lambda context, *_: context):
+            retention.run(self.runs.config, now=later + 2 * 86400, keep_days=1, keep_results_days=1)
+        self.assertFalse(killed.exists())
+        self.assertIn("[killed demo-k]", self.line_of(self.lines("demo-new-4", "--survived"), literal_handle(None, 1)))
 
     def test_the_first_accept_in_a_repository_without_its_progon_directory_makes_it(self):
         # a project run only by temporary profiles: no `.progon/` in its repository yet

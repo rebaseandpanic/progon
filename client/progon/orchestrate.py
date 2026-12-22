@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, images, memory, model, policy,
-               reach, retention, script, server, sources, state, store)
+              reach, registry, retention, script, server, sources, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -229,17 +229,18 @@ SNAPSHOT_FILES = "snapshot-files.json"  # which source put each entry of the sna
 
 def run_context(profile, adapter, selection, group=None):
     """What a mutation run's mutants are matched in (`plan["context"]`, client/docs/model.md "Run context"): the
-    project, the kind, the profile's absolute path, the working directory, the run's mode, the tool and the sources,
-    each repository relative to the profile's directory (never an absolute path or a URL)."""
+    project, kind, owner profile's absolute path, working directory, run mode, tool and sources. Repositories
+    are relative to the owner's profile directory, including for readers that ignore `registry_profile`."""
     profile_file = Path(profile.file).resolve()
     sources = [{"index": index, "dest": source["dest"],
                 "repo": Path(os.path.relpath(source["repo"], profile_file.parent)).as_posix(),
                 "exclude": list(source["exclude"])}
                for index, source in enumerate(profile.sources)]
-    return {"format": CONTEXT_FORMAT, "project": profile.project, "kind": profile.kind, "profile": str(profile_file),
-            "workdir": profile.workdir_as_written, "mode": selection.get("mode"), "tool": adapter.name, "sources": sources,
-            "group": group["id"] if group else None,
-            "registry_profile": str(getattr(profile, "registry_profile", None) or profile_file)}
+    context = {"format": CONTEXT_FORMAT, "project": profile.project, "kind": profile.kind, "profile": str(profile_file),
+               "workdir": profile.workdir_as_written, "mode": selection.get("mode"), "tool": adapter.name,
+               "sources": sources, "group": group["id"] if group else None,
+               "registry_profile": str(getattr(profile, "registry_profile", None) or profile_file)}
+    return registry.owned(context)
 
 
 def build_spec(config, profile, run_id):

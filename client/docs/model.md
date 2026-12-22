@@ -388,7 +388,8 @@ profile as it is later. `plan.json` of the run has `context`:
 |---|---|
 | `format` | the form of the context (1) |
 | `project`, `kind` | the run's project and kind |
-| `profile` | the profile's absolute path |
+| `profile` | the absolute path of the profile that owns the registry (below) |
+| `profile_used` | for a temporary profile, the recorded absolute path of the profile used for the run |
 | `workdir` | the kind's working directory, as the profile writes it (`app/` stays `app/`, so an accepted entry keeps matching) |
 | `mode` | how the run chose its mutants: `diff`, `full` or `targets` |
 | `tool` | the mutation adapter |
@@ -400,11 +401,12 @@ A run made with a profile in no git working tree (a temporary copy with other li
 since) is read as a run of the profile `.progon/<project>.toml` at the root of the repository it snapshotted (its
 source with `dest` `.`), whether that file is there or not: its `profile` is that one and each `repo` is relative to
 its directory, so the run's mutants have the fingerprints the same mutants have in a run of the repository's profile,
-`accept` writes that repository's registry and `show` and the history of later runs read it so. `plan.json` keeps
-what the run was made with. A profile inside the repository, or inside another working tree, is read as it is. Which
-of the two a run is was told when it was prepared (`registry_profile`), whatever became of the directories since; a
-run of an earlier client, which has no `registry_profile`, is told now, and one whose profile's directory is gone
-keeps its own profile (it may have been a workspace's: its sibling repository's registry is not its own).
+`accept` writes that repository's registry and `show` and the history of later runs read it so. New plans store
+these paths in the format-1 fields so earlier clients retain the same digests when cleaning up runs.
+`profile_used` records the temporary profile. Earlier plans with `registry_profile` are rebased using the
+recorded paths, even if the temporary profile later became a symlink. A profile in a working tree is read as
+it is. If there is no `registry_profile` and the profile's directory is gone, it keeps its own profile because
+its directory may have belonged to a workspace with a separate registry.
 
 `snapshot-files.json` in the run's directory is the snapshot's content: for each entry (a file or a link), by its path
 from the snapshot's root (POSIX, with its source's `dest`), the list of `[index of the source, name inside that
