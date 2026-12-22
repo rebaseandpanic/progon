@@ -53,7 +53,7 @@ REPOSITORY_LIMIT = 256
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _DRIVE = re.compile(r"[A-Za-z]:(?!:)")
 # git's `<transport>::<address>`, a remote helper given explicitly
-_HELPER = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*)::(.*)", re.DOTALL)
+_HELPER = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*::")
 
 
 def _scp_host(head):
@@ -81,19 +81,21 @@ def strip_credentials(url):
     `scheme://` and of git's scp-like `user@host:path`, also inside `<transport>::<address>`. None for a local
     repository (`file://`, a path, a drive, a name with no `host:` before its first `/`) and for an address that
     cannot be read for sure: the grant names it by its directory instead (repository_name)."""
+    offset = 0
+    while helper := _HELPER.match(url, offset):
+        offset = helper.end()
+        if offset >= REPOSITORY_LIMIT:  # no room for an address after the kept prefixes
+            return None
+    prefix, url = url[:offset], url[offset:]
     if _DRIVE.match(url):
         return None
-    helper = _HELPER.fullmatch(url)
-    if helper and "/" not in helper.group(1):
-        inner = strip_credentials(helper.group(2))
-        return None if inner is None else helper.group(1) + "::" + inner
     scheme = _SCHEME.match(url)
     if scheme:
         if url[:scheme.end()].lower() == "file://":
             return None
         rest = re.split(r"[?#]", url[scheme.end():], maxsplit=1)[0]
         authority, slash, path = rest.partition("/")
-        return url[:scheme.end()] + authority.rpartition("@")[2] + slash + path
+        return prefix + url[:scheme.end()] + authority.rpartition("@")[2] + slash + path
     url = re.split(r"[?#]", url, maxsplit=1)[0]
     if url.startswith(("/", ".", "~")) or "\\" in url:
         return None
@@ -101,7 +103,7 @@ def strip_credentials(url):
     if found is None:
         return None
     host, colon = found
-    return host + url[colon:]
+    return prefix + host + url[colon:]
 
 
 def _git_text(repo, *args):

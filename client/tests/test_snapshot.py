@@ -46,6 +46,7 @@ class StripCredentialsTest(unittest.TestCase):
                  "https::https://git.example.org/team/app.git"),
                 ("ssh::git@git.example.org:team/app.git", "ssh::git.example.org:team/app.git"),
                 ("ssh::git@x:team/app.git", "ssh::x:team/app.git"),
+                ("git::ssh::git@x:team/app.git", "git::ssh::x:team/app.git"),
                 ("https://git.example.org/team/demo.git", "https://git.example.org/team/demo.git")):
             with self.subTest(url=url):
                 self.assertEqual(strip_credentials(url), expected)
@@ -93,6 +94,10 @@ class RepositoryNameTest(unittest.TestCase):
         repo = self.repo("mirrored", "https://git.example.org/team/demo.git")
         git(repo, "config", "--add", "remote.origin.url", "https://mirror.example.org/team/demo.git")
         self.assertEqual(repository_name(repo), "https://git.example.org/team/demo.git")
+
+    def test_deeply_nested_remote_helpers_fall_back_to_the_checkout_name(self):
+        repo = self.repo("deep-origin", "git::" * 2000 + "git@x:team/app.git")
+        self.assertEqual(repository_name(repo / "sub"), "deep-origin")
 
     def test_outside_a_working_tree_the_name_of_the_directory(self):
         outside = self.directory / "not-a-repo"
