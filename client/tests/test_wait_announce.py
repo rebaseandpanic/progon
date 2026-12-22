@@ -726,6 +726,37 @@ class RunTest(OutcomeCase):
         [report] = self.reports(events)
         return self.argument(report[2], "--waited-seconds")
 
+    def test_a_withdrawal_thread_that_cannot_start_does_not_change_the_outcome(self):
+        for granted in (True, False):
+            with self.subTest(granted=granted):
+                second_status = None if granted else [busy()]
+                fake = self.fake(NEW, vm2=second_status)
+                first = True
+
+                def thread(*args, **kwargs):
+                    nonlocal first
+                    worker = threading.Thread(*args, **kwargs)
+                    if first and kwargs["target"].__name__ == "_withdraw_on":
+                        first = False
+                        worker.start = mock.Mock(side_effect=RuntimeError("cannot start thread"))
+                    return worker
+
+                threads = mock.Mock(wraps=threading)
+                threads.Thread.side_effect = thread
+                with mock.patch.object(server, "threading", threads):
+                    code, events, _, _ = self.run_case(None, spec=dict(WAITING_SPEC, quota_wait_seconds=25),
+                                                       fake=fake)
+
+                self.assertEqual(len(fake.withdrawals), 1)
+                commands = [kind for _, kind in fake.calls]
+                if granted:
+                    self.assertEqual(code, 0)
+                    self.assertIn("release", commands)
+                else:
+                    self.assertNotEqual(code, 0)
+                    self.assertNotIn("start", commands)
+                    self.assertEqual(self.reports(events), [])
+
     def test_the_run_is_the_same_without_the_announcement_with_its_withdrawal_and_with_one_that_hangs(self):
         joins = []
         real_join = server.WaitAnnouncer.join

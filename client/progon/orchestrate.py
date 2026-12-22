@@ -583,11 +583,11 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
         if grant.takes_report and spec.get("owner_base"):
             delivery = {"grant": grant, "waited": int(round(max(0.0, clock.monotonic() - asked))),
                         "base": spec["owner_base"], "log": log}
-        announcer.withdraw()
         # From here the grant is released whatever happens, an error of progon included; until then it is a debt.
         debt = hold(chosen, grant)
         reclaims = {}
         try:
+            announcer.withdraw()
             reclaims = _start_reclaims(choice, request, log, hold)
             outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
             emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))

@@ -867,7 +867,10 @@ class WaitAnnouncer:
             self.announced = {}
         for srv in targets:
             thread = threading.Thread(target=self._withdraw_on, args=(srv,), daemon=True)
-            thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                continue  # this VM's announcement expires; the other withdrawals can still start
             self.threads.append(thread)
 
     def _withdraw_on(self, srv):
