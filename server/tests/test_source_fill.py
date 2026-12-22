@@ -215,6 +215,41 @@ class FillTest(FillCase):
         self.assertEqual(self.leftovers(), ([], [], []))
 
 
+class ReleasedMidwayTest(FillCase):
+    """A release while an `upload` still fills the store: the fill ends with the grant, whatever its process does."""
+
+    def test_a_copy_held_at_its_commit_while_the_grant_is_released_is_not_stored(self):
+        self.make_store(self.site)
+        real, seen = sourcestore.fill_commit, []
+
+        def commit(*arguments):
+            if not seen:
+                self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                seen.append(self.leftovers())
+            return real(*arguments)
+        with mock.patch.object(sourcestore, "fill_commit", commit):
+            code, document, _ = self.upload_tree(ENTRIES)
+        self.assertNotEqual(code, 0, document)
+        self.assertEqual(seen, [([], [], [])])  # nothing of the fill once the release answered
+        self.assertEqual(self.objects(), {})
+        self.assertEqual(self.leftovers(), ([], [], []))
+
+    def test_a_fill_that_begins_after_the_release_records_nothing(self):
+        self.make_store(self.site)
+        real, begun = sourceops.Fill.begin, []
+
+        def begin(fill):
+            self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+            with mock.patch.object(sourcestore, "fill_begin", wraps=sourcestore.fill_begin) as registered:
+                real(fill)
+            begun.append(registered.call_count)
+        with mock.patch.object(sourceops.Fill, "begin", begin):
+            code, _, _ = self.upload_tree(ENTRIES)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(begun, [0])
+        self.assertEqual((self.objects(), self.leftovers()), ({}, ([], [], [])))
+
+
 class PortionTest(FillCase):
     """The fill's writes are reserved in portions under ledger.lock."""
 

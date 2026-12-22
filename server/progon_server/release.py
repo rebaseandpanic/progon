@@ -273,7 +273,8 @@ def _finish(ctx, grant, state):
 
 
 def _remove_files(ctx, grant):
-    sourceops.finish_op(ctx, grant)  # its operation of the source store: writer stopped, pins and files removed
+    # its operations of the source store: writer stopped, pins and files removed, the fills of its uploads fenced
+    sourceops.finish_op(ctx, grant, fills=True)
     workdir = grants.workdir_of(ctx, grant["grant_id"])
     _remove_workdir(ctx, grant, workdir)
     imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record

@@ -679,11 +679,17 @@ class Fill:
                     return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
             self.path = self.portions.path = found
             pid = os.getpid()
-            with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
-                self.begun = True  # from here on `end` removes what of it was made
-                root = self.ctx.root
-                sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
-                                       store.grant_path(root, self.gid), pid, sourceroom._ticks(self.ctx, pid))
+            root = self.ctx.root
+            # under the grant lock, the grant open: its cleanup ends every fill that is on record, and none comes after
+            with store.grant_lock(root, self.gid):
+                grant = store.read_grant(root, self.gid)
+                if grant is None or grants.is_terminal(grant) or store.is_closing(root, grant):
+                    return self.stop("io")
+                with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
+                    self.begun = True  # from here on `end` removes what of it was made
+                    sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
+                                           store.grant_path(root, self.gid), pid,
+                                           sourceroom._ticks(self.ctx, pid))
         except sourceroom.Refused as exc:
             self.stop(exc.reason)
         except (OSError, ProgonError):
@@ -811,11 +817,13 @@ def recover(ctx, grant):
         store.write_grant(ctx.root, grant)  # a record not written now is recovered again by the next command
 
 
-def finish_op(ctx, grant, stop_seconds=STOP_SECONDS):
+def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
     """End every operation of the grant's own (`ask`) that is not over: under the grant lock (or at its cleanup), the
     grant's `source_op` cancelled unless published, then for each its record a tombstone, its writer stopped (SIGTERM,
     SIGKILL after TERM_SECONDS, waited for at most `stop_seconds`), its tree, incoming files and pins removed, and its
-    record last. What fails is left to the next end, estimate or gc pass; the caller goes on."""
+    record last. What fails is left to the next end, estimate or gc pass; the caller goes on. With `fills` (the
+    cleanup of the grant), the fills of its uploads are ended too, so no copy one still makes is stored; the process
+    of the upload is left to end by itself, refused by the closed grant."""
     gid = grant["grant_id"]
     current = grant.get("source_op")
     if isinstance(current, dict) and current.get("state") in (ASKED, PUBLISHING):
@@ -830,6 +838,9 @@ def finish_op(ctx, grant, stop_seconds=STOP_SECONDS):
     prefix = sourcestore.op_name(ctx.root, gid, "x")[:-1]
     for name, record in operations:
         if record is not None and record.get("kind") != "ask":
+            if fills:
+                with contextlib.suppress(OSError, ProgonError):  # else gc removes it once its upload is over
+                    sourcestore.fill_end(ctx, name)
             continue  # an upload's own, which ends with it
         op = name[len(prefix):]
         try:

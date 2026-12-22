@@ -419,6 +419,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a directory of the source store that `gc` removes, or another writer makes, while contents are received or copied is reserved in the disk ledger when it is made, and only then. (progon-331)
 - Fixed: a `source-put` or a fill whose source store loses its mark, is replaced by another directory, or whose configured link is switched to another store while a content is read stops there: nothing, not even a `lock`, is made in the directory that took the store's place, and no write is reserved on another filesystem than the one it goes to. (progon-332)
 - Fixed: `source-put` writes nothing into the source store before its first reservation in the disk ledger; it rewrote the record of its operation first, on a full disk or a ledger that does not read whole too. (progon-304)
+- Fixed: the release of a grant ends the source store fill of an `upload` that is still running; before, a copy under way was stored after the release, its room no longer reserved. (progon-303)
 
 ### 0.18.2 - 2026-12-21
 
