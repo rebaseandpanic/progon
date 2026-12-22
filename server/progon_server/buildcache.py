@@ -113,17 +113,69 @@ class StepTap:
 
     The lines of a RUN step's own output are in the same stream, so a command can print such lines. What comes between
     the builder's lines around a container (`Running in <id>`, `Removed intermediate container <id>`: every build asks
-    the daemon to remove them, preparation.Native.build) is the command's and says nothing. Only a command that prints
-    the second line itself, with the id of its own container, gets past that; what it names then counts as the top of a
-    failed stage only while it continues the stage's chain of images (`unfinished`)."""
+    the daemon to remove them, preparation.Native.build) is the command's and says nothing. A command that prints the
+    second line itself gains nothing either: the daemon's own comes after all of its output, and each such line takes
+    back everything since the container's first (`_marks`). Only a build cut short while such a command runs lacks the
+    daemon's line; what it named then counts as the top of the failed stage only while it continues the stage's chain
+    of images (`unfinished`)."""
 
     def __init__(self, write):
         self._write, self._pending, self._text = write, b"", b""
-        self.stages, self.reported, self.cached, self.made_of = [], [], set(), {}
-        self._open = []  # the image lines since the last finished stage, "" for `FROM scratch`
-        self._fresh, self._hits, self._ran, self._triggers = set(), 0, False, None
+        self.stages = []
+        # the image lines so far, the last one first: (the one before, how many, step, hits, count, grouped, ran), step
+        # "" for `FROM scratch`; never changed, so a mark is only the line it was made at
+        self._last = None
+        self._stage = None  # the last line of the stages that finished
+        self._hits, self._ran, self._triggers = 0, False, None
         self._container = None  # the container whose command prints now
-        self.truncated = False  # a step line came past MAX_REPORTED: the steps reported are not all of the build's
+        # {container of this stage: (the last image line, truncated, hits, triggers) before its command ran}
+        self._marks = {}
+        self._blind = False  # more containers than marks are kept for: the lines say nothing any more
+        self._truncated = False
+        self._derived = None
+
+    @property
+    def reported(self):
+        return self._view()[0]
+
+    @property
+    def cached(self):
+        return self._view()[1]
+
+    @property
+    def made_of(self):
+        return self._view()[2]
+
+    @property
+    def truncated(self):
+        """A step line came past MAX_REPORTED: the steps reported are not all of the build's."""
+        return self._truncated or self._blind
+
+    def _view(self):
+        """(reported, cached, made_of) of the image lines so far."""
+        if self._derived is None:
+            reported, cached, made_of, fresh = [], set(), {}, set()
+            for _, _, step, hits, count, grouped, ran in self._lines(None):
+                if not step:
+                    continue
+                reported.append(step)
+                if hits >= count and not ran:
+                    if step not in fresh:  # a later stage's hit on a step this build made keeps it made
+                        cached.add(step)
+                else:
+                    fresh.add(step)
+                if grouped:  # as the first stage that started so says: a later one hits what that one made
+                    made_of.setdefault(step, count - min(hits, count))
+            self._derived = reported, cached, made_of
+        return self._derived
+
+    def _lines(self, after):
+        """The image lines after the line `after` (None: all of them), in order."""
+        found, line = [], self._last
+        while line is not None and (after is None or line[1] > after[1]):
+            found.append(line)
+            line = line[0]
+        return found[::-1]
 
     def __call__(self, chunk):
         self._write(chunk)
@@ -144,7 +196,7 @@ class StepTap:
         aux = message.get("aux")
         if isinstance(aux, dict) and isinstance(aux.get("ID"), str) and len(self.stages) < MAX_REPORTED:
             self.stages.append(aux["ID"])
-            self._open = []
+            self._stage, self._marks = self._last, {}
         stream = message.get("stream")
         if not isinstance(stream, str):
             return
@@ -154,15 +206,24 @@ class StepTap:
             self._line(text)
 
     def _line(self, text):
+        if self._blind:
+            return
+        for name in _REMOVED_LINE.findall(text):
+            if name in self._marks:
+                self._last, self._truncated, self._hits, self._triggers = self._marks[name]
+                self._ran = True
+                self._container = self._derived = None
+                return
         if self._container is not None:
-            if self._container in _REMOVED_LINE.findall(text):
-                self._container = None
             return
         triggers, running = _TRIGGERS_LINE.match(text), _RUNNING_LINE.match(text)
         if triggers:
             self._triggers = int(triggers.group(1))
         elif running:
             self._container, self._ran = running.group(1), True
+            if len(self._marks) >= MAX_REPORTED:
+                self._blind = True
+            self._marks.setdefault(self._container, (self._last, self._truncated, self._hits, self._triggers))
         elif _CACHE_LINE.match(text):
             self._hits += not self._ran
         else:
@@ -174,30 +235,22 @@ class StepTap:
         """The image line of a step (of a stage's start with all its triggers); "" is the empty image of `scratch`."""
         hits, count, grouped = self._hits, self._triggers or 1, self._triggers is not None
         ran, self._hits, self._ran, self._triggers = self._ran, 0, False, None
-        if len(self.reported) >= MAX_REPORTED:
-            self.truncated = True
+        before = self._last[1] if self._last is not None else 0
+        if before >= MAX_REPORTED:
+            self._truncated = True
             return
-        self._open.append(step)
-        if not step:
-            return
-        self.reported.append(step)
-        if hits >= count and not ran:
-            if step not in self._fresh:  # a later stage's hit on a step this build made keeps it made
-                self.cached.add(step)
-        else:
-            self._fresh.add(step)
-        if grouped:  # as the first stage that started so says: a later one hits what that one made
-            self.made_of.setdefault(step, count - min(hits, count))
+        self._last, self._derived = (self._last, before + 1, step, hits, count, grouped, ran), None
 
     def unfinished(self, inspect):
         """The top step image of the stage a failed build stopped in, or None: the last image line that continues the
         chain of the stage by the daemon's own `Parent`s from the image the stage started on (its first line, printed
         before any command of the stage ran)."""
-        if not self._open:
+        lines = [] if self._blind else [line[2] for line in self._lines(self._stage)]
+        if not lines:
             return None
-        tip = self._open[0]
+        tip = lines[0]
         top = tip if tip in self.made_of else None
-        for step in self._open[1:]:
+        for step in lines[1:]:
             info = inspect(step) if step and step != tip else None
             if info is not None and short_id(info.get("Parent") or "") == tip:
                 tip = top = step

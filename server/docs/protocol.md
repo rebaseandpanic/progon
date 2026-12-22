@@ -165,8 +165,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   is null when the daemon does not answer `docker info` right after the build: the steps are recorded all the same. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
   root reused it. The output also carries what the build's commands print: what comes between ` ---> Running in <id>` and the
-  line that says that container was removed is a command's and counts for nothing (only a command that prints that
-  removal line with its own container's id gets past this, and then of a failed stage alone). A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
+  line that says that container was removed is a command's and counts for nothing; of several such
+  lines for one container the last is the daemon's, which prints it after all of the command's output (only a build cut
+  short while its command runs lacks it, and then what the command printed counts of the unfinished stage alone). A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
 - The file is at most 64 MiB: a longer one would read as none. A build that finds it past nine tenths of that first
   removes entries, least recently used first, none started later than 10 s; steps that still do not fit are not
   recorded, and the entries there are keep.

@@ -3,6 +3,7 @@ marked used; they go least recently used first and children first, by gc once un
 and before an ordinary preparation step is refused for disk; never an image someone named, uses or built on."""
 
 import contextlib
+import itertools
 import fcntl
 import json
 import os
@@ -20,6 +21,7 @@ GIB = 1024 ** 3
 
 
 RUNNING, REMOVED = " ---> Running in 0123456789ab\n", " ---> Removed intermediate container 0123456789ab\n"
+RUNNING_NEXT, REMOVED_NEXT = RUNNING.replace("0123", "fedc"), REMOVED.replace("0123", "fedc")
 HIT = " ---> Using cache\n"
 
 
@@ -229,7 +231,8 @@ class BuildRecordTest(unittest.TestCase):
     def test_a_failed_build_records_the_steps_under_the_last_step_it_reported(self):
         self.step("2", image_id("0"), self.started + 1)
         self.step("3", image_id("2"), self.started + 2)
-        self.native.build_output = [shown("0"), RUNNING, REMOVED, shown("2"), RUNNING, REMOVED, shown("3"), RUNNING]
+        self.native.build_output = [shown("0"), RUNNING, REMOVED, shown("2"), RUNNING_NEXT, REMOVED_NEXT, shown("3"),
+                                    " ---> Running in 456789abcdef\n"]
         self.native.build_error = "The command '/bin/sh -c make' returned a non-zero code: 2"
         with self.assertRaises(BrokerError):
             self.build()
@@ -273,10 +276,15 @@ class BuildRecordTest(unittest.TestCase):
         # its own step was a cache hit
         self.step("5", image_id("0"), self.started + 1)
         self.step("2", image_id("0"), self.started + 1)
-        printed = [shown("5"), HIT, "no end of line"]
-        for name, error, end in (("a build that succeeds", None, [stage_end("2")]),
-                                 ("one that fails", "RUN failed", [RUNNING, *printed])):
-            with self.subTest(name):
+        lines = [shown("5"), HIT, "no end of line"]
+        # ... also behind the builder's own line about its container, or about one it names itself
+        cases = [(lines, True), ([REMOVED, REMOVED_NEXT, *lines], True),
+                 ([REMOVED, REMOVED_NEXT, shown("5"), " ---> Running in 0123456789ab\n", *lines], True),
+                 (lines, False)]
+        for (printed, ends), (name, error) in itertools.product(cases, (("a build that succeeds", None),
+                                                                       ("one that fails", "RUN failed"))):
+            end = [RUNNING_NEXT, *printed] + [REMOVED_NEXT] * ends if error else [stage_end("2")]
+            with self.subTest(name, printed=printed, ends=ends):
                 buildcache.write(self.root, {})
                 self.native.build_parent, self.native.build_error = image_id("2"), error
                 self.native.images.pop("pg-0123456789ab/build:result", None)
@@ -297,7 +305,7 @@ class BuildRecordTest(unittest.TestCase):
                 with self.subTest(name, error=error):
                     buildcache.write(self.root, {})
                     self.native.build_parent, self.native.build_error = image_id("6"), error
-                    self.native.build_output = [*header, *lines, shown("4"), RUNNING, REMOVED, shown("6")] \
+                    self.native.build_output = [*header, *lines, shown("4"), RUNNING_NEXT, REMOVED_NEXT, shown("6")] \
                         + ([] if error else [stage_end("6")])
                     with contextlib.suppress(BrokerError):
                         self.build()
