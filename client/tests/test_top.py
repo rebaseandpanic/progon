@@ -787,6 +787,19 @@ class TopViewTest(unittest.TestCase):
                                    TODAY, 2)
         self.assertTrue(partial["incomplete"])
 
+    def test_equal_totals_at_fifth_place_are_ranked_by_name_at_wire_precision(self):
+        first = week_reply(projects=[("leader", 9), ("runner-up", 8), ("third", 7), ("fourth", 6), ("b", 0.1)])
+        second = week_reply(projects=[("a", 0.3), ("b", 0.2)])
+        vms = [Vm("vm1", week=first), Vm("vm2", week=second)]
+        frame = top.cycle(vms, top.WeekCache(), Clock())
+        ranking = top.document(frame, "/r")["top"]
+        self.assertEqual([row["project"] for row in ranking["projects"]],
+                         ["leader", "runner-up", "third", "fourth", "a"])
+        self.assertEqual(ranking["projects"][-1]["cpu_hours"], 0.3)
+        self.assertEqual([row["project"] for row in ranking["vms"][0]["projects"]],
+                         ["leader", "runner-up", "third", "fourth"])
+        self.assertEqual(ranking["vms"][1]["projects"], [{"project": "a", "cpu_hours": 0.3}])
+
 
 class DocumentTest(unittest.TestCase):
     """Row 49: the `--json` document of `progon top`, field by field."""

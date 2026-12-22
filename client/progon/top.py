@@ -28,6 +28,7 @@ WEEK_FRESH_SECONDS = 300
 DISK_REFUSAL_SHOWN_SECONDS = 86400  # the text names a VM's last refusal for disk while it is younger than a day
 WEEK_DAYS = 8
 TOP_PROJECTS = 5
+CPU_HOUR_SCALE = 1_000_000  # protocol §3: stats --week reports six decimal places
 # A running grant past this many seconds since its start is a long one.
 LONG_SECONDS = 3600
 # `!` of a running grant: at least WARN_NUMERATOR / WARN_DENOMINATOR of its timeout gone since its start.
@@ -549,7 +550,10 @@ def week_view(shown, today, of):
     totals = {}
     for _, data in shown:
         for project in data.week["top"]["projects"]:
-            totals[project["project"]] = totals.get(project["project"], 0) + project["cpu_hours"]
+            whole, fraction = divmod(project["cpu_hours"], 1)
+            units = int(whole) * CPU_HOUR_SCALE + round(fraction * CPU_HOUR_SCALE)
+            name = project["project"]
+            totals[name] = totals.get(name, 0) + units
     leaders = sorted((name for name, hours in totals.items() if hours > 0), key=lambda name: (-totals[name], name))
     leaders = leaders[:TOP_PROJECTS]
     contributions = []
@@ -558,7 +562,7 @@ def week_view(shown, today, of):
         contributions.append({"vm": label, "since": data.week["top"]["since"], "until": data.week["top"]["until"],
                               "projects": [{"project": name, "cpu_hours": own[name]} for name in leaders
                                            if name in own]})
-    top = {"projects": [{"project": name, "cpu_hours": round(totals[name], 6)} for name in leaders],
+    top = {"projects": [{"project": name, "cpu_hours": totals[name] / CPU_HOUR_SCALE} for name in leaders],
            "incomplete": any(data.week["top"]["coverage"]["state"] != "full" for _, data in shown),
            "vms": contributions}
     return week, top

@@ -16,6 +16,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the repository name preserves trailing spaces in the checkout directory when the origin cannot be used. (progon-314)
 - Fixed: `progon stats` skips a VM's malformed repository verdict or usage breakdown while retaining valid data from the pool. (progon-316)
 - Fixed: `progon top` refreshes each VM's WEEK data from the cycle start and shows its age since that VM's reply arrived. (progon-335)
+- Fixed: TOP 7 DAYS breaks equal CPU-hour totals by project name, including at the five-project cutoff. (progon-336)
 
 ### 0.32.0 - 2026-12-22
 
