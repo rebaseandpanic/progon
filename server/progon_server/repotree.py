@@ -300,7 +300,8 @@ def reconcile(ctx, grant):
     record still holds (REPLACING) did not reach its record, so the previous tree is put back as repo/ while it is in
     `uploads` (a new tree in its place moves aside and is removed); when it is gone, the record's upload is dropped
     (`uploaded` null, an operation of the source store that published or was publishing cancelled), so nothing
-    answers for sources that are not on the disk. Unless the previous tree is repo/ still (the replacement never
+    answers for sources that are not on the disk. A previous tree that is there and cannot be put back now (an
+    input or output error) raises, the replacement left in the record for the next command. Unless the previous tree is repo/ still (the replacement never
     moved it), or the new tree in its place is the publication of the source store's operation, which recorded its
     intent before the rename (`publishing`, the tree's inode): `sourceops.recover` records that one, and the previous
     tree is removed. The record is written at once without the replacement."""
@@ -331,7 +332,12 @@ def reconcile(ctx, grant):
                 os.rename(repo, aside)
             os.rename(old, repo)
         except OSError:
-            _drop_upload(grant, sourceops)
+            # The previous tree is there still: the replacement stays in the record, and the command fails, so none
+            # goes on with sources the record does not name; the next one puts the tree back.
+            if aside is not None:
+                with contextlib.suppress(OSError, ProgonError):
+                    tree.remove(aside)
+            raise
     else:
         _drop_upload(grant, sourceops)
     grant.pop(REPLACING, None)

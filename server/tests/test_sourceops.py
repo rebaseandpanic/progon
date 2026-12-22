@@ -1389,6 +1389,39 @@ class ReplacementTest(SourceOpsCase):
                 self.assertEqual(published_tree(self.repo()), published(self.A))
                 self.assertEqual(self.asked(self.A)["action"], "published")
 
+    def test_a_previous_tree_that_cannot_be_put_back_now_fails_the_command_and_a_retry_restores_it(self):
+        real = os.rename
+        cases = {"the new tree aside": lambda source, target: "/.repo-new-" in target,
+                 "the previous tree back": lambda source, target: "/.repo-old-" in source}
+        for label, matches in cases.items():
+            for command in ("start", "source-ask", "upload"):
+                with self.subTest(label, command=command):
+                    self.setUp()
+                    patch, _ = self.run_dirs_failing(_Lost())
+                    with patch, mock.patch.object(repotree, "_put_back", side_effect=_Lost()), \
+                            self.assertRaises(_Lost):
+                        self.upload_tree(self.B)  # repo/ is B, the record names A
+                    fired = []
+
+                    def rename(source, target, *arguments, **keywords):
+                        if matches(os.fspath(source), os.fspath(target)):
+                            fired.append(True)
+                            raise OSError(errno.EIO, "injected")
+                        return real(source, target, *arguments, **keywords)
+                    with mock.patch.object(os, "rename", rename):
+                        if command == "start":
+                            code, document, _ = self.site.start(self.grant)
+                        elif command == "source-ask":
+                            code, document, _ = self.ask(self.A)
+                        else:
+                            code, document, _ = self.upload_tree(self.B)
+                    self.assertEqual((fired, code), ([True], 12), document)
+                    self.assertEqual(self.site.docker.created_through_api, [])
+                    self.assertEqual(self.record()["uploaded"]["via"], "source_store")
+                    self.site.ok(self.site.start(self.grant))
+                    self.assertEqual(published_tree(self.repo()), published(self.A))
+                    self.assertEqual(self.leftovers(), [])
+
     def lose_both_trees(self):
         """An upload of B lost between its renames, and the previous tree A gone: no sources are on the disk."""
         with self.lost_on_second_rename(), self.assertRaises(_Lost):
