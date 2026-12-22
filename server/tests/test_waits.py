@@ -428,6 +428,8 @@ class WriteFailureTest(unittest.TestCase):
         self.assertTrue(any(path.endswith("/refused") for path in hits) and any(map(self.temporary, hits)))
         self.assertEqual((code, document["waiting_incomplete"], pair_files(site)), (0, True, []))
         self.assertFalse(os.path.lexists(waits.refused_path(site.root)))
+        recovered = observe(site)
+        self.assertEqual((recovered["waiting"], recovered["waiting_incomplete"]), ([], False))
 
 
 class LocksTest(unittest.TestCase):

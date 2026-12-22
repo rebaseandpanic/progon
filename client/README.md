@@ -360,6 +360,9 @@ an unknown day, `unknown` a block no VM gave, `incomplete: <vm>, ...` the VMs a 
 answer is `<vm> no answer: <reason>` or `<vm> error: <code>`; an older server `<vm> server too old for top (needs
 <features>)` with its RUNS; a part of an answer that cannot be read `bad reply`.
 
+The WAITING block uses each VM's `waiting_incomplete` signal. The VM retains the signal for 300 seconds when it
+can record a refused announcement. If both writes fail, only the announcing call's reply carries that refusal.
+
 Modes: on a terminal colour (off with a non-empty `NO_COLOR`) and the screen cleared before each frame; `--plain`,
 or stdout not a terminal, no escape sequence at all, frames of `--watch` one after another with an empty line
 between them; `--json` one JSON object per frame and line. `--watch [N]` starts a cycle every N seconds (default 10,
