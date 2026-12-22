@@ -55,6 +55,9 @@ only to give the build cache on it back (below):
   root's build cache goes first, and still below the load stops with
   `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default
   budget that is 9 GiB free at the first run of an uncached image.
+- build cache with several roots on one Docker daemon: every root runs the same server release and has a usable
+  image store, otherwise `builds.lock` cannot protect another root's build from the removal of a step it reuses
+  (protocol.md §2 "Build cache"); nor can it once the server process of that build has died.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,
 the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
