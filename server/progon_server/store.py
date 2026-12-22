@@ -136,6 +136,17 @@ def grant_path(root, gid):
     return grants_dir(root) / (gid + ".json")
 
 
+def make_private_dir(path, exist_ok=False):
+    """Make one private directory under a server-controlled parent, leaving an existing directory alone."""
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        if not exist_ok or not Path(path).is_dir():
+            raise
+    else:
+        os.chmod(path, 0o700, follow_symlinks=False)
+
+
 def make_private_dirs(path, exist_ok=True):
     """Make the directory `path` and every missing directory above it, each 0700 whatever the umask, as
     `Path.mkdir(parents=True)` would otherwise (FileExistsError for a `path` that is there, unless `exist_ok` and it
@@ -145,19 +156,12 @@ def make_private_dirs(path, exist_ok=True):
     get 0777 less the umask, which a umask of 0002 leaves writable by the group."""
     path = Path(path)
     try:
-        os.mkdir(path, 0o700)
+        make_private_dir(path, exist_ok=exist_ok)
     except FileNotFoundError:
         if path.parent == path:
             raise
         make_private_dirs(path.parent)
-        try:
-            os.mkdir(path, 0o700)
-        except OSError:
-            if not exist_ok or not path.is_dir():
-                raise
-    except OSError:
-        if not exist_ok or not path.is_dir():
-            raise
+        make_private_dir(path, exist_ok=exist_ok)
 
 
 def ensure_layout(root):

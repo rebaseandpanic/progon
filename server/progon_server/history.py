@@ -206,7 +206,7 @@ def read_meta(root):
 
 def _make_dir(root):
     for directory in (store.state_dir(root), history_dir(root)):
-        directory.mkdir(mode=0o700, exist_ok=True)
+        store.make_private_dir(directory, exist_ok=True)
         if directory.is_symlink():
             raise OSError(errno.ELOOP, "a symlink in place of a state directory", str(directory))
 

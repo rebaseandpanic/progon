@@ -94,7 +94,7 @@ def build(ctx, job):
         inputs = _inputs(job)
         written = imageinputs.write(job.store, job.key, attempt, inputs)
         out = directory / "out"
-        out.mkdir(mode=0o700)
+        store.make_private_dir(out)
         cid = _start(ctx, job, attempt, written, out, made)
         temporary = "%s:%s" % (ATTEMPT_REPOSITORY, attempt)
         _run(ctx, job, cid, inputs, temporary)

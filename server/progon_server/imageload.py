@@ -33,6 +33,7 @@ from pathlib import Path
 
 from progon_server.broker.context import proxy_dir
 from progon_server.broker.errors import EXIT_CAPACITY, EXIT_STATE, EXIT_USAGE, BrokerError
+from progon_server.store import make_private_dir
 
 MAX_ARCHIVE_BYTES = 16 * 1024**3
 MAX_MEMBERS = 20000
@@ -330,7 +331,7 @@ def receive(root, gid, stream, budget_left, room, *, lock_seconds=SPOOL_LOCK_SEC
     next chunk is written, before that write, and raises to stop the spool; the partial archive is then removed.
     """
     directory = spool_dir(root, gid)
-    directory.mkdir(mode=0o700, exist_ok=True)
+    make_private_dir(directory, exist_ok=True)
     lock = os.open(directory / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
         deadline = time.monotonic() + lock_seconds

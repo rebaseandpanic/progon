@@ -397,7 +397,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
-    workdir.mkdir(mode=0o700)
+    store.make_private_dir(workdir)
     if ctx.config.runner_uid != os.getuid():
         # The run container uses another uid: it must be able to enter /work.
         workdir.chmod(0o711)

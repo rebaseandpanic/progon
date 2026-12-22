@@ -315,7 +315,7 @@ def _ask(ctx, grant, manifest, sizes, files, size):
                 return _answer(ctx, grant, action="archive", reason="miss")
         sourcestore.touch(ctx, [sha for sha in present if sha not in lost])
         staging = _staging(ctx, gid, op)
-        os.mkdir(staging, 0o700)
+        store.make_private_dir(staging)
         (staging / "manifest.gz").write_bytes(manifest.raw)
         (staging / "need.json").write_text(json.dumps(missing))
     except sourceroom.Refused as exc:
@@ -630,7 +630,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
     with its bytes checked; (files, bytes). The tree is removed when it cannot be made."""
     from . import runs  # runs imports this module
     directory_mode, file_mode = runs._modes(ctx)
-    sourceroom.with_room(room, lambda: os.mkdir(tree_path, 0o700))  # never made again: its removal ends the writer
+    sourceroom.with_room(room, lambda: store.make_private_dir(tree_path))  # its removal ends the writer
     writer = repotree.Writer(tree_path, runs.upload_limit(ctx, grant), directory_mode, file_mode, room)
     try:
         path = sourcestore.usable(ctx)

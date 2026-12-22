@@ -276,10 +276,10 @@ def create(ctx):
     temporary = path.with_name("%s.tmp-%s" % (path.name, secrets.token_hex(6)))
     try:
         store.make_private_dirs(path.parent)
-        os.mkdir(temporary, 0o700)
+        store.make_private_dir(temporary)
         try:
             for name in SUBDIRECTORIES:
-                os.mkdir(temporary / name, 0o700)
+                store.make_private_dir(temporary / name)
             _write_file(temporary / "format", FORMAT_MARK)
             _write_file(temporary / "last_use", b"")
             now = ctx.now()
@@ -669,8 +669,7 @@ def incoming_begin(ctx, name, op):
     with _guard(path), _locked(ctx, path):
         _check_op(path, name, op)
         store.make_private_dirs(path / "incoming")
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(path / "incoming" / name, 0o700)
+        store.make_private_dir(path / "incoming" / name, exist_ok=True)
 
 
 def incoming_remove(ctx, name):
@@ -917,8 +916,7 @@ def pin(ctx, name, op, shas, keep=None):
         _drop_dead_pins(ctx, path)
         _check_op(path, name, op)
         store.make_private_dirs(path / "pins")
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(pin_dir, 0o700)
+        store.make_private_dir(pin_dir, exist_ok=True)
         missing, present, taken_bytes, taken = [], [], 0, 0
         for sha in shas:
             info = _lstat(object_path(path, sha))

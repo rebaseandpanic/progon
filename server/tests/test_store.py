@@ -157,6 +157,11 @@ class PrivateDirsTest(unittest.TestCase):
         store.make_private_dirs(self.base / "a" / "b" / "c")
         self.assertEqual(self.modes("a", "a/b", "a/b/c"), {"a": 0o700, "a/b": 0o700, "a/b/c": 0o700})
 
+    def test_a_umask_masking_the_owners_bits_leaves_new_directories_usable(self):
+        os.umask(0o700)
+        store.make_private_dirs(self.base / "a" / "b" / "c")
+        self.assertEqual(self.modes("a", "a/b", "a/b/c"), {"a": 0o700, "a/b": 0o700, "a/b/c": 0o700})
+
     def test_a_directory_that_is_there_is_left_as_it_is(self):
         (self.base / "shared").mkdir()
         os.chmod(self.base / "shared", 0o775)

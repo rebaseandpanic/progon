@@ -145,7 +145,7 @@ def _writer(oci, writer):
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         directory = incoming / writer
-        directory.mkdir(mode=0o700)
+        store.make_private_dir(directory)
         try:
             yield directory
         finally:

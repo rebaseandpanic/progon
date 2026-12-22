@@ -431,6 +431,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: newly made private state and staging directories retain owner access even when the server's umask masks owner permission bits. (progon-357)
+
 ### 0.19.0 - 2026-12-22
 
 #### Upgrade notes

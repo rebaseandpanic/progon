@@ -234,7 +234,7 @@ def _extract_repo(ctx, gid, stream, limit, room=None, copy=None):
     (sourceroom.Room), what needs bytes or inodes evicts and goes on when the disk is full."""
     directory_mode, file_mode = _modes(ctx)
     staging = with_room(room, lambda: repotree.uploads(ctx, gid)) / (".upload-" + secrets.token_hex(6))
-    with_room(room, lambda: staging.mkdir(mode=0o700))
+    with_room(room, lambda: store.make_private_dir(staging))
     writer = repotree.Writer(staging, limit, directory_mode, file_mode, room, copy=copy)
     try:
         try:
@@ -1152,7 +1152,7 @@ def _write_export_archive(ctx, gid, workdir, results_fd, patterns, out):
     try:
         try:
             candidate = repotree.uploads(ctx, gid) / (".export-" + secrets.token_hex(6))
-            candidate.mkdir(mode=0o700)
+            store.make_private_dir(candidate)
             staging = candidate  # this call's own from here on: only what it made is removed
             staging_fd = os.open(staging, O_DIR)
             with _open_dir(workdir / "repo") as repo_fd:
