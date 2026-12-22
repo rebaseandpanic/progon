@@ -127,7 +127,8 @@ A run command also says on stderr, once per command, each agent session variable
    mutation score and survivors for mutation runs, the baseline verdict, and for
    an infrastructure failure: its stage, reason and log path, the last five lines
    of that log (equal lines once, with `×N`), the broker's refused requests
-   (`broker refused 58 request(s): docker_api_error 409 ×57, broker_error 503 ×1`),
+   (`broker refused 58 request(s): docker_api_error 409 ×57, broker_error 503 ×1`; the mapped-port relay's
+   connections apart: `340 relay connection(s) in 3 relay_busy event(s)`),
    and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
    digits; `no commit` in a repository without one) of the source's repository when the run started, followed by
    ` + uncommitted changes` when its directory had changes (that it had changes, not which); several sources are

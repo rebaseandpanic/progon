@@ -17,7 +17,8 @@ A small, complete example (a Go mutation run with a fixture):
                                           "head": "4f1c2e9a7d3b5c8e1f0a2b4c6d8e9f1a3b5c7d9e", "dirty": false,
                                           "files": 120}], "files": 120, "bytes": 51234},
            "state": {"restored": ["gomutants-cache.json"], "saved": ["gomutants-cache.json"]},
-           "broker": {"refused": 1, "by": [["docker_api_error", 409, 1]], "benign": [["not_found", 404, 2]],
+           "broker": {"refused": 1, "by": [["docker_api_error", 409, 1]], "relay": null,
+                      "benign": [["not_found", 404, 2]],
                       "last": "2026-11-15T16:11:25+00:00",
                       "first": {"code": "docker_api_error", "http_status": 409, "message": "POST /containers/create: conflict",
                                 "details": null, "at": "2026-11-15T16:11:25+00:00"},
@@ -99,6 +100,9 @@ recorded the last state of every container it removed (kept as
   `docker run` of an image the grant has not used, and before it creates a
   network or volume) and the Docker CLI's `ping`. The summary names only the
   others.
+- `relay`: `{events, connections}` of the mapped-port relay's refusals (`port_relay`), `null` without one: each
+  `relay_busy` event, one of `refused` and `by`, stands for a burst of refused connections; `connections` is their sum
+  over the events the server kept (a lower bound when `dropped`). The text lines name them apart from the requests.
 - `first`, `latest` (one per row of `by`), `last`: the earliest reported refusal,
   the latest of each code, and the time of the latest, as
   `{code, http_status, message, details, at}`; `null` or empty when none. `details`

@@ -8,6 +8,8 @@ Docker request of the runner it refused as `kind: broker_refusal`, with the
 error `code`, the `http_status` and `<method> <route>: <reason>` as message.
 A newer server adds the refusal's `details` when it has them, e.g. the used,
 requested and limit CPU and memory of `budget_exceeded`; an older one has none.
+A `relay_busy` event of the mapped-port relay is not one request: it stands for a
+burst of refused connections, `details.refused` of them, which are counted apart.
 The server keeps a bounded number of events per grant; `refusal_digest.dropped`
 says that older ones are gone. `containers` is the last state of each container
 of the grant (`name`, `image`, `state`, `exit_code`, `oom_killed`, `removed`):
@@ -30,6 +32,7 @@ import json
 from datetime import datetime, timezone
 
 REFUSAL_KIND = "broker_refusal"
+RELAY_CODE = "relay_busy"
 ROUTINE_CODES = ("client_disconnected", "not_found")
 
 
@@ -44,9 +47,10 @@ def digest(path):
 
 
 def digest_data(data):
-    """{refused, by: [[code, http_status, count]], benign: [...], last, first, latest, dropped, containers: [...]},
-    or None.
+    """{refused, by: [[code, http_status, count]], relay, benign: [...], last, first, latest, dropped,
+    containers: [...]}, or None.
 
+    `refused` and `by` count events; `relay` is {events, connections} of the relay's among them, None without one.
     `last` is the time (`at`) of the latest reported refusal, or None. `first` is the earliest reported
     refusal itself, {code, http_status, message, details, at}, or None (`broker_refusal = "fail"` names it). `latest` is the
     latest reported refusal of each row of `by`, in its order, in the same form.
@@ -58,6 +62,7 @@ def digest_data(data):
     last = None
     first = None
     latest = {}
+    relay = None
     for event in data.get("events") or []:
         if isinstance(event, dict) and event.get("kind") == REFUSAL_KIND:
             key = (str(event.get("code") or "unknown"), event.get("http_status"))
@@ -65,6 +70,11 @@ def digest_data(data):
             target[key] = target.get(key, 0) + 1
             if target is not counts:
                 continue
+            if key[0] == RELAY_CODE:
+                relay = relay or {"events": 0, "connections": 0}
+                relay["events"] += 1
+                # an event without its number is of one connection at least
+                relay["connections"] += _count((_details(event.get("details")) or {}).get("refused")) or 1
             at = event.get("at") if isinstance(event.get("at"), str) else None
             if at is not None and (last is None or _later(at, last)):
                 last = at
@@ -83,7 +93,8 @@ def digest_data(data):
                                "oom_killed": bool(info.get("oom_killed")), "removed": bool(info.get("removed"))})
     digest_part = data.get("refusal_digest") if isinstance(data.get("refusal_digest"), dict) else {}
     rows = _rows(counts)
-    return {"refused": sum(counts.values()), "by": rows, "benign": _rows(benign), "last": last, "first": first,
+    return {"refused": sum(counts.values()), "by": rows, "relay": relay, "benign": _rows(benign), "last": last,
+            "first": first,
             "latest": [latest[(code, status)] for code, status, _ in rows],
             "dropped": bool(digest_part.get("dropped")), "containers": containers,
             "containers_dropped": bool(data.get("containers_dropped")),
@@ -157,10 +168,25 @@ def _parts(rows):
 
 
 def refused_line(info):
-    """`broker refused 58 requests: docker_api_error 409 ×57, broker_error 503 ×1`, or None when none was refused."""
+    """`broker refused 58 request(s): docker_api_error 409 ×57, broker_error 503 ×1`, with the relay's connections apart
+    (`...; 340 relay connection(s) in 3 relay_busy event(s)`), or None when none was refused."""
+    return _refused_line(info)
+
+
+def _refused_line(info, so_far=""):
     if not info or not info["refused"]:
         return None
-    text = "broker refused %d request(s): %s" % (info["refused"], _parts(info["by"]))
+    relay = info.get("relay")  # absent from a digest of an older client: its relay events are among the requests
+    parts = []
+    requests = info["refused"] - (relay["events"] if relay else 0)
+    if requests:
+        parts.append("%d request(s)%s: %s" % (requests, so_far, _parts(
+            [row for row in info["by"] if not relay or row[0] != RELAY_CODE])))
+    if relay:
+        parts.append("%s%d relay connection(s)%s in %d %s event(s)" % (
+            "at least " if info["dropped"] else "", relay["connections"], "" if requests else so_far, relay["events"],
+            RELAY_CODE))
+    text = "broker refused " + "; ".join(parts)
     if info["dropped"]:
         text += " (older diagnostic events were dropped)"
     if info.get("live"):
@@ -205,10 +231,9 @@ def refusal_text(refusal, limit=None):
 
 def live_line(info):
     """`broker refused 2 request(s) so far: docker_api_error 409 ×2; last at 23:41:06 UTC`, or None."""
-    text = refused_line(info)
+    text = _refused_line(info, " so far")
     if not text:
         return None
-    text = text.replace(" request(s): ", " request(s) so far: ", 1)
     clock = _clock(info.get("last"))
     return text + ("; last at %s UTC" % clock if clock else "")
 

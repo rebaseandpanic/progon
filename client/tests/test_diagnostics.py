@@ -66,6 +66,36 @@ class DigestTest(unittest.TestCase):
                          "(older diagnostic events were dropped)")
         self.assertEqual(containers_lines(digest(path)), [])
 
+    def test_relay_connections_are_counted_apart_from_the_requests(self):
+        # `relay_busy` as the server's protocol.md gives it: one event per burst, `details.refused` connections in it
+        def burst(refused):
+            return dict(refusal("relay_busy", None, "relay: connection(s) refused"),
+                        details={"refused": refused, "wait_timeout": refused, "queue_full": 0, "no_socket": 0,
+                                 "limit": 1024, "waiting_limit": 1024, "wait_seconds": 30, "ports": [32768]})
+        bursts = [burst(300), burst(38), burst(2)]
+        info = digest_data({"events": bursts})
+        self.assertEqual(info["relay"], {"events": 3, "connections": 340})
+        # what readers of report.json had stays: the events, by code
+        self.assertEqual((info["refused"], info["by"]), (3, [["relay_busy", None, 3]]))
+        self.assertEqual(refused_line(info), "broker refused 340 relay connection(s) in 3 relay_busy event(s)")
+        self.assertEqual(live_line(info), "broker refused 340 relay connection(s) so far in 3 relay_busy event(s); "
+                                          "last at 11:52:02 UTC")
+        both = digest_data({"events": bursts + [refusal("broker_error", 503)] * 2})
+        self.assertEqual(refused_line(both), "broker refused 2 request(s): broker_error 503 ×2; "
+                                             "340 relay connection(s) in 3 relay_busy event(s)")
+        self.assertEqual(live_line(both), "broker refused 2 request(s) so far: broker_error 503 ×2; "
+                                          "340 relay connection(s) in 3 relay_busy event(s); last at 11:52:02 UTC")
+        # with older events gone the sum is of those left
+        cut = digest_data({"events": bursts, "refusal_digest": {"groups": [], "dropped": True}})
+        self.assertEqual(refused_line(cut), "broker refused at least 340 relay connection(s) in 3 relay_busy event(s) "
+                                            "(older diagnostic events were dropped)")
+        self.assertIsNone(digest_data({"events": [refusal("broker_error", 503)]})["relay"])
+
+    def test_a_relay_event_of_a_digest_without_the_connections_reads_as_before(self):
+        # a run's report written by an older client
+        self.assertEqual(refused_line({"refused": 3, "by": [["relay_busy", None, 3]], "dropped": False}),
+                         "broker refused 3 request(s): relay_busy ×3")
+
     def test_container_states_of_a_real_broker_run(self):
         # progon-server's diagnostics of a go-pg run with a fixture and a `docker compose up` through the broker.
         info = digest(FIXTURE.parent / "broker-run-containers.json")
