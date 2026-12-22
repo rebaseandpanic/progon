@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.32.0 - 2026-12-22
 
 - Fixed: the live progress of a jest run names a test file whose path has a space by its whole path, as the run's report does, instead of cutting it at the first space; the time jest writes after a slow file and the memory of `--logHeapUsage` stay out of it (progon-381)
 - Fixed: the live progress of a pytest run with forced colour (`--color=yes` in `args`) counts its tests, with pytest-xdist too, instead of none (progon-382)
@@ -419,7 +419,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.18.3 - 2026-12-22
 
 - Fixed: `start` no longer runs on an empty `repo/` when a replacement of the sources was cut short and the previous tree is gone too: it is refused with `upload_required` (exit 4) until the sources are sent again. (progon-386)
 - Fixed: a repeat `source-ask` answers `published` only while `repo/` is the tree its operation published; a grant whose `repo/` is another tree or gone (left so by an older server, or removed by hand) is asked for its sources again. (progon-387)
