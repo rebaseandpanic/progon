@@ -470,14 +470,20 @@ def _secure(ctx, gid, requested, sample, grants):
         fs = ctx.device(ctx.root)
         # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
         # counted by both, never by neither.
-        held = diskledger.pools(path, fs, ctx.root, _lives(ctx)) if path is not None else diskledger.NO_POOLS
+        counted = path is not None  # whether there is a ledger to count evictable space by, and to claim it in
+        held = diskledger.NO_POOLS
+        if counted:
+            try:
+                held = diskledger.pools(path, fs, ctx.root, _lives(ctx))
+            except OSError:  # what is taken of the evictable space is unknown: only the free space counts
+                counted = False
         info = ctx.statvfs(ctx.root)
         fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                     inodes_free=info.f_favail)
         now = ctx.now()
         _, source = _source_estimate(ctx)
-        if path is None:
-            source = source._replace(bytes=0, inodes=0)  # no ledger to write its claim in: nothing to count on
+        if not counted:
+            source = source._replace(bytes=0, inodes=0)
 
         def shortfall(evictable):
             """(the nets, the free space less the live writes those nets do not cover, bytes and inodes short)."""
@@ -494,7 +500,7 @@ def _secure(ctx, gid, requested, sample, grants):
             fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                         inodes_free=info.f_favail)
             net, here, need, need_inodes = shortfall(0)
-        if need > 0 and path is not None:
+        if need > 0 and counted:
             evictable = _measured_evictable(ctx, path, fs, now)
             if evictable > 0:
                 net, here, need, need_inodes = shortfall(evictable)

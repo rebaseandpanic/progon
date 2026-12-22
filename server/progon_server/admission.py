@@ -243,6 +243,8 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
         except OSError:
             return 0
     image, held = _ledger_view(config, root, now, fs, lives)
+    if held is None:
+        return 0
     found = nets(image, held, source)
     return (found.image + found.source - found.writes_left) / MIB
 
@@ -251,13 +253,16 @@ def evictable_inodes(config, root, source, fs, lives=None):
     """The inodes eviction of the source store could free for this root's admission: its estimate less the live
     claims and writes on it on `fs`; below 0 by the inodes of live writes the store does not cover."""
     _, held = _ledger_view(config, root, None, fs, lives)
+    if held is None:
+        return 0
     found = nets(0, held, source)
     return found.source_inodes - found.writes_left_inodes
 
 
 def _ledger_view(config, root, now, fs, lives):
     """(the image store's evictable bytes on `fs` from its snapshot, or 0 without `now`; diskledger.Pools there),
-    read silently: what cannot be read counts nothing."""
+    read silently: a record that cannot be read counts nothing; no pools (None) when a directory cannot be, so
+    nothing evictable is counted on."""
     from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
     try:
         path = diskledger.store_path(config)
@@ -266,7 +271,7 @@ def _ledger_view(config, root, now, fs, lives):
         image = imageready.evictable(path, root, now)[0] * MIB if now is not None else 0
         return max(0, image), diskledger.pools(path, fs, root, lives)
     except OSError:
-        return 0, diskledger.NO_POOLS
+        return 0, None
 
 
 Nets = namedtuple("Nets", "image source source_inodes writes_left writes_left_inodes")

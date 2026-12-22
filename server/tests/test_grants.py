@@ -837,6 +837,27 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 self.assertIsNone(diskledger.store_path(self.ctx(site).config))
                 self.refusal(site.acquire(disk=str(disk)), resources)
 
+    def test_a_ledger_directory_that_cannot_be_read_leaves_the_free_space_alone_to_count_on(self):
+        real = os.listdir
+
+        def listdir(path="."):
+            if not isinstance(path, int) and os.path.basename(os.fspath(path)) == "source-writes":
+                raise PermissionError(13, "Permission denied", os.fspath(path))
+            return real(path)
+        for label, enabled in (("the source store on", True), ("the source store off", False)):
+            with self.subTest(label):
+                site = self.make_site(5120 + 3)
+                self.make_store(site)
+                self.unpinned(site, 6)
+                if not enabled:
+                    (site.root / "server.toml").write_text(site.toml)
+                with mock.patch("os.listdir", listdir):
+                    self.assertEqual(self.room(site), 3)  # nothing evictable is counted
+                    self.refusal(site.acquire(key="more", disk="4"), ["disk_mib"])
+                    code, document = site.acquire(key="fits", disk="3")
+                self.assertEqual(code, 0, document)
+                self.assertEqual(self.records(site, "source-claims"), {})
+
     def test_the_first_grant_makes_the_image_stores_directory_its_lock_is_in(self):
         from tests.support import SERVER_TOML, force_remove
         base = Path(tempfile.mkdtemp(prefix="progon-image-store-parent-")).resolve()

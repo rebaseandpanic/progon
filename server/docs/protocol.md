@@ -1134,7 +1134,8 @@ src_ev − src_cl − max(0, others_unused − max(0, img_ev − img_cl))))` and
 src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free` and `ifree`, so each write counts
 once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
 what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
-it checks against its floor of 1000. These are read at the call itself, never walking `objects/`.
+it checks against its floor of 1000. These are read at the call itself, never walking `objects/`. While a directory of
+the ledger cannot be read, nothing evictable is counted: a grant is admitted on the free space alone.
 
 The ledger of the image store (§4 "Disk reserves") has two more directories, which a server of the previous version
 does not read: `source-claims/<r>-<gid>.json` {grant_id, fs, bytes, inodes, marker_path} and
