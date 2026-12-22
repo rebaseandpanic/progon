@@ -612,6 +612,23 @@ class GrantAdmissionTest(unittest.TestCase):
                          ("transient_shortage", ["disk_mib"]))
         self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
 
+    def test_a_part_of_a_mib_short_takes_no_more_of_the_cache_than_it_needs(self):
+        older, newer = image_id("6"), image_id("7")
+        self.site.docker.images[newer] = {"Id": newer, "Config": {}}
+        buildcache.write(self.site.root, dict(buildcache.read(self.site.root),
+                                              **{newer: entry(None, self.site.clock.now + 1)}))
+        self.site.sample = host_sample(disk_free_mib=5120 + 1023.5)
+        remove = type(self.site.docker).remove_image
+
+        def freeing(image_id_):  # each gives back half a MiB
+            self.site.sample = host_sample(disk_free_mib=self.site.sample.disk_free_mib + 0.5)
+            return remove(self.site.docker, image_id_)
+
+        self.site.docker.remove_image = freeing
+        code, grant = self.site.acquire(disk="1024")
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(list(buildcache.read(self.site.root)), [newer])
+
     def test_a_cache_goes_for_an_inode_shortage_until_the_inodes_suffice(self):
         older, newer = image_id("6"), image_id("7")
         self.site.docker.images[newer] = {"Id": newer, "Config": {}}

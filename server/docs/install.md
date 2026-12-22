@@ -32,8 +32,9 @@ missing or stale, or when a live grant of the root is past its deadline), and by
 | outbound access to the image registries the projects use | the server pulls images with the host's registry credentials (`docker login` as the SSH user) | `docker pull --platform linux/amd64 <an image the projects use>` |
 
 Disk: workdirs live under the root, images in Docker's data root, project images'
-inputs in the image store. Admission and ordinary image preparation read only the
-filesystem of the root; a separate Docker data filesystem is not measured by them:
+inputs in the image store. Admission and ordinary image preparation are refused only for the
+filesystem of the root; one of its own for Docker's images is measured by a preparation too, but
+only to give the build cache on it back (below):
 
 - admission (`acquire`): the disk budget must be below the static capacity (total
   minus `reserve.disk_mib`) and fit the room now (which counts what the image store
@@ -50,7 +51,8 @@ filesystem of the root; a separate Docker data filesystem is not measured by the
   `details{available_bytes, required_bytes, evictable_bytes}`), noted in `status` as `disk_refusal`. With a separate
   Docker data filesystem, the build cache on it also goes until that filesystem has the same threshold free; that
   filesystem never refuses the step (Docker's own error does when it fills). While a loaded archive
-  is spooled the same threshold is watched, and below it the load stops with
+  is spooled the same threshold is watched, with the bytes already spooled counted back; below it the
+  root's build cache goes first, and still below the load stops with
   `insufficient_disk` (`details{available_bytes, required_bytes}`). With the default
   budget that is 9 GiB free at the first run of an uncached image.
 

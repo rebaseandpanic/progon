@@ -437,6 +437,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: an `acquire` short of inodes on the root's filesystem gets the root's build cache there back before it is refused, as one short of disk does. (progon-376)
 - Fixed: with Docker's containerd image store and the system's containerd on a mount of its own, the disk checks of image steps and the reclaim of the build cache look at the filesystem the images are on (`root` of `/etc/containerd/config.toml`, else `/var/lib/containerd`), no longer at `DockerRootDir`'s. (progon-377)
 - Fixed: a cancelled or released image stage no longer goes on removing the root's build cache, holding the preparation flock, when it was short of disk at that moment: it stops after the removal under way. (progon-378)
+- Fixed: an `acquire` short of a part of a MiB of disk no longer removes one image of the root's build cache more than it needs. (progon-379)
 
 ### 0.18.3 - 2026-12-22
 
