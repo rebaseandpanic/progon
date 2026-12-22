@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+collecting ... collected 2 items
+
+pt/test_dots.py::test_dots[a ... skipped b] PASSED                       [ 50%]
+pt/test_dots.py::test_dots[c ... ok] FAILED                              [100%]
+
+=================================== FAILURES ===================================
+_____________________________ test_dots[c ... ok] ______________________________
+
+text = 'c ... ok'
+
+    @pytest.mark.parametrize("text", ["a ... skipped b", "c ... ok"])
+    def test_dots(text):
+>       assert text != "c ... ok"
+E       AssertionError: assert 'c ... ok' != 'c ... ok'
+
+pt/test_dots.py:7: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_dots.py::test_dots[c ... ok] - AssertionError: assert 'c ... o...
+========================= 1 failed, 1 passed in 0.02s ==========================

@@ -27,6 +27,9 @@ from .base import Adapter, check_allowed, quote, resource_text
 STREAM_FILE = "stream.log"
 PYTEST_EXIT_FILE = "pytest-exit.txt"  # pytest's own exit
 PYTEST_NO_TESTS = 5  # pytest.ExitCode.NO_TESTS_COLLECTED
+# The live progress filter with the runner whose lines it reads (python_progress.awk). Set in the pipe's own subshell:
+# the tests do not see it.
+PROGRESS = "{ PROGON_PYTHON_MODE=%s; export PROGON_PYTHON_MODE; progon_progress; }"
 FILE_MARK = "PROGON-FILE "
 EXIT_MARK = "PROGON-EXIT "
 SEPARATOR = "=" * 70
@@ -148,8 +151,8 @@ class PythonAdapter(Adapter):
             argv += options["args"] + selection["paths"]
             raw = quote([report + "/" + PYTEST_EXIT_FILE])
             lines += ["rm -f %s %s" % (raw, quote([report + "/junit.xml"])),
-                      "{ %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | progon_progress > \"%s/%s\""
-                      % (quote(argv), raw, report, STREAM_FILE),
+                      "{ %s 2>&1; printf '%%s\\n' \"$?\" > %s; } | %s > \"%s/%s\""
+                      % (quote(argv), raw, PROGRESS % "pytest", report, STREAM_FILE),
                       # pytest's exit 5 is "no tests collected": `collect` decides from pytest's own report and
                       # output whether the selection matched none (no test executed) or the run was cut (a failed
                       # stage); any other exit stays the run's
@@ -169,9 +172,9 @@ class PythonAdapter(Adapter):
                 argv = [options["python"], runner, "discover", "-s", options["start"], "-p",
                         options["pattern"], "-v"] + options["args"]
             lines.append("{ printf '%s%%s\\n' %s; %s 2>&1; rc=$?; printf '\\n%s%%s\\n' \"$rc\";"
-                         " printf '%%s\\n' \"$rc\" > \"%s\"; } | progon_progress > \"%s/%s\""
+                         " printf '%%s\\n' \"$rc\" > \"%s\"; } | %s > \"%s/%s\""
                          % (FILE_MARK, quote([options["start"]]), _with_timeout(argv, profile.test_timeout_seconds),
-                            EXIT_MARK, ctx.exit_file, report, STREAM_FILE))
+                            EXIT_MARK, ctx.exit_file, PROGRESS % "unittest", report, STREAM_FILE))
             return "\n".join(lines)
         # unittest-files: one python process per file, in sorted order.
         files_list = ctx.scratch_dir + "/python-files.txt"
@@ -190,8 +193,9 @@ class PythonAdapter(Adapter):
         lines.append("{ all=0; while IFS= read -r f; do printf '%s%%s\\n' \"$f\"; PROGON_UNITTEST_FILE=\"$f\";"
                      " export PROGON_UNITTEST_FILE; %s 2>&1; rc=$?;"
                      " printf '\\n%s%%s\\n' \"$rc\"; if [ \"$rc\" -ne 0 ]; then all=1; fi; done < %s;"
-                     " printf '%%s\\n' \"$all\" > \"%s\"; } | progon_progress > \"%s/%s\""
-                     % (FILE_MARK, run, EXIT_MARK, quote([files_list]), ctx.exit_file, report, STREAM_FILE))
+                     " printf '%%s\\n' \"$all\" > \"%s\"; } | %s > \"%s/%s\""
+                     % (FILE_MARK, run, EXIT_MARK, quote([files_list]), ctx.exit_file, PROGRESS % "unittest", report,
+                        STREAM_FILE))
         return "\n".join(lines)
 
     def progress_awk(self):

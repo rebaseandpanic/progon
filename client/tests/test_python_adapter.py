@@ -280,7 +280,9 @@ class PythonProgressTest(unittest.TestCase):
         script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
                            + _progress_function(PythonAdapter()) + ["progon_progress"])
         data = (FIXTURES / name / "stream.log").read_bytes()
-        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True)
+        mode = "pytest" if name.startswith("pytest") else "unittest"
+        result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True,
+                                env=dict(os.environ, PROGON_PYTHON_MODE=mode))
         self.assertEqual(result.stdout, data)
         counts = {l.split("\t")[0]: tuple(l.split("\t")[1:]) for l in (directory / "counts.tsv").read_text().splitlines()}
         return counts, (directory / "failures.tsv").read_text().splitlines()
@@ -326,6 +328,41 @@ class PythonProgressTest(unittest.TestCase):
                     "test_ipv6[fe80::1 2001:db8::5]", "test_ipv6[::1 127.0.0.1]", "test_says",
                     "test_block[[Section]\\nOther = 2]", "test_words[was PASSED before]",
                     "test_with_broken_fixture[a b]", "TestInherited::test_shared", "test_teardown_fails[c d]")))
+
+    def test_a_pytest_id_that_ends_like_a_unittest_line(self):
+        counts, failures = self.run_filter("pytest-dots")
+        self.assertEqual(counts, {"pt/test_dots.py": ("1", "1", "0", "0")})
+        self.assertEqual(failures, ["pt/test_dots.py\ttest_dots[c ... ok]"])
+
+    def test_each_mode_reads_its_own_runners_lines_and_the_tests_do_not_see_which(self):
+        # the generated test stage with a stand-in for python that prints one line both runners' patterns fit
+        line = "t.py::test_x[a ... skipped b] PASSED [100%]"
+        for mode, expected in (("pytest", {"t.py": ["1", "0", "0"]}), ("unittest-discover", {"tests": ["0", "0", "1"]}),
+                               ("unittest-files", {"a_test.py": ["0", "0", "1"]})):
+            with self.subTest(mode=mode):
+                root = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, root)
+                (root / "python").write_text("#!/bin/sh\nprintf '%%s' \"${PROGON_PYTHON_MODE-unset}\" > %s/seen\n"
+                                             "echo '%s'\n" % (root, line))
+                (root / "python").chmod(0o755)
+                (root / "a_test.py").write_text("")
+                profile = PytestExitTest.Profile()
+                profile.options = {"mode": mode, "python": str(root / "python"), "args": [], "timeout_plugin": False,
+                                   "start": "tests" if mode == "unittest-discover" else ".", "pattern": "*_test.py"}
+                ctx = test_context(profile, "python", Paths(repo=str(root), results=str(root / "results"),
+                                                            scratch=str(root / "W")))
+                progon = root / "results" / "progon"
+                progon.mkdir(parents=True)
+                (root / "W").mkdir()
+                paths = ["a_test.py"] if mode == "unittest-files" else []
+                script = "\n".join(["set -u", "P=%s" % progon, "W=%s" % (root / "W"), "cd %s" % root]
+                                   + _progress_function(PythonAdapter())
+                                   + [PythonAdapter().test_fragment(profile, {"paths": paths, "keyword": None}, ctx)])
+                env = {k: v for k, v in os.environ.items() if k != "PROGON_PYTHON_MODE"}
+                subprocess.run(["sh", "-c", script], capture_output=True, check=True, env=env)
+                rows = [l.split("\t") for l in (progon / "counts.tsv").read_text().splitlines()]
+                self.assertEqual({r[0]: r[1:4] for r in rows}, expected)
+                self.assertEqual((root / "seen").read_text(), "unset")
 
 
 class DiffMessageTest(unittest.TestCase):

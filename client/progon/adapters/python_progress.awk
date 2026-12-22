@@ -4,6 +4,8 @@
 # counts.tsv / failures.tsv under P (with SUFFIX before ".tsv"). The suite is
 # the current file: `PROGON-FILE <path>` lines (written by the runner loop) for
 # unittest, the part before `::` for pytest (also run by pytest-xdist). `PROGON-EXIT <code>` finishes a file.
+# PROGON_PYTHON_MODE (the fragment sets it for this filter only) is `pytest` or `unittest`: only that runner's lines are
+# read, so a test's name or output that looks like the other's counts nothing.
 
 function writecounts(    i, s) {
 	for (i = 1; i <= ns; i++) {
@@ -88,6 +90,7 @@ function pytest_result(rest,    off, at, len, word, id, wname, wword) {
 }
 
 BEGIN {
+	mode = ENVIRON["PROGON_PYTHON_MODE"]
 	summary = 0
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
@@ -103,6 +106,9 @@ BEGIN {
 	# forced colour (--color=yes, FORCE_COLOR) stands between the words of a result: read the line without it
 	if (index($0, "\033["))
 		gsub(/\033\[[0-9;]*m/, "")
+}
+
+mode == "unittest" {
 	if (index($0, "PROGON-FILE ") == 1) {
 		current = substr($0, 13)
 		sub(/^\.\//, "", current)
@@ -145,6 +151,9 @@ BEGIN {
 		opened = 1
 		opened_name = substr($0, 1, RLENGTH - 5)
 	}
+}
+
+mode == "pytest" {
 	# pytest's sections after the tests repeat test ids next to any text (_pytest/terminal.py, runner.py)
 	if ($0 ~ /^=+ (ERRORS|FAILURES|XFAILURES|PASSES|XPASSES|warnings summary( \(final\))?|short test summary info|slowest( [0-9]+)? durations) =+$/)
 		summary = 1
