@@ -160,6 +160,7 @@ def build(args, out=sys.stdout, err=sys.stderr):
                 err.write("docker build: " + message + "\n")
                 return 1
             image_id, failed = None, False
+            held = []  # what a quiet build prints only when it fails: the broker sends no more than its end
             for line in response:
                 try:
                     message = json.loads(line)
@@ -168,12 +169,16 @@ def build(args, out=sys.stdout, err=sys.stderr):
                 if not isinstance(message, dict):
                     continue
                 if message.get("error"):
+                    err.write("".join(held))
+                    held = []
                     err.write("docker build: " + str(message["error"]) + "\n")
                     failed = True
-                elif message.get("stream") and not quiet:
-                    out.write(message["stream"])
-                elif message.get("status") and not quiet:
-                    out.write(message["status"] + "\n")
+                elif message.get("stream") or message.get("status"):
+                    text = message.get("stream") or message["status"] + "\n"
+                    if quiet:
+                        held.append(text)
+                    else:
+                        out.write(text)
                 aux = message.get("aux")
                 if isinstance(aux, dict) and aux.get("ID"):
                     image_id = aux["ID"]

@@ -49,6 +49,7 @@ class BuildRequestTest(unittest.TestCase):
         (context / "src" / "main.py").write_text("print(1)\n")
         self.context = context
         self.received = {}
+        self.messages = [{"stream": "Step 1/1 : FROM scratch\n"}, {"aux": {"ID": "sha256:" + "d" * 64}}]
         self.socket_path = str(self.directory / "broker.sock")
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.listener.bind(self.socket_path)
@@ -69,8 +70,7 @@ class BuildRequestTest(unittest.TestCase):
                 body += conn.recv(65536)
             self.received["line"] = lines[0]
             self.received["body"] = body
-            reply = (json.dumps({"stream": "Step 1/1 : FROM scratch\n"}) + "\n"
-                     + json.dumps({"aux": {"ID": "sha256:" + "d" * 64}}) + "\n").encode()
+            reply = "".join(json.dumps(message) + "\n" for message in self.messages).encode()
             conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n" + reply)
 
     def test_build_sends_the_context_without_protected_files_and_prints_the_image_id(self):
@@ -86,6 +86,21 @@ class BuildRequestTest(unittest.TestCase):
         with tarfile.open(fileobj=io.BytesIO(self.received["body"])) as archive:
             names = sorted(archive.getnames())
         self.assertEqual(names, ["Dockerfile", "src", "src/main.py"])
+
+    def test_a_quiet_build_prints_its_output_only_when_it_fails(self):
+        image = "sha256:" + "d" * 64
+        for messages, answer in (
+                ([{"stream": image + "\n"}, {"aux": {"ID": image}}], (0, image + "\n", "")),
+                ([{"stream": "main.c:1: "}, {"stream": "oops\n"}, {"error": "exit code: 1"}],
+                 (1, "", "main.c:1: oops\ndocker build: exit code: 1\n"))):
+            with self.subTest(answer=answer):
+                if self.received:  # the listener serves one connection a thread
+                    threading.Thread(target=self._serve, daemon=True).start()
+                self.messages = messages
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.dict(os.environ, {"DOCKER_HOST": "unix://" + self.socket_path}):
+                    code = transport.build(["-q", str(self.context)], out=out, err=err)
+                self.assertEqual((code, out.getvalue(), err.getvalue()), answer)
 
     def test_dockerfile_outside_the_context_is_refused(self):
         outside = self.directory / "Dockerfile"
