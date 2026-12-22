@@ -18,6 +18,7 @@ import sys
 import time
 from pathlib import Path
 
+from progon_server import store
 from progon_server.broker.context import (
     Grant,
     atomic_write_json,
@@ -168,7 +169,7 @@ def _own_directory(path, mode, required):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise BrokerError("unsafe_path", f"{path.name} is not a directory owned by the server", EXIT_OWNERSHIP)
     if made:
-        os.chmod(path, mode, follow_symlinks=False)
+        store.set_new_directory_mode(path, mode)
     elif info.st_mode & required != required or info.st_mode & 0o022:
         raise BrokerError("unsafe_path", f"{path.name} has unsuitable permissions for the broker", EXIT_OWNERSHIP)
     return path

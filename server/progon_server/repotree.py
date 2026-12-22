@@ -49,7 +49,8 @@ def uploads(ctx, gid):
     """The grant's private upload directory (mode 0700, the server's; never mounted into a container)."""
     directory = store.uploads_dir(ctx.root, gid)
     store.make_private_dir(directory.parent, exist_ok=True)
-    store.make_private_dir(directory, exist_ok=True)
+    with contextlib.suppress(FileExistsError):
+        store.make_private_dir(directory)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) & 0o077:
         raise ProgonError("unsafe_path", "upload directory is not a private directory of the server",

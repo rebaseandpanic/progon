@@ -136,6 +136,16 @@ def grant_path(root, gid):
     return grants_dir(root) / (gid + ".json")
 
 
+def set_new_directory_mode(path, mode):
+    """Set a directory's mode without following a replaced entry or needing read access to it."""
+    fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        # An O_PATH descriptor cannot be fchmod'd. The proc path refers to the open directory.
+        os.chmod("/proc/self/fd/%d" % fd, mode)
+    finally:
+        os.close(fd)
+
+
 def make_private_dir(path, exist_ok=False):
     """Make one private directory under a server-controlled parent, leaving an existing directory alone."""
     try:
@@ -144,7 +154,7 @@ def make_private_dir(path, exist_ok=False):
         if not exist_ok or not Path(path).is_dir():
             raise
     else:
-        os.chmod(path, 0o700, follow_symlinks=False)
+        set_new_directory_mode(path, 0o700)
 
 
 def make_private_dirs(path, exist_ok=True):
