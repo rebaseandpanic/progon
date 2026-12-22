@@ -519,6 +519,19 @@ def grant_ops(ctx, root, gid):
     return found
 
 
+def op_unwritten(ctx, name, op, pid):
+    """`source_stale` unless operation `name` is active, is `op` and has no other living writer than `pid`: one
+    process at a time receives into an operation, whose reservations go by its name. The caller holds the grant lock
+    until its own `op_writer`, so no other writer comes between."""
+    path = usable(ctx)
+    with _guard(path), _locked(ctx, path):
+        _check_op(path, name, op)
+        found = _read_op(path, name)
+        if found.get("pid") != pid and _lives(ctx, found.get("pid"), found.get("start_ticks")):
+            raise ProgonError(STALE, "another command is receiving the contents of the operation",
+                              {"operation": name, "reason": "writing"})
+
+
 def op_writer(ctx, name, op, pid, start_ticks):
     """Record `pid`, started at `start_ticks`, as the writer of operation `name`, which must be active and `op`."""
     path = usable(ctx)

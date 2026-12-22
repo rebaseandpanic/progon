@@ -647,8 +647,8 @@ and then the contents of `need` as a gzip tar, each a regular member named by it
 empty). A member not asked for, one sent twice, one of another type or size, or bytes that do not match their name →
 `source_mismatch` (exit 4); a content of `need` not sent, or one of the tree no longer in the store (§2) →
 `source_missing` (exit 4, `details.sha256`); an `op` that is not the grant's current operation as `source-ask`
-answered it (an operation ended by a later `source-ask`, `upload` or the release, or one published already) →
-`source_stale` (exit 4); no room on the store's filesystem → `source_store_unavailable`. Before its first member,
+answered it (an operation ended by a later `source-ask`, `upload` or the release, or one published already), or one
+another living `source-put` is receiving into (`details.reason: writing`; that one goes on) → `source_stale` (exit 4); no room on the store's filesystem → `source_store_unavailable`. Before its first member,
 what the grant was promised of the evictable space is made free as at the entry of `upload` (§4). The tree is built from the
 store (every file copied, never linked, its bytes checked) and published as `repo/` as `upload` publishes, with its
 errors; a later `start` runs on it. `uploaded` of the grant (`diagnostics`) is then `{files, bytes, at, via:

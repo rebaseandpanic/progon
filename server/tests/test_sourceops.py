@@ -972,6 +972,37 @@ class SlowPutTest(SourceOpsCase):
         pid = os.getpid()  # the server runs in the test's process
         self.assertEqual((record["pid"], str(record["start_ticks"])), (pid, str(self.site.process_ticks(pid))))
 
+    def test_a_second_put_of_the_operation_is_refused_while_the_first_writes(self):
+        data = os.urandom(300 * 1024)
+        entries = [("a.bin", "file", data), ("b.txt", "file", b"b\n")]
+        answer = self.asked(entries)
+        body = contents_tar([data, b"b\n"])
+        stream = ControlledStream([answer["op"].encode() + b"\n" + body[:100_000], body[100_000:]], pause_after=0)
+        call = self.site.call_in_thread("source-put", *self.site.cred(self.grant), stdin=stream)
+        self.assertTrue(stream.paused.wait(30))
+        writes = self.site.image_store / diskledger.SOURCE_WRITES
+        held = {name: (writes / name).read_text() for name in os.listdir(writes)}
+        self.assertEqual(len(held), 1)  # inside the first content, its portion reserved
+        with mock.patch.object(os, "getpid", return_value=live_process(self).pid):  # the server of another call
+            code, document, _ = self.put(answer["op"], [data, b"b\n"])
+        still = {name: (writes / name).read_text() for name in os.listdir(writes)}
+        stream.resume()
+        self.site.ok(call.result())
+        self.assertEqual((code, document["error"]["code"]), (4, "source_stale"), document)
+        self.assertEqual(still, held)
+        self.assertEqual(published_tree(self.repo()), published(entries))
+        self.assertEqual(os.listdir(writes), [])
+
+    def test_a_put_goes_on_after_one_whose_process_ended(self):
+        answer = self.asked(self.ENTRIES)
+        name = sourcestore.op_name(self.site.root, self.grant["grant_id"], answer["op"])
+        process = live_process(self)
+        sourcestore.op_writer(self.ctx(self.site), name, answer["op"], process.pid,
+                              self.site.process_ticks(process.pid))
+        process.kill()
+        process.wait()
+        self.site.ok(self.put(answer["op"], list(payloads(self.ENTRIES).values())))
+
     def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
         self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))
         inode = os.lstat(self.repo()).st_ino

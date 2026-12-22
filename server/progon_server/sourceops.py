@@ -351,8 +351,9 @@ def _put(ctx, gid, op, stream, offered=False):
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
         earlier = (current.get("sent_files", 0), current.get("sent_bytes", 0))  # of the contents an ask received
-        grants.refresh_activation(ctx, grant)
         pid = os.getpid()
+        sourcestore.op_unwritten(ctx, name, op, pid)
+        grants.refresh_activation(ctx, grant)
         runs.workdir_path(ctx, grant)
         sourcestore.op_writer(ctx, name, op, pid, sourceroom._ticks(ctx, pid))
         snapshot = dict(grant)

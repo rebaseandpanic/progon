@@ -415,6 +415,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: when the previous `repo/` cannot be put back after a replacement cut short (an input or output error), the command fails and the next one tries again; before, the replacement was forgotten and `start` could run on a tree the grant record does not name. (progon-391)
 - Fixed: `gc` no longer makes a `lock` in a source store that holds anything else, and answers `foreign`, not `unavailable`, when its `lock` is a directory or a link. (progon-390)
 - Fixed: an archive or a manifest with a symlink in place of a directory is refused with `unsafe_archive` (exit 2) and the entry's name, as one with a file there, not with `internal_error`. (progon-309)
+- Fixed: a second `source-put` of an operation that another one is still receiving into is refused with `source_stale` (`details.reason: writing`); before, it replaced the first one's record in the disk ledger, whose write other grants then did not count. (progon-322)
 
 ### 0.18.2 - 2026-12-21
 
