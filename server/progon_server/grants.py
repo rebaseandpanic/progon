@@ -121,19 +121,12 @@ def validate_text(name, value, limit=NAME_LIMIT):
     return value
 
 
-# The decimal integer limit of the protocol, matching Python's default conversion limit.
-MIB_DIGITS = 4300
-MIB_LIMIT = 10 ** MIB_DIGITS - 1
-
-
 def _budget(cpu, memory_mib, disk_mib):
     if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
         raise ProgonError("invalid_arguments", "cpu must be a positive number", {"field": "cpu"})
     for name, value, minimum in (("memory_mib", memory_mib, 6), ("disk_mib", disk_mib, 1)):
-        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= MIB_LIMIT:
-            raise ProgonError("invalid_arguments", "%s must be an integer >= %d with at most %d decimal digits"
-                              % (name, minimum, MIB_DIGITS),
-                              {"field": name})
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ProgonError("invalid_arguments", "%s must be an integer >= %d" % (name, minimum), {"field": name})
     return {"cpu": float(cpu), "memory_mib": memory_mib, "disk_mib": disk_mib}
 
 

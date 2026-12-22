@@ -26,10 +26,11 @@ LIMIT = 1024  # announcement files on a root, expired ones not yet swept include
 REFUSAL_HOLD_SECONDS = 300  # the longest an announcement holds: a refused one could still have been held that long
 TTL_LIMIT = 300
 SECONDS_LIMIT = 2 ** 31 - 1
+MIB_LIMIT = 2 ** 63 - 1  # keep published budgets readable by clients using a finite machine number
 KIND_LIMIT = 64
 # The three text fields can occupy 3840 bytes in ASCII-escaped JSON (two escapes per non-BMP character).
-# Also allow for two 4300-digit budgets, the other numeric fields, timestamps, field names and indentation.
-FILE_LIMIT = 16384
+# Allow for the numeric fields, timestamps, field names and indentation as well.
+FILE_LIMIT = 8192
 LOCK_WAIT_SECONDS = 2.0
 LOCK_STEP_SECONDS = 0.1
 LOCK_TRIES = round(LOCK_WAIT_SECONDS / LOCK_STEP_SECONDS)
@@ -81,15 +82,9 @@ def _renamed(name, call, *arguments):
 
 
 def _decimal(name, text):
-    """A MiB budget in decimal digits only, within the same integer domain as acquire."""
+    """A MiB budget in decimal digits only, within the wait announcement's wire bounds."""
     from . import grants  # grants imports this module
-    if isinstance(text, str) and grants.DIGITS.fullmatch(text):
-        digits = text.lstrip("0") or "0"
-        if len(digits) <= grants.MIB_DIGITS:
-            with contextlib.suppress(ValueError):
-                return int(digits)
-    option = "--wait-" + name.replace("_", "-")
-    raise _invalid(name, "%s must be a whole number with at most %d decimal digits" % (option, grants.MIB_DIGITS))
+    return _renamed(name, grants._whole, name, text, MIB_LIMIT)
 
 
 def validate(arguments):
@@ -270,7 +265,7 @@ def _text(value, limit):
 
 
 def _whole(value, minimum):
-    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+    return isinstance(value, int) and not isinstance(value, bool) and minimum <= value <= MIB_LIMIT
 
 
 def _record(document):

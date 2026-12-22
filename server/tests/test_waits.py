@@ -195,7 +195,7 @@ class ArgumentsTest(unittest.TestCase):
                             ("cpu", "abc"), ("memory_mib", "5"), ("disk_mib", "0"), ("disk_mib", "+1"),
                             ("seconds", "-1"), ("seconds", str(2 ** 31)),
                             ("ttl", "0"), ("ttl", "301"), ("seconds", "1e3"), ("memory_mib", "+512"), ("ttl", "+5"),
-                            ("memory_mib", "9" * 4301), ("disk_mib", "9" * 4301),
+                            ("memory_mib", str(2 ** 63)), ("disk_mib", str(2 ** 63)),
                             ("project", "p" * 129), ("project", "")):
             cases.append(("wait_" + name, wait_arguments(dict(ANNOUNCEMENT, **{name: value}))))
         cases.append(("wait_withdraw", ["--wait-withdraw=" + "Z" * 64]))
@@ -210,7 +210,8 @@ class ArgumentsTest(unittest.TestCase):
         for number, (name, value) in enumerate((("ttl", "1"), ("ttl", "300"), ("seconds", "0"),
                                                 ("seconds", str(2 ** 31 - 1)), ("cpu", "0.5"), ("kind", "k" * 64),
                                                 ("memory_mib", "6"), ("disk_mib", "1"),
-                                                ("memory_mib", "0" * 30 + "6"), ("disk_mib", "0" * 30 + "1"))):
+                                                ("memory_mib", "0" * 30 + "6"), ("disk_mib", "0" * 30 + "1"),
+                                                ("memory_mib", str(2 ** 63 - 1)), ("disk_mib", str(2 ** 63 - 1)))):
             with self.subTest(name=name, value=value):
                 key = h("bound-%d" % number)
                 code, document = announce(self.site, key_hash=key, **{name: value})
@@ -229,8 +230,8 @@ class StoreTest(unittest.TestCase):
         site = Site(self)
         name, kind = "🚀" * 128, "🧪" * 64
         code, result = announce(site, owner=name, project=name, kind=kind,
-                                cpu="1.7976931348623157e308", memory_mib="9" * 4300,
-                                disk_mib="9" * 4300, seconds=str(2 ** 31 - 1))
+                                cpu="1.7976931348623157e308", memory_mib=str(2 ** 63 - 1),
+                                disk_mib=str(2 ** 63 - 1), seconds=str(2 ** 31 - 1))
         self.assertEqual(code, 0, result)
         self.assertFalse(result["waiting_incomplete"])
         site.ok(site.call("gc"))
