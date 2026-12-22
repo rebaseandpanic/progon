@@ -1323,8 +1323,13 @@ def _room_allowing():
 
 def _adjust(ctx, path, bytes_delta, inodes_delta, durable):
     """Under the lock and `busy`: the estimate moved by the deltas, never below 0. A decrease is written before the
-    change it is for (`durable`), an increase after it."""
-    value = _current(ctx, path)
+    change it is for (`durable`), an increase after it: without an estimate on file that one is counted from the
+    contents, which hold the change already."""
+    value = _on_file(ctx, path)
+    if value is None:
+        value = _recount(ctx, path)
+        if not durable:
+            return
     _write_estimate(ctx, path, Estimate(max(0, value.bytes + bytes_delta), max(0, value.inodes + inodes_delta)),
                     durable)
 

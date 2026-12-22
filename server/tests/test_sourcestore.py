@@ -701,6 +701,26 @@ class PinTest(StoreTest):
         sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6)
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
 
+    def test_a_change_that_finds_no_estimate_counts_what_it_added_once(self):
+        def received(name):
+            self.put(name, "opa", b"new" * 3000)
+
+        def unlinked(name):
+            data = b"linked" * 2000
+            self.put(name, "opa", data)
+            os.link(stored(self.path, sha(data)), self.path / "incoming" / name / (sha(data) + ".ba9876543210"))
+            os.unlink(self.path / "evictable.json")
+            sourcestore.incoming_remove(self.ctx, name)
+        for label, change in (("a content received", received), ("an incoming link removed", unlinked)):
+            with self.subTest(label):
+                self.setUp()
+                self.make()
+                name = self.op(GID_A, "opa")
+                self.put(name, "opa", b"old" * 3000)
+                os.unlink(self.path / "evictable.json")  # as an eviction on a full disk leaves it
+                change(name)
+                self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
     def test_removing_an_incoming_directory_counts_what_its_files_left_unpinned(self):
         self.make()
         name = self.op(GID_A, "opa")
