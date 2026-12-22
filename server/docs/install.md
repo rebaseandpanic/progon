@@ -300,6 +300,10 @@ Each refusal for disk also writes one warning line to the host's log through `lo
 (util-linux), tag `progon-server`: alert on it in the VM's log collection, or read it with
 `journalctl -t progon-server -p warning` on a host with journald. On a host without
 `logger`, `disk_refusal` says `alert: "logger_missing"` and `status` is the only place.
+An `acquire` refused only for disk counts as one (`acquire_disk_short`) when the root has no
+live grant, so that no run's end will free any, at most once an hour. Only the root's own grants
+are seen: with several roots on one disk, it can be noted while a grant of another root holds the
+disk and will free it.
 
 `status`, the first command of the root that reads `server.toml`, also tries to enable the
 run history: `ROOT/state/history/meta.json` then exists and records when (protocol §2, "Run

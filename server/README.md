@@ -25,7 +25,8 @@ the run's timeout; never the task, a token, the spec or a path). A server that g
 `features` (protocol §3).
 
 A refusal for disk (a preparation step's `insufficient_disk`, an image step's `image_insufficient_disk` or
-`image_disk_full`, each once what could be evicted went) is noted for the VM's operator: `status` shows the root's
+`image_disk_full`, each once what could be evicted went), and a pull, build, commit or load the daemon failed for lack
+of space, and an `acquire` short of disk alone on a root without live grants (at most hourly), is noted for the VM's operator: `status` shows the root's
 last one as `disk_refusal` (its code, moment, filesystem and numbers; `progon top` shows it), and each writes one
 warning line to the host's log, `logger -t progon-server`, for an alert of the VM's log collection; `alert` says
 whether it was written (`logger_missing` on a host without `logger`).

@@ -6,9 +6,10 @@ import unittest
 from unittest import mock
 
 from progon_server import diskrefusal, preparation
+from progon_server.broker.docker_api import DockerError
 from progon_server.broker.errors import BrokerError
-from tests.broker_fakes import GID, FakeNative, make_root, remove_root, write_grant
-from tests.support import Site
+from tests.broker_fakes import GID, FakeNative, make_root, remove_root, tar_bytes, write_grant
+from tests.support import Site, host_sample
 
 GIB = 1024 ** 3
 
@@ -67,6 +68,88 @@ class PreparationRefusalTest(unittest.TestCase):
         with mock.patch("subprocess.run", logger):
             preparation.admit_disk(self.root, self.grant, self.native)
         self.assertEqual((diskrefusal.current(self.root), logger.calls), (None, []))
+
+
+class NativeFailureTest(unittest.TestCase):
+    """A step the daemon fails for lack of space after it was admitted."""
+
+    def setUp(self):
+        self.root = make_root(disk_mib=1024)
+        self.addCleanup(remove_root, self.root)
+        self.grant = write_grant(self.root, disk_mib=1024)
+        self.native = FakeNative()
+
+    def pull(self, text):
+        self.native.pull_exit, self.native.pull_stderr = 1, text.encode()
+        preparation.pull(self.root, self.grant, "redis:7", native=self.native)
+
+    def build(self, text):
+        self.native.build_error = text
+        preparation.build(self.root, self.grant, tar_bytes([("Dockerfile", "file", b"FROM scratch\n")]),
+                          preparation.parse_build_query({}), native=self.native,
+                          caps=lambda: (1.0, 512 * 1024 * 1024), network="n", on_output=lambda chunk: None)
+
+    def commit(self, text):
+        def full(*arguments):
+            raise DockerError(500, text)
+        self.native.commit = full
+        preparation.commit(self.root, self.grant, "c" * 64, requested="", pause=False, comment="", author="",
+                           native=self.native)
+
+    def test_it_is_noted_by_its_own_code_without_a_filesystem_or_numbers(self):
+        for step, code in ((self.pull, "image_pull_failed"), (self.build, "image_build_failed"),
+                           (self.commit, "image_commit_failed")):
+            with self.subTest(code):
+                logger = Logger()
+                with mock.patch.object(diskrefusal.subprocess, "run", logger), self.assertRaises(BrokerError) as caught:
+                    step("write /var/lib/docker/tmp/x: no space left on device")
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(diskrefusal.current(self.root), {
+                    "code": code, "at": "2027-01-15T08:00:00Z", "fs": None, "available_mib": None,
+                    "required_mib": None, "alert": "logged"})
+                self.assertIn("no space left", logger.calls[0][6])
+
+    def test_another_failure_of_the_daemon_is_not(self):
+        for step in (self.pull, self.build, self.commit):
+            with self.subTest(step.__name__), self.assertRaises(BrokerError):
+                step("connection refused")
+        self.assertIsNone(diskrefusal.current(self.root))
+
+
+class AcquireRefusalTest(unittest.TestCase):
+    """An acquire refused for disk alone is noted when no live grant's end could free any, once an hour."""
+
+    def setUp(self):
+        self.site = Site(self)
+        self.logger = Logger()
+        patched = mock.patch.object(diskrefusal.subprocess, "run", self.logger)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def refuse(self, key, **sample):
+        self.site.sample = host_sample(**sample)
+        code, document = self.site.acquire(key=key, disk="1024")
+        self.assertEqual(code, 10, document)
+
+    def test_on_a_root_without_live_grants_it_is_noted_once_an_hour(self):
+        self.refuse("r1", disk_free_mib=5120 + 500)
+        noted = diskrefusal.current(self.site.root)
+        self.assertEqual({key: noted[key] for key in ("code", "fs", "available_mib", "required_mib", "alert")},
+                         {"code": "acquire_disk_short", "fs": "root", "available_mib": 500, "required_mib": 1024,
+                          "alert": "logged"})
+        self.site.clock.advance(3599)
+        self.refuse("r2", disk_free_mib=5120 + 500)
+        self.assertEqual(len(self.logger.calls), 1)
+        self.site.clock.advance(1)
+        self.refuse("r3", disk_free_mib=5120 + 500)
+        self.assertEqual(len(self.logger.calls), 2)
+
+    def test_with_a_live_grant_or_another_shortage_it_is_not(self):
+        self.refuse("r1", disk_free_mib=5120 + 500, memory_available_mib=0)
+        self.site.sample = host_sample()
+        self.assertEqual(self.site.acquire(key="holder")[0], 0)
+        self.refuse("r2", disk_free_mib=5120 + 500)
+        self.assertEqual((diskrefusal.current(self.site.root), self.logger.calls), (None, []))
 
 
 class OrderTest(unittest.TestCase):

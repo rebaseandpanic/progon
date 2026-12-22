@@ -433,6 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - `status` says which of its room is only an estimate, the new `room_provisional`: `["disk_mib"]` while the root's build cache could free more disk than its entries count. (progon-371)
 - Fixed: a quiet `docker build` (`-q`) through the broker no longer leaves the stages beside its result on the VM: the daemon is asked for the full output, so the root's build cache records them, and the client still gets the image's id alone, without the "Successfully tagged" lines it got after it (of a failed build, the end of its output). (progon-372)
 - Fixed: the release of a grant that ran a quiet `docker build` (`-q`) no longer lists the daemon's untagged images, which took from seconds to its timeout on a VM with thousands of images: its steps are known by their ids, as any other build's. The image of a `docker commit` that failed after the daemon made it is known by its id too. (progon-401)
+- Fixed: a pull, build, commit or load that the Docker daemon fails with "no space left on device" is noted in `status` as `disk_refusal` (`image_pull_failed`, `image_build_failed`, `image_commit_failed` or `image_load_failed`, without a filesystem or numbers) and as a warning line in the host's log, as progon's own refusals for disk are; so is, at most once an hour, an `acquire` refused for disk alone while the root has no live grant (`acquire_disk_short`): no run's end will free that disk. (progon-373)
 
 ### 0.18.3 - 2026-12-22
 

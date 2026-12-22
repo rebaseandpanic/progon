@@ -215,6 +215,7 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                                    (sample, grants), repository)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
+            _note_disk_short(ctx, exc, grants, requested)
             raise
         result = _replay(ctx, existing["grant_id"], fingerprint)
         if result is not None:
@@ -320,6 +321,15 @@ def _note_refusal(ctx, exc, owner, project, requested):
             writer.append(line, moment)
     except (history.HistoryUnavailable, OSError, ValueError):
         pass
+
+
+def _note_disk_short(ctx, exc, grants, requested):
+    """An acquire refused now for `disk_mib` alone, what could be evicted gone, on a root without a live grant is
+    noted for the VM's operator (diskrefusal.note_acquire); with one, its end may free the disk: a routine refusal."""
+    details = exc.details or {}
+    if exc.code == "insufficient_capacity" and details.get("kind") == admission.TRANSIENT_SHORTAGE \
+            and details.get("resources") == ["disk_mib"] and all(is_terminal(grant) for grant in grants):
+        diskrefusal.note_acquire(ctx.root, details["room"]["disk_mib"], requested["disk_mib"], ctx.now())
 
 
 def _find_request(grants, owner, key_hash):

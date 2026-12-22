@@ -847,15 +847,23 @@ def _checked_identity(image):
     return identity
 
 
+_NO_SPACE = ("no space left on device", "disk quota exceeded")
 _PULL_REASONS = (
     ("registry_auth_denied", ("unauthorized", "authentication required", "pull access denied", "denied", "forbidden")),
     ("registry_rate_limited", ("toomanyrequests", "too many requests", "rate limit")),
     ("reference_not_found", ("manifest unknown", "not found", "repository does not exist")),
-    ("local_disk_failure", ("no space left on device", "disk quota exceeded")),
+    ("local_disk_failure", _NO_SPACE),
     ("image_platform", ("no matching manifest",)),
     ("registry_unreachable", ("connection refused", "network is unreachable", "no such host", "i/o timeout",
                               "tls handshake", "x509:")),
 )
+
+
+def _note_native_failure(root, grant, native, code, text):
+    """Note for the VM's operator (diskrefusal) a native step that ended with `code` because the daemon had no space
+    left, by its error `text`; it names neither the filesystem nor any number."""
+    if any(needle in text.lower() for needle in _NO_SPACE):
+        diskrefusal.note(root, code, {"fs": None}, grant.gid, now=native.now())
 
 
 def pull_reason(stderr):
@@ -1214,6 +1222,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             if kept is None:
                 cause = pull_cause(stderr)
                 job.update(state="failed", error_code="image_pull_failed", reason=reason, native_exit=exit_code)
+                _note_native_failure(root, grant, native, "image_pull_failed", stderr.decode("utf-8", "replace"))
                 raise PreparationError("image_pull_failed",
                                        f"docker pull failed ({reason})" + (f": {cause}" if cause else ""),
                                        EXIT_INFRASTRUCTURE,
@@ -1514,11 +1523,13 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
         except BuildFailed as error:
             job.update(state="failed", error_code="image_build_failed")
             cause = failure_cause(str(error))
+            _note_native_failure(root, grant, native, "image_build_failed", str(error))
             raise PreparationError("image_build_failed", "Image build failed" + (f": {cause}" if cause else ""),
                                    EXIT_INFRASTRUCTURE, details={"cause": cause}) from None
         except DockerError as error:
             job.update(state="failed", error_code="image_build_failed")
             cause = failure_cause(error.message)
+            _note_native_failure(root, grant, native, "image_build_failed", error.message)
             raise PreparationError("image_build_failed", "Docker refused the build" + (f": {cause}" if cause else ""),
                                    EXIT_INFRASTRUCTURE, details={"http_status": error.status, "cause": cause}) from None
         except Exception as error:
@@ -1659,6 +1670,7 @@ def commit(root, grant, container_id, *, requested, pause, comment, author, nati
             raise
         except DockerError as error:
             job.update(state="failed", error_code="image_commit_failed")
+            _note_native_failure(root, grant, native, "image_commit_failed", error.message)
             raise PreparationError("image_commit_failed", "Docker refused the commit", EXIT_INFRASTRUCTURE,
                                    details={"http_status": error.status}) from None
         except Exception as error:
@@ -1705,6 +1717,7 @@ def load(root, grant, archive, *, native, wait_seconds=REQUEST_WAIT_SECONDS):
             raise
         except LoadFailed as error:
             job.update(state="failed", error_code="image_load_failed")
+            _note_native_failure(root, grant, native, "image_load_failed", str(error))
             raise PreparationError("image_load_failed", "Docker refused the image archive: %s" % str(error)[:300],
                                    EXIT_INFRASTRUCTURE, details={"error": str(error)[:500]}) from None
         except Exception as error:
