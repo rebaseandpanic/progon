@@ -439,6 +439,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a cancelled or released image stage no longer goes on removing the root's build cache, holding the preparation flock, when it was short of disk at that moment: it stops after the removal under way. (progon-378)
 - Fixed: an `acquire` short of a part of a MiB of disk no longer removes one image of the root's build cache more than it needs. (progon-379)
 - Fixed: a record of the root's build cache that outgrew 64 MiB read as empty, and the next build replaced it with its own steps alone, so the images of all the others stayed on the VM: a build now makes room in a record that is nearly full, and never writes one longer than is read. (progon-374)
+- Fixed: when a grant built one tagged image from another, its release takes the tag of the upper one first, and leaves the lower one when someone else named the upper: a daemon of the containerd image store removed the lower one from under it. (progon-400)
 
 ### 0.18.3 - 2026-12-22
 

@@ -151,6 +151,43 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("foreign:1", self.site.docker.images)
         self.assertIn("python:3.12.16-bookworm", self.site.docker.images)
 
+    def stacked_builds(self):
+        """A build of the grant FROM its earlier one, whose tag sorts first: parent ← step ← child."""
+        parent, step, child = ("sha256:" + char * 64 for char in "123")
+        tags = ["pg-%s/build:%s" % (self.gid[:12], char * 24) for char in "ab"]
+        for key, image_id, below in ((tags[0], parent, None), (step, step, parent), (tags[1], child, step)):
+            self.site.docker.images[key] = {"Id": image_id, "Parent": below,
+                                            "Config": {"Env": [], "Labels": dict(self.labels)}}
+        self.built("a" * 24, parent, seq=1)
+        self.built("b" * 24, child, step, seq=2)
+        self.site.docker.parent_with_child_refused = False  # the containerd image store
+        untag, self.untagged = self.site.docker.untag_image, []
+        self.site.docker.untag_image = lambda tag: self.untagged.append(tag) or untag(tag)
+        return tags, step
+
+    def test_a_tagged_build_goes_before_the_tagged_build_it_was_made_from(self):
+        tags, _ = self.stacked_builds()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+
+    def test_a_tagged_build_stays_with_the_one_made_from_it_that_someone_named(self):
+        tags, step = self.stacked_builds()
+        self.site.docker.images["team/app:1"] = self.site.docker.images[tags[1]]
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(self.untagged, [tags[1]])
+        self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
+
+    def test_a_tagged_build_waits_with_the_refused_one_made_from_it_until_gc_takes_both(self):
+        tags, _ = self.stacked_builds()
+        accepting, refused = self.site.docker.untag_image, [tags[1]]
+        self.site.docker.untag_image = lambda tag: tag not in refused and accepting(tag)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [])
+        refused.clear()
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+
     def test_an_image_of_the_grant_keeps_a_tag_someone_else_gave_it(self):
         # `docker image rm --force <id>` would take every tag of the image, also one that is not the grant's.
         built = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)

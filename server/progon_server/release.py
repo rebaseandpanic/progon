@@ -312,7 +312,8 @@ def _remove_docker_objects(ctx, grant):
 def _remove_images(ctx, grant, label):
     """Only references of the grant are removed: every tag in the grant's namespace `pg-<12>/` (its builds, commits
     and loaded archives), by tag and unforced, so an image goes with its last tag and stays while anything else names
-    it (a tag or a digest reference). Then each untagged image of the grant that carries its label
+    it (a tag or a digest reference); children first, and not what an image that stays was built on (_untag_order). Then
+    each untagged image of the grant that carries its label
     `progon.grant=<id>` is removed by id, unforced, when an inspect right before shows no tag and no digest reference
     and no other owner: the classic builder gives each build label a step of its own, in the order of their keys, so
     the steps of a build from `LABEL progon.grant` up are the grant's alone, and the first of them carries no
@@ -342,7 +343,11 @@ def _remove_images(ctx, grant, label):
         roots = own + [info["Id"] for info in map(ctx.docker.image_inspect, tags)
                        if info is not None and isinstance(info.get("Id"), str)]
         own = _merged(own, roots, _walk_down(ctx, grant, roots))
-    tags_left = [tag for tag in tags if not ctx.docker.untag_image(tag)]
+    tags_left, waiting_for = [], set()
+    for tag, image_id, under in _untag_order(ctx, grant, tags, own):
+        if image_id in waiting_for or not ctx.docker.untag_image(tag):
+            tags_left.append(tag)
+            waiting_for |= under  # what a refused image was built on waits with it
     for tag in tags_left:
         grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
@@ -412,6 +417,47 @@ def _remove_images(ctx, grant, label):
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left}}
 
 
+def _untag_order(ctx, grant, tags, own):
+    """[(tag, image id, the ids under it)] of the namespace's `tags` to take away, children first: an image goes with
+    its last tag, and a daemon of the containerd image store takes one that others are built on as well. Left out are
+    the tags of the images under one of the grant's (`tags`, `own`) that something outside the namespace names: that
+    one stays, and what it was built on with it. The images between two of the grant's builds carry the label of the
+    lower one, so each walk down ends at the first image without it."""
+    inspected = {}
+
+    def look(image_id):
+        if image_id not in inspected:
+            inspected[image_id] = ctx.docker.image_inspect(image_id)
+        return inspected[image_id]
+
+    def under(image_id):
+        found, info = [], look(image_id)
+        for _ in range(buildcache.MAX_DEPTH):
+            parent = (info or {}).get("Parent") or None
+            info = look(parent) if parent else None
+            if info is None or parent in found \
+                    or ((info.get("Config") or {}).get("Labels") or {}).get(grants.LABEL_GRANT) != grant["grant_id"]:
+                break
+            found.append(parent)
+        return found
+    targets = []
+    for tag in tags:
+        info = ctx.docker.image_inspect(tag)
+        if info is not None and isinstance(info.get("Id"), str):
+            inspected[info["Id"]] = info
+            targets.append((tag, info["Id"]))
+        else:
+            targets.append((tag, None))  # gone, or not told: its untag says what it is
+    chains = {image_id: under(image_id) for _, image_id in targets if image_id is not None}
+    prefix, held = image_namespace(grant["grant_id"]) + "/", set()
+    for image_id in _merged(chains, own) if chains else ():
+        info = look(image_id) or {}
+        if any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
+            held.update(chains.get(image_id) or under(image_id))
+    ordered = [(tag, image_id, set(chains.get(image_id) or ())) for tag, image_id in targets if image_id not in held]
+    return sorted(ordered, key=lambda item: -len(item[2]))
+
+
 def _named_by_the_grant_alone(grant, info):
     """Whether an image with the grant's labels has no reference but those in the grant's namespace."""
     labels = (info.get("Config") or {}).get("Labels") or {}
@@ -442,8 +488,9 @@ def _take_left(ctx, gid):
         left = (grant or {}).get("images_left")
         if not isinstance(left, dict) or not grants.is_terminal(grant):
             return
-        tags = [tag for tag in left.get("tags") or []
-                if not ctx.docker.untag_image(tag) and ctx.docker.image_inspect(tag) is not None]
+        tags = list(left.get("tags") or [])  # children first (_untag_order): one still refused keeps those after it
+        while tags and (ctx.docker.untag_image(tags[0]) or ctx.docker.image_inspect(tags[0]) is None):
+            tags.pop(0)
         if tags:
             grant["images_left"] = dict(left, tags=tags)
         elif buildcache.adopt(ctx.root, left.get("images") or {}, ctx.now()):

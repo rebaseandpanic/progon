@@ -1751,7 +1751,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   named this grant itself, and stays there), each one walked down the same way (a listing names the head of an
   untagged chain only); a failure of that listing is recorded as an `image_list_failed` diagnostics event and does
   not fail the cleanup.
-  Children go first: an image goes once no other image of the grant has it as its `Parent`, and what an image of the
+  Children go first, tags too: of two tagged builds of the grant, one made from the other, the upper one's tag goes
+  before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
+  names the upper one. An untagged image goes once no other image of the grant has it as its `Parent`, and what an image of the
   grant that stays (named meanwhile, another owner's) was built on stays with it. A pass goes on with the step a
   removal (or an image gone meanwhile) freed and is repeated while it removes something, so an image Docker refused is tried again then. The steps
   under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
