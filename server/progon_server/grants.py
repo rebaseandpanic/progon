@@ -705,10 +705,12 @@ def status(ctx, owner, wait=None):
     grants = store.list_grants(ctx.root)
     sample = ctx.sampler(ctx, grants)
     grants = store.list_grants(ctx.root)
-    now = ctx.now()  # one moment for the answer: `now`, the room and the deadlines of `grants` are counted on it
+    observed = ctx.now()
+    now = math.floor(observed)  # count the room and deadlines on the same whole second the answer publishes
     live = [g for g in grants if not is_terminal(g)]
     pool = pool_grants(ctx, live, now)
-    waiting, waiting_incomplete, waits_at_limit = waits.listing(ctx, now)
+    # Announcements have whole-second timestamps; the kernel's refusal mark has finer precision.
+    waiting, waiting_incomplete, waits_at_limit = waits.listing(ctx, observed)
     own = [{
         "grant_id": g["grant_id"], "project": g["project"], "repository": g.get("repository"), "task": g["task"],
         "state": g["state"],

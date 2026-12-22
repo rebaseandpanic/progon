@@ -274,6 +274,23 @@ class OldClientTest(unittest.TestCase):
 
 
 class OneMomentTest(unittest.TestCase):
+    def test_deadlines_in_the_fractional_second_of_the_published_now_are_not_overdue(self):
+        site = Site(self)
+        offered = site.grant(key="offered")
+        running = site.grant(key="running")
+        boundary = START + 900
+        deadline = store.iso(boundary)
+        edit(site, running, state="running", started_at=store.iso(START), lease_deadline=deadline)
+        site.spawned = []
+        for offset, expected in ((0.5, (None, None)), (1, ("activation", "lease"))):
+            with self.subTest(offset=offset):
+                site.clock.now = boundary + offset
+                document = status(site)
+                rows = pool(document)
+                self.assertEqual(document["now"], deadline if offset < 1 else store.iso(boundary + 1))
+                self.assertEqual((rows[offered["grant_id"]]["overdue"], rows[running["grant_id"]]["overdue"]),
+                                 expected)
+
     def test_now_the_deadlines_and_the_room_are_counted_on_one_reading_of_the_clock(self):
         """An offered grant whose activation ends at B, a running 4-CPU grant whose startup window ends after B: at
         B the first is not overdue and the second owes all its CPU; from B + 1 the first is overdue and the second

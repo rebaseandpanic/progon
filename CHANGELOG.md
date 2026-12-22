@@ -433,6 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: status marks grants overdue using the whole second it reports as its observation time. (progon-328)
 - Fixed: the detached cleanup requested by status sees deadlines reached during host sampling, even when the image snapshot also needs refreshing. (progon-327)
 - Fixed: wait announcements accept leading zeros in whole numbers and reject nonprintable run kinds. Waits and acquire requests share the same memory and disk budget bounds. (progon-326)
 - Fixed: long valid Unicode wait announcements are shown by status and retained until expiry. (progon-325)
