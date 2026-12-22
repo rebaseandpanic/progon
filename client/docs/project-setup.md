@@ -508,6 +508,8 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   results come: they stay on the VM until there is room or the grant's lease ends, `progon cancel <run>` gives them
   up; `progon help configuration`); live progress that lacks something: `results/progon/loop-*.log` of the run
   directory (normally empty) say what failed in the runner's background loops (model.md);
+  after release, progon retries final writes on a full disk for up to a minute and keeps collected raw results
+  if it still cannot finish the writes;
   `progon wait <run> <run>...` (or `--all`): several background runs in one command, no polling loop;
   `--background`; `progon <command> --help`;
 - `stall_timeout_seconds = N` (default 0, off): stop a run with no progress for N s as a `TIMEOUT`; above the

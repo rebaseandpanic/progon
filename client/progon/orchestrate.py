@@ -63,6 +63,8 @@ RESULTS_ROOM_PAUSE = 30
 RESULTS_ROOM_GROWTH = 1024 * 1024
 RESULTS_ROOM_RETRY = 300  # results waiting for room are fetched again at least this often, grown or not
 RESULTS_LAST_FETCH = 120  # the last fetch of results waiting for room starts this long before the lease's end
+RESULTS_SAVE_WAIT = 60  # how long final publication can wait for room after the grant is released
+RESULTS_SAVE_RETRY = 5
 LEASE_MARGIN_SECONDS = 60
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -352,10 +354,6 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         for sig, handler in previous.items():
             signal.signal(sig, handler)
     lines, code = summary_lines(report)
-    model.write_report(run_dir / "report.json", report)
-    # the lines of accepting as they stand at the end; `show`, `wait` and `status` count them again
-    lines += acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir) or []
-    (run_dir / "summary.txt").write_text("\n".join(lines) + "\n")
     # The result is kept: the run is finished now, whatever printing it or tidying up after it meets. With what its
     # results take on the disk while they are there (before _cleanup), when they arrived whole: the next run of the
     # project and kind asks room for as much (retention.ensure_room).
@@ -363,7 +361,8 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
     if outcome and outcome.get("results_whole"):
         recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
             run_dir / files.ASIDE)
-    store.update_state(run_dir, status="finished", exit=code, finished=time.time(), **recorded)
+    if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
+        return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     try:
         for line in lines:
             emit(line, final=True)
@@ -381,6 +380,50 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         # the process waits for it no longer than the budget's rest; past it, a hung ssh is left to end with it
         sender.join(max(0.0, printed + REPORT_BUDGET_SECONDS - clock.monotonic()))
     return code
+
+
+def _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
+    """Keep the completed report in memory and give its local records one shared retry budget on ENOSPC."""
+    deadline = None
+
+    def save(write, *args, **kwargs):
+        nonlocal deadline
+        while True:
+            try:
+                write(*args, **kwargs)
+                return
+            except OSError as exc:
+                if not retention.no_space(exc):
+                    raise
+                now = clock.monotonic()
+                if deadline is None:
+                    deadline = now + RESULTS_SAVE_WAIT
+                    LocalWrites().spare(emit, "results: waiting for room to save the run report; %s"
+                                        % retention.no_space_text(run_dir))
+                if now >= deadline:
+                    raise
+                clock.sleep(min(RESULTS_SAVE_RETRY, deadline - now))
+
+    def write_summary():
+        with store.atomic_file(run_dir / "summary.txt") as temporary:
+            temporary.write_text("\n".join(lines) + "\n")
+
+    try:
+        save(model.write_report, run_dir / "report.json", report)
+        # The lines of accepting as they stand at the end; `show`, `wait` and `status` count them again.
+        lines.extend(acceptance.tail_or_warning(config, run_dir.name, report, finishing=run_dir) or [])
+        save(write_summary)
+        save(lambda: store.update_state(run_dir, status="finished", exit=code, finished=time.time(), **recorded))
+    except OSError as exc:
+        if not retention.no_space(exc):
+            raise
+        try:
+            print("progon: cannot finish saving %s: %s" % (run_dir.name, retention.no_space_text(run_dir)),
+                  file=sys.stderr, flush=True)
+        except OSError:
+            pass  # stderr can be redirected to a file on the same full disk
+        return False
+    return True
 
 
 # How long after the summary's last line the client's outcome may hold the process (its `report` call included):

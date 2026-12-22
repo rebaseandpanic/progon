@@ -4255,6 +4255,48 @@ class ClientDiskFullTest(RunFlowCase):
                       "after 30s", report["meta"]["warnings"])
         self.assertFalse((self.run_dir / "live-state.json").exists())  # the run has ended: nothing live to show
 
+    def test_terminal_writes_recover_after_the_grant_was_released(self):
+        fake = FakeServer(self.clock, self.replies())
+        unpack = archive.unpack
+        write_report = model.write_report
+        seen = []
+
+        def unpack_results(tar, dest):
+            if fake.commands().count("results") == 1:
+                raise NO_SPACE
+            return unpack(tar, dest)
+
+        def write(path, report):
+            seen.append((fake.commands().count("release"), store.read_state(self.run_dir)["status"]))
+            if len(seen) == 1:
+                raise NO_SPACE
+            return write_report(path, report)
+
+        with mock.patch.object(archive, "unpack", side_effect=unpack_results), \
+                mock.patch.object(retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024]), \
+                mock.patch.object(model, "write_report", side_effect=write):
+            code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN, report["stages"])
+        self.assertEqual(seen, [(1, "running"), (1, "running")])
+        self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
+        self.assertEqual(fake.commands().count("results"), 2)
+        self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+
+    def test_terminal_disk_full_leaves_the_run_unfinished_with_its_raw_results(self):
+        fake = FakeServer(self.clock, self.replies())
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=False))
+        with mock.patch.object(model, "write_report", side_effect=NO_SPACE) as write, \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            code = supervise(self.config, self.run_dir, lambda line, final=False: self.lines.append(line),
+                             transport=fake, clock=self.clock)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertGreater(write.call_count, 1)
+        self.assertEqual(fake.commands().count("release"), 1)
+        self.assertEqual(store.read_state(self.run_dir)["status"], "running")
+        self.assertTrue((self.run_dir / "results/go/test.jsonl").is_file())
+        self.assertIn(str(self.run_dir), stderr.getvalue())
+        self.assertIn(retention.CLEAN_ADVICE, stderr.getvalue())
+
     def test_results_that_find_room_freed_before_the_disk_was_looked_at_are_fetched_again_in_a_while(self):
         # room enough came back between the failure and the look at the free space: it never grows past that floor
         fake = FakeServer(self.clock, self.replies())
