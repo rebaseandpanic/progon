@@ -690,6 +690,17 @@ class PinTest(StoreTest):
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
                 self.assertEqual(recorded_estimate(self.path), fact(self.path))
 
+    def test_a_copy_of_a_stored_content_left_in_incoming_is_not_counted_again(self):
+        self.make()
+        name = self.op(GID_A, "opa")
+        data = b"twice" * 1000
+        self.put(name, "opa", data)
+        (self.path / "incoming" / name / (sha(data) + ".ba9876543210")).write_bytes(data)  # a receive that was cut
+        sourcestore.incoming_remove(self.ctx, name)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+        sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+
     def test_removing_an_incoming_directory_counts_what_its_files_left_unpinned(self):
         self.make()
         name = self.op(GID_A, "opa")

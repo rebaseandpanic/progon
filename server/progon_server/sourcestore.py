@@ -658,6 +658,7 @@ def incoming_remove(ctx, name):
             freed_bytes = freed_inodes = 0
             for entry in _names(directory):
                 sha = entry.split(".", 1)[0]
+                left = _lstat(directory / entry)
                 try:
                     os.unlink(directory / entry)
                 except IsADirectoryError:
@@ -667,7 +668,9 @@ def incoming_remove(ctx, name):
                     continue
                 if SHA_PATTERN.fullmatch(sha):
                     info = _lstat(object_path(path, sha))
-                    if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    # only the content this link held: a copy of its own beside a stored content held nothing of it
+                    if info is not None and left is not None and stat.S_ISREG(info.st_mode) and info.st_nlink == 1 \
+                            and (info.st_dev, info.st_ino) == (left.st_dev, left.st_ino):
                         freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
             tree.remove(directory)
             if freed_bytes or freed_inodes:

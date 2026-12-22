@@ -424,6 +424,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a `gc` pass no longer leaves the source store a block above `source_store_max_bytes`: the ceiling counts the store as the pass leaves it, its estimate included. (progon-306)
 - Fixed: `source-ask` and `source-put` refresh the grant's activation before they read their input, as `upload` does; a slow manifest that began in time could find its grant expired. (progon-301)
 - Fixed: an open marker that cannot be looked at (an I/O error), or a writer recorded without its start time, no longer counts as gone: disk reservations and source store pins are kept, and a write into the source store is refused while the ledger is uncertain. (progon-288)
+- Fixed: what an interrupted upload left of a content the source store already holds is no longer counted as evictable a second time, so admission does not count on room that is not there. (progon-289)
 
 ### 0.18.2 - 2026-12-21
 
