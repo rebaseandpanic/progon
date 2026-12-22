@@ -1072,6 +1072,37 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("usage by repository: r 1 cpu·h 2 GiB·h", out)
 
+    def test_incomplete_repository_verdicts_and_nonfinite_usage_are_left_out_of_both_outputs(self):
+        repository = "healthy"
+        good = full_document(
+            verdicts_by_repository=[{"repository": repository, "started": cell(green=2), "not_started": cell()}],
+            usage={"by_repository": [{"repository": repository, "cpu_hours": 3, "gib_hours": 4}]})
+        broken_rows = []
+        for side in ("started", "not_started"):
+            row = {"repository": "broken", "started": cell(), "not_started": cell()}
+            del row[side]["verdicts"]["failed"]
+            broken_rows.append(("verdicts_by_repository", [row]))
+        for metric in ("cpu_hours", "gib_hours"):
+            row = {"repository": "broken", "cpu_hours": 1, "gib_hours": 1, metric: json.loads("1e309")}
+            broken_rows.append(("usage", {"by_repository": [row]}))
+
+        for part, broken in broken_rows:
+            for mode in ("--json", "--full"):
+                with self.subTest(part=part, broken=broken, mode=mode):
+                    polls = [stats.Poll("vm1", stats.VALID, document=full_document(**{part: broken})),
+                             stats.Poll("vm2", stats.VALID, document=good)]
+                    code, out, err = stats.output(polls, stats.parse_args([mode], NOW), "team")
+                    self.assertEqual((code, err), (0, []))
+                    if mode == "--json":
+                        pooled = json.loads(out[0], parse_constant=self.fail)["pool"]
+                        [row] = pooled["verdicts_by_repository"]
+                        self.assertEqual((row["repository"], row["started"]["verdicts"]["green"]), (repository, 2))
+                        self.assertEqual(pooled["usage"]["by_repository"], [
+                            {"repository": repository, "cpu_hours": 3, "gib_hours": 4}])
+                    else:
+                        self.assertNotIn("broken", "\n".join(out))
+                        self.assertIn("usage by repository: healthy 3 cpu·h 4 GiB·h", out)
+
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]
         polls = [stats.Poll("vm1", stats.VALID, document=full_document()),

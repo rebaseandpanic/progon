@@ -9,6 +9,7 @@ import json
 import math
 import numbers
 import re
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -154,13 +155,14 @@ def _name_of(row, key):
     return isinstance(row, dict) and key in row and (row[key] is None or isinstance(row[key], str))
 
 
-def _counts(value):
-    return isinstance(value, dict) and all(isinstance(name, str) and _count(count) for name, count in value.items())
+def _counts(value, required=()):
+    return (isinstance(value, dict) and all(name in value for name in required)
+            and all(isinstance(name, str) and _count(count) for name, count in value.items()))
 
 
 def _verdict_row(row, key):
     return _name_of(row, key) and all(
-        isinstance(row.get(side), dict) and _counts(row[side].get("verdicts"))
+        isinstance(row.get(side), dict) and _counts(row[side].get("verdicts"), BUCKETS)
         and _counts(row[side].get("other_labels")) and _count(row[side].get("no_outcome"))
         for side in ("started", "not_started"))
 
@@ -170,7 +172,8 @@ def _expired_row(row, key):
 
 
 def _usage_row(row, key):
-    return _name_of(row, key) and _number(row.get("cpu_hours")) and _number(row.get("gib_hours"))
+    return _name_of(row, key) and _keys(row, ("cpu_hours", "gib_hours"),
+                                      lambda v: _number(v) and v <= sys.float_info.max)
 
 
 def _optional_rows(rows, check, key):
