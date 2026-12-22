@@ -6,6 +6,7 @@ them); `sleep` is a double that records its argument and pid; `install.sh` is a 
 The pyz are small zip files the script reads its expected versions from.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -329,8 +330,26 @@ class RolloutTest(unittest.TestCase):
         return argv
 
     def run_script(self, *arguments, wait="60", poll="0", options=(), **env):
-        return subprocess.run(self.argv(*arguments, wait=wait, poll=poll, options=options), env=dict(self.env, **env),
-                              capture_output=True, text=True, timeout=120)
+        argv = self.argv(*arguments, wait=wait, poll=poll, options=options)
+        process = subprocess.Popen(argv, env=dict(self.env, **env), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, start_new_session=True)
+        try:
+            stdout, stderr = process.communicate(timeout=120)
+        except subprocess.TimeoutExpired as exc:
+            # A double can inherit a pipe from the shell. End the whole walk and reap the shell with a deadline.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.fail("the timed-out rollout shell did not exit after SIGKILL")
+            calls = self.timeline.read_text() if self.timeline.exists() else ""
+            self.fail(f"rollout timed out after {exc.timeout}s\ncalls:\n{calls}\n"
+                      f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
+        finally:
+            process.stdout.close()
+            process.stderr.close()
+        return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
     def install_lines(self):
         return self.installs.read_text().splitlines() if self.installs.exists() else []
