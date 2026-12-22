@@ -1762,7 +1762,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
   the cleanup: the grant's record keeps it (`images_left{tags[], images{id: parent}}`), and the `gc` passes after it
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
-  the root's build cache (§2 "Build cache") that were never used.
+  the root's build cache (§2 "Build cache") that were never used. The tags go in the order of a release, what someone
+  named since stays with what it was built on, none goes while a build of another root runs or later than 2 s into the
+  pass, and the grant's record outlives its retention until then.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 

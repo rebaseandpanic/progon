@@ -280,6 +280,68 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("images_left", self.site.stored(self.grant))
         self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
 
+    def refused_tags(self):
+        """The stacked builds, released while Docker refuses to untag either; gives their tags and the way back."""
+        tags, step = self.stacked_builds()
+        accepting = self.site.docker.untag_image
+        self.site.docker.untag_image = lambda tag: False
+        return tags, step, lambda: setattr(self.site.docker, "untag_image", accepting)
+
+    def test_what_a_release_left_outlives_a_record_write_that_failed(self):
+        tags, _, accept = self.refused_tags()
+        write, failed = store.write_grant, []
+
+        def full_once(root, grant):
+            if grant.get("images_left") and not failed:
+                failed.append(True)
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return write(root, grant)
+
+        with mock.patch.object(store, "write_grant", full_once):
+            self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual((failed, self.site.stored(self.grant)["images_left"]["tags"]), ([True], [tags[1], tags[0]]))
+
+    def test_a_grants_record_outlives_its_retention_while_it_names_images_left(self):
+        tags, _, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.site.clock.advance(8 * 86400)  # past retention_days = 7
+        self.site.call("gc")
+        self.assertIsNotNone(self.site.stored(self.grant))
+        accept()
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+        self.site.call("gc")
+        self.assertIsNone(store.read_grant(self.site.root, self.gid))
+
+    def test_gc_untags_nothing_past_its_time(self):
+        tags, _, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        accept()
+        untag = self.site.docker.untag_image
+        self.site.docker.untag_image = lambda tag: self.site.clock.advance(3) or untag(tag)
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [tags[1]])
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+
+    def test_gc_untags_nothing_while_a_build_of_another_root_runs(self):
+        tags, _, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        accept()
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.call("gc")
+        self.assertEqual(self.untagged, [])
+
+    def test_gc_keeps_what_an_image_named_since_the_release_was_built_on(self):
+        tags, step, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        accept()
+        self.site.docker.images["team/app:1"] = self.site.docker.images[tags[1]]
+        self.site.call("gc")
+        self.site.call("gc")
+        self.assertEqual(self.untagged, [tags[1]])
+        self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
+
     def test_gc_removes_the_steps_a_release_left_children_first_after_the_grants_record_is_gone(self):
         self.site.docker.parent_with_child_refused = False
         steps = [{"Id": "sha256:" + char * 64, "Parent": parent and "sha256:" + parent * 64,

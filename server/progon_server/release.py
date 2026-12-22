@@ -210,9 +210,12 @@ def _clean(ctx, gid, final_state, snapshot):
             _remove_docker_objects(ctx, grant)
         except Exception as exc:
             raise _cleanup_failed(ctx, grant, final_state, _as_error(exc))
+        images_left = grant.get("images_left")
         _write(ctx, grant)
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
+        if images_left:  # the write above may have failed on a disk the files' removal now frees
+            grant["images_left"] = images_left
         try:
             _remove_files(ctx, grant)
         except Exception as exc:
@@ -467,6 +470,10 @@ def _named_by_the_grant_alone(grant, info):
         and labels.get(grants.LABEL_OWNER) in (None, grant["owner"])
 
 
+def _has_names(info):
+    return bool(info and ((info.get("RepoTags") or []) + (info.get("RepoDigests") or [])))
+
+
 def _with_ancestors(images, parents):
     """`images` and every image under them, by `parents` ({id: parent} of the images inspected)."""
     found = set()
@@ -477,23 +484,36 @@ def _with_ancestors(images, parents):
     return found
 
 
-def _take_left(ctx, gid):
+def _take_left(ctx, gid, enough):
     """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
-    untagged now; once none is left, its untagged images become entries of the root's build cache, unused since ever,
-    so this pass and the later ones remove them as they remove the others, by id, unforced, children first, however
-    long something uses them (the grant's record may be deleted meanwhile). While a tag is still refused, the record
-    keeps it and the images for the next pass: an image it names would be dropped from the cache as someone's."""
+    untagged now, unless a build of another root runs (a last tag takes its image along) and until `enough()`; once
+    none is left, its untagged images become entries of the root's build cache, unused since ever, so this pass and the
+    later ones remove them as they remove the others, by id, unforced, children first, however long something uses them
+    (the grant's record may be deleted from then on, not before: _delete_after_history). While a tag is still refused,
+    the record keeps it and the images for the next pass: an image it names would be dropped from the cache as
+    someone's. What someone named since the release stays, with what it was built on, as at the release."""
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
         left = (grant or {}).get("images_left")
         if not isinstance(left, dict) or not grants.is_terminal(grant):
             return
-        tags = list(left.get("tags") or [])  # children first (_untag_order): one still refused keeps those after it
-        while tags and (ctx.docker.untag_image(tags[0]) or ctx.docker.image_inspect(tags[0]) is None):
-            tags.pop(0)
+        images = left.get("images") or {}
+        with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+            if not free_of_builds:
+                return
+            tags, waiting_for = [], set()
+            for tag, image_id, under in _untag_order(ctx, grant, left.get("tags") or [], list(images)):
+                if enough() or image_id in waiting_for \
+                        or not (ctx.docker.untag_image(tag) or ctx.docker.image_inspect(tag) is None):
+                    tags.append(tag)
+                    waiting_for |= under
+        if not tags:
+            named = [i for i in images if _has_names(ctx.docker.image_inspect(i))]
+            kept = _with_ancestors(named, images)
+            images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
         if tags:
             grant["images_left"] = dict(left, tags=tags)
-        elif buildcache.adopt(ctx.root, left.get("images") or {}, ctx.now()):
+        elif buildcache.adopt(ctx.root, images, ctx.now()):
             del grant["images_left"]
         else:
             return  # no room in the cache's record: the next pass, which removed some of it, tries again
@@ -887,7 +907,7 @@ def _gc_build_cache(ctx, now, left=()):
         with preparation.preparation_lock(ctx.root, None, 0):
             for gid in left:
                 if ctx.monotonic() < until:
-                    _take_left(ctx, gid)
+                    _take_left(ctx, gid, lambda: ctx.monotonic() >= until)
             if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
                 return {"removed": 0, "kept": 0}
             with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
@@ -935,7 +955,7 @@ def _delete_after_history(ctx, gid, now, retention, errors):
     False, with the code in `errors`, while any of it fails: the record stays for the next pass."""
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
-        if grant is None or not grants.is_terminal(grant) or grant.get("cleanup_pending") \
+        if grant is None or not grants.is_terminal(grant) or grant.get("cleanup_pending") or grant.get("images_left") \
                 or now - store.epoch(grant.get("released_at") or grant["created_at"]) <= retention:
             return False
         try:
