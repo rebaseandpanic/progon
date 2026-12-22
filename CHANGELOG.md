@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a VM short only of disk, whose server says that room is an estimate (its build cache may free more), is asked after the VMs that have room, instead of being passed over until its `gc` ages the cache out. (progon-371)
+
 ### 0.32.0 - 2026-12-22
 
 - Fixed: the live progress of a jest run names a test file whose path has a space by its whole path, as the run's report does, instead of cutting it at the first space; the time jest writes after a slow file and the memory of `--logHeapUsage` stay out of it (progon-381)
@@ -426,6 +430,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a tag or an untagged image of a grant that Docker refused to remove at its release (another container used it) no longer stays on the VM for good: later `gc` passes try it again, unforced and children first, also after the grant's record is deleted for an untagged one. (progon-368)
 - Fixed: with several roots on one Docker daemon, a root no longer removes a step of its build cache while a classic build of another root runs, which could be about to build on that step and failed with "No such image": builds hold the new `builds.lock` of the image store, and the removal waits for a later pass (`gc` answers `build_cache: {skipped: builds_running}`). (progon-369)
 - Fixed: the root's build cache no longer goes by what a build's commands print: the images its stages ended with are taken from the daemon's own messages, the steps of a failed stage only while each is the parent of the next, a step that ran a container is never taken for a cache hit, and of the ONBUILD triggers a stage inherits the cache hits are told from the steps made; a `RUN` that printed the builder's lines could make the root record, and later remove, a step of another root, or leave its own unrecorded. (progon-370)
+- `status` says which of its room is only an estimate, the new `room_provisional`: `["disk_mib"]` while the root's build cache could free more disk than its entries count. (progon-371)
 
 ### 0.18.3 - 2026-12-22
 

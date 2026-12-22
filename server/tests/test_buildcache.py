@@ -606,8 +606,11 @@ class GrantAdmissionTest(unittest.TestCase):
         buildcache.write(self.site.root, entries)
         code, document, _ = self.site.call("status", "--owner", "alice")
         self.assertEqual(document["room"]["disk_mib"], 500 + 10)
+        self.assertEqual(document["room_provisional"], ["disk_mib"])  # so a client asks although it reads as short
         code, grant = self.site.acquire(disk="1024")
         self.assertEqual(code, 0, grant)
+        code, document, _ = self.site.call("status", "--owner", "alice")
+        self.assertEqual(document["room_provisional"], [])  # the cache went: the room is measured
         self.assertEqual(buildcache.read(self.site.root), {})
 
     def test_a_grant_that_fits_without_the_cache_leaves_it(self):

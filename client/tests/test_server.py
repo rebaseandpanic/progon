@@ -187,6 +187,28 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
         self.assertNotIn(("h1", "acquire"), transport.commands())
 
+    def test_a_vm_short_only_of_a_room_it_estimates_is_asked_after_those_that_fit(self):
+        short = dict(cpu=8, memory_mib=16384, disk_mib=REQUEST["disk_mib"] - 1)
+        refusal = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"]})
+        transport = FakeTransport({("h1", "status"): status(**short, room_provisional=["disk_mib"]),
+                                   ("h2", "status"): status(4, 4096),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t"),
+                                   ("h2", "acquire"): [ok(grant_id="g2", token="t"), refusal]})
+        self.assertEqual(acquire(servers(transport), REQUEST)[0].label, "vm2")
+        self.assertNotIn(("h1", "acquire"), transport.commands())
+        self.assertEqual(acquire(servers(transport), REQUEST)[0].label, "vm1")
+
+    def test_a_vm_short_of_a_room_it_measures_is_not_asked(self):
+        for name, room, more in (("an older server", {}, {}), ("nothing estimated", {}, {"room_provisional": []}),
+                                 ("memory short too", {"memory_mib": 1024}, {"room_provisional": ["disk_mib"]}),
+                                 ("not a list", {}, {"room_provisional": "disk_mib"})):
+            with self.subTest(name):
+                short = dict(dict(cpu=8, memory_mib=16384, disk_mib=REQUEST["disk_mib"] - 1), **room)
+                transport = FakeTransport({("h1", "status"): status(**short, **more)})
+                with self.assertRaises(Refused):
+                    acquire(servers(transport, 1), REQUEST)
+                self.assertNotIn(("h1", "acquire"), transport.commands())
+
     def test_acquire_sends_the_request_with_its_idempotent_key(self):
         transport = FakeTransport({("h1", "status"): status(8, 8192), ("h1", "acquire"): ok(grant_id="g", token="t")})
         acquire(servers(transport, 1), REQUEST)

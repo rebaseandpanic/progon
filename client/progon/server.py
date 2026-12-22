@@ -955,6 +955,15 @@ def _fits(room, request):
     return all(room[key] >= request[key] for key in RESOURCES)
 
 
+def _may_fit(status, room, request):
+    """Whether `request` lacks only what the VM's room merely estimates (`room_provisional`, protocol §3): its acquire
+    frees that and measures, so it may grant all the same. False for a server that names nothing so (an older one)."""
+    provisional = status.get("room_provisional")
+    if not isinstance(provisional, list):
+        return False
+    return all(room[key] >= request[key] or key in provisional for key in RESOURCES)
+
+
 def _shortage(status, room, request):
     """The refusal details a VM's status implies for `request`, as the server's acquire would give them."""
     capacity = _resources(status, "capacity")
@@ -1108,7 +1117,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
 
     `request` has owner, request_key, project, task, cpu, memory_mib, disk_mib.
     Every round asks `status` on all VMs at once and tries `acquire` on those
-    with room, most room first; `insufficient_capacity` or `draining` moves on to
+    with room, most room first, then on those short only of what their room
+    merely estimates (`_may_fit`); `insufficient_capacity` or `draining` moves on to
     the next. A VM whose status says it is drained is not asked: it has no room
     until its operator undrains it. When none grants and the quota wait has time
     left, `on_wait(line)` gets a one-line reason and the round repeats after
@@ -1195,7 +1205,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         # Probes that already ended count in the first batch; the rest only if no VM that answered grants.
         batches = [asked + [p for p in probed if p[1].done()], [p for p in probed if not p[1].done()]]
         for batch in batches:
-            candidates = []
+            candidates = []  # (whether its room holds the request, its room, the VM)
             replays = []  # VMs whose acquire got no reply: asked again with its key whatever their room says
             for srv, future in batch:
                 status = future.result()
@@ -1240,13 +1250,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     # Drained: no room until the undrain. A budget it can never grant still says so.
                     reasons[srv.label] = draining_reason(drained)
                     lines.append(draining_text(srv.label, reasons[srv.label]))
-                elif details["kind"] == TRANSIENT_SHORTAGE and _fits(room, request):
-                    candidates.append((room, srv))
+                elif details["kind"] == TRANSIENT_SHORTAGE and (_fits(room, request)
+                                                                or _may_fit(status, room, request)):
+                    candidates.append((_fits(room, request), room, srv))
                 else:
                     reasons[srv.label] = _capacity_reason(details)
                     lines.append(capacity_text(srv.label, details))
-            candidates.sort(key=lambda item: (-item[0]["memory_mib"], -item[0]["cpu"]))
-            for srv in replays + [srv for _, srv in candidates]:
+            candidates.sort(key=lambda item: (not item[0], -item[1]["memory_mib"], -item[1]["cpu"]))
+            for srv in replays + [srv for _, _, srv in candidates]:
                 if not before_deadline():
                     break
                 sent = choice.now()

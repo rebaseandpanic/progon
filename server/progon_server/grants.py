@@ -712,6 +712,7 @@ def status(ctx, owner, wait=None):
     fs, source = _source_estimate(ctx)
     return {"room": admission.room(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
                                    _evictable_mib(ctx, now, fs, source)),
+            "room_provisional": ["disk_mib"] if _cache_present(ctx) else [],
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),
             "network_ipv6": _network_ipv6(ctx), "image_build": _image_build(ctx),
