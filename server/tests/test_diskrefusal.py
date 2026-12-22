@@ -109,6 +109,14 @@ class NativeFailureTest(unittest.TestCase):
                     "required_mib": None, "alert": "logged"})
                 self.assertIn("no space left", logger.calls[0][6])
 
+    def test_a_pull_that_falls_back_on_the_image_it_had_is_noted_too(self):
+        preparation.pull(self.root, self.grant, "python:3.12", native=self.native)
+        with mock.patch.object(diskrefusal.subprocess, "run", Logger()):
+            self.native.pull_exit, self.native.pull_stderr = 1, b"write /var/lib/docker/tmp/x: no space left on device"
+            reply = preparation.pull(self.root, self.grant, "python:3.12", native=self.native, check_seconds=0)
+        self.assertIn("check_failed", reply)
+        self.assertEqual(diskrefusal.current(self.root)["code"], "image_pull_failed")
+
     def test_another_failure_of_the_daemon_is_not(self):
         for step in (self.pull, self.build, self.commit):
             with self.subTest(step.__name__), self.assertRaises(BrokerError):

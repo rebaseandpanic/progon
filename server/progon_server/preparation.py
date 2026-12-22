@@ -1240,10 +1240,10 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                 reason = "pull_timeout"
             else:
                 reason = pull_reason(stderr)
+                _note_native_failure(root, grant, native, "image_pull_failed", stderr.decode("utf-8", "replace"))
             if kept is None:
                 cause = pull_cause(stderr)
                 job.update(state="failed", error_code="image_pull_failed", reason=reason, native_exit=exit_code)
-                _note_native_failure(root, grant, native, "image_pull_failed", stderr.decode("utf-8", "replace"))
                 raise PreparationError("image_pull_failed",
                                        f"docker pull failed ({reason})" + (f": {cause}" if cause else ""),
                                        EXIT_INFRASTRUCTURE,
