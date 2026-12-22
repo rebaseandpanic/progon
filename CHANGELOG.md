@@ -408,6 +408,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: `start` no longer runs on an empty `repo/` when a replacement of the sources was cut short and the previous tree is gone too: it is refused with `upload_required` (exit 4) until the sources are sent again. (progon-386)
+
 ### 0.18.2 - 2026-12-21
 
 - Fixed: a release, expiry or `gc` on a VM whose daemon holds thousands of images no longer ends `cleanup_pending` with "docker image timed out after 30 s": the grant's untagged images are removed by the ids its job records name (a build records `grant_steps`, the images with the grant's label its walk met), without the listing filtered by the grant's label, which the containerd image store answers by reading every image of the daemon; a build without a complete record (a server before it, a quiet build, an output cut short, a walk the daemon did not answer; `grant_steps_complete: false` keeps the steps met) is walked down from its result and from the images of the grant's namespace tags, and its grant's untagged images listed as well and walked down from each, a failure of that listing recorded as an `image_list_failed` event instead of failing the cleanup; children go before their parents, what a kept image was built on stays, and an image Docker refused is tried again while a pass removes another. (progon-397)

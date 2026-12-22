@@ -13,6 +13,8 @@ written before the first rename and leaves the record in the same write as the u
 names an upload that was not recorded, so what it says of the sources may not be what repo/ is. The grant's next
 command that takes its lock settles it first (`reconcile`): the previous tree back as repo/, or, when it is gone,
 the record's upload dropped. The previous tree is removed only once the record without the replacement is written.
+A dropped upload leaves `upload_required` in the record until the next upload or publication: `start` refuses to run
+without the sources the grant had (`require_sources`).
 """
 
 import contextlib
@@ -30,6 +32,7 @@ from .sourceroom import BLOCK, blocks, with_room
 MAX_ARCHIVE_MEMBERS = 500_000
 MAX_LINK_HOPS = 40  # as Linux follows at most (ELOOP)
 REPLACING = "repo_replacing"  # the grant record's replacement of a published repo/
+UPLOAD_REQUIRED = "upload_required"  # the grant record's mark: its upload was dropped and none came since
 OLD_PREFIX, NEW_PREFIX = ".repo-old-", ".repo-new-"  # the previous tree and a new one put aside, in `uploads`
 
 
@@ -225,6 +228,7 @@ def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, befo
                     uploaded["via"] = via
                 uploaded.update(extra or {})
                 current["uploaded"] = uploaded
+                current.pop(UPLOAD_REQUIRED, None)
                 if after is not None:
                     after(current)
                 grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
@@ -342,9 +346,18 @@ def reconcile(ctx, grant):
 
 def _drop_upload(grant, sourceops):
     grant["uploaded"] = None
+    grant[UPLOAD_REQUIRED] = True
     current = grant.get("source_op")
     if isinstance(current, dict) and current.get("state") in (sourceops.PUBLISHED, sourceops.PUBLISHING):
         current["state"] = sourceops.CANCELLED
+
+
+def require_sources(grant):
+    """Refuse a run of the grant whose upload was dropped (`reconcile`) until its sources are sent again: repo/ is
+    not what the client sent. A grant that never had sources runs without them."""
+    if grant.get(UPLOAD_REQUIRED):
+        raise ProgonError("upload_required", "the sources of the grant were lost; send them again",
+                          {"grant_id": grant["grant_id"]})
 
 
 def _lstat(path):

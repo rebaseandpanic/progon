@@ -749,6 +749,7 @@ def recover(ctx, grant):
         grant["uploaded"] = {"files": current["files"], "bytes": current["bytes"], "at": store.iso(ctx.now()),
                              "via": VIA_STORE, "sent_files": current.get("sent_files", 0),
                              "sent_bytes": current.get("sent_bytes", 0)}
+        grant.pop(repotree.UPLOAD_REQUIRED, None)
         grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (current["files"], current["bytes"]))
         if isinstance(current.get("id"), str):  # what the cut put did not end: as after its publication
             _end_quietly(ctx, grant["grant_id"], sourcestore.op_name(ctx.root, grant["grant_id"], current["id"]),

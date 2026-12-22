@@ -503,6 +503,7 @@ def start(ctx, gid, token, text):
         if grant["state"] in grants.STARTED_STATES:
             return _start_result(grant, replayed=True)
         grants.require_state(grant, "offered")
+        repotree.require_sources(grant)
         workdir = workdir_path(ctx, grant)
         ensure_run_dirs(ctx, workdir)
         stage_image = _is_stage_image(ctx, gid, spec)
@@ -558,6 +559,8 @@ def start(ctx, gid, token, text):
         cid = _existing_run_container(ctx, grant)
         replayed = cid is not None  # made by an earlier start of this spec whose create got no answer
         unstarted = cid is None or _never_started(ctx, cid)
+        if unstarted:
+            repotree.require_sources(grant)  # lost while phase 2 held no lock
         if cid is not None and unstarted and grant.get(ACCOUNT_UPDATE) == cid:
             # An earlier start began writing its account files and did not end that (_add_runner_user): they may be
             # half written, so it is made again from the unchanged image. A removal not confirmed fails this start.

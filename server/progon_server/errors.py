@@ -30,6 +30,7 @@ EXIT_CODES = {
     "not_started": EXIT_STATE,
     "image_missing": EXIT_STATE,
     "upload_too_large": EXIT_STATE,
+    "upload_required": EXIT_STATE,
     "source_store_disabled": EXIT_STATE,
     "source_missing": EXIT_STATE,
     "source_mismatch": EXIT_STATE,

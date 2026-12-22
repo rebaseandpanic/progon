@@ -1376,6 +1376,42 @@ class ReplacementTest(SourceOpsCase):
         record = self.record()
         self.assertNotEqual((record.get("source_op") or {}).get("state"), "published")
 
+    def lose_both_trees(self):
+        """An upload of B lost between its renames, and the previous tree A gone: no sources are on the disk."""
+        with self.lost_on_second_rename(), self.assertRaises(_Lost):
+            self.upload_tree(self.B)
+        for name in self.leftovers():
+            shutil.rmtree(store.uploads_dir(self.site.root, self.grant["grant_id"]) / name)
+
+    def test_a_start_after_a_dropped_upload_is_refused_until_sources_are_sent(self):
+        for way in ("archive", "source store"):
+            with self.subTest(way):
+                self.setUp()
+                self.lose_both_trees()
+                for _ in range(2):  # the refusal stays, though the first one settled the replacement
+                    code, document, _ = self.site.start(self.grant)
+                    self.assertEqual((code, document["error"]["code"]), (4, "upload_required"), document)
+                self.assertEqual(self.site.docker.created_through_api, [])
+                if way == "archive":
+                    self.site.ok(self.upload_tree(self.B))
+                else:
+                    self.send(self.B)
+                self.site.ok(self.site.start(self.grant))
+                self.assertEqual(published_tree(self.repo()), published(self.B))
+
+    def test_sources_lost_while_a_start_is_unlocked_create_no_container(self):
+        lost = []
+
+        def uses_broker(spec):  # phase 2 of the start, the grant lock not held
+            if not lost:
+                lost.append(True)
+                self.lose_both_trees()
+            return False
+        with mock.patch.object(runs, "uses_broker", uses_broker):
+            code, document, _ = self.site.start(self.grant)
+        self.assertEqual((lost, code, document["error"]["code"]), ([True], 4, "upload_required"))
+        self.assertEqual(self.site.docker.created_through_api, [])
+
     def test_a_store_publication_whose_record_was_not_written_is_still_recorded_over_a_previous_tree(self):
         answer = self.asked(self.B)
         real, fired = store.write_grant, []
