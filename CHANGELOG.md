@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the live progress of a pytest run reads the right status and name where a `]` stands before another status word: in a parameter, in a skip reason that `-vv` wraps, and in the path of an inherited test's file (progon-385)
 - Fixed: the summary and `progon status` give the connections the mapped-port relay refused, `broker refused 340 relay connection(s) in 3 relay_busy event(s)`, instead of counting each burst as one request; `report.json` has them in `broker.relay` (progon-392)
 - Added: the errors of the runner's background loops (activity line, memory journal, live mutants, Stryker.NET's live channel) are kept in the run's `results/progon/loop-<name>.log`, at most about 64 KiB each, instead of being dropped (progon-398)
+- Fixed: a short step no longer leaves, now and then, its activity watcher running for the rest of the run, writing `<stage>: <line>` of a stage that had ended over the current one (progon-340)
 
 ### 0.31.1 - 2026-12-21
 

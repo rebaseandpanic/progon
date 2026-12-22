@@ -74,7 +74,28 @@ exit "$rc"
 
 # How long a run of the generated script may take before the test gives up on it: a guard against a hang, never what
 # a test asserts (the script's own deadlines are seconds; a loaded VM may take many times longer to run it).
-HANG_GUARD_SECONDS = 600
+# Well under the bound of the whole suite (test_timeout_seconds of .progon/client.toml), so a hang fails its own test.
+HANG_GUARD_SECONDS = 120
+
+
+def guarded_run(argv, timeout=HANG_GUARD_SECONDS, capture_output=False, text=False, check=False, env=None):
+    """subprocess.run in a session of its own, killed whole when the guard is reached: subprocess.run kills only the
+    child, then waits without a bound for whatever else still holds its output."""
+    pipe = subprocess.PIPE if capture_output else None
+    process = subprocess.Popen(argv, stdout=pipe, stderr=pipe, text=text, env=env, start_new_session=True)
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.communicate()
+        raise AssertionError("the runner, or a process that holds its output, did not end within %s s"
+                             % timeout) from None
+    if check and process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, argv, out, err)
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
 
 
 def runner_signals():
@@ -277,7 +298,7 @@ class ScriptCase(unittest.TestCase):
         text = generate(profile, adapter, selection or {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
-        result = subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS, env=env)
+        result = guarded_run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS, env=env)
         self.stderr = result.stderr
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
@@ -362,7 +383,7 @@ class NarrowingTest(ScriptCase):
         text = generate(profile, NarrowingAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake",
                         baseline_patch=str(patch), paths=self.paths, narrowing=narrowing)
         (self.root / "run.sh").write_text(text, encoding="utf-8")
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
         self.assertEqual(result.returncode, 0, result.stderr)
         sub = self.root / "repo" / "sub"
         self.assertTrue(os.path.isabs((sub / "path.txt").read_text()))
@@ -444,8 +465,8 @@ class ImageToolsTest(ScriptCase):
         text = generate(profile or ImageProfile(), adapter or FakeAdapter(), selection or {},
                         "demo-unit-20260101-000000-abcd", "fake", baseline_patch=baseline_patch, paths=self.paths)
         (self.root / "run.sh").write_text(text)
-        return subprocess.run([self.sh, str(self.root / "run.sh")], capture_output=True, text=True,
-                              timeout=HANG_GUARD_SECONDS, env={"PATH": str(path), "HOME": str(self.root)})
+        return guarded_run([self.sh, str(self.root / "run.sh")], capture_output=True, text=True,
+                           timeout=HANG_GUARD_SECONDS, env={"PATH": str(path), "HOME": str(self.root)})
 
     def missing(self):
         return script.missing_tools(self.root / "results")
@@ -610,8 +631,8 @@ class BrokerPathTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (self.tools, self.base), HOSTNAME="runner",
                    DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_MODE="ready")
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS, env=env)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         seen = lambda name: (self.root / "results" / "fake" / name).read_text().rstrip("\n")
         return seen("path.txt"), seen("docker.txt"), seen("probe.txt")
@@ -733,8 +754,8 @@ class ScriptTest(ScriptCase):
             env["DOCKER_STUB_NETWORKS"] = networks
         env.update(extra_env or {})
         started = time.monotonic()
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS, env=env)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS, env=env)
         stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         log = (self.root / "results/progon/fixture.log").read_text().splitlines()
         return result.returncode, stages, log, time.monotonic() - started
@@ -760,8 +781,8 @@ class ScriptTest(ScriptCase):
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), DOCKER_STUB_MODE="ready", HOSTNAME="runner",
                    DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_RUN_LOG=str(self.root / "run.log"),
                    DOCKER_STUB_NET_LOG=str(self.root / "net.log"), DOCKER_STUB_RM_LOG=str(self.root / "rm.log"))
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS, env=env)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS, env=env)
         read = lambda name: (self.root / name).read_text().splitlines() if (self.root / name).exists() else []
         return result.returncode, read("run.log"), read("net.log")
 
@@ -828,8 +849,8 @@ class ScriptTest(ScriptCase):
                                                    "fake", paths=self.paths))
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), HOSTNAME="runner",
                    DOCKER_STUB_NETWORKS=networks)
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS, env=env)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS, env=env)
         stages = [l.split("\t")[:3] for l in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
         return result.returncode, stages
 
@@ -857,8 +878,8 @@ class ScriptTest(ScriptCase):
         profile.netrc = True
         (self.root / "run.sh").write_text(generate(profile, FakeAdapter(0), {}, "demo-unit-20260101-000000-abcd",
                                                    "fake", paths=self.paths))
-        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(os.environ, HOME=str(home)),
-                       timeout=HANG_GUARD_SECONDS, check=True)
+        guarded_run(["sh", str(self.root / "run.sh")], env=dict(os.environ, HOME=str(home)),
+                    timeout=HANG_GUARD_SECONDS, check=True)
         npmrc = home / ".npmrc"
         self.assertEqual(npmrc.read_text().splitlines(), [
             "//npm.example/:username=bot", "//npm.example/:_password=cEBzcw==",
@@ -881,8 +902,8 @@ class ScriptTest(ScriptCase):
                                                    paths=self.paths))
         base = {k: v for k, v in os.environ.items()
                 if not k.startswith(("GIT_CONFIG", "GOPRIVATE", "GONOSUMDB", "NETRC"))}
-        subprocess.run(["sh", str(self.root / "run.sh")], env=dict(base, HOME=str(home)),
-                       timeout=HANG_GUARD_SECONDS, check=True)
+        guarded_run(["sh", str(self.root / "run.sh")], env=dict(base, HOME=str(home)),
+                    timeout=HANG_GUARD_SECONDS, check=True)
         lines = (self.root / "results/fake/child.txt").read_text().splitlines()
         return lines[0].split("|"), lines[1:]
 
@@ -1013,7 +1034,7 @@ class ScriptTest(ScriptCase):
             text = generate(Profile(), Writing(), {}, "demo-unit-20260101-000000-abcd", "fake",
                             baseline_patch=str(patch), paths=self.paths)
         (self.root / "run.sh").write_text(text, encoding="utf-8")
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, timeout=HANG_GUARD_SECONDS)
         self.assertEqual(result.returncode, 0, result.stderr)
         baseline = self.root / "results" / "fake-baseline"
         self.assertEqual((baseline / "seen.txt").read_text(), "baseline: Running fake-baseline\n")
@@ -1090,6 +1111,29 @@ class ScriptTest(ScriptCase):
                           for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
                 self.assertEqual(stages[-1], ["test", "done", "0"])
 
+    def test_a_watcher_that_misses_a_term_ends_with_its_stage(self):
+        # A watcher starts with the runner's TERM trap and clears it: a TERM in between is lost (a step that ends at
+        # once). Here each watcher ignores TERM once it runs, and the step and the tests end only after that. One left
+        # running holds the runner's output, so the run would not end.
+        class Console(FakeAdapter):
+            console_file = "console.log"
+
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join(['mkdir -p "%s"' % ctx.report_dir, wait_for("test"),
+                                  "printf '0\\n' > \"%s\"" % ctx.exit_file])
+
+        def wait_for(stage):
+            return "until [ -e %s/deaf-%s ]; do sleep 0.1; done" % (self.root, stage)
+        profile = Profile()
+        profile.prepare = [wait_for("preparation")]
+        text = generate(profile, Console(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
+        head = "activity_watch() {\n"
+        self.assertEqual(text.count(head), 1)
+        (self.root / "run.sh").write_text(
+            text.replace(head, head + "trap '' TERM; : > \"%s/deaf-$1\"\n" % self.root))
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
     def test_a_background_loops_errors_are_kept_in_the_run_and_off_the_runners_output(self):
         # a stand-in `sleep` complains as a broken tool of a loop would, on the watcher's and the memory monitor's period
         bin_dir = self.root / "bin"
@@ -1114,9 +1158,9 @@ class ScriptTest(ScriptCase):
         script_text = script_text.replace("sleep 1111\n", "sleep 0.25\n").replace(
             "    sleep %d\n" % script.MEMORY_PERIOD_SECONDS, "    sleep 0.35\n")
         (self.root / "run.sh").write_text(script_text)
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS,
-                                env=dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"])))
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS,
+                             env=dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"])))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertEqual(set((progon / "loop-activity.log").read_text().splitlines()), {"sleep 0.25 is broken"})
         self.assertEqual(set((progon / "loop-memory.log").read_text().splitlines()), {"sleep 0.35 is broken"})
@@ -1127,7 +1171,7 @@ class ScriptTest(ScriptCase):
             "( i=0; while [ \"$i\" -lt 40 ]; do", "    progon_loop_bound %s" % loop_log("x"),
             "    printf '%%%dd\\n' \"$i\" >&2; i=$((i + 1))" % (turn - 1), "  done",
             '  echo ended > "$P/end" ) %s &' % loop_output("x"), "wait $!"])
-        result = subprocess.run(["sh", "-c", text], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS)
+        result = guarded_run(["sh", "-c", text], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
         self.assertEqual((self.root / "end").read_text(), "ended\n")  # the loop itself goes on
         # the turn that passes the bound is the last one kept
@@ -1843,8 +1887,8 @@ class StrykerNetBaselineScriptTest(ScriptCase):
                         "demo-mutation-20260101-000000-abcd", "stryker-net", paths=self.paths)
         path = self.root / "run.sh"
         path.write_text(text)
-        return subprocess.run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS,
-                              env=dict(os.environ, **(env or {})))
+        return guarded_run(["sh", str(path)], capture_output=True, text=True, timeout=HANG_GUARD_SECONDS,
+                           env=dict(os.environ, **(env or {})))
 
     def test_the_tool_sees_every_file_changed_since_the_base_and_the_kept_report_and_its_new_report_is_kept(self):
         result = self.run_net(kept='{"files": {"kept": {"mutants": []}}}',
@@ -1929,8 +1973,8 @@ class StrykerNetBaselineScriptTest(ScriptCase):
                 text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd",
                                 "stryker-net", paths=self.paths)
                 (self.root / "run.sh").write_text(text)
-                subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                               timeout=HANG_GUARD_SECONDS)
+                guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                            timeout=HANG_GUARD_SECONDS)
                 self.assertEqual(self.seen.exists(), started)  # only the part of the rewritten file stops
                 stages = [line.split("\t")[:3] for line in
                           (self.root / "results/progon/stages.tsv").read_text().splitlines()]
@@ -1998,9 +2042,9 @@ class StrykerJsIncrementalScriptTest(ScriptCase):
         text = generate(profile, self.adapter, selection, "demo-mutation-20260101-000000-abcd", "stryker-js",
                         paths=paths)
         (self.root / "run.sh").write_text(text)
-        result = subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                                timeout=HANG_GUARD_SECONDS,
-                                env=self.env)
+        result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                             timeout=HANG_GUARD_SECONDS,
+                             env=self.env)
         argv = (self.root / "seen" / "argv").read_text().splitlines()
         return result, argv, (self.root / "seen" / "file").read_text()
 
@@ -2074,8 +2118,8 @@ class MutmutLocationsScriptTest(ScriptCase):
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (bin_dir, os.environ["PATH"]), PROGON_FAKE_MUTMUT=str(fixture))
         env.pop("PYTHONPATH", None)
-        subprocess.run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
-                       timeout=HANG_GUARD_SECONDS, env=env)
+        guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
+                    timeout=HANG_GUARD_SECONDS, env=env)
         _, _, mutation = adapter.collect(self.root / "results" / "mutmut", options, {"targets": []})
         self.assertEqual({m["id"]: (m["status"], m["file"], m["location"]["start"]["line"])
                           for m in mutation["mutants"]},

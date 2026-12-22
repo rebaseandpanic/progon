@@ -662,7 +662,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         '  wait "$progon_child"',
         "  rc=$?",
         "  progon_child=",
-        '  kill "$progon_watcher" 2>/dev/null',
+        # KILL, as the memory monitor's (progon_mem_stop_monitor): a TERM that comes before the watcher's shell has
+        # cleared the runner's trap is lost, and the watcher would go on into the later stages with this one's line,
+        # and hold the runner's output, which its shell keeps aside (dash: descriptors 10 and 11), without an end.
+        '  kill -KILL "$progon_watcher" 2>/dev/null',
         "  progon_watcher=",
         '  if [ "$rc" -ne 0 ]; then stage_fail "$rc"; fi',
         "}",
@@ -745,7 +748,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
                   "progon_test_watcher=$!"]
     lines += _waited(adapter.test_fragment(profile, selection, ctx))
     if adapter.console_file:
-        lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
+        lines += ['kill -KILL "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
     lines += ['test_exit=$(cat "$P/test-exit" 2>/dev/null || printf unknown)']
     lines += _state_check_lines(state_files, paths, state_dir)
     lines += ["printf 'test\\tdone\\t%s\\t%s\\n' \"$test_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
@@ -776,7 +779,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
                       "progon_test_watcher=$!"]
         lines += _waited(adapter.test_fragment(profile, selection, base_ctx))
         if adapter.console_file:
-            lines += ['kill "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
+            lines += ['kill -KILL "$progon_test_watcher" 2>/dev/null', "progon_test_watcher="]
         lines += [
             'base_exit=$(cat %s 2>/dev/null || printf unknown)' % q(base_ctx.exit_file),
             "printf 'baseline\\tdone\\t%s\\t%s\\n' \"$base_exit\" \"$(date +%s)\" >> \"$P/stages.tsv\"",
