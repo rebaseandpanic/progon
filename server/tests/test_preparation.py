@@ -1223,6 +1223,17 @@ class BuildTest(unittest.TestCase):
                 self.assertEqual(caught.exception.details["rule"], rule)
         self.assertEqual(self.native.builds, [])
 
+    def test_a_dockerfile_with_a_label_of_the_servers_namespace_is_refused(self):
+        options = preparation.parse_build_query({"dockerfile": ["sub/Dockerfile"]})
+        for line in (b"LABEL progon.grant=x", b"LABEL a=b \"progon.owner\"=x", b"ONBUILD LABEL progon.role x"):
+            with self.subTest(line):
+                context = tar_bytes([("./sub/Dockerfile", b"FROM scratch\n" + line + b"\n")])
+                with self.assertRaises(BrokerError) as caught:
+                    preparation.build(self.root, self.grant, context, options, native=self.native,
+                                      caps=lambda: (1.0, 64 * 1024 * 1024), network="n", on_output=lambda _: None)
+                self.assertEqual((caught.exception.code, caught.exception.details), ("invalid_build", {"field": "labels"}))
+        self.assertEqual(self.native.builds, [])
+
     def test_build_query_refusals(self):
         cases = [
             ({"memory": ["1073741824"]}, "build_limits_from_grant"),

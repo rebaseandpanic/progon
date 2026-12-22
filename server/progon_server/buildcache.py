@@ -5,7 +5,8 @@ A build of the classic builder (preparation.build: a broker `docker build`, an `
 step under its result, untagged; a later build with the same steps on the same parent reuses them (the daemon's
 layer cache). The builder labels only the last steps, from `LABEL progon.grant` up, which are the grant's and go with
 it (release._remove_images); the steps under them carry no label of progon, so the root records the ones its builds
-made, by id, and removes them once unused:
+made, by id, and removes them once unused (a project's own `LABEL progon.grant` with another value, given through a
+variable or inherited from a base image, makes no step anyone else's: the build made it, so it is the root's):
 
   state/build-cache.json  {"format": 1, "entries": {<image id>: {"parent": <image id or null>, "created_at": <epoch>,
                           "used_at": <epoch>, "bytes": <estimate>, "fs": <st_dev or null>}}}
@@ -15,7 +16,7 @@ An image is the root's when a build of the root made it: it lies on the chain of
 the build started. A step the build reused is older; it is the root's only when an earlier build of the root made
 it, and is then marked used. Walking stops at an image with a tag or a digest reference (the base) and after
 MAX_DEPTH steps (a bound, not a limit of builds: a walk also ends at an image it saw); a step that carries the
-label `progon.grant` is a grant's and is never recorded.
+label `progon.grant` of the build's own grant goes with the grant and is never recorded.
 
 Removal (`reclaim`) takes the entries least recently used first, each only while no other entry names it as its
 parent (the steps above go first), and removes an image by id, unforced and with `--no-prune` once an inspect right
@@ -124,14 +125,14 @@ class StepTap:
                 self._hit = False
 
 
-def steps(inspect, start, started, *, named_start=True, seen=None, labelled=None):
+def steps(inspect, start, started, *, grant_id, named_start=True, seen=None, labelled=None):
     """(made, reused) on the chain under the image `start` (an id, a tag or a short id): `made` [(id, parent, bytes)]
     the untagged steps created at or after `started` (epoch seconds), `bytes` the estimate of what the step itself
     adds (its `Size` less its parent's, which the daemon counts with the parents'), `reused` the ids of the older
-    untagged steps, both from the top down; steps that carry `progon.grant` are in neither. `named_start`: `start` may
+    untagged steps, both from the top down; steps labelled `progon.grant=<grant_id>` are in neither. `named_start`: `start` may
     carry a tag (the build's result); else a named `start` ends the walk at once. `seen`: the ids walked already by
     this record, where the walk stops (and to which it adds). `labelled`: a list the ids of the walked images that
-    carry `progon.grant` are added to, from the top down (the grant's own, which go with it: release)."""
+    carry that label are added to, from the top down (the grant's own, which go with it: release)."""
     made, reused = [], []
     seen = set() if seen is None else seen
     info = inspect(start)
@@ -150,7 +151,7 @@ def steps(inspect, start, started, *, named_start=True, seen=None, labelled=None
         seen.add(image_id)
         labels = (info.get("Config") or {}).get("Labels") or {}
         parent = info.get("Parent") or None
-        if isinstance(image_id, str) and "progon.grant" in labels:
+        if isinstance(image_id, str) and labels.get("progon.grant") == grant_id:
             if labelled is not None:
                 labelled.append(image_id)
         elif isinstance(image_id, str):

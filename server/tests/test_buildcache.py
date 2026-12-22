@@ -55,6 +55,16 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(entries[image_id("3")]["parent"], image_id("2"))
         self.assertEqual(entries[image_id("2")]["parent"], image_id("1"))
 
+    def test_a_step_the_project_labelled_with_another_grant_is_the_roots_like_any_other(self):
+        # `LABEL $KEY=<another grant>`, or a base image that carries one: the build made the step all the same
+        self.step("2", image_id("0"), self.started + 1, {"progon.grant": "f" * 32})
+        self.step("4", image_id("2"), self.started + 2, {"progon.grant": GID})
+        self.native.build_parent = image_id("4")
+        self.build()
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("2")])
+        (job,) = preparation.grant_jobs(self.root, GID)
+        self.assertEqual(job["grant_steps"], [image_id("4")])
+
     def test_a_build_records_on_its_job_the_ids_of_the_grants_steps_from_the_top_down(self):
         # what its release removes by id: `LABEL progon.grant` and the steps above it, not the steps under them
         self.step("2", image_id("0"), self.started + 1)

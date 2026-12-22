@@ -141,7 +141,9 @@ A build of the classic builder (a broker `docker build`, an `image` with `--setu
 step under its result, without a tag; a later build with the same steps on the same parent reuses them (the daemon's
 layer cache). The builder gives each build label a step of its own, in the order of their keys: from `LABEL
 progon.grant` up the steps carry the grant's label and go with the grant (§6 "Loading images", release); the steps
-under them carry no label of progon. The root keeps the ones its builds made in `state/build-cache.json` (0600, atomic
+under them carry no label of progon, except one the project gave through a variable or inherited from a base image
+(a `progon.` label written out is refused, §6): with a value other than the grant's it changes nothing, the step is
+one of the build's like the others. The root keeps the ones its builds made in `state/build-cache.json` (0600, atomic
 write): `{format: 1, entries: {<image id>: {parent, created_at, used_at, bytes, fs}}}`, `parent` the image's `Parent`
 (or null), the moments in epoch seconds by the VM's clock, `bytes` an estimate of what the step itself adds (its
 `Size` less its parent's), `fs` the `st_dev` of the filesystem the daemon keeps its images on (or null); an entry of
@@ -151,7 +153,7 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   every step its output reported (the classic builder writes ` ---> <12 hex>` after each step, so the stages a
   multi-stage build leaves beside its result, and the steps of a failed build, are walked too), each down the chain of
   `Parent`s to the first image with a tag or a digest reference (a reported step that has one is no start), at most
-  100000 steps a walk (a bound against a broken answer, ending also at an image the record saw); an untagged step without `progon.grant` that the daemon created (`Created`) at or after the moment
+  100000 steps a walk (a bound against a broken answer, ending also at an image the record saw); an untagged step without the grant's `progon.grant` that the daemon created (`Created`) at or after the moment
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
   line, and the build reported it before without one: a later stage that hits a step an earlier stage of the same
   build made keeps it the build's); an older one, or a cache hit, that is an entry already is marked used now. `fs`
@@ -1521,7 +1523,9 @@ stops the run at the first one). Connections from other addresses are closed wit
 
 The `docker` shim sends `docker build` (and, without `buildkit`, `docker buildx build`) to the broker as a classic API
 build: with the run image's `python3` through the build transport, else through the real CLI with
-`DOCKER_BUILDKIT=0`. `docker compose` runs with `DOCKER_BUILDKIT=0` unless the run sets it. The real CLI is
+`DOCKER_BUILDKIT=0`. A build that names a label of the `progon.` namespace, in its query or written out in a `LABEL`
+(also `ONBUILD LABEL`) of its Dockerfile, is refused before the daemon sees it: `invalid_build` (400,
+`details{field: labels}`). `docker compose` runs with `DOCKER_BUILDKIT=0` unless the run sets it. The real CLI is
 the host's; when it cannot run in the image (a glibc build in a
 musl image), the image's own `docker` further on PATH is used, and without one the shim exits 127
 saying why. On `POST /containers/create` only a missing image answers 404: the Docker CLI takes any
@@ -1717,7 +1721,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result), and the grant's untagged images are listed as well (`docker image ls
-  --filter dangling=true` with the grant's label), each one walked down the same way (a listing names the head of an
+  --filter dangling=true` with the grant's label; one the root's build cache holds is a step of another build that
+  named this grant itself, and stays there), each one walked down the same way (a listing names the head of an
   untagged chain only); a failure of that listing is recorded as an `image_list_failed` diagnostics event and does
   not fail the cleanup.
   Children go first: an image goes once no other image of the grant has it as its `Parent`, and what an image of the

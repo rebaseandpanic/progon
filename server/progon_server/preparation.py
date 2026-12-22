@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import buildcache, diskrefusal, imageid, store
+from progon_server import buildcache, diskrefusal, dockerfile, imageid, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -1236,6 +1236,8 @@ _EMPTY_JSON_KEYS = ("cachefrom", "ulimits")
 _BUILD_QUERY_KEYS = {"dockerfile", "t", "rm", "forcerm", "nocache", "pull", "buildargs", "labels", "target",
                      "platform", "version", "networkmode", "q", "session"}
 _TRUE = ("1", "true", "True")
+RESERVED_LABELS = "progon."  # the namespace of the server's own labels
+MAX_DOCKERFILE_SCAN = 4 * 1024 * 1024  # bytes of a Dockerfile read for its labels
 
 
 def _build_refusal(code, message, field_name=None):
@@ -1297,7 +1299,7 @@ def parse_build_query(query):
             or any(not isinstance(v, (str, type(None))) for v in buildargs.values())
             or any(not isinstance(v, str) for v in labels.values())):
         raise _build_refusal("invalid_build", "buildargs and labels must be small string maps")
-    if any(key.startswith("progon.") for key in labels):
+    if any(key.startswith(RESERVED_LABELS) for key in labels):
         raise _build_refusal("invalid_build", "Labels in the progon. namespace are reserved", "labels")
     return BuildOptions(dockerfile=posixpath.normpath(dockerfile), tags=tags, buildargs=buildargs, labels=labels,
                         target=value("target"), nocache=value("nocache", "0") in _TRUE,
@@ -1349,6 +1351,22 @@ def validate_context(raw, limit_bytes):
     return files
 
 
+def refuse_reserved_labels(raw, dockerfile_name):
+    """Refuse a Dockerfile of the validated context `raw` that writes a label of the `progon.` namespace, as the same
+    label in the query is refused: the server knows a grant's images by them. A key written through a variable is not
+    seen here; the step it makes is recorded as what it is, a step of this root's build (buildcache.steps)."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
+            member = next((m for m in archive if m.isfile() and posixpath.normpath(m.name) == dockerfile_name), None)
+            data = archive.extractfile(member).read(MAX_DOCKERFILE_SCAN) if member is not None else b""
+    except (tarfile.TarError, OSError, ValueError, EOFError):
+        raise _context_refusal("malformed_archive") from None
+    for key in dockerfile.label_keys(data.decode("utf-8", errors="replace")):
+        if key.startswith(RESERVED_LABELS):
+            raise _build_refusal("invalid_build", f"Labels in the progon. namespace are reserved: LABEL {key[:64]}",
+                                 "labels")
+
+
 def _context_refusal(rule, member=None):
     details = {"rule": rule}
     if member is not None:
@@ -1396,6 +1414,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     files = validate_context(context, min(MAX_BUILD_UNPACKED, grant.disk_bytes))
     if options.dockerfile not in files:
         raise _context_refusal("dockerfile_missing", options.dockerfile)
+    refuse_reserved_labels(context, options.dockerfile)
     write = buildcache.StepTap(_swallowing_output(on_output))
     with preparation_lock(root, grant, wait_seconds):
         _admit(root, grant, native)
@@ -1427,7 +1446,7 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
             finally:
                 # the steps it made are the root's build cache, a failed build's too (under its last step); the
                 # steps with the grant's label are the grant's, which its release removes by these ids
-                grant_steps = _record_cache(root, native, tag, write, started)
+                grant_steps = _record_cache(root, grant, native, tag, write, started)
                 if grant_steps is not None:
                     job["grant_steps"] = grant_steps
                     if not ended or options.quiet or write.truncated:
@@ -1464,14 +1483,14 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
             _write_job(root, job)
 
 
-def _record_cache(root, native, tag, tap, started):
+def _record_cache(root, grant, native, tag, tap, started):
     """Under the flock, after a build: the untagged steps it made are entries of the root's build cache, the entries
     it reused marked used (buildcache). The walk starts at its result `tag` and at every step its output reported
     (`tap`, a buildcache.StepTap: the stages a multi-stage build left beside the result, the steps of a failed build);
     a step the output reported as a cache hit is reused, never made. Nothing of it fails the build: a step left
     unrecorded (the daemon not answering, a full disk) is one the root does not know as its own, and stays.
 
-    Returns the ids of the images the walks met that carry `progon.grant` (the grant's: its result and the steps from
+    Returns the ids of the images the walks met that carry `progon.grant` of `grant` (the grant's: its result and the steps from
     `LABEL progon.grant` up, and every step of a build on one of the grant's own images), from the top down and newest
     start first; None when the walks did not end (the daemon not answering): the grant's images are then not known."""
     labelled = []
@@ -1487,7 +1506,8 @@ def _record_cache(root, native, tag, tap, started):
         starts = ([(tag, True)] if inspect(tag) is not None else []) \
             + [(step, False) for step in reversed(tap.reported)]
         for start, named in starts:
-            more, again = buildcache.steps(inspect, start, started, named_start=named, seen=seen, labelled=labelled)
+            more, again = buildcache.steps(inspect, start, started, grant_id=grant.gid, named_start=named,
+                                           seen=seen, labelled=labelled)
             made.extend(more)
             reused.extend(again)
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does

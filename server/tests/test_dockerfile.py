@@ -16,6 +16,26 @@ def parse(name):
     return dockerfile.parse((CORPUS / name).read_text(encoding="utf-8"))
 
 
+class LabelKeysTest(unittest.TestCase):
+    def test_the_keys_a_dockerfile_writes_out(self):
+        cases = {
+            "pairs": ("FROM a\nLABEL one=1 two=2\n", ["one", "two"]),
+            "a quoted key, a value with spaces": ("FROM a\nLABEL \"a.b\"=\"x y=z\" c='d e'\n", ["a.b", "c"]),
+            "an escaped character": ("FROM a\nlabel a\\.b=1\n", ["a.b"]),
+            "a key and a value without =": ("FROM a\nLABEL one two three=3\n", ["one"]),
+            "a continuation": ("FROM a\nLABEL one=1 \\\n  # why\n  two=2\n", ["one", "two"]),
+            "the other escape": ("# escape=`\nFROM a\nLABEL one=1 `\n two=2\n", ["one", "two"]),
+            "a trigger": ("FROM a\nONBUILD LABEL one=1\n", ["one"]),
+            "a variable stays as written": ("FROM a\nARG K\nLABEL $K=1\n", ["$K"]),
+            "no label": ("FROM a\nRUN echo LABEL one=1\n# LABEL two=2\n", []),
+            "a heredoc's body": ("FROM a\nRUN <<EOF\nLABEL one=1\nEOF\n", []),
+            "a text the builder refuses itself": ("FROM a\nLABEL one=1\nRUN <<EOF\n", []),
+        }
+        for name, (text, keys) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(dockerfile.label_keys(text), keys)
+
+
 class CorpusTest(unittest.TestCase):
     def test_every_dockerfile_of_the_corpus_has_an_expectation(self):
         self.assertEqual(sorted(path.name for path in CORPUS.glob("*.Dockerfile")), sorted(EXPECTATIONS["dockerfiles"]))

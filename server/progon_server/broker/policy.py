@@ -1207,6 +1207,7 @@ class _Session:
         if options.dockerfile not in files:
             raise preparation.PreparationError("invalid_build_context", "Dockerfile is not in the build context",
                                                EXIT_USAGE, details={"rule": "dockerfile_missing"})
+        preparation.refuse_reserved_labels(context, options.dockerfile)
         network = None if options.network_none else self.default_network()["Name"]
         root, grant, native, budget = self.root, self.grant, self.broker.native, self.broker.budget_lock
         request = f"{self.request.method} {self.request.route}"

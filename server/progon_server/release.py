@@ -316,14 +316,14 @@ def _remove_images(ctx, grant, label):
     `progon.grant=<id>` is removed by id, unforced, when an inspect right before shows no tag and no digest reference
     and no other owner: the classic builder gives each build label a step of its own, in the order of their keys, so
     the steps of a build from `LABEL progon.grant` up are the grant's alone, and the first of them carries no
-    `progon.owner` yet (the grant id is random and `progon.` labels are refused to a run, so the label names only the
-    grant's own images); the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
+    `progon.owner` yet; the steps under `LABEL progon.grant` are the daemon's layer cache, never removed here.
 
     The grant's images are known by id from its preparation records (`_own_images`), so the untagged ones are found
     without a listing filtered by label, which a daemon answers by reading every image it holds (one with thousands
     of images takes longer than the command's time). A build that left no complete record of its steps (a server
     before it, a quiet build, a walk the daemon did not answer) is walked down from its result before the untag, and
-    the untagged images with the grant's label are listed as well; that listing is the only call whose cost is the
+    the untagged images with the grant's label are listed as well, less those the root's build cache holds: a build
+    of another grant made them, whatever its Dockerfile named them (a label through a variable); that listing is the only call whose cost is the
     daemon's, and when it fails the failure is recorded as a diagnostics event (`image_list_failed`) instead of
     failing the cleanup, so a grant never stays pending on the size of a daemon.
 
@@ -350,6 +350,8 @@ def _remove_images(ctx, grant, label):
         except ProgonError as exc:
             grants.record(ctx, grant, "image_list_failed", exc.message[:80], "image_list_failed")
             listed = []
+        cached = buildcache.read(ctx.root)
+        listed = [image_id for image_id in listed if image_id not in cached]
         # a listing names the heads of untagged chains only: the steps under them are walked
         own = _merged(own, listed, _walk_down(ctx, grant, [i for i in listed if i not in own]))
     done, kept, refused, parents = set(), set(), {}, {}

@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import (admission, diskledger, grants, history, imagebuilder, imagestage, imagestore, preparation,
-                           release, store)
+from progon_server import (admission, buildcache, diskledger, grants, history, imagebuilder, imagestage, imagestore,
+                           preparation, release, store)
 from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
@@ -335,6 +335,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, ids)
         events = [event["code"] for event in self.site.stored(self.grant)["events"]]
         self.assertNotIn("image_list_failed", events)
+
+    def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
+        # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
+        final, grant_step, _ = self.grant_build()
+        forged = {"Id": "sha256:" + "8" * 64, "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
+        self.site.docker.images[forged["Id"]] = forged
+        now = self.site.clock.now
+        buildcache.write(self.site.root, {forged["Id"]: {"parent": None, "created_at": now, "used_at": now}})
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertIn(forged["Id"], self.site.docker.images)
+        self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
     def test_a_chain_beside_the_result_is_walked_down_from_the_head_the_listing_names(self):
         # a listing names the head of an untagged chain only; the grant's steps under it are walked, the cache stays

@@ -185,6 +185,52 @@ def parse_trigger(text, graph, stage):
     return parser.refs
 
 
+def label_keys(text):
+    """The keys the `LABEL` instructions of a Dockerfile write out, those of ONBUILD triggers too, without their quotes
+    and escapes and with a variable as written; [] for a text that cannot be read (the builder refuses it itself)."""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
+    keys = []
+    try:
+        directives, first = _directives(lines)
+        escape = directives.get("escape", "\\")
+        for logical in _instructions(lines, first, escape):
+            words = _quoted_words(logical.text, escape)
+            if words and words[0].upper() == "ONBUILD":
+                words = words[1:]
+            if not words or words[0].upper() != "LABEL":
+                continue
+            pairs = words[1:]
+            if pairs and "=" not in pairs[0]:
+                pairs = pairs[:1]  # `LABEL key value ...`: one key, the rest is its value
+            keys.extend(re.sub("[\"'%s]" % re.escape(escape), "", pair.partition("=")[0]) for pair in pairs)
+    except ProgonError:
+        return []
+    return keys
+
+
+def _quoted_words(text, escape):
+    """The words of an instruction: separated by whitespace outside quotes, an escaped character kept as it is."""
+    words, word, quote, index = [], "", None, 0
+    while index < len(text):
+        char = text[index]
+        if char == escape and quote != "'" and index + 1 < len(text):
+            word += text[index:index + 2]
+            index += 2
+            continue
+        if quote is None and char.isspace():
+            if word:
+                words.append(word)
+            word = ""
+        else:
+            if char == quote:
+                quote = None
+            elif quote is None and char in "\"'":
+                quote = char
+            word += char
+        index += 1
+    return words + [word] if word else words
+
+
 def _stage_names(instructions):
     """The `AS` name (lower case, or None) of every FROM, in order: `COPY --from` and `--mount from` may name any."""
     names = []

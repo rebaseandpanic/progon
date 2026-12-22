@@ -419,6 +419,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: a project's Dockerfile can no longer pass a step of its own build off as another grant's: a `LABEL` (or `ONBUILD LABEL`) that writes out a key of the `progon.` namespace is refused with `invalid_build`, as the same label in `--label` was; a step that gets such a label through a variable or from its base image is kept in the root's build cache like any other step of the build (it was recorded nowhere and stayed on the VM), and the release of the grant it names leaves it alone. (progon-375)
+
 ### 0.18.3 - 2026-12-22
 
 - Fixed: `start` no longer runs on an empty `repo/` when a replacement of the sources was cut short and the previous tree is gone too: it is refused with `upload_required` (exit 4) until the sources are sent again. (progon-386)

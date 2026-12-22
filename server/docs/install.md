@@ -475,7 +475,7 @@ A server before the build cache (`server/docs/protocol.md` §2 "Build cache") le
 untagged images from broker builds and `image_setup` builds; the new server neither records nor removes them.
 
 - **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`): only
-  progon makes images with a `progon.` label, so these are progon's; they free little, since such a step holds no
+  progon's builds make images with a `progon.` label, so these are progon's; they free little, since such a step holds no
   layer of its own. With every root of the daemon drained until empty (§7; a build that runs uses its last step),
   remove those that nothing names, neither a tag nor a digest reference. Run it until it lists nothing (removing one
   can leave the next step of the same build); Docker refuses an image a container uses or another image is built on.
