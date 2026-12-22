@@ -275,17 +275,20 @@ class NarrowingTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("awk"), "awk is not installed in this environment")
 class PythonProgressTest(unittest.TestCase):
     def run_filter(self, name):
+        return self.filter((FIXTURES / name / "stream.log").read_bytes(),
+                           "pytest" if name.startswith("pytest") else "unittest")
+
+    def filter(self, data, mode):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         script = "\n".join(["set -u", "P=%s" % directory, "W=%s" % directory]
                            + _progress_function(PythonAdapter()) + ["progon_progress"])
-        data = (FIXTURES / name / "stream.log").read_bytes()
-        mode = "pytest" if name.startswith("pytest") else "unittest"
         result = subprocess.run(["sh", "-c", script], input=data, capture_output=True, check=True,
                                 env=dict(os.environ, PROGON_PYTHON_MODE=mode))
         self.assertEqual(result.stdout, data)
         counts = {l.split("\t")[0]: tuple(l.split("\t")[1:]) for l in (directory / "counts.tsv").read_text().splitlines()}
-        return counts, (directory / "failures.tsv").read_text().splitlines()
+        failures = directory / "failures.tsv"
+        return counts, failures.read_text().splitlines() if failures.exists() else []
 
     def test_unittest_stream(self):
         counts, failures = self.run_filter("unit")
@@ -340,6 +343,28 @@ class PythonProgressTest(unittest.TestCase):
                 self.assertEqual(sorted(failures), sorted("pt/test_outcomes.py\t" + n for n in failed * times))
                 _, overall = model.totals(PythonAdapter().collect(FIXTURES / name, {"mode": "pytest"}, {})[0])
                 self.assertEqual([overall[k] for k in ("passed", "failed", "skipped")], [n * times for n in (1, 6, 3)])
+
+    def test_a_bracket_before_a_status_word_that_is_not_the_tests_status(self):
+        # tests/samples/python-pytest-live/pt/test_boundary.py: in a parameter, a wrapped reason (-vv), the path of an
+        # inherited test's file (-vv) and the short summary
+        for name in ("pytest-boundary", "pytest-boundary-vv", "pytest-boundary-xdist-vv"):
+            with self.subTest(name):
+                counts, failures = self.run_filter(name)
+                self.assertEqual(counts, {"pt/test_boundary.py": ("3", "4", "2", "0")})
+                self.assertEqual(sorted(failures), sorted("pt/test_boundary.py\t" + n for n in (
+                    "test_unpaired[c] d]", "TestInherited::test_shared", "TestInherited::test_shared_param[c <- d]",
+                    "test_says")))
+
+    def test_brackets_that_do_not_pair_next_to_a_reason(self):
+        for line, expected in (
+                # the progress ends the line, so this is no reason that goes on in the next one
+                ("t.py::test_x[a] SKIPPED (b] FAILED      [ 50%]", (("0", "1", "0", "0"), ["test_x[a] SKIPPED (b]"])),
+                ("t.py::test_x[a] SKIPPED (needs [b] FAILED", (("0", "0", "1", "0"), [])),
+                ("t.py::test_x[a] <- b] FAILED      [ 50%]", (("0", "1", "0", "0"), ["test_x[a] <- b]"])),
+                ("t.py::test_x[a] b] FAILED", (("0", "1", "0", "0"), ["test_x[a] b]"]))):
+            with self.subTest(line):
+                counts, failures = self.filter(line.encode() + b"\n", "pytest")
+                self.assertEqual((counts, failures), ({"t.py": expected[0]}, ["t.py\t" + n for n in expected[1]]))
 
     def test_a_pytest_id_that_ends_like_a_unittest_line(self):
         counts, failures = self.run_filter("pytest-dots")

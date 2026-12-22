@@ -40,16 +40,42 @@ function pytest_tail(word, tail) {
 	return tail ~ /^( +(\[ *[0-9]+%\]|\[ *[0-9]+\/[0-9]+\]|[0-9.]+(us|ms|s)|[0-9]+m [0-9]+s|[0-9]+h [0-9]+m))? *$/
 }
 
-# The test id in `shown`, what pytest shows of a test: the id alone, or (-vv, a test defined in another file) the id
-# and ` <- <that file>`; "" when `shown` cannot be a whole id. An id holds a space or a status word only inside the
-# brackets of its parameters, so it has neither a space nor `[`, or it ends with `]`.
-function pytest_id(shown,    i) {
-	if (shown ~ /\]$/ || (index(shown, "[") == 0 && index(shown, " ") == 0))
-		return shown
-	if (index(shown, "[") == 0) {
-		i = index(shown, " ")
-		return substr(shown, i, 4) == " <- " ? substr(shown, 1, i - 1) : ""
+# Whether `id` is a test id whose brackets pair: a name without a space, alone or with parameters in brackets that
+# close only at its end.
+function pytest_paired(id,    i, n, c, depth) {
+	i = index(id, "[")
+	if (i == 0)
+		return id != "" && index(id, " ") == 0
+	if (i == 1 || index(substr(id, 1, i - 1), " "))
+		return 0
+	n = length(id)
+	depth = 0
+	for (; i <= n; i++) {
+		c = substr(id, i, 1)
+		if (c == "[")
+			depth++
+		else if (c == "]" && --depth == 0)
+			return i == n
 	}
+	return 0
+}
+
+# The test id in `shown`, what pytest shows of a test: the id alone, or (-vv, a test defined in another file) the id
+# and ` <- <that file>`; "" when `shown` cannot be a whole id. Sets `paired`: whether the id's brackets pair
+# (pytest_paired); a parameter's text may hold brackets that do not, and then an id is only known to end with `]`.
+function pytest_id(shown,    i, off) {
+	paired = 1
+	if (pytest_paired(shown))
+		return shown
+	off = 0
+	while ((i = index(substr(shown, off + 1), " <- ")) > 0) {
+		off += i
+		if (shown !~ /\]$/ && pytest_paired(substr(shown, 1, off - 1)))
+			return substr(shown, 1, off - 1)
+	}
+	paired = 0
+	if (shown ~ /\]$/)
+		return shown
 	# the last `] <- `, after which the file holds no `]`
 	if (match(shown, /.*\] <- /) && index(substr(shown, RLENGTH + 1), "]") == 0)
 		return substr(shown, 1, RLENGTH - 4)
@@ -57,36 +83,43 @@ function pytest_id(shown,    i) {
 }
 
 # Reads `rest`, a pytest -v line after the first `::`: `<name> <WORD>[ (<reason>)][<progress>]`. The name is a
-# test id, whose parameters may hold spaces, `::`, brackets and status words, so the status is the first status word
-# after a whole id (pytest_id) that the rest of the line can follow; failing that (-vv wraps a long reason) the first
-# skip or xfail word after a whole id that opens a reason. Sets `name` and `result`; returns whether the line is a
-# test's result. Lines are pytest 9.2's (_pytest/terminal.py: pytest_runtest_logreport, _locationline, wrap_write).
-function pytest_result(rest,    off, at, len, word, id, wname, wword) {
+# test id, whose parameters may hold spaces, `::`, brackets and status words, and so may the reason, which -vv wraps
+# when it is long: the line then ends inside it, without a progress. Of the status words after a whole id (pytest_id)
+# the status is the first of the best kind:
+#   4  the id's brackets pair and the rest of the line can follow the status
+#   3  they do not pair, and the rest can follow and has a progress, so the line is not a wrapped one
+#   2  they pair, and the word opens a reason that is wrapped
+#   1  they do not pair, and the rest can follow (console_output_style=classic has no progress)
+#   0  they do not pair, and the word opens a reason that is wrapped
+# Sets `name` and `result`; returns whether the line is a test's result. Lines are pytest 9.2's
+# (_pytest/terminal.py: pytest_runtest_logreport, _locationline, wrap_write).
+function pytest_result(rest,    off, at, len, word, id, tail, kind, best) {
 	off = 0
-	wword = ""
-	while (match(substr(rest, off + 1), / (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)/)) {
+	best = -1
+	while (best < 4 && match(substr(rest, off + 1), / (PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)/)) {
 		at = off + RSTART
 		len = RLENGTH
+		off = at
 		word = substr(rest, at + 1, len - 1)
+		tail = substr(rest, at + len)
 		id = at > 1 ? pytest_id(substr(rest, 1, at - 1)) : ""
-		if (id != "" && pytest_tail(word, substr(rest, at + len))) {
+		if (id == "")
+			continue
+		if (pytest_tail(word, tail))
+			kind = paired ? 4 : (tail ~ /[^ )] *$/ ? 3 : 1)
+		else if (word ~ /^(SKIPPED|XFAIL|XPASS)$/ && substr(tail, 1, 2) == " (" && rest !~ / $/)
+			# a line that ends with a space is a test's id alone (written when it starts, before its result); a
+			# wrapped reason does not end with one
+			kind = paired ? 2 : 0
+		else
+			continue
+		if (kind > best) {
+			best = kind
 			name = id
 			result = word
-			return 1
 		}
-		if (id != "" && wword == "" && word ~ /^(SKIPPED|XFAIL|XPASS)$/ && substr(rest, at + len, 2) == " (") {
-			wname = id
-			wword = word
-		}
-		off = at
 	}
-	# a line that ends with a space is a test's id alone (written when it starts, before its result); a wrapped
-	# reason does not end with one
-	if (wword == "" || rest ~ / $/)
-		return 0
-	name = wname
-	result = wword
-	return 1
+	return best >= 0
 }
 
 BEGIN {

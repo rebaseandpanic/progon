@@ -12,6 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the live progress of a pytest run with forced colour (`--color=yes` in `args`) counts its tests, with pytest-xdist too, instead of none (progon-382)
 - Fixed: the live progress of a pytest run no longer takes a test whose parameter id holds ` ... skipped`, ` ... ok` or another end of a unittest line for a unittest result in a suite `tests`; each `mode` of the python adapter reads only its own runner's lines (progon-383)
 - Fixed: the live progress of a pytest run counts a test whose teardown skips or errs as the run's report does, once and by its final outcome, also with pytest-xdist's `--dist each` (progon-384)
+- Fixed: the live progress of a pytest run reads the right status and name where a `]` stands before another status word: in a parameter, in a skip reason that `-vv` wraps, and in the path of an inherited test's file (progon-385)
 
 ### 0.31.1 - 2026-12-21
 

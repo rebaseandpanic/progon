@@ -1,0 +1,65 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+collecting ... collected 9 items
+
+pt/test_boundary.py::test_param[[e] XPASS (f)] SKIPPED (not today)       [ 11%]
+pt/test_boundary.py::test_unpaired[a] FAILED b] PASSED                   [ 22%]
+pt/test_boundary.py::test_unpaired[c] d] FAILED                          [ 33%]
+pt/test_boundary.py::test_unpaired[[e PASSED f] PASSED                   [ 44%]
+pt/test_boundary.py::test_reason[a] SKIPPED (fixture [db] FAILED
+to_start_because_its_container_never_came_up_in_time)                    [ 55%]
+pt/test_boundary.py::TestInherited::test_shared <- pt/[support]/bracket_shared.py FAILED [ 66%]
+pt/test_boundary.py::TestInherited::test_shared_param[a b] <- pt/[support]/bracket_shared.py PASSED [ 77%]
+pt/test_boundary.py::TestInherited::test_shared_param[c <- d] <- pt/[support]/bracket_shared.py FAILED [ 88%]
+pt/test_boundary.py::test_says FAILED                                    [100%]
+
+=================================== FAILURES ===================================
+_____________________________ test_unpaired[c] d] ______________________________
+
+value = 'c] d'
+
+    @pytest.mark.parametrize("value", ["a] FAILED b", "c] d", "[e PASSED f"])
+    def test_unpaired(value):
+>       assert value != "c] d"
+E       AssertionError: assert 'c] d' != 'c] d'
+
+pt/test_boundary.py:16: AssertionError
+__________________________ TestInherited.test_shared ___________________________
+
+self = <test_boundary.TestInherited object at 0x7f8d54c94c50>
+
+    def test_shared(self):
+>       assert False, "from the shared class"
+               ^^^^^
+E       AssertionError: from the shared class
+
+pt/[support]/bracket_shared.py:6: AssertionError
+___________________ TestInherited.test_shared_param[c <- d] ____________________
+
+self = <test_boundary.TestInherited object at 0x7f8d54c95cd0>, value = 'c <- d'
+
+    @pytest.mark.parametrize("value", ["a b", "c <- d"])
+    def test_shared_param(self, value):
+>       assert value == "a b"
+               ^^^^^^^^^^^^^^
+E       AssertionError
+
+pt/[support]/bracket_shared.py:10: AssertionError
+__________________________________ test_says ___________________________________
+
+    def test_says():
+>       assert False, "[db] FAILED"
+E       AssertionError: [db] FAILED
+E       assert False
+
+pt/test_boundary.py:33: AssertionError
+-------------- generated xml file: /work/results/python/junit.xml --------------
+=========================== short test summary info ============================
+FAILED pt/test_boundary.py::test_unpaired[c] d] - AssertionError: assert 'c] d' != 'c] d'
+FAILED pt/test_boundary.py::TestInherited::test_shared - AssertionError: from the shared class
+FAILED pt/test_boundary.py::TestInherited::test_shared_param[c <- d] - AssertionError
+FAILED pt/test_boundary.py::test_says - AssertionError: [db] FAILED
+assert False
+==================== 4 failed, 3 passed, 2 skipped in 0.02s ====================

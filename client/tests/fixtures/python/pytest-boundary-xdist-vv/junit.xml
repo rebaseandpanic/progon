@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="2" tests="9" time="1.099" timestamp="2026-12-22T10:09:54.420505+00:00" hostname="ced5873a5389"><testcase classname="pt.test_boundary" name="test_unpaired[c] d]" time="0.001"><failure message="AssertionError: assert 'c] d' != 'c] d'">value = 'c] d'
+
+    @pytest.mark.parametrize("value", ["a] FAILED b", "c] d", "[e PASSED f"])
+    def test_unpaired(value):
+&gt;       assert value != "c] d"
+E       AssertionError: assert 'c] d' != 'c] d'
+
+pt/test_boundary.py:16: AssertionError</failure></testcase><testcase classname="pt.test_boundary" name="test_param[[e] XPASS (f)]" time="0.000"><skipped type="pytest.skip" message="not today">/work/repo/pt/test_boundary.py:8: not today</skipped></testcase><testcase classname="pt.test_boundary" name="test_unpaired[a] FAILED b]" time="0.001" /><testcase classname="pt.test_boundary" name="test_reason[a]" time="0.000"><skipped type="pytest.skip" message="fixture [db] FAILED to_start_because_its_container_never_came_up_in_time">/work/repo/pt/test_boundary.py:20: fixture [db] FAILED to_start_because_its_container_never_came_up_in_time</skipped></testcase><testcase classname="pt.test_boundary.TestInherited" name="test_shared" time="0.000"><failure message="AssertionError: from the shared class">self = &lt;test_boundary.TestInherited object at 0x7ff9270ecf50&gt;
+
+    def test_shared(self):
+&gt;       assert False, "from the shared class"
+               ^^^^^
+E       AssertionError: from the shared class
+
+pt/[support]/bracket_shared.py:6: AssertionError</failure></testcase><testcase classname="pt.test_boundary" name="test_unpaired[[e PASSED f]" time="0.001" /><testcase classname="pt.test_boundary.TestInherited" name="test_shared_param[c &lt;- d]" time="0.000"><failure message="AssertionError">self = &lt;test_boundary.TestInherited object at 0x7fdf11fac560&gt;, value = 'c &lt;- d'
+
+    @pytest.mark.parametrize("value", ["a b", "c &lt;- d"])
+    def test_shared_param(self, value):
+&gt;       assert value == "a b"
+               ^^^^^^^^^^^^^^
+E       AssertionError
+
+pt/[support]/bracket_shared.py:10: AssertionError</failure></testcase><testcase classname="pt.test_boundary" name="test_says" time="0.001"><failure message="AssertionError: [db] FAILED&#10;assert False">def test_says():
+&gt;       assert False, "[db] FAILED"
+E       AssertionError: [db] FAILED
+E       assert False
+
+pt/test_boundary.py:33: AssertionError</failure></testcase><testcase classname="pt.test_boundary.TestInherited" name="test_shared_param[a b]" time="0.001" /></testsuite></testsuites>
