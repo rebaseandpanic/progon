@@ -39,6 +39,18 @@ REFERENCE = {
 }
 
 
+def of_one_prefix(count):
+    """`count` contents whose sha256 begin with the same two digits: they share a directory of `objects/`."""
+    found, number = {}, 0
+    while True:
+        data = b"shared %d\n" % number * 500
+        number += 1
+        same = found.setdefault(sha(data)[:2], [])
+        same.append(data)
+        if len(same) == count:
+            return same
+
+
 def tree_of(published):
     """The entries (path, kind, payload) of `make_tar` for a tree written as `REFERENCE` is, parents first."""
     entries = []
@@ -1905,6 +1917,69 @@ class WriteRoomTest(SourceOpsCase):
         self.assertEqual([len(records) for records in seen], [1] * 10)  # each content under a record
         self.assertEqual(self.during()[0], [])  # none left once the put ended
         self.assertEqual(published_tree(self.repo()), published(entries))
+
+    def put_with_a_prefix_changed(self, held, files, change, inodes=1024):
+        """A put of `files` over a store that holds `held`; `change(n, prefix)` runs once the n-th content (from 0) is
+        reserved, before it is received. The answer of the put and what it reserved after its incoming directory."""
+        if held:
+            self.warm([("held%d.txt" % n, "file", data) for n, data in enumerate(held)])
+        else:
+            self.make_store(self.site)
+        answer = self.asked([("f%d.txt" % n, "file", data) for n, data in enumerate(files)])
+        claims, count = [], []
+        real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
+
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+            claims.append((need_bytes, need_inodes))
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+
+        def receive(ctx, name, op, digest, *arguments, **keywords):
+            change(len(count), self.site.source_store / "objects" / digest[:2])
+            count.append(digest)
+            return real_receive(ctx, name, op, digest, *arguments, **keywords)
+        with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", inodes), \
+                mock.patch.object(sourceroom, "reserve_write", reserve), \
+                mock.patch.object(sourcestore, "receive", receive):
+            result = self.put(answer["op"], files)
+        return result, claims[claims.index(sourceroom.directory_need()) + 1:]
+
+    @staticmethod
+    def content_need(data):
+        return sourceroom.file_need(len(data))[0] + sourceroom.pins_need(1)[0]
+
+    def test_a_prefix_that_gc_removes_while_a_content_is_received_is_reserved_before_it_is_made_again(self):
+        for label in ("room", "no room"):
+            with self.subTest(label):
+                self.setUp()
+                held, new = of_one_prefix(2)
+
+                def removed(number, prefix):
+                    shutil.rmtree(prefix)
+                    if label == "no room":
+                        self.leave(self.site, 1 << 40, 0)
+                (code, document, _), claims = self.put_with_a_prefix_changed([held], [new], removed)
+                directory = sourceroom.directory_need()
+                self.assertEqual(claims, [(self.content_need(new), 1),
+                                          (directory[0] + sourceroom.pins_need(1)[0], directory[1])])
+                if label == "room":
+                    self.assertEqual(code, 0, document)
+                    self.assertEqual(self.obj(sha(new)).read_bytes(), new)
+                else:
+                    self.assertEqual((code, document["error"]["code"], document["error"]["details"]["reason"]),
+                                     (12, "source_store_unavailable", "line"))
+                    self.assertFalse(self.obj(sha(new)).parent.exists())
+
+    def test_a_prefix_that_another_writer_made_meanwhile_is_not_claimed_ahead(self):
+        files = [b"content 0\n", b"content 2\n"]
+        self.assertNotEqual(sha(files[0])[:2], sha(files[1])[:2])
+
+        def made(number, prefix):
+            if number == 0:
+                (self.site.source_store / "objects" / sha(files[1])[:2]).mkdir(mode=0o700)
+        # a portion holds one content and its directory: the last content is reserved once its prefix is there
+        (code, document, _), claims = self.put_with_a_prefix_changed([], files, made, inodes=2)
+        self.assertEqual(code, 0, document)
+        self.assertEqual(claims[-1], (self.content_need(files[1]), 1))
 
     def snapshot(self):
         found = []

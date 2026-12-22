@@ -564,21 +564,21 @@ def fill_open(ctx, name, op, path=None):
     return fd, temporary
 
 
-def fill_commit(ctx, name, op, sha, size, temporary, path=None):
+def fill_commit(ctx, name, op, sha, size, temporary, path=None, new_directory=None):
     """The temporary file of the fill `name` holds the content `sha` of `size` bytes, its sha256 counted as it was
     written: linked into `objects/` when the store lacks it, else the existing content is used (touched); the
     temporary file goes in either case. Returns whether the content is new. `path`: the store as `usable` gave it to the
-    fill, else it is checked now."""
+    fill, else it is checked now; `new_directory` as in `_commit`."""
     _require_sha(sha)
     path = _for_change(ctx, path)
     target = object_path(path, sha)
-    with _guard(path), _locked(ctx, path):
-        _check_op(path, name, op)
+
+    def copied():
         info = _lstat(temporary)
         if info is None or not stat.S_ISREG(info.st_mode) or info.st_size != size:
             raise ProgonError(MISMATCH, "the copy does not have the content's size", {"sha256": sha, "size": size})
         os.chmod(temporary, 0o400)
-        return _store_received(ctx, path, name, sha, temporary, target, False)
+    return _commit(ctx, path, name, op, sha, temporary, target, False, new_directory, copied)
 
 
 def fill_end(ctx, name):
@@ -743,13 +743,14 @@ def _drop_dead_pins(ctx, path):
 
 # ---- receiving -----------------------------------------------------------------------------------------------------
 
-def receive(ctx, name, op, sha, size, stream, pin=False, path=None):
+def receive(ctx, name, op, sha, size, stream, pin=False, path=None, new_directory=None):
     """Receive the content `sha` of `size` bytes from `stream` for operation `name` (`op`): written to
     `incoming/<name>/` with its sha256 and size counted, linked into `objects/` only when both match, else
     `source_mismatch`; an existing content is kept and the received copy dropped. With `pin` the content is pinned by
     the operation (its pin directory must be there). Each change of the store goes through only while the operation
     is active and `op` (`source_stale`). Returns whether the content is new. Errors of `stream` are its caller's.
-    `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
+    `path`: the store as `usable` gave it to the caller's pass, else it is checked now; `new_directory` as in
+    `_commit`."""
     if not isinstance(size, int) or isinstance(size, bool) or size < 0:
         raise ValueError("a size is an integer >= 0")
     target = object_path(_for_change(ctx, path), sha)
@@ -780,12 +781,26 @@ def receive(ctx, name, op, sha, size, stream, pin=False, path=None):
         if received != size or digest.hexdigest() != sha:
             raise ProgonError(MISMATCH, "the content does not match its hash or size",
                               {"sha256": sha, "size": size, "received": min(received, size + 1)})
-        with _guard(path), _locked(ctx, path):
-            _check_op(path, name, op)
-            return _store_received(ctx, path, name, sha, temporary, target, pin)
+        return _commit(ctx, path, name, op, sha, temporary, target, pin, new_directory)
     finally:
         with contextlib.suppress(OSError):
             os.unlink(temporary)
+
+
+def _commit(ctx, path, name, op, sha, temporary, target, pin, new_directory=None, check=None):
+    """Link the checked copy into `objects/` for operation `name` (`op`, active), `check()` called first under the
+    lock. `new_directory`: None when what the caller reserved covers the directory `objects/<2 hex>/`; else what
+    reserves it, called without the lock (the ledger's is taken before the store's, never after) when the store lacks
+    the directory after all: another pass removed it since the caller looked."""
+    while True:
+        with _guard(path), _locked(ctx, path):
+            _check_op(path, name, op)
+            if check is not None:
+                check()
+            if new_directory is None or os.path.isdir(target.parent):
+                return _store_received(ctx, path, name, sha, temporary, target, pin)
+        new_directory()
+        new_directory = None
 
 
 def _store_received(ctx, path, name, sha, temporary, target, pin):

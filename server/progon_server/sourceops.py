@@ -31,7 +31,7 @@ import secrets
 import signal
 import tarfile
 import zlib
-from collections import namedtuple
+from collections import Counter, namedtuple
 from pathlib import Path, PurePosixPath
 
 from . import diskledger, grants, repotree, sourceroom, sourcestore, store, tree
@@ -430,16 +430,14 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
     {sha: size} of the manifest's contents) a member of the manifest that is not in `need` is read past, and a
     content of `need` not sent is left to the caller. The writes are reserved a portion at a time (Portions), never
     more ahead than what is still to come."""
-    received, counted, seen = set(), set(), set()
+    received, seen = set(), set()
     first = stream.read(1)
     portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES))
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need()):
             sourcestore.incoming_begin(ctx, name, op)
         path = sourcestore.usable(ctx)
-        directories = len({sha[:2] for sha in need if not _has_directory(path, sha)})
-        ahead = [sum(_received_need(size)[0] for size in need.values())
-                 + directories * sourceroom.directory_need()[0], len(need) + directories]
+        ahead = _Ahead(path, need)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
             for member in members:
@@ -451,11 +449,14 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
                 if sha not in need or sha in received or not member.isfile() or member.size != need[sha]:
                     raise ProgonError(sourcestore.MISMATCH, "the member was not asked for as it is",
                                       {"member": sha[:80]})
-                need_bytes, need_inodes = _plus(_received_need(member.size), _new_directory(path, sha, counted))
-                portions.take(need_bytes, need_inodes, ahead)
-                ahead[0], ahead[1] = ahead[0] - need_bytes, ahead[1] - need_inodes
+                new = _new_directory(path, sha)
+                ahead.arrived(sha)
+                portions.take(*_plus(_received_need(member.size), new), ahead.left)
+                # its pin too: the portion that held it may end here
+                again = _plus(sourceroom.directory_need(), sourceroom.pins_need(1))
                 sourcestore.receive(ctx, name, op, sha, member.size, members.extractfile(member), pin=True,
-                                    path=path)
+                                    path=path, new_directory=None if new[1] else
+                                    lambda again=again: portions.take(*again, ahead.left))
                 received.add(sha)
     except (tarfile.TarError, EOFError, zlib.error) as exc:
         raise ProgonError(sourcestore.MISMATCH, "the contents cannot be read: %s" % exc) from None
@@ -469,17 +470,33 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
     return received
 
 
-def _has_directory(path, sha):
-    return os.path.isdir(sourcestore.object_path(path, sha).parent)
+class _Ahead:
+    """What the contents `need` ({sha: size}) still to come take in the store `path`, the one that arrived last left
+    out: `left()` gives (bytes, inodes), with the directories `objects/<2 hex>/` the store lacks now, whoever made or
+    removed one since the last look."""
+
+    def __init__(self, path, need):
+        self.path, self.need, self.last = path, need, None
+        self.bytes = sum(_received_need(size)[0] for size in need.values())
+        self.prefixes = Counter(sha[:2] for sha in need)
+
+    def arrived(self, sha):
+        self.last = sha[:2]  # its directory is the content's own need
+        self.bytes -= _received_need(self.need[sha])[0]
+        self.prefixes[self.last] -= 1
+
+    def left(self):
+        directories = sum(1 for prefix, count in self.prefixes.items() if count and prefix != self.last
+                          and not os.path.isdir(self.path / "objects" / prefix))
+        return (self.bytes + directories * sourceroom.directory_need()[0],
+                sum(self.prefixes.values()) + directories)
 
 
-def _new_directory(path, sha, counted):
+def _new_directory(path, sha):
     """(bytes, inodes) of the directory `objects/<2 hex>/` that the content `sha` goes into in the store `path`: a
-    directory's when the store lacks it and this pass has not counted it yet (`counted`, the prefixes counted, gets
-    it), else nothing."""
-    if sha[:2] in counted or _has_directory(path, sha):
+    directory's when the store lacks it now, else nothing."""
+    if os.path.isdir(sourcestore.object_path(path, sha).parent):
         return 0, 0
-    counted.add(sha[:2])
     return sourceroom.directory_need()
 
 
@@ -501,7 +518,7 @@ class Portions:
     """The reservations of a run of writes into the store by operation `op` of grant `gid`, one portion at a time: a
     write is taken from the portion held while it has room left, else that portion ends and the next is reserved
     (sourceroom.reserve_write), claiming the write and what comes after it up to `size` (bytes, inodes), and no more
-    than `ahead` (bytes, inodes still to come, the write's own included) when the caller knows it. So the
+    than `ahead()` (bytes, inodes still to come after the write, looked at now) when the caller knows it. So the
     ledger is read once a portion, not once a write, and each write is reserved before it is made. Refused is raised
     as reserve_write raises it. A context manager: its end releases the portion held."""
 
@@ -517,7 +534,9 @@ class Portions:
         self.close()
         want_bytes, want_inodes = self.size
         if ahead is not None:
-            want_bytes, want_inodes = min(want_bytes, ahead[0]), min(want_inodes, ahead[1])
+            left_bytes, left_inodes = ahead()
+            want_bytes = min(want_bytes, need_bytes + left_bytes)
+            want_inodes = min(want_inodes, need_inodes + left_inodes)
         claim = (max(want_bytes, need_bytes), max(want_inodes, need_inodes))
         held = contextlib.ExitStack()
         held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim))
@@ -619,7 +638,6 @@ class Fill:
         self.skipped_files = self.skipped_bytes = 0
         self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES))
         self.path = None  # the store, once `begin` found or made it
-        self.counted = set()  # the prefixes whose directory of `objects/` the fill reserved
 
     def begin(self):
         """Make the store when it is absent and record the fill; on a refusal the fill is stopped, nothing raised."""
@@ -694,7 +712,8 @@ class Fill:
     def _copy(self, path, sha, size):
         """Copy the staging file into a temporary file of the fill and link it into `objects/`: the temporary file is
         removed on any failure, its descriptor closed once."""
-        self.portions.take(*_plus(sourceroom.file_need(size), _new_directory(self.path, sha, self.counted)))
+        new = _new_directory(self.path, sha)
+        self.portions.take(*_plus(sourceroom.file_need(size), new))
         fd, temporary = sourcestore.fill_open(self.ctx, self.name, self.op, self.path)
         try:
             try:
@@ -708,7 +727,8 @@ class Fill:
                             view = view[os.write(fd, view):]
             finally:
                 os.close(fd)
-            sourcestore.fill_commit(self.ctx, self.name, self.op, sha, size, temporary, self.path)
+            sourcestore.fill_commit(self.ctx, self.name, self.op, sha, size, temporary, self.path,
+                                    None if new[1] else lambda: self.portions.take(*sourceroom.directory_need()))
         except BaseException:
             with contextlib.suppress(OSError):
                 os.unlink(temporary)  # else removed with the fill's incoming directory

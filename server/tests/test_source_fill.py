@@ -5,12 +5,13 @@ store without changing the upload, and over when the upload is."""
 import errno
 import json
 import os
+import shutil
 from unittest import mock
 
 from progon_server import diskledger, repotree, sourceops, sourceroom, sourcestore, store
 from tests.support import MIB, FakeClock, WriteBoundary, make_tar
 from tests.test_runs import published_tree
-from tests.test_sourceops import SourceOpsCase, payloads, published
+from tests.test_sourceops import SourceOpsCase, of_one_prefix, payloads, published
 from tests.test_sourceroom import FLOOR, sha
 
 ENTRIES = [("src", "dir", None), ("src/main.py", "file", b"print(1)\n"), ("src/twin.py", "file", b"print(1)\n"),
@@ -269,6 +270,31 @@ class PortionTest(FillCase):
                 self.assertEqual(self.leftovers(), ([], [], []))
                 self.assertEqual(set(self.objects()), {sha(data) for data in files})
                 self.assertEqual(published_tree(self.repo()), published(entries))
+
+    def test_a_prefix_that_gc_removes_between_or_during_two_copies_is_reserved_again(self):
+        one, two = of_one_prefix(2)
+        file, directory = sourceroom.file_need(len(one)), sourceroom.directory_need()
+        both = (file[0] + directory[0], file[1] + directory[1])
+        for label, step, expected in (("between", "has", [both, both]), ("during", "fill_open", [both, file, directory])):
+            with self.subTest(label):
+                self.setUp()
+                self.make_store(self.site)
+                portions, _, patches = self.reserving()
+                calls = []
+
+                with mock.patch.object(sourceops, "FILL_PORTION_BYTES", 1), \
+                        mock.patch.object(sourceops, "FILL_PORTION_INODES", 1), patches[0], patches[1]:
+                    real = getattr(sourcestore, step)
+
+                    def removing(*arguments):
+                        calls.append(True)
+                        if len(calls) == 2:  # the first copy linked and, unused, gone with its directory
+                            shutil.rmtree(self.obj(sha(one)).parent)
+                        return real(*arguments)
+                    with mock.patch.object(sourcestore, step, removing):
+                        self.site.ok(self.upload_tree([("one", "file", one), ("two", "file", two)]))
+                self.assertEqual(portions, expected)
+                self.assertEqual(set(self.objects()), {sha(two)})
 
     def test_a_line_reached_midway_stops_the_fill_and_keeps_what_was_stored(self):  # row 88
         for label in ("bytes", "inodes"):

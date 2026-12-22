@@ -1163,7 +1163,9 @@ marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing. 
 the files an `upload` copies into the store are reserved a portion at a time: one record claims the next files up to
 64 MiB and 1024 inodes (for `source-put`, no more than the rest of what it was asked for; a single file larger than
 that, the whole file), and the files are written under it until it is used up, so each is written under a reservation
-that covers it. A file's need counts the directory `objects/<2 hex>/` it makes when the store lacks it.
+that covers it. A file's need counts the directory `objects/<2 hex>/` it makes when the store lacks it; one that
+`gc` removed since is reserved before the file is linked, and what a portion claims ahead counts the directories the
+store lacks when the portion is reserved.
 
 Before the sources of a grant are written by `upload`, with the source store on the root's filesystem or a claim of
 the grant on it, what the grant was promised is freed: until the free bytes reach the line without the grant's own
