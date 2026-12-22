@@ -1009,9 +1009,9 @@ def gc(ctx, keep_seconds, max_bytes):
     the lock, in order: the whole layout read (`foreign`), before `busy` of a holder that died is recovered; the pins
     of dead operations; the
     leftovers of operations that are over (dead, and their writer is not alive): `incoming/`, `quarantine/` and the
-    record; unpinned contents unused for longer than `keep_seconds`; then, while the blocks of the whole store exceed
-    `max_bytes`, the least recently used unpinned contents; what pressure evicted since the last pass
-    (`evicted.json`, read and set to 0); the estimate counted again. A store left with nothing and unused for longer
+    record; unpinned contents unused for longer than `keep_seconds`; what pressure evicted since the last pass
+    (`evicted.json`, read and set to 0); the estimate counted again; then, while the blocks of the whole store exceed
+    `max_bytes`, the least recently used unpinned contents, the estimate counted again after them. A store left with nothing and unused for longer
     than `keep_seconds` (`last_use`) is removed."""
     found = check(ctx.config, ctx.root)
     if isinstance(found, Absent):
@@ -1044,20 +1044,24 @@ def gc(ctx, keep_seconds, max_bytes):
                 _remove_content(path, sha, info, removed["expired"])
             else:
                 kept.append((used, sha, info))
-        held = _blocks(path)
-        for _, sha, info in kept:
-            if not max_bytes or held <= max_bytes:
-                break
-            _remove_content(path, sha, info, removed["cap"])
-            held -= _size(info)
         evicted = imagestore.read_json(path / "evicted.json")
         removed["pressure"].update(files=_count(evicted, "files"), bytes=_count(evicted, "bytes"))
         with contextlib.suppress(FileNotFoundError):
             os.unlink(path / "evicted.json")  # read once: no file counts 0, and its removal takes no room
         _remove_empty_prefixes(path)
-        with _room_allowing():
-            _recount(ctx, path)
-        held = _blocks(path)
+        # The ceiling is for the store as the pass leaves it, its estimate written: it counts in it.
+        while True:
+            with _room_allowing():
+                _recount(ctx, path)
+            held = _blocks(path)
+            if not max_bytes or held <= max_bytes or not kept:
+                break
+            _forget_estimate(ctx, path)  # never more than the fact while contents go
+            over = held - max_bytes
+            while kept and over > 0:
+                _, sha, info = kept.pop(0)
+                _remove_content(path, sha, info, removed["cap"])
+                over -= _size(info) + _remove_empty_prefix(object_path(path, sha).parent)
         gone = _empty_and_unused(path, now, keep_seconds)
         if gone:
             target = path.with_name("%s.gone-%s" % (path.name, secrets.token_hex(6)))
@@ -1074,8 +1078,17 @@ def _remove_empty_prefixes(path):
     for prefix in _names(objects):
         if len(prefix) != 2 or any(character not in "0123456789abcdef" for character in prefix):
             continue
-        with contextlib.suppress(OSError):  # not empty, or gone: left as it is
-            os.rmdir(objects / prefix)
+        _remove_empty_prefix(objects / prefix)
+
+
+def _remove_empty_prefix(directory):
+    """The blocks freed by the removal of `directory`; 0 when it is not empty, or gone: left as it is."""
+    try:
+        info = os.lstat(directory)
+        os.rmdir(directory)
+    except OSError:
+        return 0
+    return _size(info)
 
 
 def _tally():

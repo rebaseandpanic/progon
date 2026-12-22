@@ -421,6 +421,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: `source-put` writes nothing into the source store before its first reservation in the disk ledger; it rewrote the record of its operation first, on a full disk or a ledger that does not read whole too. (progon-304)
 - Fixed: the release of a grant ends the source store fill of an `upload` that is still running; before, a copy under way was stored after the release, its room no longer reserved. (progon-303)
 - Fixed: a source store that cannot be written while an operation is ended no longer leaves the operation's `source-put` running and its partial tree on the grant's disk. (progon-302)
+- Fixed: a `gc` pass no longer leaves the source store a block above `source_store_max_bytes`: the ceiling counts the store as the pass leaves it, its estimate included. (progon-306)
 
 ### 0.18.2 - 2026-12-21
 

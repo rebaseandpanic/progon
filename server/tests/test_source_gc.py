@@ -128,6 +128,33 @@ class CeilingTest(GcCase):
         self.assertEqual(self.gc()["removed"]["cap"]["files"], 0)
         self.assertEqual(self.present(shas), shas)
 
+    def test_a_pass_ends_at_its_ceiling_or_below_with_the_stores_own_files_counted(self):
+        self.make_store(self.site)
+        _, shas = self.operation(count=3)
+        self.gc()
+        at = self.blocks()  # as a pass leaves it, its estimate written
+        estimate = size(self.site.source_store / "evictable.json")
+        self.assertGreater(estimate, 0)
+        for label, ceiling, left in (("at the ceiling", at, 3), ("less than its estimate over", at - estimate // 2, 2)):
+            with self.subTest(label):
+                self.configure(max_bytes=ceiling)
+                answer = self.gc()
+                self.assertEqual(self.present(shas), shas[3 - left:])  # no more than it takes
+                self.assertEqual(answer["bytes_held"], self.blocks())
+                self.assertLessEqual(self.blocks(), ceiling)
+
+    def test_the_directory_a_content_leaves_empty_counts_as_freed(self):
+        self.make_store(self.site)
+        _, shas = self.operation(count=2)
+        self.assertNotEqual(shas[0][:2], shas[1][:2])
+        self.gc()
+        oldest = self.obj(shas[0])
+        ceiling = self.blocks() - size(oldest) - size(oldest.parent)
+        self.configure(max_bytes=ceiling)
+        self.gc()
+        self.assertEqual(self.present(shas), shas[1:])
+        self.assertEqual(self.blocks(), ceiling)
+
     def test_the_ceiling_counts_blocks_and_removes_the_least_recently_used_unpinned(self):  # row 58
         self.make_store(self.site)
         _, shas = self.operation(count=4)
