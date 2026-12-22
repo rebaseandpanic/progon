@@ -156,16 +156,21 @@ def _features(spec):
             "runner_image": image if isinstance(image, str) else None}
 
 
-def _own_directory(path, mode):
-    """Create or check a directory that must be a real directory owned by the server user."""
+def _own_directory(path, mode, required):
+    """Create a broker directory or check an existing one without changing its permissions."""
     try:
         path.mkdir(mode=mode)
     except FileExistsError:
-        pass
+        made = False
+    else:
+        made = True
     info = path.lstat()
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
         raise BrokerError("unsafe_path", f"{path.name} is not a directory owned by the server", EXIT_OWNERSHIP)
-    os.chmod(path, mode)
+    if made:
+        os.chmod(path, mode, follow_symlinks=False)
+    elif info.st_mode & required != required or info.st_mode & 0o022:
+        raise BrokerError("unsafe_path", f"{path.name} has unsuitable permissions for the broker", EXIT_OWNERSHIP)
     return path
 
 
@@ -206,7 +211,7 @@ def _install_tools(tools, host_tools, buildkit=False):
     if buildkit and not buildx:
         raise BrokerError("broker_unavailable", "The host buildx plugin is required for buildkit", EXIT_INFRASTRUCTURE,
                           details={"buildx": False})
-    cli_dir = _own_directory(tools / "docker-cli", 0o755)
+    cli_dir = _own_directory(tools / "docker-cli", 0o755, required=0o711)
     copies = [(docker_cli, cli_dir / "docker"), (compose, tools / "docker-compose")]
     if buildkit:
         copies.append((buildx, tools / "docker-buildx"))
@@ -264,9 +269,9 @@ def start(root, grant, spec, *, entry=None, docker_socket=None, host_tools=None,
     gid = grant.gid
     features = _features(spec)
     result = {"socket": str(socket_path(root, gid)), "tools_dir": str(tools_dir(root, gid))}
-    _own_directory(root / "proxies", 0o711)
-    directory = _own_directory(proxy_dir(root, gid), 0o711)
-    tools = _own_directory(tools_dir(root, gid), 0o755)
+    _own_directory(root / "proxies", 0o711, required=0o700)
+    directory = _own_directory(proxy_dir(root, gid), 0o711, required=0o700)
+    tools = _own_directory(tools_dir(root, gid), 0o755, required=0o711)
     record = _read_process(root, gid)
     if record and _live(record, root, gid) and socket_path(root, gid).is_socket():
         return result

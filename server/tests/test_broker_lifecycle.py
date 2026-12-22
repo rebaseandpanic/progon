@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import stat
 import sys
 import time
 import unittest
@@ -96,6 +97,21 @@ class LifecycleTest(unittest.TestCase):
         # The host CLI is a file named docker, so its processes are named docker.
         self.assertEqual([p.name for p in (tools / "docker-cli").iterdir()], ["docker"])
         self.assertEqual((tools / "docker-cli" / "docker").read_text(), "#!/bin/sh\necho docker\n")
+
+    def test_start_preserves_an_existing_private_proxies_directory(self):
+        proxies = self.root / "proxies"
+        proxies.chmod(0o700)
+        result = self.start()
+        self.assertTrue(Path(result["socket"]).is_socket())
+        self.assertEqual(stat.S_IMODE(proxies.stat().st_mode), 0o700)
+
+    def test_start_refuses_an_existing_tools_directory_the_runner_cannot_enter(self):
+        tools = self.root / "proxies" / GID / "tools"
+        tools.mkdir(parents=True, mode=0o700)
+        with self.assertRaises(BrokerError) as caught:
+            self.start()
+        self.assertEqual(caught.exception.code, "unsafe_path")
+        self.assertEqual(stat.S_IMODE(tools.stat().st_mode), 0o700)
 
     def test_buildkit_adds_the_hosts_buildx_to_the_tools(self):
         tools = Path(self.start(spec=dict(SPEC, buildkit={"cpu": 1.0, "memory_mib": 512}))["tools_dir"])

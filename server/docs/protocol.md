@@ -1501,7 +1501,9 @@ them. One that failed or was stopped leaves no image under the key, no record, n
 Per grant, started by `start` when `broker: true`, a process in its own session,
 liveness by pid + `/proc` start time + cmdline; stopped by `release`/expiry. Socket
 `proxies/<gid>/docker.sock`, mounted into the run container with a `docker` shim and
-the compose plugin. Policy: an allow-list of Docker API calls, a create policy, Σ caps over the grant's
+the compose plugin. Existing broker directories keep their modes. They must be owned and fully accessible by
+the server user, and writable by nobody else. The mounted tools directory and its `docker-cli/` subdirectory
+must also allow group and other users to traverse them. Policy: an allow-list of Docker API calls, a create policy, Σ caps over the grant's
 containers, and the grant's labels on every object. The broker hides foreign images
 (`/images/json` lists only images in use or pulled by the grant, plus the runner image) and
 filters `/info`. An image's `RepoTags` (list and inspect) are the names the run gave its own images and the VM's
