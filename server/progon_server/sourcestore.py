@@ -145,7 +145,8 @@ def check(config, root):
     try:
         os.lstat(path)
     except FileNotFoundError:
-        return Absent(path)
+        other = _overlap(Path(os.path.realpath(path)), config, root)  # where it would be made
+        return Absent(path) if other is None else Unusable(path, "overlap", "the source store overlaps %s" % other)
     except OSError as exc:
         return Unusable(path, "unavailable", "the source store cannot be read: %s" % exc.strerror)
     real = Path(os.path.realpath(path))

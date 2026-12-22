@@ -192,6 +192,20 @@ class FitnessTest(StoreTest):
                 self.assertIsInstance(found, sourcestore.Unusable)
                 self.assertEqual((found.reason, found.path), (reason, Path(path)))
 
+    def test_an_absent_path_among_the_roots_directories_is_an_overlap_and_nothing_is_made(self):
+        root = self.site.root
+        images = self.site.image_store
+        for name, path in (("inside the root", root / "new" / "sources"), ("in the workdirs", root / "runs" / "s"),
+                           ("inside the image store", images / "new" / "sources")):
+            with self.subTest(name):
+                self.configure(path)
+                self.assertFalse(path.exists())
+                found = sourcestore.create(self.ctx)
+                self.assertIsInstance(found, sourcestore.Unusable)
+                self.assertEqual((found.reason, found.path), ("overlap", path))
+                self.assertFalse(os.path.lexists(path))
+                self.assertFalse(os.path.lexists(root / "new") or os.path.lexists(images / "new"))
+
     def test_a_damaged_path_or_mark_has_its_reason_and_the_configured_path(self):
         base = self.site.source_store.parent
         real_open, real_lstat = os.open, os.lstat
