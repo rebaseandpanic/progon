@@ -4469,11 +4469,16 @@ class ClientDiskFullTest(RunFlowCase):
         replies["results"] = [replies["results"], (0, b"not a gzip archive", b"")]
         fake = FakeServer(self.clock, replies)
         unpack = archive.unpack
+        terminal_reasons = []
 
         def sometimes_full(tar, dest):
             if fake.commands().count("results") == 1:
                 raise NO_SPACE
-            return unpack(tar, dest)
+            try:
+                return unpack(tar, dest)
+            except archive.ArchiveError as exc:
+                terminal_reasons.append(str(exc))
+                raise
 
         with mock.patch.object(archive, "unpack", side_effect=sometimes_full), \
                 mock.patch.object(retention, "free_bytes", side_effect=[0, 0, 50 * 1024 * 1024]):
@@ -4481,7 +4486,8 @@ class ClientDiskFullTest(RunFlowCase):
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
         failed = self.failed(report)
         self.assertEqual(failed["name"], "collection")
-        self.assertIn("not a gzip file", failed["reason"].lower())
+        self.assertEqual(len(terminal_reasons), 1)
+        self.assertIn(terminal_reasons[0], failed["reason"])
         self.assertTrue(any("no space left" in w and "waited" in w for w in report["meta"]["warnings"]))
 
     def test_a_cancel_while_the_results_wait_for_room_ends_the_wait(self):
