@@ -2163,6 +2163,8 @@ class TopRootTest(unittest.TestCase):
             "cpu rounded": top_document([dict(ENTRY, cpu=2)]),
             "another run of the same request": top_document([dict(ENTRY, request_key_hash="0" * 64)]),
             "no load of vm2": top_document([ENTRY], loads=(LOAD, None)),
+            "vm2 omitted": top_document([ENTRY], loads=(LOAD,)),
+            "all VMs omitted": top_document([ENTRY], loads=()),
             "unknown waiting": top_document(None),
         }
         for name, document in cases.items():
@@ -2176,6 +2178,7 @@ class TopRootTest(unittest.TestCase):
         good = "\n".join([load_line % "vm1", load_line % "vm2", "WAITING FOR QUOTA", waiting]) + "\n"
         self.assertEqual(check.top_plain_problems(good, EXPECTED, ["vm1", "vm2"]), [])
         for name, text in {"cpu rounded": good.replace("1.5 CPU", "2 CPU"),
+                           "request printed outside WAITING": waiting + "\n" + good.replace(waiting, ""),
                            "vm2 without numbers": good.replace(load_line % "vm2", "vm2   no answer: ssh_failed"),
                            "an escape": "\x1b[1m" + good}.items():
             with self.subTest(case=name):
@@ -2201,6 +2204,127 @@ class TopRootTest(unittest.TestCase):
         transport = TopRootTransport({"u@h1": {}, "u@h2": {}}, {(h, "status"): top_reply() for h in self.HOSTS})
         self.assertEqual(check.check_top_target(self.servers(transport), transport, "/srv/staging", ["/srv/progon"],
                                                 "o"), [("u@h1", "/srv/staging"), ("u@h2", "/srv/staging")])
+
+    def test_the_toml_root_is_protected_even_with_an_environment_override(self):
+        config_file = self.root / "config.toml"
+        config_file.write_text('[vm]\nhosts = ["u@h1", "u@h2"]\nroot = "/srv/progon"\n')
+        from progon.config import load_config
+        real = {host: {"/srv/alias/bin/progon-server.pyz": "/srv/progon/bin/progon-server.pyz"}
+                for host in self.HOSTS}
+        transport = TopRootTransport(real, {(host, "status"): top_reply() for host in self.HOSTS})
+        env = {"PROGON_VM_ROOT": "/srv/other", "PROGON_OWNER": "agent"}
+        prepared = [("shell", {"kind": "exit"}, "shell", None, (self.root / "profile", []))]
+        with mock.patch.dict("os.environ", env, clear=True), \
+                mock.patch.object(check, "_prepare", return_value=prepared), \
+                mock.patch.object(check, "expected_request", return_value=EXPECTED), \
+                self.assertRaises(check.SetError):
+            check.run_top_root(None, "/srv/alias", load_config(config_file), env, out=lambda _: None,
+                               work=self.root, transport=transport)
+        self.assertNotIn("drain", [command for _, command, _ in transport.calls])
+
+    def test_a_missing_working_root_refuses_the_comparison(self):
+        transport = TopRootTransport({}, {})
+        with self.assertRaises(check.SetError):
+            check.check_top_target(self.servers(transport), transport, "/srv/staging", [None], "o")
+        self.assertEqual(transport.calls, [])
+
+    def test_mode_options_go_before_the_rows_runner_options(self):
+        def run(argv, **kwargs):
+            separator = argv.index("--")
+            self.assertEqual(argv[separator - 2:separator], ["--cpu", "1.5"])
+            self.assertEqual(argv[separator + 1:], ["--cpu", "2"])
+            return types.SimpleNamespace(stdout="started run-1 in the background\n")
+
+        row = {"kind": "exit", "args": ["--", "--cpu", "2"]}
+        self.assertEqual(check.start("shell", row, self.root / "profile", {}, run=run, extra=["--cpu", "1.5"]),
+                         "run-1")
+
+    def test_growth_uses_the_same_pair_and_completed_frames_must_meet_the_deadline(self):
+        other = dict(ENTRY, request_key_hash="0" * 64, waited_seconds=100)
+        raw = {host: {"features": ["wait_announce"], "waiting": [ENTRY]} for host in self.HOSTS}
+        for case, other_next, own_next, late, accepted in (
+                ("other pair grows", 101, 12, False, False), ("tested pair grows", 100, 13, False, True),
+                ("the frame arrived late", 101, 13, True, False)):
+            with self.subTest(case=case):
+                now = [0]
+                frames = iter([top_document([other, ENTRY]), top_document([
+                    dict(other, waited_seconds=other_next), dict(ENTRY, waited_seconds=own_next)])])
+
+                def top_output(env, run, plain=False):
+                    if plain:
+                        if late:
+                            now[0] = 11
+                        return ("vm1  ##  13%  1 of 8  8 of 16 GB  50%\n"
+                                "vm2  ##  13%  1 of 8  8 of 16 GB  50%\n"
+                                "WAITING FOR QUOTA\n      shell exit waits 13s needs 1.5 CPU\n"), None
+                    return next(frames), None
+
+                files = types.SimpleNamespace(write=lambda *_: None)
+                with mock.patch.object(check, "TOP_ROOT_SEEN_SECONDS", 5 if not late else 10), \
+                        mock.patch.object(check, "_raw_statuses", return_value=raw), \
+                        mock.patch.object(check, "_top", side_effect=top_output):
+                    problems, _ = check._seen(self.servers(None), ["vm1", "vm2"], {}, None, "agent",
+                                              ENTRY["request_key_hash"], EXPECTED, files, self.root,
+                                              lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0],
+                                              lambda: False)
+                self.assertEqual(not problems, accepted)
+
+    def test_withdrawal_needs_a_vm_clock_and_can_only_be_confirmed_within_the_deadline(self):
+        for case, vm_now, elapsed, accepted in (("missing clock", None, 0, False),
+                                                ("late reply", "2026-12-15T12:00:10Z", 31, False),
+                                                ("observed before expiry", "2026-12-15T12:00:10Z", 1, True)):
+            with self.subTest(case=case):
+                now = [0]
+                copies = {host: {"expires_at": "2026-12-15T12:01:00Z"} for host in self.HOSTS}
+
+                def read_statuses(*_):
+                    now[0] += elapsed
+                    return {host: {"features": ["wait_announce"], "waiting": [],
+                                   **({"now": vm_now} if vm_now is not None else {})} for host in self.HOSTS}
+
+                with mock.patch.object(check, "_raw_statuses", side_effect=read_statuses), \
+                        mock.patch.object(check, "_top", return_value=(top_document([]), None)):
+                    problems = check._gone(self.servers(None), "agent", ENTRY["request_key_hash"], copies, {}, None,
+                                           types.SimpleNamespace(write=lambda *_: None), self.root,
+                                           lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0])
+                self.assertEqual(not problems, accepted)
+
+    def test_receiving_a_grant_after_its_deadline_does_not_pass(self):
+        for elapsed, accepted in ((300, True), (301, False)):
+            with self.subTest(elapsed=elapsed):
+                now = [0]
+
+                def status(*args, **kwargs):
+                    now[0] += elapsed
+                    return types.SimpleNamespace(returncode=0, stdout='{"vm": "vm2"}')
+
+                problems = check._await_grant("run-1", {}, status, lambda: False,
+                                               lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0])
+                self.assertEqual(not problems, accepted)
+
+    def test_an_observation_error_or_interrupt_still_returns_2_if_undrain_is_unconfirmed(self):
+        for index, failure in enumerate((RuntimeError("observation failed"), KeyboardInterrupt())):
+            with self.subTest(failure=type(failure).__name__):
+                replies = {(host, "status"): [top_reply(), top_reply(draining={})] for host in self.HOSTS}
+                replies.update({(host, command): top_reply() for host in self.HOSTS for command in ("drain", "undrain")})
+                transport = TopRootTransport({host: {} for host in self.HOSTS}, replies)
+                config = types.SimpleNamespace(hosts=self.HOSTS, owner="agent", root="/srv/progon",
+                                               configured_root=None)
+                row = {"kind": "exit"}
+                prepared = [("shell", row, "shell", None, (self.root / "profile", []))]
+                cancelled = []
+                with mock.patch.object(check, "_prepare", return_value=prepared), \
+                        mock.patch.object(check, "expected_request", return_value=EXPECTED), \
+                        mock.patch.object(check, "_seen", side_effect=failure), \
+                        mock.patch.object(check, "_cancel", side_effect=lambda run_id, *_: cancelled.append(run_id)):
+                    def run(*args, **kwargs):
+                        return types.SimpleNamespace(stdout="started run-1 in the background\n")
+
+                    code = check.run_top_root(None, "/srv/staging", config, {}, run=run, out=lambda _: None,
+                                              work=self.root / str(index), transport=transport)
+                self.assertEqual(code, 2)
+                self.assertEqual(cancelled, ["run-1"])
+                self.assertEqual([host for host, command, _ in transport.calls if command == "undrain"], self.HOSTS)
 
     def record(self):
         files = types.SimpleNamespace(drain=self.root / "drain.json", write=lambda path, text: path.write_text(text))
@@ -2237,6 +2361,24 @@ class TopRootTest(unittest.TestCase):
         self.assertNotIn("u@h2", text)
         self.assertNotIn("--force", text.replace("never --force", ""))
         self.assertFalse(files.drain.exists())  # not marked lifted
+
+    def test_undrain_is_confirmed_only_by_an_explicit_null(self):
+        for value in (None, {}, "", False):
+            with self.subTest(draining=value):
+                record, files = self.record()
+                status = json.loads(top_reply()[1])
+                if value is None:
+                    del status["draining"]
+                else:
+                    status["draining"] = value
+                replies = {(host, "undrain"): top_reply() for host in self.HOSTS}
+                replies.update({("u@h1", "status"): (0, json.dumps(status).encode(), b""),
+                                ("u@h2", "status"): top_reply()})
+                err = io.StringIO()
+                self.assertFalse(check.lift_drain(self.servers(TopRootTransport({}, replies)), "e2e-top-x",
+                                                  record, files, err))
+                self.assertFalse(record["lifted"])
+                self.assertIn("u@h1", err.getvalue())
 
 
 SILENT_REPLY = (255, b"", b"ssh: connect to host h1 port 22: Connection refused\n")

@@ -207,9 +207,11 @@ def owner_base(explicit, run_owner, source, base=user_at_host):
 
 class Config:
     def __init__(self, hosts, root, env_script, owner, home, profile_path, notify_command, source, netrc_file=None, *,
-                 run_owner=None, owner_env=(), keep_days=KEEP_DAYS, keep_results_days=KEEP_RESULTS_DAYS):
+                 run_owner=None, owner_env=(), keep_days=KEEP_DAYS, keep_results_days=KEEP_RESULTS_DAYS,
+                 configured_root=None):
         self.hosts = hosts
         self.root = root
+        self.configured_root = configured_root  # vm.root before PROGON_VM_ROOT wins
         self.env_script = env_script
         self._explicit_owner = owner  # PROGON_OWNER
         self._run_owner = run_owner
@@ -398,4 +400,4 @@ def load_config(path=None):
     keep_results_days = _days("PROGON_KEEP_RESULTS_DAYS", run, "keep_results_days", KEEP_RESULTS_DAYS, source)
     return Config(hosts, root, env_script, explicit_owner, home, profile_path, notify, source, netrc_file,
                   run_owner=run.get("owner") or None, owner_env=owner_env, keep_days=keep_days,
-                  keep_results_days=keep_results_days)
+                  keep_results_days=keep_results_days, configured_root=vm.get("root"))

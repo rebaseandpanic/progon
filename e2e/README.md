@@ -129,8 +129,9 @@ Every command of the mode (the row, `progon top`, `progon status`, `progon cance
 changes.
 
 1. Before anything is touched, on every VM: the real path of `ROOT/bin/progon-server.pyz` is compared with those of
-   the configured root and of `PROGON_SOURCE_ROOT` when set; ROOT resolving to either (an alias) stops the mode.
-   ROOT's `status` must answer `ok` with `pool_status` and `wait_announce` and no drain. Any of these failing: exit
+   the TOML `vm.root`, the effective root after any `PROGON_VM_ROOT` override, and `PROGON_SOURCE_ROOT` when set.
+   An alias or a path whose identity cannot be resolved stops the mode.
+   ROOT's `status` must answer `ok` with `pool_status`, `wait_announce` and `draining: null`. Any failure: exit
    2, nothing changed.
 2. `drain.json` is written in the mode's folder: the drain's owner (`e2e-top-<nonce>`), ROOT, and each VM with its
    real root. It cannot be written: exit 2, no drain begins.
@@ -142,11 +143,10 @@ changes.
    `waiting.items`, seen on every VM, its `cpu` 1.5 as it is (not rounded), its wait growing between two frames,
    and every VM's `parts.load` `ok` with numbers; `progon top --plain` must show its WAITING line with
    `needs 1.5 CPU`, a LOAD line with numbers for every VM, and no escape sequence.
-5. The drain is lifted on every VM (below). Once `progon status` of the run names its VM, within 30 s the raw
-   `status` of every VM must answer with `wait_announce` and without the announcement, while the last copy seen
-   there had not expired by that answer's `now`: it was withdrawn, not left to expire. A VM with no good answer or
-   no `waiting` is a withdrawal not confirmed, a mismatch. Then the first `progon top --json` frame after must not
-   show it.
+5. The drain is lifted on every VM (below). The run has 300 s for `progon status` to name its VM. Within 30 s of
+   seeing the grant, the raw `status` of every VM must answer with `wait_announce`, a usable `now` and a waiting list
+   without the announcement. The last copy seen there must still be valid at that answer's `now` for the withdrawal
+   to count. The first `progon top --json` frame after withdrawal must also omit the announcement.
 6. The run is waited for and compared with its row as in the set.
 
 Any of steps 4 to 6 failing is a mismatch of the row with its reason (exit 1); the mode then cancels its own run
@@ -157,7 +157,7 @@ frames (`top-<n>.json`, `top-<n>.txt`, `top-gone.json`).
 
 **Lifting the drain.** Once the first `drain` is sent, the drain is lifted whatever happens (a match, a mismatch, an
 error, Ctrl-C; a second Ctrl-C does not cut it short): `undrain --owner <owner>` on every VM of `drain.json`, each on
-its own, then ROOT's `status` there: `draining` empty is lifted; no answer, an error or a drain still there is
+its own, then ROOT's `status` there: `draining: null` confirms it lifted; any other result is
 unknown. The mode lifts its own drain only, never with `--force`. A VM whose outcome is unknown makes the exit 2
 whatever the row gave, and stderr names, for each, the command to check it (ROOT's `status` on that VM) and the one
 to lift it (`undrain --owner <owner>` with that ROOT on that host), with the path of `drain.json`. When every VM is

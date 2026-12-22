@@ -36,8 +36,8 @@ mode holds ROOT in drain with its own owner: the row waits for quota with `--cpu
 must reach the raw `status` of every VM and show as one item of `progon top --json` (the request as it is, seen on
 every VM, a good LOAD of each, its wait growing) and of `--plain`; then the drain is lifted, the run gets its grant,
 the announcement must be withdrawn on every VM (not expired) and gone from the first `progon top` after, and the run
-is compared with its row. ROOT must not be the configured root or the source store's on any VM (their real paths
-are compared) and must answer with `pool_status` and `wait_announce` and no drain. The drain is recorded in
+is compared with its row. ROOT's real path must differ from the TOML root, the effective root and the source store's
+root on every VM, and its status must answer with `pool_status` and `wait_announce` and no drain. The drain is recorded in
 drain.json before it begins and lifted in every case, its own owner only, never forced; a VM where that is not
 confirmed makes the exit 2 with the procedure on stderr. Every command of the mode has its own new PROGON_HOME.
 
@@ -2322,16 +2322,22 @@ def row_environment(row, env):
     return env
 
 
+def _run_options_end(args):
+    return args.index("--") if "--" in args else len(args)
+
+
 def start(project, row, profile, env, run=subprocess.run, quota_wait=QUOTA_WAIT, extra=()):
     """Start one row in the background (its own profile file, never a search) in its environment (row_environment);
-    its run id. `extra`: run options added after the row's own (--top-root's `--cpu`). SetError when progon does not
-    start it, or the row cannot run here (refusal)."""
+    its run id. `extra`: run options added after the row's own, before any argument separator (`--top-root`'s
+    `--cpu`). SetError when progon does not start it, or the row cannot run here (refusal)."""
     why = refusal(row, env)
     if why is not None:
         raise SetError("%s: %s" % (row_key(project, row), why))
     env = row_environment(row, env)
+    args = row.get("args", [])
+    end = _run_options_end(args)
     argv = [sys.executable, str(PROGON), project, row["kind"], "--profile", str(profile), "--background", "--keep",
-            "--quota-wait", str(quota_wait), "--fresh", *row.get("args", []), *extra]
+            "--quota-wait", str(quota_wait), "--fresh", *args[:end], *extra, *args[end:]]
     # --fresh: no row reuses a tool's incremental state of an earlier run (of the set, or of rows started with it)
     result = run(argv, env=env, cwd=str(REPO), capture_output=True, text=True)
     for line in (result.stdout or "").splitlines():
@@ -3317,7 +3323,7 @@ TOP_ROOT_GRANT_SECONDS = 300  # how long after the undrain the run may take to g
 TOP_ROOT_CALL_SECONDS = 60  # `drain` and `undrain`, which have no entry in server.TIMEOUTS
 TOP_ROOT_CANCEL_SECONDS = 300  # how long a cancelled run of the mode may take to end
 TOP_ROOT_REASON = "e2e top"
-REALPATHS = "import json, os, sys; print(json.dumps([os.path.realpath(p) for p in sys.argv[1:]]))"
+REALPATHS = "import json, os, sys; print(json.dumps([os.path.realpath(p, strict=True) for p in sys.argv[1:]]))"
 SERVER_PYZ = "bin/progon-server.pyz"
 
 
@@ -3351,7 +3357,8 @@ def _top_root_entry(key, load_rows=None):
             raise SetError("--top-root: %s %s" % (" ".join(words), why))
     if row.get("root") == "source":
         raise SetError("--top-root: %s runs on the source store's root (`root = \"source\"`)" % " ".join(words))
-    if any(arg.split("=")[0] in ("--cpu", "--quota-wait") for arg in row.get("args", [])):
+    args = row.get("args", [])
+    if any(arg.split("=")[0] in ("--cpu", "--quota-wait") for arg in args[:_run_options_end(args)]):
         raise SetError("--top-root: %s sets --cpu or --quota-wait, which the mode sets" % " ".join(words))
     return entry
 
@@ -3384,7 +3391,8 @@ def actual_roots(transport, host, paths):
         resolved = json.loads(out.decode()) if code == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise SetError("--top-root: the roots of %s cannot be resolved: %s" % (host, exc)) from None
-    if not isinstance(resolved, list) or len(resolved) != len(paths):
+    if (not isinstance(resolved, list) or len(resolved) != len(paths)
+            or not all(isinstance(path, str) and posixpath.isabs(path) for path in resolved)):
         raise SetError("--top-root: the roots of %s cannot be resolved (exit %d): %s"
                        % (host, code, err.decode(errors="replace").strip()))
     return [posixpath.dirname(posixpath.dirname(path)) for path in resolved]
@@ -3392,9 +3400,11 @@ def actual_roots(transport, host, paths):
 
 def check_top_target(servers, transport, root, others, owner):
     """Before anything is touched: on every VM the root ROOT really is (its pyz's real parent) is none of `others`
-    (the configured root, the source store's), and ROOT's `status` answers with `pool_status` and `wait_announce`
+    (the configured, effective and source-store roots), and ROOT's `status` answers with `pool_status` and `wait_announce`
     and no drain. [(host, real root)]; SetError otherwise."""
     from progon import server as servers_module
+    if not all(isinstance(path, str) and posixpath.isabs(path) for path in (root, *others)):
+        raise SetError("--top-root: the roots to compare must be absolute paths on the VMs")
     targets = []
     for srv in servers:
         pyz = [posixpath.join(path, SERVER_PYZ) for path in [root, *others]]
@@ -3409,8 +3419,9 @@ def check_top_target(servers, transport, root, others, owner):
         missing = [name for name in ("pool_status", "wait_announce") if name not in (answer.get("features") or ())]
         if missing:
             raise SetError("--top-root: the server of %s on %s lacks %s" % (root, srv.host, ", ".join(missing)))
-        if answer.get("draining"):
-            raise SetError("--top-root: %s on %s is drained already (%s)" % (root, srv.host, answer["draining"]))
+        if "draining" not in answer or answer["draining"] is not None:
+            raise SetError("--top-root: %s on %s has no confirmed empty drain state (%s)" %
+                           (root, srv.host, answer.get("draining", "missing")))
         targets.append((srv.host, real))
     return targets
 
@@ -3434,8 +3445,12 @@ def _announced(answer, owner, wanted_hash):
     waiting = answer.get("waiting")
     if not isinstance(waiting, list):
         return None
-    return [entry for entry in waiting if isinstance(entry, dict) and entry.get("owner") == owner
-            and entry.get("request_key_hash") == wanted_hash]
+    return _wait_pair(waiting, owner, wanted_hash)
+
+
+def _wait_pair(items, owner, wanted_hash):
+    return [item for item in items if isinstance(item, dict) and item.get("owner") == owner
+            and item.get("request_key_hash") == wanted_hash]
 
 
 def _top(env, run, plain=False):
@@ -3447,7 +3462,10 @@ def _top(env, run, plain=False):
     if plain:
         return result.stdout, None
     try:
-        return json.loads(result.stdout), None
+        document = json.loads(result.stdout)
+        if isinstance(document, dict):
+            return document, None
+        return None, "progon top --json did not return an object"
     except ValueError as exc:
         return None, "progon top --json is not one JSON object: %s" % exc
 
@@ -3458,7 +3476,7 @@ def top_waiting_problems(document, owner, wanted_hash, expected, labels):
     items = (document.get("waiting") or {}).get("items")
     if not isinstance(items, list):
         return ["top: waiting.items is %r" % items]
-    mine = [item for item in items if item.get("owner") == owner and item.get("request_key_hash") == wanted_hash]
+    mine = _wait_pair(items, owner, wanted_hash)
     problems = []
     if len(mine) != 1:
         problems.append("top: %d items of the run's wait in WAITING, expected 1" % len(mine))
@@ -3469,7 +3487,12 @@ def top_waiting_problems(document, owner, wanted_hash, expected, labels):
         for name in ("cpu", "memory_mib", "disk_mib", "project", "kind"):
             if item.get(name) != expected[name]:
                 problems.append("top: the run's wait has %s %r, expected %r" % (name, item.get(name), expected[name]))
-    for vm in document.get("vms") or []:
+    vms = document.get("vms")
+    if not isinstance(vms, list) or not all(isinstance(vm, dict) for vm in vms):
+        return problems + ["top: no VM list"]
+    if [vm.get("vm") for vm in vms] != labels:
+        problems.append("top: VM list differs from %s" % labels)
+    for vm in vms:
         load = vm.get("load")
         if (vm.get("parts") or {}).get("load", {}).get("state") != "ok" or not isinstance(load, dict) or not all(
                 isinstance(load.get(name), (int, float)) for name in ("load1", "cores", "memory_total_mib",
@@ -3481,11 +3504,12 @@ def top_waiting_problems(document, owner, wanted_hash, expected, labels):
 def top_plain_problems(text, expected, labels):
     """Why `progon top --plain` does not show the wait with its fractional request and a LOAD line with numbers for
     every VM, or holds an escape sequence; [] when it does."""
-    from progon import topview
     lines = text.splitlines()
     problems = ["top --plain: an escape sequence"] if "\x1b" in text else []
-    needs = "needs %s CPU" % topview.number(expected["cpu"])
-    if not any(expected["project"] in line and needs in line for line in lines):
+    cpu = ("%.3f" % expected["cpu"]).rstrip("0").rstrip(".")  # the announced budget has at most three decimals
+    needs = "needs %s CPU" % cpu
+    waiting = text.partition("WAITING FOR QUOTA\n")[2].split("\n\n", 1)[0].splitlines()
+    if not any(expected["project"] in line and needs in line for line in waiting):
         problems.append("top --plain: no WAITING line of %s with %r" % (expected["project"], needs))
     for label in labels:
         numbers = re.compile(r"^%s\s.*\d+%%\s+\d+ of \d+\s+\d+ of \d+ GB\s" % re.escape(label))
@@ -3524,22 +3548,29 @@ def _seen(servers, labels, run_env, run, owner, wanted_hash, expected, files, ba
             why = [failed] if document is None else top_waiting_problems(document, owner, wanted_hash, expected,
                                                                          labels)
             if not why:
-                item = next(i for i in document["waiting"]["items"] if i["owner"] == owner)
-                if waited is None or item["waited_seconds"] <= waited:
-                    why = ["top: waited_seconds %s, not yet grown since %s" % (item["waited_seconds"], waited)]
-                    waited = item["waited_seconds"] if waited is None else waited
+                [item] = _wait_pair(document["waiting"]["items"], owner, wanted_hash)
+                seconds = item.get("waited_seconds")
+                if not _count(seconds):
+                    why = ["top: invalid waited_seconds %r" % seconds]
+                elif waited is None or seconds <= waited:
+                    why = ["top: waited_seconds %s, not yet grown since %s" % (seconds, waited)]
+                    if waited is None:
+                        waited = seconds
         if not why:
             text, failed = _top(run_env, run, plain=True)
             files.write(base / ("top-%d.txt" % frame), text or str(failed))
             why = [failed] if text is None else top_plain_problems(text, expected, labels)
-            if not why:
+            if not why and clock() <= deadline:
                 return [], last_copies
+            if not why:
+                why = ["the frame arrived after the deadline"]
         if ended_run():
             return ["top-root: the run ended before its wait was seen: %s" % "; ".join(why)], last_copies
-        if clock() >= deadline:
+        left = deadline - clock()
+        if left <= 0:
             return ["top-root: the wait was not seen within %d s: %s" % (TOP_ROOT_SEEN_SECONDS, "; ".join(why))], \
                 last_copies
-        sleep(TOP_ROOT_POLL_SECONDS)
+        sleep(min(TOP_ROOT_POLL_SECONDS, left))
 
 
 def _granted(run_id, run_env, run):
@@ -3547,15 +3578,31 @@ def _granted(run_id, run_env, run):
     result = run([sys.executable, str(PROGON), "status", run_id, "--json"], env=run_env, cwd=str(REPO),
                  capture_output=True, text=True)
     try:
-        return json.loads(result.stdout).get("vm")
+        value = json.loads(result.stdout).get("vm") if result.returncode == 0 else None
+        return value if isinstance(value, str) and value else None
     except (ValueError, AttributeError):
         return None
+
+
+def _await_grant(run_id, run_env, run, ended_run, sleep, clock):
+    deadline = clock() + TOP_ROOT_GRANT_SECONDS
+    while True:
+        vm = _granted(run_id, run_env, run)
+        left = deadline - clock()
+        if vm is not None and left >= 0:
+            return []
+        if left <= 0:
+            return ["top-root: the run got no grant within %d s of the undrain" % TOP_ROOT_GRANT_SECONDS]
+        if ended_run():
+            return ["top-root: the run ended before its grant was seen"]
+        sleep(min(1, left))
 
 
 def _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, sleep, clock):
     """Phase 5, once the run has its grant: within TOP_ROOT_GONE_SECONDS every VM's raw `status` answers with
     `wait_announce` and without the pair, while the last copy seen there had not expired by that answer's `now`
     (withdrawn, not expired); then the first `progon top --json` frame has no item of the pair. [problems]."""
+    from progon.top import moment
     deadline = clock() + TOP_ROOT_GONE_SECONDS
     while True:
         raw = _raw_statuses(servers, owner)
@@ -3570,14 +3617,17 @@ def _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, s
                 why.append("withdrawal not confirmed on %s: the announcement is still there" % srv.host)
             else:
                 expires = (last_copies.get(srv.host) or {}).get("expires_at")
-                if not isinstance(expires, str) or not expires > raw[srv.host].get("now", ""):
+                vm_now = raw[srv.host].get("now")
+                expiry, observed = moment(expires), moment(vm_now)
+                if expiry is None or observed is None or observed >= expiry:
                     why.append("withdrawal not confirmed on %s: the last copy seen (expires %s) may have expired by "
                                "%s" % (srv.host, expires, raw[srv.host].get("now")))
-        if not why:
+        left = deadline - clock()
+        if not why and left >= 0:
             break
-        if clock() >= deadline:
-            return ["top-root: %s" % "; ".join(why)]
-        sleep(TOP_ROOT_POLL_SECONDS)
+        if left <= 0:
+            return ["top-root: %s" % "; ".join(why or ["the withdrawal was confirmed after the deadline"])]
+        sleep(min(TOP_ROOT_POLL_SECONDS, left))
     document, failed = _top(run_env, run)
     files.write(base / "top-gone.json", json.dumps(document, indent=1) if document else str(failed))
     if document is None:
@@ -3585,7 +3635,7 @@ def _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, s
     items = (document.get("waiting") or {}).get("items")
     if not isinstance(items, list):
         return ["top-root: after the withdrawal top's waiting.items is %r" % items]
-    if any(item.get("owner") == owner and item.get("request_key_hash") == wanted_hash for item in items):
+    if _wait_pair(items, owner, wanted_hash):
         return ["top-root: the first top frame after the withdrawal still shows the run's wait"]
     return []
 
@@ -3597,7 +3647,7 @@ def _drain_all(servers, token):
 
 def lift_drain(servers, token, record, files, err=sys.stderr):
     """Undrain every VM of `record` with the mode's owner, each on its own, then its `status`: `lifted` (undrain ok
-    and `draining` empty) or `unknown`. SIGINT is ignored meanwhile, so a second Ctrl-C cannot cut it short. For
+    and `draining` is null) or `unknown`. SIGINT is ignored meanwhile, so a second Ctrl-C cannot cut it short. For
     each VM whose outcome is unknown, the procedure to check and lift it by hand on stderr (never --force). True
     when every VM is lifted; `record` is then marked lifted."""
     import signal
@@ -3611,8 +3661,8 @@ def lift_drain(servers, token, record, files, err=sys.stderr):
             try:
                 srv.call("undrain", ["--owner", token], timeout=TOP_ROOT_CALL_SECONDS)
                 answer = srv.status(token, timeout=TOP_ROOT_CALL_SECONDS)
-                if answer.get("draining"):
-                    unknown.append((srv, "still drained: %s" % answer["draining"]))
+                if "draining" not in answer or answer["draining"] is not None:
+                    unknown.append((srv, "draining is %r, expected null" % answer.get("draining", "missing")))
             except servers_module.ServerError as exc:
                 unknown.append((srv, exc.line()))
             except Exception as exc:  # noqa: BLE001 - every VM is lifted on its own, whatever its neighbour did
@@ -3676,7 +3726,9 @@ def run_top_root(entry, root, config, env, run=subprocess.run, out=say, work=Non
     servers = [servers_module.Server(transport, host, root, "vm%d" % index)
                for index, host in enumerate(config.hosts, 1)]
     labels = [srv.label for srv in servers]
-    others = [config.root] + ([env[SOURCE_ROOT_VARIABLE]] if env.get(SOURCE_ROOT_VARIABLE) else [])
+    others = [config.root]
+    others.extend(path for path in (config.configured_root, env.get(SOURCE_ROOT_VARIABLE) or None)
+                  if path is not None and path not in others)
     targets = check_top_target(servers, transport, root, others, token)
     record = {"owner": token, "root": root, "vms": [{"host": host, "root": real} for host, real in targets],
               "lifted": False}
@@ -3688,6 +3740,7 @@ def run_top_root(entry, root, config, env, run=subprocess.run, out=say, work=Non
     out("e2e: --top-root %s on %s: drained by %s while %s waits; files in %s"
         % (root, " ".join(config.hosts), token, row_key(project, row), shown_path(base)))
     run_id, problems, lifted, finished = None, [], None, False
+    failure = None
     try:
         try:
             _drain_all(servers, token)
@@ -3699,29 +3752,33 @@ def run_top_root(entry, root, config, env, run=subprocess.run, out=say, work=Non
         problems, last_copies = _seen(servers, labels, run_env, run, owner, wanted_hash, expected, files, base, sleep,
                                       clock, lambda: ended(mode.runs_dir, run_id))
         lifted = lift_drain(servers, token, record, files)
+        if not lifted:
+            problems.append("top-root: drain removal not confirmed on every VM")
         if not problems:
-            deadline = clock() + TOP_ROOT_GRANT_SECONDS
-            while _granted(run_id, run_env, run) is None and not ended(mode.runs_dir, run_id):
-                if clock() >= deadline:
-                    problems.append("top-root: the run got no grant within %d s of the undrain"
-                                    % TOP_ROOT_GRANT_SECONDS)
-                    break
-                sleep(1)
+            problems += _await_grant(run_id, run_env, run, lambda: ended(mode.runs_dir, run_id), sleep, clock)
         if not problems:
             problems += _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, sleep, clock)
-        if problems:
-            _cancel(run_id, run_env, run, mode.runs_dir, ended, sleep, clock)
-        else:
+        if not problems:
             progress = _Progress(1, out, mode.runs_dir, clock)
             _progon_wait([run_id], run_env, run, files, False, sleep, progress, mode.runs_dir, ended)
             finished = True
-    except BaseException:  # an error of the set, Ctrl-C, anything: the mode's own run does not stay behind
-        if run_id is not None:
-            _cancel(run_id, run_env, run, mode.runs_dir, ended, sleep, clock)
-        raise
+    except BaseException as exc:  # also lift the drain after an interrupt
+        failure = exc
     finally:
         if lifted is None:  # the drain is lifted once, whatever ended the mode
             lifted = lift_drain(servers, token, record, files)
+    if run_id is not None and not finished:
+        try:
+            _cancel(run_id, run_env, run, mode.runs_dir, ended, sleep, clock)
+        except (Exception, KeyboardInterrupt) as exc:
+            if lifted:
+                raise
+            sys.stderr.write("e2e: --top-root: cancel %s: %s: %s\n" % (run_id, type(exc).__name__, exc))
+    if failure is not None:
+        if lifted:
+            raise failure
+        sys.stderr.write("e2e: --top-root: %s: %s\n" % (type(failure).__name__, failure))
+        return 2
     if not finished:
         result = {"project": project, "row": row, "run_id": run_id, "report": None, "summary": "", "versions": [],
                   "problems": problems, "known": [], "images": images, "vm": None}
