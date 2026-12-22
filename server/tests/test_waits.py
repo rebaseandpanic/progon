@@ -26,6 +26,7 @@ STORED_KEYS = {"v", "owner", "project", "kind", "request_key_hash", "cpu", "memo
 WAITING_KEYS = {"owner", "project", "kind", "request_key_hash", "cpu", "memory_mib", "disk_mib", "started_at",
                 "expires_at", "waited_seconds"}
 LONG_AGO = 1_000_000_000  # an expiry past by any clock of these tests, the VM's real one included
+WAIT_TIMELINE = Path(__file__).with_name("fixtures") / "wait-timeline.json"
 
 
 def h(text):
@@ -705,20 +706,32 @@ class ContinuityTest(unittest.TestCase):
         self.site.clock.now = START + moment
         return entries(observe(self.site)).get(("alice", KEY))
 
+    def test_wait_timeline_matches_the_client_suite_copy(self):
+        other = Path(__file__).resolve().parents[2] / "client" / "tests" / "fixtures" / WAIT_TIMELINE.name
+        if not other.parent.is_dir():
+            self.skipTest("the client fixture directory is outside this snapshot")
+        self.assertEqual(WAIT_TIMELINE.read_bytes(), other.read_bytes())
+
     def test_held_between_writes_within_the_ttl_gone_in_a_longer_gap_back_with_its_start(self):
-        self.write(0, 20)
-        for moment in (0, 100, 289):
-            entry = self.seen(moment)
-            self.assertEqual((entry["started_at"], entry["waited_seconds"]), (store.iso(START - 20), moment + 20))
-        self.write(290, 310)
-        for moment in (290, 300, 450, 589):
-            entry = self.seen(moment)
-            self.assertEqual((entry["started_at"], entry["waited_seconds"]), (store.iso(START - 20), moment + 20))
-        for moment in (590, 650):
-            self.assertIsNone(self.seen(moment))
-        self.write(700, 720)
-        entry = self.seen(700)
-        self.assertEqual((entry["started_at"], entry["waited_seconds"]), (store.iso(START - 20), 720))
+        timeline = json.loads(WAIT_TIMELINE.read_text(encoding="utf-8"))
+        writes = dict(timeline["writes"])
+        owner = timeline["owner"]
+        key = h(owner + "\0" + timeline["request_key"])
+        for moment, waited in timeline["observations"]:
+            with self.subTest(moment=moment):
+                self.site.clock.now = START + moment
+                if moment in writes:
+                    code, _ = announce(self.site, owner, key_hash=key, seconds=str(writes.pop(moment)),
+                                       ttl=str(timeline["ttl"]))
+                    self.assertEqual(code, 0)
+                items = entries(observe(self.site))
+                if waited is None:
+                    self.assertEqual(items, {})
+                else:
+                    self.assertEqual(set(items), {(owner, key)})
+                    entry = items[(owner, key)]
+                    self.assertEqual((entry["started_at"], entry["waited_seconds"]), (store.iso(START), waited))
+        self.assertEqual(writes, {})
 
     def test_a_late_write_after_the_withdrawal_and_the_grant_lives_until_its_own_expiry(self):
         self.write(0, 20)

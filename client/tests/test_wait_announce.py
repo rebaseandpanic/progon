@@ -2,12 +2,15 @@
 goes, the retry without it after `invalid_arguments`, its withdrawal at the end of the wait, and that none of it
 changes the search, the host memory or the run."""
 
+import hashlib
+import json
 import re
 import shutil
 import subprocess
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon import reach, server, store
@@ -26,6 +29,7 @@ CAPACITY = {"cpu": 14, "memory_mib": 61440, "disk_mib": 400000}
 INVALID = fail("invalid_arguments", 2, {"field": "wait_ttl"})
 RESET = (255, b"", b"kex_exchange_identification: read: Connection reset by peer\n")
 TIMEOUT = object()  # a call without a reply within its limit
+WAIT_TIMELINE = Path(__file__).with_name("fixtures") / "wait-timeline.json"
 
 
 def st(cpu, features=NEW, capacity=None, draining=None, **more):
@@ -626,6 +630,40 @@ class ContinuityTest(unittest.TestCase):
             acquire(servers(pool, 1), REQUEST, 45, clock=clock, announcer=announcer(clock))
         self.assertEqual(pool.of("h1"), [(1000.0, plain())] + [(1000.0 + s, plain() + wait_args(s))
                                                                for s in (10, 20, 30, 40)])
+
+    def test_wait_timeline_matches_the_server_suite_copy(self):
+        other = Path(__file__).resolve().parents[2] / "server" / "tests" / "fixtures" / WAIT_TIMELINE.name
+        if not other.parent.is_dir():
+            self.skipTest("the server fixture directory is outside this snapshot")
+        self.assertEqual(WAIT_TIMELINE.read_bytes(), other.read_bytes())
+
+    def test_the_shared_timeline_retains_one_wait_start_through_a_renewal_and_a_gap(self):
+        timeline = json.loads(WAIT_TIMELINE.read_text(encoding="utf-8"))
+        owner, request_key = timeline["owner"], timeline["request_key"]
+        expected_hash = hashlib.sha256(f"{owner}\0{request_key}".encode()).hexdigest()
+
+        class DelayedClock(Clock):
+            def sleep(self, seconds):
+                super().sleep(seconds)
+                # The scheduler delays one poll to just before expiry and another past the next expiry.
+                self.now = {1011: 1300, 1301: 1711}.get(self.now, self.now)
+
+        clock = DelayedClock()
+        start = clock.now
+        pool = Pool(clock, {("h1", "status"): busy()})
+        request = dict(REQUEST, owner=owner, request_key=request_key)
+        wait = WaitAnnouncer(owner, "demo", "unit", request_key, 2, 2048, 4096, start, clock)
+        with self.assertRaises(Refused):
+            acquire(servers(pool, 1), request, 715, clock=clock, announcer=wait)
+        writes = []
+        for at, args in pool.of("h1"):
+            fields = announced(args)
+            if fields:
+                self.assertEqual(args[args.index("--owner") + 1], owner)
+                self.assertEqual(fields["--wait-key-hash"], expected_hash)
+                self.assertEqual(int(fields["--wait-ttl"]), timeline["ttl"])
+                writes.append([int(at - start), int(fields["--wait-seconds"])])
+        self.assertEqual(writes, timeline["writes"])
 
     def test_a_round_slowed_by_acquires_is_renewed_within_the_ttl(self):
         clock = Clock()

@@ -17,6 +17,9 @@ with the reason when the tool is missing. Server tests need no Docker: Docker,
 the broker and image preparation are replaced by doubles
 (`server/tests/support.py`, `server/tests/broker_fakes.py`).
 
+The wait announcement timeline lives in `tests/fixtures/wait-timeline.json` in both halves. Update both copies
+together. Each half uses its own copy when run from a separate snapshot, and a full checkout checks that they match.
+
 With progon set up on your own VMs, the same suites run there from the
 repository root: `progon client unit`, `progon server unit`
 ([AGENTS.md](AGENTS.md#testing)).

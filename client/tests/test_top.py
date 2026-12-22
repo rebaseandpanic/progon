@@ -2,10 +2,12 @@
 WHOSE, RUNNING NOW, WAITING FOR QUOTA, WEEK, TOP 7 DAYS and the `--json` document."""
 
 import calendar
+import hashlib
 import json
 import threading
 import unittest
 from concurrent.futures import Future
+from pathlib import Path
 from unittest import mock
 
 from progon import server, top, topview
@@ -698,6 +700,29 @@ class WaitingTest(unittest.TestCase):
         item = shot(reply(waiting=[announced(cpu=1.234)])).waiting["items"][0]
         self.assertEqual((item["cpu"], item["project"], item["kind"], item["memory_mib"], item["disk_mib"]),
                          (1.234, "demo", "unit", 1024, 2048))
+
+    def test_the_same_wait_disappears_at_expiry_and_returns_after_the_next_write(self):
+        fixture = Path(__file__).with_name("fixtures") / "wait-timeline.json"
+        timeline = json.loads(fixture.read_text(encoding="utf-8"))
+        owner = timeline["owner"]
+        key = hashlib.sha256((owner + "\0" + timeline["request_key"]).encode()).hexdigest()
+        vm, cache, clock = Vm("vm1"), top.WeekCache(), Clock(VM_NOW)
+        for elapsed, waited in timeline["observations"]:
+            with self.subTest(elapsed=elapsed):
+                clock.wall = VM_EPOCH + elapsed
+                clock.mono = 5000 + elapsed
+                entries = [] if waited is None else [
+                    dict(announced(owner=owner, key_hash=key, waited=waited), started_at=VM_NOW)]
+                vm.status_outcome = reply(features=["pool_status", "wait_announce"], waiting=entries,
+                                          now=server.utc_moment(clock.wall))
+                frame = top.cycle([vm], cache, clock)
+                items = top.document(frame, "/r")["waiting"]["items"]
+                if waited is None:
+                    self.assertEqual(items, [])
+                else:
+                    [item] = items
+                    self.assertEqual((item["owner"], item["request_key_hash"], item["waited_seconds"], item["vms"]),
+                                     (owner, key, waited, ["vm1"]))
 
 
 def shown(*weeks, today=TODAY):
