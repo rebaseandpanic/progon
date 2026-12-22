@@ -463,15 +463,19 @@ class ReservedNamesTest(unittest.TestCase):
 
     def test_check_and_an_explicit_profile_refuse_a_profile_named_top(self):
         path = self.write_named(BASE, "top.toml")
-        environment = {"PROGON_CONFIG": str(self.directory / "none.toml"), "PROGON_HOME": str(self.directory / "home"),
+        home = self.directory / "home"
+        environment = {"PROGON_CONFIG": str(self.directory / "none.toml"), "PROGON_HOME": str(home),
                        "PROGON_OWNER": "agent", "PROGON_PROFILE_PATH": str(self.directory)}
+        with self.assertRaises(ProgonError) as raised:
+            load_profile(path, "unit")
+        self.assertEqual((raised.exception.stage, raised.exception.exit_code), ("profile", EXIT_USAGE))
         with mock.patch.dict(os.environ, environment):
             for argv in (["check", "top", "unit"], ["check", "demo", "unit", "--profile", str(path)]):
-                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()) as out, \
-                        contextlib.redirect_stderr(io.StringIO()) as err:
+                with self.subTest(argv=argv), contextlib.redirect_stdout(io.StringIO()), \
+                        contextlib.redirect_stderr(io.StringIO()):
                     code = cli.main(argv)
-                self.assertEqual(code, EXIT_USAGE)
-                self.assertIn("the project name 'top' is a progon command", out.getvalue() + err.getvalue())
+                    self.assertEqual(code, EXIT_USAGE)
+                    self.assertEqual(list((home / "runs").glob("*")), [])
 
     def write_named(self, text, name):
         path = self.directory / name

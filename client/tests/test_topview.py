@@ -385,17 +385,18 @@ class SameDataTest(unittest.TestCase):
             Vm("vm3", reply(host=host(load1=1)), error("ssh_failed")))
         lines = plain(model)
         document = top.document(model, "/r")
-        self.assertEqual(self.days_today(lines), str(topview.half_up(document["week"]["days"][7]["cpu_hours"])))
-        self.assertEqual(line_of(lines, "TOP 7 DAYS"), "TOP 7 DAYS, CPU·h    " + " · ".join(
-            "%s %d" % (entry["project"], topview.half_up(entry["cpu_hours"])) for entry in document["top"]["projects"]))
+        self.assertEqual(document["week"]["days"][7]["cpu_hours"], 57.6)
+        self.assertEqual(self.days_today(lines), "58")
+        self.assertEqual(document["top"]["projects"], [
+            {"project": "api", "cpu_hours": 13.2}, {"project": "web", "cpu_hours": 3}])
+        self.assertEqual(line_of(lines, "TOP 7 DAYS"), "TOP 7 DAYS, CPU·h    api 13 · web 3")
+        self.assertEqual(document["waiting"]["items"][0]["waited_seconds"], 420)
         waiting = after(lines, "WAITING FOR QUOTA")[0]
-        self.assertIn("waits " + topview.duration(document["waiting"]["items"][0]["waited_seconds"]), waiting)
+        self.assertIn("waits 7 m", waiting)
         for entry in document["vms"]:
             self.assertTrue(load_line(lines, entry["vm"]).endswith(" %d" % entry["active_grants"]))
-        shown = [entry["vm"] for entry in document["week"]["vms"]]
-        oldest = max(entry["age_seconds"] for entry in document["week"]["vms"])
-        self.assertTrue(line_of(lines, "WEEK").endswith("(%d of %d VMs, oldest data %s old; vm3 no answer)"
-                                                        % (len(shown), 3, topview.duration(oldest))))
+        self.assertEqual([(vm["vm"], vm["age_seconds"]) for vm in document["week"]["vms"]], [("vm1", 0), ("vm2", 0)])
+        self.assertTrue(line_of(lines, "WEEK").endswith("(2 of 3 VMs, oldest data 0 s old; vm3 no answer)"))
 
     @staticmethod
     def days_today(lines):

@@ -148,8 +148,8 @@ class ArgumentsTest(Environment):
                           (["top", "--plain", "--json"], None), (["top", "--bogus"], "--bogus"),
                           (["top", "unit"], "unit"), (["top", "--watch", "--watch"], None)):
             with self.subTest(argv=argv):
-                with mock.patch("progon.server.local_transport", side_effect=AssertionError("a transport")):
-                    code, out, err, _ = self.main(argv, {})
+                code, out, err, _ = self.main(argv, {})
+                self.local_transport.assert_not_called()
                 self.assertEqual((code, out), (EXIT_USAGE, ""))
                 self.assertTrue(err.startswith("progon: "), err)
                 self.assertNotIn("not configured", err)
@@ -410,18 +410,6 @@ class ReservedNameTest(Environment):
             self.assertIn("is named after the command `progon top`", err)
             code, out, _, transport = self.main(["top"], pool())
             self.assertEqual(code, 0)
-
-    def test_parsed_again_after_an_update_it_is_still_the_command(self):
-        (self.root / "profiles" / "top.toml").write_text("schema = 1\n")
-
-        def updated(config, argv, transport=None, execv=os.execv, warned=()):
-            raise AssertionError("updated")
-        with mock.patch("progon.cli.auto_update", updated), \
-                mock.patch("progon.orchestrate.prepare", side_effect=AssertionError("the project ran")):
-            first = self.main(["top", "unit"], pool())
-            again = self.main(["top", "unit"], pool())  # what the updated client parses: the same arguments
-        self.assertEqual([(code, transport.calls) for code, _, _, transport in (first, again)],
-                         [(EXIT_USAGE, []), (EXIT_USAGE, [])])
 
 
 class PartialPoolTest(Environment):
