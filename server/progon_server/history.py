@@ -102,6 +102,12 @@ def month_name(index):
     return "%04d-%02d" % (year, month + 1)
 
 
+def month_names(first, last):
+    """The UTC month names from `first` through `last`, inclusive."""
+    for index in range(_month_number(first), _month_number(last) + 1):
+        yield month_name(index)
+
+
 def retention_start(now, months):
     """The first moment the history still keeps at `now`: the start of the oldest month gc has not removed."""
     return month_start(_month_number(month_of(now)) - months)
@@ -111,8 +117,7 @@ def read_months(root, first, last):
     """The lines of the months `first`..`last` (`YYYY-MM`): (lines, skipped, missing, unreadable), the last two the
     months whose file is not there and those whose file cannot be read. A file removed while it is read is missing."""
     lines, skipped, missing, unreadable = [], 0, [], []
-    for index in range(_month_number(first), _month_number(last) + 1):
-        month = month_name(index)
+    for month in month_names(first, last):
         try:
             found, dropped = read_file(month_path(root, month))
         except FileNotFoundError:

@@ -1114,6 +1114,21 @@ class WeekCoverageTest(unittest.TestCase):
                  for entry in document["days"]},
                 (document["top"]["coverage"]["state"], document["top"]["coverage"]["reasons"]))
 
+    def test_a_window_of_one_second_touches_the_new_utc_month(self):
+        zone = os.environ.get("TZ")
+        self.addCleanup(time.tzset)
+        self.addCleanup(lambda: os.environ.pop("TZ", None) if zone is None else os.environ.__setitem__("TZ", zone))
+        os.environ["TZ"] = "America/Los_Angeles"
+        time.tzset()
+        site = StatsSite(self)
+        site.meta("2026-12-01T00:00:00Z", ["2026-12", "2027-01"])
+        site.write_month("2026-12", [])
+        site.clock.now = at("2027-01-01T00:00:01Z")
+        document = week(site, "2026-12-25")
+        self.assertEqual(day_of(document, "2026-12-31")["coverage"], FULL_COVERAGE)
+        self.assertEqual(day_of(document, "2027-01-01")["coverage"],
+                         {"state": "partial", "reasons": ["history_month_missing"]})
+
     def test_missing_history_leaves_a_day_unknown_without_retained_records(self):
         site = StatsSite(self)
         site.meta("2027-01-01T00:00:00Z", ["2027-01"])

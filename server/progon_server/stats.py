@@ -570,13 +570,7 @@ def _months(since, until):
         return []
     first = history.month_of(math.floor(since))
     last = history.month_of(math.ceil(until) - 1)
-    months, year, month = [], int(first[:4]), int(first[5:])
-    while True:
-        name = "%04d-%02d" % (year, month)
-        months.append(name)
-        if name == last:
-            return months
-        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return list(history.month_names(first, last))
 
 
 def window_coverage(collected, since, until, read_months):
