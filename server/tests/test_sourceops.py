@@ -924,6 +924,26 @@ class EndOfOperationTest(SourceOpsCase):
         self.assertIsNone(process.poll())
         self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
 
+    def test_a_tombstone_that_cannot_be_written_stops_the_writer_and_removes_its_tree_all_the_same(self):
+        answer, name, process = self.begin_writer(ignore_term=False)
+        self.site.on_sleep = lambda now: process.poll()
+        staging = store.uploads_dir(self.site.root, self.grant["grant_id"]) / ("source-" + answer["op"])
+        self.assertTrue(staging.is_dir())
+        real_write, failed = store.write_json, []
+
+        def write(path, document, *arguments, **keywords):
+            if document.get("state") == "tombstone" and Path(path).name == name + ".json":
+                failed.append(Path(path).name)
+                raise OSError(errno.EIO, "injected")
+            return real_write(path, document, *arguments, **keywords)
+        with mock.patch.object(store, "write_json", write):
+            self.trigger("upload")
+        self.assertEqual(failed, [name + ".json"])
+        self.assertIsNotNone(process.poll())
+        self.assertFalse(staging.exists())
+        self.assertNotIn(name, self.pins())
+        self.assertFalse((self.site.source_store / "ops" / (name + ".json")).exists())
+
     def test_a_pin_that_cannot_be_removed_leaves_the_tombstone_for_the_next_end(self):  # row 42
         answer, name, process = self.begin_writer(ignore_term=False)
         self.site.on_sleep = lambda now: process.poll()

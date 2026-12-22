@@ -673,8 +673,8 @@ every root of this version does when its admission or a write needs the room (§
 
 One operation at a time per grant, held in its record: a `source-ask` or `upload` ends the previous one, and so does
 the grant's cleanup: its process, when still writing, is stopped (SIGTERM, then SIGKILL after 5 s, waited for 10 s
-at most), its tree, received files and pins are removed, then its record in the store; what fails is left as a
-tombstone to the next end or `gc` (§2). A publication cut short is settled by the grant's next command that takes
+at most), its tree, received files and pins are removed, then its record in the store, each whether the one before
+failed or not; what fails is left to the next end or `gc` (§2), the operation a tombstone when that could be written. A publication cut short is settled by the grant's next command that takes
 its lock (`source-ask`, `source-put`, `upload`, `start`): `published` when `repo/` is its tree, else ended.
 
 ### Image stage (`image-build`)

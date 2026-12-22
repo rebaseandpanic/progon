@@ -843,16 +843,19 @@ def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
                     sourcestore.fill_end(ctx, name)
             continue  # an upload's own, which ends with it
         op = name[len(prefix):]
-        try:
+        # The writer and its tree do not wait for the store: one that cannot be written now leaves neither behind.
+        with contextlib.suppress(OSError, ProgonError):
             sourcestore.op_tombstone(ctx, name)
-            if record is not None:
-                _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
+        if record is not None:
+            _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
+        with contextlib.suppress(OSError, ProgonError):
             _remove_staging(ctx, gid, op)
+        try:
             sourcestore.incoming_remove(ctx, name)
             sourcestore.unpin(ctx, name)
             sourcestore.op_remove(ctx, name)
         except (OSError, ProgonError):
-            continue  # its tombstone stays: the next end, estimate or gc pass finishes it
+            continue  # its record stays: the next end, estimate or gc pass finishes it
     for staging in _stagings(ctx, gid):  # the trees of operations the store has nothing of
         if staging.name[len("source-"):] not in {name[len(prefix):] for name, _ in operations}:
             tree.remove(staging)
