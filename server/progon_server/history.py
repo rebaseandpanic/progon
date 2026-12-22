@@ -82,7 +82,7 @@ def month_path(root, month):
 
 def month_of(moment):
     """`YYYY-MM` of epoch seconds, in UTC."""
-    return datetime.datetime.fromtimestamp(moment, tz=datetime.timezone.utc).strftime("%Y-%m")
+    return datetime.datetime.fromtimestamp(moment, tz=datetime.timezone.utc).date().isoformat()[:7]
 
 
 def _month_number(month):

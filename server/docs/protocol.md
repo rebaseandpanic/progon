@@ -854,7 +854,7 @@ whose `repository` is null; the `…_by_repository` parts are absent from an old
 `base`, in the order of their end.
 
 `stats --week D`, sent only to a server that names `stats_week` in `features`: the pool's week on this root, for a
-view of the pool, with no grant listed. `D` is the first of 8 UTC days, `YYYY-MM-DD`, a real day (else
+view of the pool, with no grant listed. `D` is the first of 8 representable UTC days, `YYYY-MM-DD` (else
 `invalid_arguments`, `details.field: week`); with `--since`, `--base` or `--full` it is `invalid_arguments` too
 (`details.field: week`). The answer is `{format: 1, week}` alone, read in one pass over the sources above (the window
 of the pass starts at the earlier of `D` and `now` − 7 × 24 h), without any lock:

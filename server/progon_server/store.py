@@ -67,7 +67,7 @@ _held = threading.local()
 def iso(epoch):
     """Epoch seconds -> `2026-11-16T10:00:00Z` (UTC, second precision)."""
     moment = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def epoch(text):

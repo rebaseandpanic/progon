@@ -899,6 +899,16 @@ def day_of(document, day):
 class WeekArgumentsTest(unittest.TestCase):
     """`--week D` alone, a real day; the answer is the week and nothing else (protocol §3 `stats --week`)."""
 
+    def test_week_dates_at_the_calendar_limits(self):
+        site = StatsSite(self)
+        first = week(site, "0001-01-01")["days"][0]
+        self.assertEqual((first["day"], first["since"]), ("0001-01-01", "0001-01-01T00:00:00Z"))
+        last = week(site, "9999-12-24")["days"][-1]
+        self.assertEqual((last["day"], last["since"]), ("9999-12-31", "9999-12-31T00:00:00Z"))
+        code, document, _ = site.call("stats", "--week", "9999-12-25")
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"].get("field")),
+                         (2, "invalid_arguments", "week"))
+
     def test_a_day_that_is_not_one_or_other_arguments_beside_it_are_refused(self):
         site = StatsSite(self)
         for arguments in (["--week", "2026-02-30"], ["--week", "2026-1-5"], ["--week", ""], ["--week", "2026-01-05x"],
