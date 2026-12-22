@@ -1064,7 +1064,8 @@ flock taken without waiting; a daemon on another filesystem keeps it; no removal
 began, so the acquire answers within its client's wait), and the free space is measured again; the grant is
 admitted only on what that measure and the claims below hold, never on the estimate. An estimate may count too
 little (a layer of many small files frees more blocks than its size): an `acquire` refused only for disk
-(`transient_shortage`, `resources` `[disk_mib]`) while the root's build cache holds entries on its filesystem is
+or inodes (`transient_shortage`, `resources` of `disk_mib` and `inodes` alone; no estimate counts the cache's inodes)
+while the root's build cache holds entries on its filesystem is
 decided again so, the cache given back first, and `status` names the room as provisional meanwhile
 (`room_provisional`, §3), so a client asks. A grant that fits only with the rest gets a claim: under the image
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the

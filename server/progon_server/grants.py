@@ -226,8 +226,9 @@ def _measure_again(ctx, exc, now, source=None):
     """Whether an admission refusal is to be decided again on the evictable space measured now (protocol §4): a
     `transient_shortage` of `disk_mib`, `inodes` or both and nothing else, on an image store bound to a daemon whose
     snapshot is missing or older than its 300 s (so the room counted nothing evictable), or with the source store on
-    the root's filesystem (`source`: its estimate, measured again under the lock), or of `disk_mib` alone while the
-    root's build cache holds entries there (its estimate may count too little; _secure gives it back and measures).
+    the root's filesystem (`source`: its estimate, measured again under the lock), or while the
+    root's build cache holds entries there (its estimate may count too little, and none counts its inodes; _secure
+    gives it back and measures).
     A fresh snapshot without the source store or the build cache is never measured again."""
     details = exc.details or {}
     resources = details.get("resources")
@@ -237,7 +238,7 @@ def _measure_again(ctx, exc, now, source=None):
     if source is not None and _source_present(ctx):
         return True
     # the build cache's room is an estimate that may count too little: what it gives back is measured in _secure
-    return resources == ["disk_mib"] and (_snapshot_stale(ctx, now) or _cache_present(ctx))
+    return (resources == ["disk_mib"] and _snapshot_stale(ctx, now)) or _cache_present(ctx)
 
 
 def _cache_present(ctx):
@@ -270,9 +271,9 @@ def _evictable_mib(ctx, now, fs, source):
         + buildcache.estimate(ctx.root, fs) / MIB
 
 
-def _reclaim_cache(ctx, fs, target_bytes):
-    """Under ledger.lock, short of `target_bytes` free: the root's build cache on its filesystem goes, least recently
-    used first, until that much is free or nothing more can go (preparation.reclaim_build_cache: the preparation
+def _reclaim_cache(ctx, fs, target_bytes, target_inodes):
+    """Under ledger.lock, short of `target_bytes` or `target_inodes` free: the root's build cache on its filesystem goes,
+    least recently used first, until both are free or nothing more can go (preparation.reclaim_build_cache: the preparation
     flock taken without waiting, a daemon on another filesystem leaves it), starting no removal after
     ADMISSION_RECLAIM_SECONDS so an acquire answers within its client's wait. Whether anything was tried, so the
     free space is to be measured again."""
@@ -284,6 +285,7 @@ def _reclaim_cache(ctx, fs, target_bytes):
         info = ctx.statvfs(ctx.root)
         return info.f_bavail * info.f_frsize
     preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, target_bytes,
+                                    short=lambda: ctx.statvfs(ctx.root).f_favail < target_inodes,
                                     seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic)
     return True
 
@@ -463,7 +465,7 @@ def _secure(ctx, gid, requested, sample, grants):
     """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
     `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
     store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
-    roots admitting at once, or a write into the source store, never count on the same bytes; short of free space,
+    roots admitting at once, or a write into the source store, never count on the same bytes; short of free bytes or inodes,
     the root's build cache goes first and the free space is measured again (_reclaim_cache), so a grant is never
     admitted on the cache's estimate; the live writes into
     the source store its net does not cover are taken off the free space first, short or not. The part of the budget
@@ -505,7 +507,9 @@ def _secure(ctx, gid, requested, sample, grants):
         net, here, need, need_inodes = shortfall(0)
         # admitted on the free space measured after the cache went; its target is that measure's free space plus what
         # was short of it, so a writer that takes some meanwhile does not end the reclaim early
-        if need > 0 and _reclaim_cache(ctx, fs, info.f_bavail * info.f_frsize + need):
+        if (need > 0 or need_inodes > 0) and _reclaim_cache(
+                ctx, fs, info.f_bavail * info.f_frsize + need if need > 0 else 0,
+                info.f_favail + need_inodes if need_inodes > 0 else 0):
             info = ctx.statvfs(ctx.root)
             fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                         inodes_free=info.f_favail)

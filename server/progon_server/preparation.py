@@ -583,23 +583,25 @@ RECLAIM_WAIT_SECONDS = 5
 
 
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
-                        seconds=None, monotonic=time.monotonic, wait_seconds=0):
+                        seconds=None, monotonic=time.monotonic, wait_seconds=0, short=lambda: False):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
-    `fs`) reaches `required` or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
+    `fs`) reaches `required` and `short()` (another shortage there, of inodes) is over, or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
     without a grant record yet, `gid` None).
     Under the preparation flock: the caller's (`locked`), else taken within `wait_seconds` and skipped while another
     holds it (the wait is short and ends by itself, so it cannot deadlock with a lock the caller holds); skipped too
-    while a build of another root on the daemon runs, which may be about to reuse a step (no_build_reuses_steps). With `seconds`, no
-    removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves the cache as
-    it is."""
+    while a build of another root on the daemon runs, which may be about to reuse a step (no_build_reuses_steps). With
+    `seconds`, no removal starts that much later than the call (by `monotonic`). A daemon that does not answer leaves
+    the cache as it is."""
     from progon_server.errors import ProgonError
-    if docker is None or free() >= required:
+    def fits():
+        return free() >= required and not short()
+    if docker is None or fits():
         return
     until = None if seconds is None else monotonic() + seconds
 
     def enough():
-        return free() >= required or (until is not None and monotonic() >= until)
+        return fits() or (until is not None and monotonic() >= until)
     try:
         if buildcache.device(docker.daemon_info()) != fs:
             return
