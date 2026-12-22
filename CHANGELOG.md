@@ -421,7 +421,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: `source-put` writes nothing into the source store before its first reservation in the disk ledger; it rewrote the record of its operation first, on a full disk or a ledger that does not read whole too. (progon-304)
 - Fixed: the release of a grant ends the source store fill of an `upload` that is still running; before, a copy under way was stored after the release, its room no longer reserved. (progon-303)
 - Fixed: a source store that cannot be written while an operation is ended no longer leaves the operation's `source-put` running and its partial tree on the grant's disk. (progon-302)
-- Fixed: a `gc` pass no longer leaves the source store a block above `source_store_max_bytes`: the ceiling counts the store as the pass leaves it, its estimate included. (progon-306)
+- Fixed: a `gc` pass counts the source store's estimate in the ceiling `source_store_max_bytes`, which it wrote only after the check; the blocks of the store's own top directory are still not counted. (progon-306)
 - Fixed: `source-ask` and `source-put` refresh the grant's activation before they read their input, as `upload` does; a slow manifest that began in time could find its grant expired. (progon-301)
 - Fixed: an open marker that cannot be looked at (an I/O error), or a writer recorded without its start time, no longer counts as gone: disk reservations and source store pins are kept, and a write into the source store is refused while the ledger is uncertain. (progon-288)
 - Fixed: what an interrupted upload left of a content the source store already holds is no longer counted as evictable a second time, so admission does not count on room that is not there. (progon-289)
@@ -433,7 +433,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: the activation time of a new grant counts from when it is made, not from before its `acquire` waited for the disk ledger and evicted. (progon-293)
 - Fixed: `acquire` no longer grants room that a write into the source store took while the free space was measured. (progon-296)
 - Fixed: a directory of the disk ledger that cannot be read no longer fails every `acquire`: a grant that fits the free space alone is made, and no evictable space is counted on. (progon-298)
-- Fixed: an image stage that is cancelled while it evicts from the source store stops within a second, also while it waits for a lock another command holds, and evicts no more. (progon-297)
+- Fixed: an image stage that is cancelled while it waits for a lock to evict from the source store, or while it removes contents, ends the wait or the removals; a scan of the store already begun is finished first. (progon-297)
 - Fixed: `upload` and `source-put` on a disk without free inodes go on evicting from the source store when the grant's claim cannot be written smaller; they failed after the first content. (progon-299)
 
 ### 0.18.2 - 2026-12-21
