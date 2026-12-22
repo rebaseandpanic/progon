@@ -224,6 +224,18 @@ class ArgumentsTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.refused("wait_cpu", wait_arguments(dict(ANNOUNCEMENT, cpu=value)))
 
+    def test_numeric_refusals_name_the_option_and_use_the_same_ttl_range(self):
+        for value in ("0", "301", "one"):
+            with self.subTest(ttl=value):
+                code, document = announce(self.site, ttl=value)
+                self.assertEqual((code, document["error"]["details"]["field"]), (2, "wait_ttl"))
+                message = document["error"]["message"]
+                self.assertEqual(message.split()[0], "--wait-ttl")
+                self.assertTrue(message.endswith("1..300"))
+        code, document = announce(self.site, memory_mib="bad")
+        self.assertEqual((code, document["error"]["details"]["field"]), (2, "wait_memory_mib"))
+        self.assertEqual(document["error"]["message"].split()[0], "--wait-memory-mib")
+
 
 class StoreTest(unittest.TestCase):
     def test_long_valid_unicode_announcement_survives_listing_and_gc(self):
@@ -321,12 +333,14 @@ class LimitTest(unittest.TestCase):
     def test_nonregular_entries_do_not_use_announcement_slots(self):
         site = Site(self)
         site.spawned = []
-        lay(site, 1022)
+        lay(site, 1023)
         (directory(site) / "foreign.json").mkdir()
         os.mkfifo(directory(site) / "fifo.json")
+        target = next(directory(site).glob("pad-*.json"))
+        (directory(site) / "link.json").symlink_to(target)
         self.assertFalse(observe(site)["waiting_incomplete"])
         code, document = announce(site)
-        self.assertEqual((code, document["waiting_incomplete"]), (0, False))
+        self.assertEqual((code, document["waiting_incomplete"]), (0, True))
         self.assertIn(("alice", ANNOUNCEMENT["key_hash"]), entries(document))
 
     def test_1024_files_expired_ones_included_refuse_a_new_pair_but_not_a_replacement(self):
