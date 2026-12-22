@@ -239,6 +239,11 @@ class BuildRecordTest(unittest.TestCase):
         self.assertEqual(entries[image_id("2")]["used_at"], self.native.time)
         self.assertEqual(entries[image_id("3")]["used_at"], 1000.0)
 
+    def test_a_step_reused_gets_the_filesystem_the_daemon_keeps_its_images_on_now(self):
+        buildcache.write(self.root, {image_id("1"): dict(entry(None, 1.0), fs=7)})
+        buildcache.record(self.root, [], [image_id("1")], 2.0, 8)
+        self.assertEqual(buildcache.read(self.root)[image_id("1")]["fs"], 8)
+
     def test_a_failed_build_records_the_steps_under_the_last_step_it_reported(self):
         self.step("2", image_id("0"), self.started + 1)
         self.step("3", image_id("2"), self.started + 2)

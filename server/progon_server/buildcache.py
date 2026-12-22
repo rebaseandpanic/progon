@@ -339,6 +339,8 @@ def record(root, made, reused, now, fs=None):
         entry = entries.get(image_id)
         if entry is not None and entry["used_at"] < now:
             entry["used_at"] = now
+            if fs is not None:
+                entry["fs"] = fs  # a server before may have recorded another one, or none
             changed = True
     if changed:
         _write_grown(root, entries, new)
