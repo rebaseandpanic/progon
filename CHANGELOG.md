@@ -414,6 +414,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a repeat `source-ask` answers `published` only while `repo/` is the tree its operation published; a grant whose `repo/` is another tree or gone (left so by an older server, or removed by hand) is asked for its sources again. (progon-387)
 - Fixed: when the previous `repo/` cannot be put back after a replacement cut short (an input or output error), the command fails and the next one tries again; before, the replacement was forgotten and `start` could run on a tree the grant record does not name. (progon-391)
 - Fixed: `gc` no longer makes a `lock` in a source store that holds anything else, and answers `foreign`, not `unavailable`, when its `lock` is a directory or a link. (progon-390)
+- Fixed: an archive or a manifest with a symlink in place of a directory is refused with `unsafe_archive` (exit 2) and the entry's name, as one with a file there, not with `internal_error`. (progon-309)
 
 ### 0.18.2 - 2026-12-21
 

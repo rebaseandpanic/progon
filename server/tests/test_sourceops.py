@@ -285,6 +285,9 @@ class AskAndPutTest(SourceOpsCase):
             "a file named as the tree": [(".", "file", b"x")],
             "a directory in place of a file": [("f", "file", b"x"), ("f", "dir", None)],
             "a long file in place of a directory": [("d" * 250, "dir", None), ("d" * 250, "file", b"x")],
+            "a link in place of a directory": [("dir", "dir", None), ("dir", "symlink", "x")],
+            "a long link in place of a directory": [("s", "dir", None), ("s/" + "d" * 250, "dir", None),
+                                                    ("s/" + "d" * 250, "symlink", "x")],
             "a chain of links out": [("sub", "dir", None), ("sub/b", "symlink", ".."),
                                      ("sub/a", "symlink", "b/../../outside.txt")],
             "a long parent path": [("../" + "x" * 300, "file", b"x")],
@@ -302,14 +305,6 @@ class AskAndPutTest(SourceOpsCase):
                                  (expected, expected_document["error"]["code"], expected_document["error"]["details"]))
                 self.assertIn(document["error"]["code"], ("unsafe_archive", "unsafe_path"))
                 self.nothing_begun()
-        # a link in place of a directory fails as the writer's unlink of the directory does in upload
-        in_place = [("dir", "dir", None), ("dir", "symlink", "x")]
-        code, document, _ = self.ask(in_place)
-        expected, expected_document, _ = self.upload_tree(in_place)
-        self.assertNotEqual(code, 0)
-        self.assertEqual((code, document["error"]["code"], document["error"]["details"]),
-                         (expected, expected_document["error"]["code"], expected_document["error"]["details"]))
-        self.nothing_begun()
         with mock.patch.object(repotree, "MAX_ARCHIVE_MEMBERS", 5):
             many = [("f%d.txt" % n, "file", b"%d" % n) for n in range(6)]
             code, document, _ = self.ask(many)

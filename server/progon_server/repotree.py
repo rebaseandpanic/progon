@@ -172,8 +172,8 @@ class Model(_Members):
     def symlink(self, relative, linkname):
         parts = self.parents(relative)
         _check_link_text(relative, linkname)
-        if self.kinds.get(parts) == "dir":  # the writer's unlink of a directory
-            raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), "/".join(parts))
+        if self.kinds.get(parts) == "dir":
+            raise ProgonError("unsafe_archive", "symlink entry replaces a directory", {"entry": parts[-1][:200]})
         self.kinds[parts] = ("link", linkname)
 
     def _lookup(self, parts):
@@ -440,6 +440,8 @@ def _make_symlink(relative, target, linkname, room=None):
         os.unlink(target)
     except FileNotFoundError:
         pass
+    except IsADirectoryError:
+        raise ProgonError("unsafe_archive", "symlink entry replaces a directory", {"entry": target.name[:200]})
     with_room(room, lambda: os.symlink(linkname, target))
 
 
