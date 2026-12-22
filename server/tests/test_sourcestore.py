@@ -1094,7 +1094,11 @@ class DeadOperationTest(StoreTest):
 
     def test_an_unreadable_grant_record_keeps_the_pins(self):
         for label, text in (("not json", "{not json"),
-                            ("no deadline", json.dumps({"grant_id": GID_A, "state": "offered"}))):
+                            ("no deadline", json.dumps({"grant_id": GID_A, "state": "offered"})),
+                            ("a number for the deadline", json.dumps({"grant_id": GID_A, "state": "offered",
+                                                                      "activation_deadline": 5})),
+                            ("a list for the state", json.dumps({"grant_id": GID_A, "state": ["offered"],
+                                                                 "activation_deadline": None}))):
             with self.subTest(record=label):
                 self.setUp()
                 self.arrange()

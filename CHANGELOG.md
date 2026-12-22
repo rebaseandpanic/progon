@@ -427,6 +427,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: what an interrupted upload left of a content the source store already holds is no longer counted as evictable a second time, so admission does not count on room that is not there. (progon-289)
 - Fixed: the first content the source store receives after its estimate was lost (an eviction on a full disk) is no longer counted as evictable twice. (progon-295)
 - Fixed: a `source_store` path that is not there yet and lies in the root, its grants' directories or the image store is refused (`overlap`) before anything is made there. (progon-290)
+- Fixed: a grant record whose `activation_deadline` is no text no longer fails every command that reads the source store's estimate; the pins of its operation are kept. (progon-291)
 
 ### 0.18.2 - 2026-12-21
 

@@ -753,9 +753,16 @@ def _ticks(ctx, pid):
 
 
 def _grant_over(ctx, grant):
+    """Whether the grant is terminal or waits past its activation deadline; a record whose fields are not what they
+    are written as says neither."""
     from . import grants  # grants will import this module
-    if grant.get("state") in store.TERMINAL_STATES:
+    state, deadline = grant.get("state"), grant.get("activation_deadline")
+    if not isinstance(state, str):
+        return False
+    if state in store.TERMINAL_STATES:
         return True
+    if not isinstance(deadline, str):
+        return False
     try:
         return grants.deadline_passed(ctx, grant) == "activation"
     except (KeyError, TypeError, ValueError):
