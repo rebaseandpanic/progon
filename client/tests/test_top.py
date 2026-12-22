@@ -482,6 +482,19 @@ class WeekCacheTest(unittest.TestCase):
         frame, asked = self.cycle([vm])
         self.assertEqual((asked, frame.week_sources["vm1"]["state"]), (["vm1"], "ok"))
 
+    def test_exact_cpu_seconds_are_checked_before_a_week_is_used(self):
+        for value, hours, expected in (("3600", 1.0, "ok"), ("1/" + "9" * 1022, 0.0, "ok"),
+                                       (3600, 1.0, "bad_reply"), ("1/0", 1.0, "bad_reply"),
+                                       ("1/" + "9" * 1023, 0.0, "bad_reply")):
+            with self.subTest(value_type=type(value).__name__, expected=expected):
+                self.setUp()
+                answer = week_reply(projects=[("demo", hours)])
+                answer["week"]["top"]["projects"][0]["cpu_seconds"] = value
+                frame, _ = self.cycle([Vm("vm1", week=answer)])
+                source = frame.week_sources["vm1"]
+                self.assertEqual(source["state"], expected)
+                self.assertEqual(source["reason"], "top.projects[0].cpu_seconds" if expected == "bad_reply" else None)
+
 
 class WhoseTest(unittest.TestCase):
     """WHOSE from the owner: the agent of its last `name=value` pair, an agent CLI's session cut to its first 8
