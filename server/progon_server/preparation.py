@@ -511,17 +511,18 @@ def admit_disk(root, grant, native, locked=False):
 
 
 def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
-    """When the daemon keeps its images on a filesystem of its own (its `DockerRootDir`), where a pull or a build
+    """When the daemon keeps its images on a filesystem of its own (imagestore.image_dir), where a pull or a build
     writes, the root's build cache there goes, least recently used first, until `required` bytes are free there or
     nothing more can go. Never a refusal: short of it there the step goes on as before, and the daemon's own error
     is the answer when it runs out."""
+    from progon_server import imagestore
     from progon_server.errors import ProgonError
     docker = native.store_docker()
     if docker is None:
         return
     try:
-        directory = (docker.daemon_info() or {}).get("DockerRootDir")
-        fs = buildcache.device({"DockerRootDir": directory})
+        info = docker.daemon_info()
+        directory, fs = imagestore.image_dir(info), buildcache.device(info)
         if fs is None or fs == os.stat(root).st_dev:
             return
     except (DockerError, ProgonError, OSError):  # a daemon that does not answer: the step decides, as before
@@ -1589,7 +1590,7 @@ def _record_cache(root, grant, native, tag, tap, started):
 
 
 def _docker_device(native):
-    """The filesystem of the daemon's `DockerRootDir` (`st_dev`), or None when the daemon does not say."""
+    """The filesystem the daemon keeps its images on (`st_dev`), or None when the daemon does not say."""
     from progon_server.errors import ProgonError
     try:
         docker = native.store_docker()

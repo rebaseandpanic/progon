@@ -9,7 +9,7 @@ The candidates, per filesystem (the bytes are freed where they lie):
              estimate is what that root alone reaches (imageoci.unique_sizes), its use the time of its manifest record
              (a stage that resolves the base or reads it touches that record, the record of the image a pinned index
              stands for too)
-  key        a key image `progon-image:<key>` with its record, on the filesystem of the daemon's `DockerRootDir`; its
+  key        a key image `progon-image:<key>` with its record, on the filesystem the daemon keeps its images on (imagestore.image_dir); its
              estimate is the daemon's unique size of the image (Size − SharedSize), its use the record's `used_at`
   context    a received image folder `contexts/<x>/`, on the filesystem of the image store; its estimate is what
              the directory holds, its use the time its syntactic graph `contexts/meta/<x>.json` was last used (a
@@ -151,7 +151,7 @@ def candidates(bound, docker, device, info=None):
     if records:
         daemon = info if info is not None else docker.daemon_info()
         try:
-            docker_fs = device(daemon.get("DockerRootDir"))
+            docker_fs = device(imagestore.image_dir(daemon))
         except (OSError, TypeError):
             records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
         unique = docker.unique_sizes() if records else {}

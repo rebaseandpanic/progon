@@ -179,7 +179,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   after it began (§3 `gc`, `build_cache`), so the flock below is soon free again.
 - An ordinary preparation step short of disk removes them, before the source store's and the image store's data, until
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
-  images on (its `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
+  images on (the root of the system's containerd, `root` of `/etc/containerd/config.toml` or `/var/lib/containerd`,
+  when the daemon's image store is containerd and its `Containerd.Address` that one's socket; else its
+  `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
   writes, before the watch stops it (`image_disk_full`). An ordinary step on a VM whose daemon keeps
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
@@ -1111,7 +1113,7 @@ ordinary preparation steps (pull of a plain `image`, build, commit, load) keep t
 (5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
 
 Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
-plus the file about to be written), materializing an external image (the daemon's `DockerRootDir` and the image
+plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
 importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
@@ -1209,8 +1211,8 @@ this: the store's blocks and inodes are space in use to it, and its `gc` leaves 
 
 Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: exported
 neighbour images (roots `key:` of `oci/`, image store's filesystem), saved external images (roots `ext:` of `oci/`,
-image store's filesystem), key images `progon-image:<key>` with their records (the filesystem of the daemon's
-`DockerRootDir`), and the content of received folders `contexts/<x>/` (image store's filesystem; its syntactic graph
+image store's filesystem), key images `progon-image:<key>` with their records (the filesystem the daemon
+keeps its images on, §2 "Build cache"), and the content of received folders `contexts/<x>/` (image store's filesystem; its syntactic graph
 in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any other image of the daemon is never
 touched. Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's

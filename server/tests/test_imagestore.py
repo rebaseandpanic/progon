@@ -3,10 +3,12 @@
 import contextlib
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
-from progon_server import config, imagestore
+from progon_server import buildcache, config, imagestore
 from tests.support import SERVER_TOML, Site, failing_open
 
 KEY = "1" * 64
@@ -317,6 +319,48 @@ class AtomicWriteTest(StoreCase):
         path = store.record_path(KEY)
         path.with_name(path.name + ".tmp-0123456789ab").write_text('{"key": "' + KEY + '", "image_id": "sha')
         self.assertEqual(store.read_record(KEY), record())
+
+
+class ImageDirTest(unittest.TestCase):
+    """Where the daemon keeps its images: the system containerd's root when they lie in that one, which may be another
+    mount than Docker's own directory."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.containerd, self.config = self.root / "containerd", self.root / "config.toml"
+        self.containerd.mkdir()
+        for name, value in (("CONTAINERD_ROOT", str(self.containerd)), ("CONTAINERD_CONFIG", str(self.config))):
+            patched = mock.patch.object(imagestore, name, value, create=True)
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def info(self, driver="io.containerd.snapshotter.v1", address="/run/containerd/containerd.sock"):
+        return {"DockerRootDir": "/data/docker", "DriverStatus": [["driver-type", driver]],
+                "Containerd": {"Address": address}}
+
+    def test_images_in_the_systems_containerd_lie_in_its_root(self):
+        self.assertEqual(imagestore.image_dir(self.info()), str(self.containerd))
+        self.assertEqual(buildcache.device(self.info()), os.stat(self.containerd).st_dev)
+
+    def test_a_root_its_configuration_names_wins_over_the_default(self):
+        other = self.root / "elsewhere"
+        other.mkdir()
+        self.config.write_text('version = 3\nroot = "%s"\n[grpc]\n' % other)
+        self.assertEqual(imagestore.image_dir(self.info()), str(other))
+        self.config.write_text("root = [broken")
+        self.assertEqual(imagestore.image_dir(self.info()), str(self.containerd))
+
+    def test_other_daemons_keep_them_in_their_own_directory(self):
+        for name, info in (("the classic store", self.info(driver="overlay2")),
+                           ("a containerd of dockerd's own", self.info(address="/run/docker/containerd/containerd.sock")),
+                           ("a daemon that does not say", {"DockerRootDir": "/data/docker"})):
+            with self.subTest(name):
+                self.assertEqual(imagestore.image_dir(info), "/data/docker")
+        self.containerd.rmdir()
+        self.assertEqual(imagestore.image_dir(self.info()), "/data/docker")
+        self.assertIsNone(imagestore.image_dir({}))
 
 
 if __name__ == "__main__":

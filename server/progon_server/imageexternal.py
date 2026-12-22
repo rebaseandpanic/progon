@@ -256,8 +256,8 @@ class Daemon:
 
     def root_dir(self):
         info = self.client.json("GET", "/info")
-        path = info.get("DockerRootDir") if isinstance(info, dict) else None
-        if not isinstance(path, str) or not path:
+        path = imagestore.image_dir(info)  # what a pull fills: containerd's root may be mounted apart
+        if path is None:
             raise ProgonError("docker_error", "the daemon names no DockerRootDir", {"command": "info"})
         return path
 

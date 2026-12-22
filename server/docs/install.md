@@ -55,7 +55,10 @@ filesystem of the root; a separate Docker data filesystem is not measured by the
   budget that is 9 GiB free at the first run of an uncached image.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,
-the image store's and Docker's data root (`DockerRootDir`), separate or not: each must keep
+the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
+with the containerd image store and the system's containerd (the packages' default) containerd's root:
+`root` of `/etc/containerd/config.toml`, else `/var/lib/containerd`, which a mount of `/var/lib/docker`
+alone does not cover (a containerd at another address counts as `DockerRootDir`). Each must keep
 its line free, `reserve.disk_mib` plus the unused reserves and claims of the other live
 grants on it (protocol.md §4 "Disk reserves"), evicting there first; else
 `image_insufficient_disk`, or `image_disk_full` when a running step falls below it.

@@ -47,6 +47,7 @@ import re
 import secrets
 import stat
 import time
+import tomllib
 from pathlib import Path
 
 from . import dockerfile, store
@@ -140,6 +141,33 @@ def containerd_image_store(info):
     driver_status = info.get("DriverStatus") if isinstance(info, dict) else None
     return any(isinstance(pair, list) and pair == ["driver-type", CONTAINERD_DRIVER_TYPE]
                for pair in driver_status or ())
+
+
+# The system's containerd, which dockerd uses when it runs (else it starts its own under its DockerRootDir): its socket,
+# and where its configuration may name its `root`, else the default.
+CONTAINERD_ADDRESSES = ("/run/containerd/containerd.sock", "/var/run/containerd/containerd.sock")
+CONTAINERD_CONFIG = "/etc/containerd/config.toml"
+CONTAINERD_ROOT = "/var/lib/containerd"
+
+
+def image_dir(info):
+    """The directory the daemon of `GET /info` (`info`) keeps its images in, for the filesystem it lies on; None when
+    it cannot be told. The root of the system's containerd when the daemon keeps images in that one, which may be
+    mounted apart from Docker's own directory; else its `DockerRootDir` (also for a containerd at another address,
+    whose root nothing here names)."""
+    docker_root = info.get("DockerRootDir") if isinstance(info, dict) else None
+    if not isinstance(docker_root, str) or not docker_root:
+        return None
+    containerd = info.get("Containerd")
+    if not containerd_image_store(info) or not isinstance(containerd, dict) \
+            or containerd.get("Address") not in CONTAINERD_ADDRESSES:
+        return docker_root
+    root = None
+    with contextlib.suppress(OSError, ValueError):
+        with open(CONTAINERD_CONFIG, "rb") as handle:
+            root = tomllib.load(handle).get("root")
+    root = root if isinstance(root, str) and root else CONTAINERD_ROOT
+    return root if os.path.isdir(root) else docker_root
 
 
 def bind(config, docker, info=None):

@@ -39,7 +39,7 @@ import json
 import os
 import re
 
-from . import store
+from . import imagestore, store
 
 FORMAT = 1
 FILE = "build-cache.json"
@@ -342,10 +342,10 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
 
 
 def device(docker_info):
-    """The filesystem (`st_dev`) the daemon keeps its images on, as the image store counts it (its `DockerRootDir`);
-    None when it cannot be told."""
-    directory = (docker_info or {}).get("DockerRootDir")
-    if not isinstance(directory, str):
+    """The filesystem (`st_dev`) the daemon keeps its images on, as the image store counts it
+    (imagestore.image_dir); None when it cannot be told."""
+    directory = imagestore.image_dir(docker_info)
+    if directory is None:
         return None
     try:
         return os.stat(directory).st_dev

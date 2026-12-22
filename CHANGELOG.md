@@ -435,6 +435,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: the release of a grant that ran a quiet `docker build` (`-q`) no longer lists the daemon's untagged images, which took from seconds to its timeout on a VM with thousands of images: its steps are known by their ids, as any other build's. The image of a `docker commit` that failed after the daemon made it is known by its id too. (progon-401)
 - Fixed: a pull, build, commit or load that the Docker daemon fails with "no space left on device" is noted in `status` as `disk_refusal` (`image_pull_failed`, `image_build_failed`, `image_commit_failed` or `image_load_failed`, without a filesystem or numbers) and as a warning line in the host's log, as progon's own refusals for disk are; so is, at most once an hour, an `acquire` refused for disk alone while the root has no live grant (`acquire_disk_short`): no run's end will free that disk. (progon-373)
 - Fixed: an `acquire` short of inodes on the root's filesystem gets the root's build cache there back before it is refused, as one short of disk does. (progon-376)
+- Fixed: with Docker's containerd image store and the system's containerd on a mount of its own, the disk checks of image steps and the reclaim of the build cache look at the filesystem the images are on (`root` of `/etc/containerd/config.toml`, else `/var/lib/containerd`), no longer at `DockerRootDir`'s. (progon-377)
 
 ### 0.18.3 - 2026-12-22
 
