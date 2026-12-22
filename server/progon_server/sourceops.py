@@ -210,6 +210,7 @@ def source_ask(ctx, gid, token, stream, publish=False):
     `source-put` answers it; else `need` names what is still lacking. Any other answer reads nothing of them."""
     grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
+    _refresh(ctx, gid)
     manifest, rest = _read_manifest(stream, publish)
     answer = _source_ask(ctx, gid, manifest)
     if not publish or answer.get("action") not in ("none", "need"):
@@ -221,6 +222,19 @@ def source_ask(ctx, gid, token, stream, publish=False):
     if put.get("action") == "need":
         return put
     return {**put, "op": answer["op"], "action": "published"}
+
+
+def _refresh(ctx, gid, asked=False):
+    """The activation refreshed on record before the command waits for its input, as `upload` does: a transfer that
+    began in time is not expired under it. What the command may do is looked at again once the input is there. With
+    `asked` (`source-put`) only while an operation of the grant waits for its contents: a put of one that is over
+    refreshes nothing."""
+    from . import runs  # runs imports this module
+    with grants.locked_grant(ctx, gid) as grant:
+        grants.require_state(grant, "offered")
+        runs._require_open(ctx, grant)
+        if not asked or (grant.get("source_op") or {}).get("state") == ASKED:
+            grants.refresh_activation(ctx, grant)
 
 
 def _source_ask(ctx, gid, manifest):
@@ -333,6 +347,7 @@ def _staging(ctx, gid, op):
 def source_put(ctx, gid, token, stream):
     grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
+    _refresh(ctx, gid, asked=True)
     return _put(ctx, gid, _op_line(stream), stream)
 
 

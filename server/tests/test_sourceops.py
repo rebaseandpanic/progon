@@ -1211,6 +1211,37 @@ class PublishTest(SourceOpsCase):
 
 class ActivationTest(SourceOpsCase):
 
+    def test_an_input_that_began_in_time_is_taken_past_the_old_deadline(self):
+        seconds = config.load(self.site.root).activation_seconds
+        entries = [("a.txt", "file", b"a\n")]
+        body = manifest(entries)
+        for command in ("source-ask", "source-put"):
+            with self.subTest(command):
+                self.setUp()
+                chunks = [body[:5], body[5:]]
+                if command == "source-put":
+                    line = self.asked(entries)["op"].encode() + b"\n"
+                    chunks = [line[:5], line[5:] + contents_tar([b"a\n"])]
+                self.site.clock.advance(seconds - 10)
+                stream = ControlledStream(chunks, pause_after=0)
+                call = self.site.call_in_thread(command, *self.site.cred(self.grant), stdin=stream)
+                self.assertTrue(stream.paused.wait(30))
+                self.site.clock.advance(20)  # past the deadline the command began before
+                self.site.ok(self.site.call("gc"))
+                stream.resume()
+                self.site.ok(call.result())
+                self.assertEqual(self.record()["activation_deadline"], store.iso(self.site.clock() + seconds))
+
+    def test_an_input_that_outlasts_the_grant_is_refused_once_it_is_read(self):
+        body = manifest([("a.txt", "file", b"a\n")])
+        stream = ControlledStream([body[:5], body[5:]], pause_after=0)
+        call = self.site.call_in_thread("source-ask", *self.site.cred(self.grant), stdin=stream)
+        self.assertTrue(stream.paused.wait(30))
+        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+        stream.resume()
+        code, document, _ = call.result()
+        self.assertEqual((code, document["error"]["code"]), (4, "grant_released"), document)
+
     def test_every_answer_carries_the_activation_and_both_commands_refresh_it(self):  # row 44
         seconds = config.load(self.site.root).activation_seconds
         self.assertEqual(self.grant["activation_seconds"], seconds)
