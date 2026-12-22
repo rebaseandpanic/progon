@@ -16,6 +16,7 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 from . import config, server, stats
 from .errors import UsageError
@@ -28,7 +29,6 @@ WEEK_FRESH_SECONDS = 300
 DISK_REFUSAL_SHOWN_SECONDS = 86400  # the text names a VM's last refusal for disk while it is younger than a day
 WEEK_DAYS = 8
 TOP_PROJECTS = 5
-CPU_HOUR_SCALE = 1_000_000  # protocol §3: stats --week reports six decimal places
 # A running grant past this many seconds since its start is a long one.
 LONG_SECONDS = 3600
 # `!` of a running grant: at least WARN_NUMERATOR / WARN_DENOMINATOR of its timeout gone since its start.
@@ -245,6 +245,7 @@ DAY_CHECKS = (("day", _text), ("since", lambda v: moment(v) is not None), ("unti
               ("cpu_hours", _optional(lambda v: _number(v) and v >= 0)), ("wait", _distribution),
               ("coverage", _coverage))
 PROJECT_CHECKS = (("project", _text), ("cpu_hours", lambda v: _number(v) and v >= 0))
+CPU_SECONDS = re.compile(r"[1-9][0-9]*(?:/[1-9][0-9]*)?")
 
 
 def week_fault(week, dates):
@@ -274,6 +275,10 @@ def week_fault(week, dates):
         key = _fault(project, PROJECT_CHECKS)
         if key is not None:
             return "top.projects[%d].%s" % (index, key)
+        if "cpu_seconds" in project:
+            seconds = project["cpu_seconds"]
+            if not isinstance(seconds, str) or len(seconds) > 1024 or not CPU_SECONDS.fullmatch(seconds):
+                return "top.projects[%d].cpu_seconds" % index
     return None
 
 
@@ -550,11 +555,10 @@ def week_view(shown, today, of):
     totals = {}
     for _, data in shown:
         for project in data.week["top"]["projects"]:
-            whole, fraction = divmod(project["cpu_hours"], 1)
-            units = int(whole) * CPU_HOUR_SCALE + round(fraction * CPU_HOUR_SCALE)
-            name = project["project"]
-            totals[name] = totals.get(name, 0) + units
-    leaders = sorted((name for name, hours in totals.items() if hours > 0), key=lambda name: (-totals[name], name))
+            seconds = project.get("cpu_seconds")
+            contribution = Fraction(seconds) if seconds is not None else Fraction(str(project["cpu_hours"])) * 3600
+            totals[project["project"]] = totals.get(project["project"], 0) + contribution
+    leaders = sorted((name for name, seconds in totals.items() if seconds > 0), key=lambda name: (-totals[name], name))
     leaders = leaders[:TOP_PROJECTS]
     contributions = []
     for label, data in shown:
@@ -562,7 +566,7 @@ def week_view(shown, today, of):
         contributions.append({"vm": label, "since": data.week["top"]["since"], "until": data.week["top"]["until"],
                               "projects": [{"project": name, "cpu_hours": own[name]} for name in leaders
                                            if name in own]})
-    top = {"projects": [{"project": name, "cpu_hours": totals[name] / CPU_HOUR_SCALE} for name in leaders],
+    top = {"projects": [{"project": name, "cpu_hours": float(round(totals[name] / 3600, 6))} for name in leaders],
            "incomplete": any(data.week["top"]["coverage"]["state"] != "full" for _, data in shown),
            "vms": contributions}
     return week, top

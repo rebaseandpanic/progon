@@ -777,6 +777,16 @@ class WeekViewTest(unittest.TestCase):
 class TopViewTest(unittest.TestCase):
     """Row 48: TOP 7 DAYS sums every VM's full list before it takes five."""
 
+    def test_exact_contributions_preserve_ties_and_tiny_projects(self):
+        first = week_reply(projects=[("zeta", 1.000556), ("alpha", 2.001111), ("tiny", 0.0)])
+        second = week_reply(projects=[("zeta", 1.000556)])
+        for reply, seconds in ((first, ["3602", "7204", "1/1000"]), (second, ["3602"])):
+            for entry, contribution in zip(reply["week"]["top"]["projects"], seconds):
+                entry["cpu_seconds"] = contribution
+        _, ranking = top.week_view(shown(first, second), TODAY, 2)
+        self.assertEqual([(p["project"], p["cpu_hours"]) for p in ranking["projects"]],
+                         [("alpha", 2.001111), ("zeta", 2.001111), ("tiny", 0.0)])
+
     def test_the_leader_of_the_pool_below_the_hundredth_place_of_every_vm_is_first(self):
         weeks = []
         for index in (1, 2, 3):

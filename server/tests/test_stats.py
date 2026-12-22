@@ -931,6 +931,19 @@ class WeekCpuHoursTest(unittest.TestCase):
     """The CPU·h of a day and of the 7 × 24 h window: every owner's grants, with or without an outcome, over their
     holding cut by the window; a live grant to the server's now (US-5, the example of the spec)."""
 
+    def test_top_reports_unrounded_cpu_seconds_even_when_hours_round_to_zero(self):
+        site = StatsSite(self)
+        site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        site.write_month("2027-01", [
+            grant_line(GID % 1, project="long", cpu=1, acquired_at="2027-01-12T00:00:00Z",
+                       ended_at="2027-01-12T01:00:02Z"),
+            grant_line(GID % 2, project="tiny", cpu=0.001, acquired_at="2027-01-12T01:00:02Z",
+                       ended_at="2027-01-12T01:00:03Z"),
+        ])
+        rows = week(site, "2027-01-08")["top"]["projects"]
+        self.assertEqual([(row["project"], row.get("cpu_seconds"), row["cpu_hours"]) for row in rows],
+                         [("long", "3602", 1.000556), ("tiny", "1/1000", 0.0)])
+
     def test_the_days_and_the_top_window_of_the_example(self):
         zone = os.environ.get("TZ")  # the days are UTC days whatever the process's zone
         self.addCleanup(time.tzset)
@@ -968,7 +981,8 @@ class WeekCpuHoursTest(unittest.TestCase):
             ("2026-12-15", "2026-12-15T00:00:00Z", "2026-12-15T12:07:00Z", 8.0, FULL_COVERAGE)])
         self.assertEqual(document["top"], {
             "since": "2026-12-08T12:07:00Z", "until": "2026-12-15T12:07:00Z",
-            "projects": [{"project": "demo", "cpu_hours": 10.0}, {"project": "other", "cpu_hours": 6.0}],
+            "projects": [{"project": "demo", "cpu_hours": 10.0, "cpu_seconds": "36000"},
+                         {"project": "other", "cpu_hours": 6.0, "cpu_seconds": "21600"}],
             "coverage": FULL_COVERAGE})
 
     def test_the_top_window_ranks_by_cpu_hours_then_name_and_leaves_out_what_held_nothing_in_it(self):
@@ -986,8 +1000,10 @@ class WeekCpuHoursTest(unittest.TestCase):
             grant_line(GID % 5, project="tiny", cpu=1, acquired_at="2027-01-12T06:00:00Z",
                        ended_at="2027-01-12T06:00:01Z"),  # one second: 1/3600 CPU·h, to 6 decimals
         ])
-        ranked = [{"project": "omega", "cpu_hours": 2.0}, {"project": "alpha", "cpu_hours": 1.0},
-                  {"project": "zeta", "cpu_hours": 1.0}, {"project": "tiny", "cpu_hours": 0.000278}]
+        ranked = [{"project": "omega", "cpu_hours": 2.0, "cpu_seconds": "7200"},
+                  {"project": "alpha", "cpu_hours": 1.0, "cpu_seconds": "3600"},
+                  {"project": "zeta", "cpu_hours": 1.0, "cpu_seconds": "3600"},
+                  {"project": "tiny", "cpu_hours": 0.000278, "cpu_seconds": "1"}]
         document = week(site, "2027-01-05")
         self.assertEqual(document["top"]["projects"], ranked)
         self.assertEqual(day_of(document, "2027-01-06")["cpu_hours"], 1.0)
@@ -1188,8 +1204,8 @@ class WeekSizeTest(unittest.TestCase):
         code, document, raw = site.call("stats", "--week", "2027-01-08")
         self.assertEqual(code, 0, document)
         result = document["week"]
-        expected = [{"project": "p%03d" % index, "cpu_hours": 10.0} for index in range(91)] \
-            + [{"project": "p%03d" % index, "cpu_hours": 9.0} for index in range(91, 101)]
+        expected = [{"project": "p%03d" % index, "cpu_hours": 10.0, "cpu_seconds": "36000"} for index in range(91)] \
+            + [{"project": "p%03d" % index, "cpu_hours": 9.0, "cpu_seconds": "32400"} for index in range(91, 101)]
         self.assertEqual(result["top"]["projects"], expected)
         self.assertEqual(len(result["days"]), 8)
         self.assertEqual(day_of(result, "2027-01-12")["cpu_hours"], 1000.0)

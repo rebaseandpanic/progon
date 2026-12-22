@@ -354,7 +354,8 @@ quota a client announced, however many VMs hold it, hidden once the pair has a g
 the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait, its header
 saying `(N of M VMs, oldest data <age> old; <vm> <why>, ...)` when not every VM is counted or the data are 5 minutes
 old or more; TOP 7 DAYS,
-the five projects with the most CPU·h, ties at six decimal places sorted by project name. Colours: green below 70 %,
+the five projects with the most CPU·h, ties by name. The pool ranks projects before rounding, using exact
+CPU-seconds from servers that provide them and reported CPU·h from older servers. Colours: green below 70 %,
 yellow below 90 %, else red; `!`, `OVERLOAD` and
 `overdue` red; a run longer than an hour yellow. Every mark is also in the text: `~` an incomplete day or window, `?`
 an unknown day, `unknown` a block no VM gave, `incomplete: <vm>, ...` the VMs a block may lack. A VM without an

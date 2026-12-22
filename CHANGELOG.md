@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon top` ranks the week’s projects before rounding their pooled CPU-hours, breaking exact ties by name when servers provide exact contributions. (progon-324)
+
 ### 0.32.1 - 2026-12-22
 
 - Fixed: a VM short only of disk, whose server says that room is an estimate (its build cache may free more), is asked after the VMs that have room, instead of being passed over until its `gc` ages the cache out. (progon-371)
@@ -433,6 +437,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Added: `stats --week` reports each ranked project's exact CPU-seconds alongside its rounded CPU-hours. (progon-324)
 - Fixed: status marks grants overdue using the whole second it reports as its observation time. (progon-328)
 - Fixed: the detached cleanup requested by status sees deadlines reached during host sampling, even when the image snapshot also needs refreshing. (progon-327)
 - Fixed: wait announcements accept leading zeros in whole numbers and reject nonprintable run kinds. Waits and acquire requests share the same memory and disk budget bounds. (progon-326)

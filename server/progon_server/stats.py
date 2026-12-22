@@ -18,6 +18,8 @@ import datetime
 import math
 import re
 
+from fractions import Fraction
+
 from . import admission, grants as grants_module, history, preparation, store
 from .errors import ProgonError
 
@@ -602,6 +604,19 @@ def _cpu_hours(grants, since, until):
     return round(sum(usage(grant, since, until)[0] for grant in grants), 6)
 
 
+def _top_projects(grants, since, until):
+    seconds = {}
+    for grant in grants:
+        project, cpu = grant.get("project"), _amount(grant, "cpu")
+        held = holding(grant, since, until)
+        if isinstance(project, str) and held is not None and cpu > 0 and math.isfinite(cpu):
+            duration = Fraction(str(held[1])) - Fraction(str(held[0]))
+            seconds[project] = seconds.get(project, 0) + Fraction(str(cpu)) * duration
+    names = sorted(seconds, key=lambda project: (-seconds[project], project))
+    return [{"project": project, "cpu_seconds": str(seconds[project]),
+             "cpu_hours": float(round(seconds[project] / 3600, 6))} for project in names]
+
+
 def week(ctx, first_day):
     """The week of this VM (protocol §3 `stats --week`): the 8 UTC days from `first_day` and the last 7 × 24 h before
     `now`, of every owner's grants, from one pass over the sources; no grant is listed. Everything is counted on one
@@ -625,16 +640,10 @@ def week(ctx, first_day):
                      "cpu_hours": _cpu_hours(grants, start, until) if known else None,
                      "wait": _measures(ended)[0] if known else None, "coverage": covered})
     top_since = now - TOP_SECONDS
-    by_project = {}
-    for grant in grants:
-        if isinstance(grant.get("project"), str):
-            by_project[grant["project"]] = by_project.get(grant["project"], 0.0) + usage(grant, top_since, now)[0]
-    ranked = sorted(((project, round(value, 6)) for project, value in by_project.items()),
-                    key=lambda item: (-item[1], item[0]))
     capacity = admission.static_capacity(collected["sample"], ctx.config.reserve)
     return {"now": store.iso(now), "capacity_cpu": capacity["cpu"], "days": days,
             "top": {"since": store.iso(top_since), "until": store.iso(now),
-                    "projects": [{"project": project, "cpu_hours": value} for project, value in ranked if value > 0],
+                    "projects": _top_projects(grants, top_since, now),
                     "coverage": window_coverage(collected, top_since, now, read_months)}}
 
 

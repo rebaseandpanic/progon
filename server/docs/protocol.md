@@ -871,9 +871,12 @@ of the pass starts at the earlier of `D` and `now` − 7 × 24 h), without any l
   rounded to 6 decimals; `wait` the distribution (as `wait` above) of the seconds waited for quota of the client
   outcomes of the grants that ended in the window; both null when the day's `coverage` is `none`; a day fully covered
   without a grant is `cpu_hours: 0` with an empty `wait`;
-- `top{since, until, projects[{project, cpu_hours}], coverage}`: the window `[now − 7 × 24 h, now)`, which is not the
-  8 days; `projects` every project of the root with CPU·h above 0 in it (as `cpu_hours` of a day), the most first,
-  ties by name, never cut;
+- `top{since, until, projects[{project, cpu_hours, cpu_seconds}], coverage}`: the window `[now − 7 × 24 h, now)`,
+  separate from the 8 days. It lists every project with positive usage, ranked by exact CPU-seconds, ties by name.
+  `cpu_seconds` is the unrounded contribution, a positive decimal integer or a fraction of positive decimal
+  integers separated by `/` (a string, e.g. `"3602"` or `"1/1000"`). Clients sum it across VMs before rounding
+  to CPU-hours. `cpu_hours` is rounded to 6 decimals and is the fallback contribution for an older server without
+  `cpu_seconds`;
 - `coverage{state, reasons}` of a window: `state` `full` (no reason), `partial` or `none`; `reasons` of
   `before_data` (the window starts before the sources' `data_since`; `none` when it ends at or before it),
   `history_month_missing`, `history_month_unreadable` (a month of the window in `incomplete`), `skipped_lines` (the
