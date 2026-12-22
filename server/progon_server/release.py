@@ -888,6 +888,8 @@ def _gc_build_cache(ctx, now, left=()):
             for gid in left:
                 if ctx.monotonic() < until:
                     _take_left(ctx, gid)
+            if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
+                return {"removed": 0, "kept": 0}
             with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
                 if not free_of_builds:
                     return {"skipped": "builds_running"}
