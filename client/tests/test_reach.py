@@ -194,12 +194,22 @@ class BlockingTransport(FakeTransport):
         self.blocked = blocked
         self.release = threading.Event()
         self.timeouts = {}
+        self.called = threading.Condition()
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
-        self.timeouts[(host, argv[2])] = timeout
+        with self.called:
+            self.timeouts[(host, argv[2])] = timeout
+            self.called.notify_all()
         if host in self.blocked:
-            self.release.wait(10)
+            self.release.wait(HANG_GUARD_SECONDS)
         return super().run(host, argv, stdin, stdout, timeout, interrupt)
+
+    def timeout_of(self, host, call):
+        """The timeout `host` was asked `call` with, once it was: a probe asks in its own thread, which may not have
+        started when `acquire` returns. The wait is a hang guard, never what the test asserts."""
+        with self.called:
+            self.called.wait_for(lambda: (host, call) in self.timeouts, timeout=HANG_GUARD_SECONDS)
+            return self.timeouts.get((host, call))
 
 
 class RecordingMemory(HostMemory):
@@ -315,8 +325,8 @@ class ChoiceTest(MemoryCase):
         try:
             chosen, _ = acquire(self.servers(transport), REQUEST)
             self.assertEqual(chosen.label, "vm1")
-            self.assertEqual(transport.timeouts[("h2", "status")], server.PROBE_SECONDS)
-            self.assertEqual(transport.timeouts[("h1", "status")], server.TIMEOUTS["status"])
+            self.assertEqual(transport.timeout_of("h2", "status"), server.PROBE_SECONDS)
+            self.assertEqual(transport.timeout_of("h1", "status"), server.TIMEOUTS["status"])
             self.assertIsNotNone(self.memory().state("h2"))  # its probe is still going on
         finally:
             transport.release.set()
