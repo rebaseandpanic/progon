@@ -233,7 +233,8 @@ def _source_ask(ctx, gid, manifest):
         current = grant.get("source_op") or {}
         uploaded = grant.get("uploaded") or {}
         if manifest is not None and current.get("manifest_sha") == manifest.sha \
-                and current.get("state") == PUBLISHED and uploaded.get("via") == VIA_STORE:
+                and current.get("state") == PUBLISHED and uploaded.get("via") == VIA_STORE \
+                and _repo_is(grant, current.get("staging_ino")):
             return _answer(ctx, grant, op=current["id"], action="published", files=uploaded["files"],
                            bytes=uploaded["bytes"], sent_files=uploaded.get("sent_files", 0),
                            sent_bytes=uploaded.get("sent_bytes", 0))
@@ -244,6 +245,14 @@ def _source_ask(ctx, gid, manifest):
             return _answer(ctx, grant, action="archive", reason="manifest")
         files, size = check(manifest.entries, runs.upload_limit(ctx, grant))
         return _ask(ctx, grant, manifest, sizes, files, size)
+
+
+def _repo_is(grant, inode):
+    """Whether the grant's repo/ is the tree of that inode, the one its operation of the source store published."""
+    try:
+        return inode is not None and os.lstat(Path(grant["workdir"]) / "repo").st_ino == inode
+    except OSError:
+        return False
 
 
 def _ask(ctx, grant, manifest, sizes, files, size):
@@ -740,11 +749,7 @@ def recover(ctx, grant):
     current = grant.get("source_op")
     if not isinstance(current, dict) or current.get("state") != PUBLISHING:
         return
-    try:
-        inode = os.lstat(Path(grant["workdir"]) / "repo").st_ino
-    except OSError:
-        inode = None
-    if inode is not None and inode == current.get("staging_ino"):
+    if _repo_is(grant, current.get("staging_ino")):
         current["state"] = PUBLISHED
         grant["uploaded"] = {"files": current["files"], "bytes": current["bytes"], "at": store.iso(ctx.now()),
                              "via": VIA_STORE, "sent_files": current.get("sent_files", 0),

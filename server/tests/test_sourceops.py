@@ -1376,6 +1376,19 @@ class ReplacementTest(SourceOpsCase):
         record = self.record()
         self.assertNotEqual((record.get("source_op") or {}).get("state"), "published")
 
+    def test_a_repeat_ask_is_published_only_while_repo_is_the_published_tree(self):
+        for label in ("another tree", "no tree"):
+            with self.subTest(label):
+                self.setUp()
+                os.rename(self.repo(), self.repo().with_name("repo.aside"))
+                if label == "another tree":  # as an older server left it: the record names A over another repo/
+                    self.repo().mkdir()
+                    (self.repo() / "b.txt").write_bytes(b"tree B\n")
+                self.assertEqual(self.asked(self.A)["action"], "none")
+                self.send(self.A)
+                self.assertEqual(published_tree(self.repo()), published(self.A))
+                self.assertEqual(self.asked(self.A)["action"], "published")
+
     def lose_both_trees(self):
         """An upload of B lost between its renames, and the previous tree A gone: no sources are on the disk."""
         with self.lost_on_second_rename(), self.assertRaises(_Lost):

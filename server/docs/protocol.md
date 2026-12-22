@@ -617,7 +617,8 @@ disk budget) and refused with the same codes.
 
 `source-ask` answers:
 
-- `published` when the grant's last operation had the same manifest and published it as `repo/`: nothing to send,
+- `published` when the grant's last operation had the same manifest and published it as `repo/`, and `repo/` is
+  that tree still (its inode; a record that names another tree is asked for again as below): nothing to send,
   `files, bytes` of the tree and `sent_files, sent_bytes` of that operation.
 - Otherwise the grant's previous operation is ended (below) and a new one begins, `op` (16 hex): `need` lists the
   contents the store lacks (each once, sha256) with `need_bytes`, their sum; `none` when it holds them all. The

@@ -411,6 +411,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: `start` no longer runs on an empty `repo/` when a replacement of the sources was cut short and the previous tree is gone too: it is refused with `upload_required` (exit 4) until the sources are sent again. (progon-386)
+- Fixed: a repeat `source-ask` answers `published` only while `repo/` is the tree its operation published; a grant whose `repo/` is another tree or gone (left so by an older server, or removed by hand) is asked for its sources again. (progon-387)
 
 ### 0.18.2 - 2026-12-21
 
