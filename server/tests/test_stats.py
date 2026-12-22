@@ -1129,6 +1129,14 @@ class WeekCoverageTest(unittest.TestCase):
         self.assertEqual(day_of(document, "2027-01-01")["coverage"],
                          {"state": "partial", "reasons": ["history_month_missing"]})
 
+    def test_missing_history_is_unknown_when_the_window_ends_at_record_retention(self):
+        site = StatsSite(self)
+        site.meta("2026-12-01T00:00:00Z", ["2026-12", "2027-01"])
+        site.write_month("2027-01", [])
+        site.clock.now = at("2027-01-08T00:00:00Z")
+        entry = day_of(week(site, "2026-12-31"), "2026-12-31")
+        self.assertEqual((entry["coverage"]["state"], entry["cpu_hours"], entry["wait"]), ("none", None, None))
+
     def test_missing_history_leaves_a_day_unknown_without_retained_records(self):
         site = StatsSite(self)
         site.meta("2027-01-01T00:00:00Z", ["2027-01"])
