@@ -755,6 +755,9 @@ deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor s
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
 for a lock or a folder (it asks every second). An executor that died is started again by the next call (`--begin`,
 `--poll`), from its pid and the pid's start ticks; after 3 starts the stage fails with `docker_error`.
+Source store eviction also checks for cancellation while scanning pins and contents and while recounting a missing
+estimate. A filesystem call or sort already in progress finishes first. An interrupted recount leaves the
+estimate for the next reader.
 
 The executor's order: the folders' graphs; the builder's id (`buildkit_image` as the daemon has it, pulled only when
 absent, and its derived image, §6); the keys of the chain (§5; an external base whose ONBUILD triggers are unknown is

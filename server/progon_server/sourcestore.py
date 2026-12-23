@@ -796,15 +796,16 @@ def _grant_over(ctx, grant):
         return False
 
 
-def _drop_dead_pins(ctx, path):
+def _drop_dead_pins(ctx, path, checkpoint=imagestore.never):
     """Under the lock: remove the pins of every dead operation, and those no record names."""
     for name in _names(path / "pins"):
+        checkpoint()
         if NAME_PATTERN.fullmatch(name) is None:
             continue
         found = _read_op(path, name)
         if found is False or (found is not None and not _dead(ctx, found)):
             continue
-        _unpin(ctx, path, name)
+        _unpin(ctx, path, name, checkpoint)
 
 
 # ---- receiving -----------------------------------------------------------------------------------------------------
@@ -946,7 +947,7 @@ def unpin(ctx, name):
         _unpin(ctx, path, name)
 
 
-def _unpin(ctx, path, name):
+def _unpin(ctx, path, name, checkpoint=imagestore.never):
     _require_name(name)
     directory = path / "pins" / name
     if not os.path.lexists(directory):
@@ -956,6 +957,7 @@ def _unpin(ctx, path, name):
     value = _forget_estimate(ctx, path)
     freed_bytes = freed_inodes = 0
     for sha in _names(directory):
+        checkpoint()
         try:
             os.unlink(directory / sha)
         except FileNotFoundError:
@@ -1017,7 +1019,7 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=
     """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
     (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
     added to `evicted.json`. `stop()` is asked while the lock is waited for, where a reason ends the wait with
-    imagestore.Stopped, and before each content, where it ends the eviction. An eviction for a reservation
+    imagestore.Stopped, during scans, and before each removal. An eviction for a reservation
     uses only the store whose path and stat were checked by the reservation (`expected`). `account()` brackets
     the eviction while the store's lock is held, so measurements of its effect exclude concurrent evictions."""
     found = check(ctx.config, ctx.root)
@@ -1034,11 +1036,28 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=
         if stop():
             return Evicted(0, 0)
         stack.enter_context(account())
-        _recover_busy(ctx, path)
-        _drop_dead_pins(ctx, path)
-        candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
+        next_poll = ctx.monotonic() + LOCK_INTERVAL
+
+        def check_cancelled():
+            reason = stop()
+            if reason:
+                raise imagestore.Stopped(reason)
+
+        def checkpoint():
+            nonlocal next_poll
+            now = ctx.monotonic()
+            if now >= next_poll:
+                next_poll = now + LOCK_INTERVAL
+                check_cancelled()
+
+        scan = imagestore.never if stop is imagestore.never else checkpoint
+        _recover_busy(ctx, path, scan)
+        _drop_dead_pins(ctx, path, scan)
+        candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path, scan) if info.st_nlink == 1)
+        scan()
         chosen, freed_bytes = [], 0
         for _, sha, info in candidates:
+            scan()
             if freed_bytes >= bytes_wanted and len(chosen) >= inodes_wanted:
                 break
             chosen.append((sha, info))
@@ -1060,7 +1079,10 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=
                 _write_estimate(ctx, path, Estimate(max(0, value.bytes - freed_bytes),
                                                     max(0, value.inodes - removed)), durable=True)
             else:
-                _recount(ctx, path)
+                # On cancellation, a later reader will recount the estimate.
+                with contextlib.suppress(imagestore.Stopped):
+                    check_cancelled()
+                    _recount(ctx, path, scan)
             evicted = imagestore.read_json(path / "evicted.json")
             files = _count(evicted, "files") + removed
             total = _count(evicted, "bytes") + freed_bytes
@@ -1311,27 +1333,28 @@ def recount(ctx):
         return _recount(ctx, path)
 
 
-def _objects(path):
+def _objects(path, checkpoint=imagestore.never):
     """(sha, lstat) of every content in `objects/`."""
-    found = []
     objects = path / "objects"
     for prefix in _names(objects):
+        checkpoint()
         if len(prefix) != 2:
             continue
         for sha in _names(objects / prefix):
+            checkpoint()
             if SHA_PATTERN.fullmatch(sha) is None or sha[:2] != prefix:
                 continue
             info = _lstat(objects / prefix / sha)
             if info is not None and stat.S_ISREG(info.st_mode):
-                found.append((sha, info))
-    return found
+                yield sha, info
 
 
-def _recount(ctx, path):
+def _recount(ctx, path, checkpoint=imagestore.never):
     value = NOTHING
-    for _, info in _objects(path):
+    for _, info in _objects(path, checkpoint):
         if info.st_nlink == 1:
             value = Estimate(value.bytes + _size(info), value.inodes + 1)
+    checkpoint()
     _write_estimate(ctx, path, value, durable=True)
     return value
 
@@ -1447,11 +1470,11 @@ def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identi
             del held[key]
 
 
-def _recover_busy(ctx, path):
+def _recover_busy(ctx, path, checkpoint=imagestore.never):
     """Under the lock: the estimate of a change whose holder died (`busy` left) counted again, and `busy` removed."""
     if os.path.lexists(path / "busy"):
         try:
-            _recount(ctx, path)
+            _recount(ctx, path, checkpoint)
         except OSError as exc:
             if exc.errno not in NO_ROOM:
                 raise

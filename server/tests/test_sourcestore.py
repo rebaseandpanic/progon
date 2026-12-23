@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import config, sourcestore, store
+from progon_server import config, imagestore, sourcestore, store
 from progon_server.errors import ProgonError
 from tests.support import Site, failing_open
 
@@ -1378,6 +1378,41 @@ class EvictTest(StoreTest):
         sourcestore.evict_lru(self.ctx, 1, 1)  # b
         self.assertEqual(self.left(), {"pinned", "c", "d"})
         self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_eviction_checks_for_cancellation_during_the_object_scan(self):
+        self.arrange()
+        inspected = []
+        lstat = os.lstat
+
+        def inspect(path, *args, **kwargs):
+            if Path(path).name in self.shas.values():
+                inspected.append(Path(path).name)
+                self.site.clock.advance(1)
+            return lstat(path, *args, **kwargs)
+
+        def stop():
+            return "cancelled" if inspected else None
+
+        with mock.patch("os.lstat", inspect):
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                sourcestore.evict_lru(self.ctx, 0, 3, stop=stop)
+        self.assertEqual(stopped.exception.reason, "cancelled")
+        self.assertEqual(len(inspected), 1)
+        self.assertEqual(self.left(), set(self.shas))
+
+    def test_cancelled_eviction_leaves_a_missing_estimate_for_the_next_reader(self):
+        self.arrange()
+        estimate = self.path / "evictable.json"
+        estimate.unlink()
+        removed = stored(self.path, self.shas["a"])
+
+        def stop():
+            return "cancelled" if not removed.exists() else None
+
+        report = sourcestore.evict_lru(self.ctx, 0, 3, stop=stop)
+        self.assertEqual(report.files, 1)
+        self.assertFalse(estimate.exists())
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
 
     def test_an_operation_begun_twice_is_stale_by_its_name(self):
         self.make()
