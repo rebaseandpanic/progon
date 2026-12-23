@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: `progon top` keeps healthy VMs' weekly data when a VM sends an out-of-range exact CPU contribution. (progon-435)
 - Fixed: `progon stats` keeps healthy data when a VM sends invalid CPU-hour or GiB-hour measurements. (progon-445)
+- Fixed: `progon top` keeps rendering healthy VM data when a VM sends out-of-range load or wait measurements. (progon-446)
 
 ### 0.33.0 - 2026-12-22
 

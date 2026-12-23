@@ -108,7 +108,7 @@ def failure(error):
     return source(ERROR, error.code)
 
 
-HOST_CHECKS = (("load1", lambda v: _number(v) and v >= 0), ("cores", lambda v: _whole(v) and v > 0),
+HOST_CHECKS = (("load1", lambda v: _number(v) and v >= 0), ("cores", lambda v: _whole(v) and _number(v) and v > 0),
                ("memory_total_mib", lambda v: _number(v) and v >= 0),
                ("memory_available_mib", lambda v: _number(v) and v >= 0),
                ("disk_total_mib", lambda v: _number(v) and v >= 0), ("disk_free_mib", lambda v: _number(v) and v >= 0),
@@ -134,6 +134,9 @@ def _load_fault(reply):
     key = _fault(reply["host"], HOST_CHECKS)
     if key is not None:
         return "host.%s" % key
+    host = reply["host"]
+    if not math.isfinite(host["load1"] / host["cores"] * 100):
+        return "host.load1"
     if _fault(reply.get("room"), (("disk_mib", _number),)) is not None:
         return "room.disk_mib"
     return None

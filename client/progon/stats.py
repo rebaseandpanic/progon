@@ -113,18 +113,25 @@ def _number(value):
     return isinstance(value, numbers.Real) and not isinstance(value, bool) and value >= 0
 
 
+def _finite_number(value):
+    return _number(value) and value <= sys.float_info.max
+
+
 def _keys(document, keys, check):
     return isinstance(document, dict) and all(key in document and check(document[key]) for key in keys)
 
 
 def _distribution(value):
-    def cells(entries):
+    def cells(entries, lower, upper):
         return isinstance(entries, list) and all(
-            isinstance(entry, list) and len(entry) == 2 and all(_count(part) for part in entry) for entry in entries)
+            isinstance(entry, list) and len(entry) == 2 and _count(entry[0]) and lower <= entry[0] <= upper
+            and _count(entry[1]) for entry in entries)
 
     return (isinstance(value, dict) and _count(value.get("n")) and "max" in value
-            and (value["max"] is None or _number(value["max"])) and cells(value.get("exact"))
-            and cells(value.get("geometric")))
+            and (value["max"] is None if value["n"] == 0 else _finite_number(value["max"]))
+            and value.get("exact_limit", EXACT_LIMIT) == EXACT_LIMIT and value.get("alpha", ALPHA) == ALPHA
+            and cells(value.get("exact"), 0, EXACT_LIMIT)
+            and cells(value.get("geometric"), 1, MAX_GEOMETRIC_INDEX))
 
 
 def _coverage(value):
@@ -171,15 +178,11 @@ def _expired_row(row, key):
     return _name_of(row, key) and _count(row.get("activation")) and _count(row.get("lease"))
 
 
-def _usage_number(value):
-    return _number(value) and value <= sys.float_info.max
-
-
 def _usage_rows(rows, keys, *, allow_missing=False):
     def valid(row, keys):
         return (isinstance(row, dict)
                 and all(_name_of(row, key) or (allow_missing and key not in row) for key in keys)
-                and all(_usage_number(row.get(metric, 0 if allow_missing else None))
+                and all(_finite_number(row.get(metric, 0 if allow_missing else None))
                         for metric in ("cpu_hours", "gib_hours")))
 
     return _optional_rows(rows, valid, keys)
@@ -203,7 +206,7 @@ def valid_document(document):
             and _keys(document.get("verdicts"), BUCKETS, _count)
             and _keys(document.get("expired"), ("activation", "lease"), _count)
             and _keys(document.get("mine"), ("confirmed", "inferred"), _count)
-            and _usage_number(document["mine"].get("cpu_hours"))
+            and _finite_number(document["mine"].get("cpu_hours"))
             and _projects(document.get("projects"))
             and all(_distribution(document.get(name)) for name in ("wait", "preparation", "run"))
             and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), lambda v: isinstance(
@@ -271,6 +274,7 @@ def ask_pool(config, transport, options, clock=time):
 # (limit * (1 + alpha)^(k-1), limit * (1 + alpha)^k]; `n` and `max` exact.
 EXACT_LIMIT = 20
 ALPHA = 0.05
+MAX_GEOMETRIC_INDEX = math.floor(math.log(sys.float_info.max / EXACT_LIMIT, 1 + ALPHA))
 EXIT_NO_ANSWER = 2
 # The buckets the verdict line shows, under the labels of the client's summary (decision 9).
 SHOWN_VERDICTS = (("infra", "INFRA"), ("timeout", "TIMEOUT"), ("cancelled", "CANCELLED"))

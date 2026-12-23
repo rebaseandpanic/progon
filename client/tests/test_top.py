@@ -245,6 +245,18 @@ class PollStatusTest(unittest.TestCase):
         self.assertEqual((entry["parts"]["load"], entry["load"], entry["active_grants"]),
                          (part("bad_reply", "host: null"), None, 1))
 
+    def test_out_of_range_load_keeps_the_other_vm_and_parts(self):
+        for invalid_host in (host(cores=10 ** 400), host(load1=1e308, cores=1)):
+            with self.subTest(invalid_host=invalid_host):
+                frame = shot(reply(host=invalid_host, grants=[grant()]), reply())
+                broken, healthy = top.document(frame, "/r")["vms"]
+
+                self.assertEqual(broken["parts"]["load"]["state"], "bad_reply")
+                self.assertIsNone(broken["load"])
+                self.assertEqual(broken["parts"]["grants"]["state"], "ok")
+                self.assertEqual(healthy["load"]["cpu"], 1.1875)
+                self.assertTrue(any(line.startswith("vm2 ") for line in topview.frame(frame, color=False)))
+
 
 class PartsApartTest(unittest.TestCase):
     """Row 40: two VMs of equal sums, one with only its grants bad, the other with only its announcements bad."""
@@ -503,6 +515,17 @@ class WeekCacheTest(unittest.TestCase):
 
         self.assertEqual(frame.week_sources["vm1"]["state"], "bad_reply")
         self.assertEqual(frame.top["projects"], [{"project": "demo", "cpu_hours": 2}])
+
+    def test_out_of_range_wait_distributions_leave_healthy_week_data(self):
+        for wait in (distribution([[4, 1]], maximum=float("inf")),
+                     dict(distribution(), n=1, max=60, geometric=[[100000, 1]])):
+            with self.subTest(wait=wait):
+                invalid = week_reply(days={7: day(TODAY, wait=wait)})
+                healthy = week_reply(days={7: day(TODAY, wait=distribution([[7, 1]]))})
+                frame = top.cycle([Vm("vm1", week=invalid), Vm("vm2", week=healthy)], top.WeekCache(), self.clock)
+
+                self.assertEqual(frame.week_sources["vm1"]["state"], "bad_reply")
+                self.assertEqual(frame.week["days"][7]["p95"], 7)
 
 
 class WhoseTest(unittest.TestCase):
