@@ -461,10 +461,10 @@ def strict_entries(config, root, lives=None):
 
 
 def line_strict(entries, fs, except_gid=None, reserve_bytes=0, floor_bytes=FLOOR_BYTES):
-    """(bytes, inodes) a write into the source store must leave free on `fs`: bytes `max(L, P)`, `L` the larger of
+    """(bytes, inodes) a write into the source store must leave free on `fs`: bytes `max(L, P) + W`, `L` the larger of
     the floor and the root's reserve plus the unused part of every live reserve there, every claim on the image store's
-    data and on the source store there and every live write into the source store there; `P` the threshold of the
-    ordinary preparation steps of the live grant there that needs most (the floor plus its whole budget); inodes the
+    data and on the source store there; `P` the threshold of the ordinary preparation steps of the live grant there
+    that needs most (the floor plus its whole budget); `W` the live source write reservations there. Inodes are the
     inode floor of admission plus the inodes of those claims and writes. The records of `except_gid` are left out."""
     def here(documents):
         return [document for document in documents if document["fs"] == fs and document["grant_id"] != except_gid]
@@ -473,9 +473,9 @@ def line_strict(entries, fs, except_gid=None, reserve_bytes=0, floor_bytes=FLOOR
                  for document in reserves_here)
     source_here, writes_here = here(entries.source_claims), here(entries.writes)
     lower = (max(floor_bytes, reserve_bytes) + unused + sum(_count(document, "bytes") for document in here(entries.claims))
-             + sum(_count(document, "bytes") for document in source_here)
-             + sum(_count(document, "bytes") for document in writes_here))
+             + sum(_count(document, "bytes") for document in source_here))
     upper = max((floor_bytes + _count(document, "budget_bytes") for document in reserves_here), default=0)
+    writing = sum(_count(document, "bytes") for document in writes_here)
     inodes = (MIN_FREE_INODES + sum(_count(document, "inodes") for document in source_here)
               + sum(_count(document, "inodes") for document in writes_here))
-    return max(lower, upper), inodes
+    return max(lower, upper) + writing, inodes

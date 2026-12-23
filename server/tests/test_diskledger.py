@@ -316,7 +316,7 @@ class StrictRecordTest(unittest.TestCase):
 
 
 class StrictLineTest(LedgerCase):
-    """line_strict = max(L, P) in bytes; the inode floor plus the source store's claims and writes in inodes."""
+    """line_strict = max(L, P) plus live write reservations in bytes, and the inode floor plus claims and writes."""
 
     def setUp(self):
         super().setUp()
@@ -338,7 +338,7 @@ class StrictLineTest(LedgerCase):
         self.assertEqual(diskledger.line_strict(self.entries(), self.fs),
                          (FLOOR + 10 * GIB, diskledger.MIN_FREE_INODES))  # L = floor + 6 GiB
 
-    def test_claims_and_live_writes_of_both_pools_make_l_the_line_above_p(self):
+    def test_claims_make_l_the_line_above_p_and_live_writes_raise_it(self):
         self.grant(self.roots[0], "a" * 32, 4 * GIB)
         self.grant(self.roots[1], "b" * 32, 4 * GIB)
         self.records("c" * 32, self.fs, 1 * GIB, 2 * GIB, 30, GIB // 2, 5)

@@ -1202,11 +1202,11 @@ usable; its directory and `reserves/` there; every directory and record readable
 live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger; an
 open marker that cannot be checked also makes the ledger incomplete), else
 nothing is written. The free space of the store's own filesystem (which need not be the root's; for a store not made
-yet, that of the nearest directory above its path) after the write must stay at `max(L, P)` bytes, `L` the larger of
+yet, that of the nearest directory above its path) after the write must stay at `max(L, P) + W` bytes, `L` the larger of
 the preparation floor (5 GiB) and the root's `reserve.disk_mib`, plus the unused part of every live reserve on that
-filesystem, every live claim of either pool there
-and every live write there, and `P` the largest threshold of the ordinary preparation steps of a live grant there
-(the floor plus its whole budget, a grant of the previous version's root too); and the free inodes at the inode floor
+filesystem and every live claim of either pool there; `P` is the largest threshold of the ordinary preparation
+steps of a live grant there (the floor plus its whole budget, a grant of the previous version's root too), and
+`W` is the sum of the live source write reservations there. The free inodes must stay at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
 again; still short, nothing is written. A reservation refuses a source store that changed while it waited for the
 ledger lock. An eviction operates in the directory whose store lock it holds. The write's record is in

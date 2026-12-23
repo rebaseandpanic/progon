@@ -194,6 +194,25 @@ class ReserveWriteTest(SourceRoomCase):
         self.assertEqual(self.present(self.path, self.free), [])
         self.assertEqual([self.links(self.path, digest) for digest in self.own], [2, 2])
 
+    def test_overlapping_writes_leave_the_full_preparation_budget_free(self):
+        site, ctx = self.site, self.ctx_a
+        preparing = site.grant(key="preparing", disk="8")["grant_id"]
+        diskledger.refresh(ctx.config, site.root, preparing, 7 * MIB)
+        first = self.writer["grant_id"]
+        pin = sourcestore.op_name(site.root, first, "op1")
+        self.assertEqual(sourcestore.pin(ctx, pin, "op1", self.free), [])
+        # 3 MiB beyond the full preparation budget. Each 2 MiB reservation fits alone, but both do not.
+        self.leave(site, FLOOR + 8 * MIB + 3 * MIB)
+
+        with sourceroom.reserve_write(ctx, first, "op2", 2 * MIB, 0):
+            with self.assertRaises(sourceroom.Refused) as refused:
+                with sourceroom.reserve_write(ctx, preparing, "overlap", 2 * MIB, 0):
+                    self.fail("overlapping reservations took space from the preparation budget")
+            self.assertEqual(refused.exception.reason, sourceroom.LINE)
+            self.assertEqual(self.writes(), {first: (2 * MIB, 0)})
+        with sourceroom.reserve_write(ctx, preparing, "overlap", 2 * MIB, 0):
+            self.assertEqual(self.writes(), {preparing: (2 * MIB, 0)})
+
     def test_a_store_switch_while_waiting_for_the_ledger_neither_reserves_nor_evicts(self):
         first = self.path.with_name(self.path.name + "-first")
         second = self.path.with_name(self.path.name + "-second")
@@ -318,7 +337,7 @@ class ReserveWriteTest(SourceRoomCase):
 
 class LineOfTwoRootsTest(SourceRoomCase):
     """A live grant of root A holds its unused budget; a write of a live grant of root B into the store keeps
-    max(L, P) free on their filesystem, so the grant's preparation steps still pass and its whole budget can still be
+    max(L, P) plus live write reservations free on their filesystem, so the grant's preparation steps still pass and its whole budget can still be
     written."""
 
     NEED = 2 * MIB
