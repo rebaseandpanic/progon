@@ -3341,7 +3341,7 @@ def _top_root(names):
 
 def _top_root_entry(key, load_rows=None):
     """The row `project kind [args]` --top-root runs, from the set as `load` reads it. SetError for a row not in the
-    set, a linked or paired row, a row of the source store's root, or one that sets the budget the mode sets."""
+    set, a linked or paired row, a row of the source store's root, or one that sets its own environment or budget."""
     words = key.split()
     if len(words) < 2:
         raise SetError("--top-root runs one row, named `project kind [args]` as in e2e/matrix.toml")
@@ -3357,6 +3357,9 @@ def _top_root_entry(key, load_rows=None):
             raise SetError("--top-root: %s %s" % (" ".join(words), why))
     if row.get("root") == "source":
         raise SetError("--top-root: %s runs on the source store's root (`root = \"source\"`)" % " ".join(words))
+    if row.get("env"):
+        raise SetError("--top-root: %s sets a row environment, but all commands must share the mode's environment"
+                       % " ".join(words))
     args = row.get("args", [])
     if any(arg.split("=")[0] in ("--cpu", "--quota-wait") for arg in args[:_run_options_end(args)]):
         raise SetError("--top-root: %s sets --cpu or --quota-wait, which the mode sets" % " ".join(words))

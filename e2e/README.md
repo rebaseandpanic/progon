@@ -122,7 +122,8 @@ ROOT in drain on every VM: it checks on real servers that a run waiting for quot
 absolute path given only as the argument (no root is taken by default): a **dedicated** root, a staging one, with
 progon-server of this version on every VM. The configuration needs at least 2 VMs (the withdrawal is checked on
 the VMs that did not grant). The mode runs alone: not with `--each-vm`, `--also-root` or other rows. Its row has no
-`pair`, `same_vm_as` or `root = "source"`, and sets neither `--cpu` nor `--quota-wait`, which the mode sets.
+`pair`, `same_vm_as`, `root = "source"` or row environment overrides (`env`). The mode sets `--cpu` and
+`--quota-wait`, so the row cannot set them.
 
 Every command of the mode (the row, `progon top`, `progon status`, `progon cancel`) runs with a new, empty
 `PROGON_HOME` of its own, `e2e/.work/<time>-top-root/home/`: the user's memory of the VMs neither steers the run nor

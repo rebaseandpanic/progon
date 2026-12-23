@@ -2119,21 +2119,22 @@ class TopRootTest(unittest.TestCase):
                     self.assertEqual(check.main(argv), 2)
                 self.assertIn("--top-root", err.getvalue())
 
-    def test_the_row_is_one_of_the_set_alone_on_the_configured_roots_with_no_budget_of_its_own(self):
+    def test_the_row_runs_alone_in_the_context_set_by_top_root(self):
         self.project("plain", rows=self.ROWS + self.ROWS.replace('"unit"', '"again"') + 'same_vm_as = "plain unit"\n'
                      + self.ROWS.replace('"unit"', '"stored"') + 'root = "source"\n'
                      + self.ROWS.replace('"unit"', '"cpu"') + 'args = ["--cpu", "2"]\n'
-                     + self.ROWS.replace('"unit"', '"waits"') + 'args = ["--quota-wait=10"]\n')
+                     + self.ROWS.replace('"unit"', '"waits"') + 'args = ["--quota-wait=10"]\n'
+                     + self.ROWS.replace('"unit"', '"environment"') + 'env = { SAMPLE_SETTING = "sample" }\n')
         self.project("paired", rows='[workspace]\ncopy = "proj"\nnonce = "base"\n' + self.ROWS + "pair = true\n")
         self.listed("plain unit", "plain again", "plain stored", "plain cpu --cpu 2", "plain waits --quota-wait=10",
-                    "paired unit")
+                    "plain environment", "paired unit")
 
         def load(names):
             return self.load(names, adapters=("go",))
         entry = check._top_root_entry("plain unit", load)
         self.assertEqual((entry[0], entry[1]["kind"]), ("plain", "unit"))
         for key in ("plain other", "plain again", "plain stored", "plain cpu --cpu 2", "plain waits --quota-wait=10",
-                    "paired unit", "plain"):
+                    "plain environment", "paired unit", "plain"):
             with self.subTest(key=key), self.assertRaises(check.SetError):
                 check._top_root_entry(key, load)
 
