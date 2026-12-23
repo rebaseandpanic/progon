@@ -2120,6 +2120,23 @@ class WriteRoomTest(SourceOpsCase):
                 found.append(os.path.relpath(os.path.join(base, name), self.site.source_store))
         return sorted(name for name in found if not name.startswith(("last_use", "evictable", "evicted")))
 
+    def test_a_put_refused_by_the_ledger_does_not_recover_a_busy_store(self):
+        answer = self.asked([("a.txt", "file", b"a\n")])
+        self.assertEqual(answer["action"], "need")
+        busy = self.site.source_store / "busy"
+        busy.touch()
+        estimate = self.site.source_store / "evictable.json"
+        before = estimate.stat()
+        (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
+
+        code, document, _ = self.put(answer["op"], [b"a\n"])
+
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, sourcestore.UNAVAILABLE, "ledger"))
+        self.assertTrue(busy.is_file())
+        self.assertTrue(os.path.samestat(before, estimate.stat()))
+
     def test_a_write_below_the_line_or_on_a_ledger_not_whole_changes_nothing(self):  # row 87
         entries = [("a.txt", "file", b"a\n")]
         for label, free in (("bytes, the store absent", (FLOOR // 2, 1 << 20)),

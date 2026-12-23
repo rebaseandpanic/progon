@@ -458,6 +458,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: source store writes are refused when the server cannot check whether a grant without a disk reserve is open. (progon-406)
 - Fixed: source operations release their pins even if their incoming files cannot be removed immediately. (progon-407)
 - Fixed: changing the configured source store during a disk reservation or eviction no longer evicts files from the replacement store. (progon-408)
+- Fixed: `source-put` leaves the source store's estimate alone if the disk ledger refuses its first write. (progon-409)
 
 ### 0.20.0 - 2026-12-22
 

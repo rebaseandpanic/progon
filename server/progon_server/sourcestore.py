@@ -543,7 +543,7 @@ def op_unwritten(ctx, name, op, pid):
     until its own `op_writer`, so no other writer comes between. Returns whether the record names a writer already:
     one that ended, whose operation the caller takes over (`taking_over`)."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, recover=False):
         _check_op(path, name, op)
         found = _read_op(path, name)
         if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
