@@ -499,7 +499,7 @@ class LostAnswerTest(ExchangeCase):
     def test_any_other_answer_of_the_check_ends_in_upload(self):
         for label, check in (("need", NEED_ALPHA), ("none", activation(action="none", op="fedcba9876543210")),
                              ("archive", activation(action="archive", reason="miss")),
-                             ("an error", fail("source_store_unavailable", 12)), ("no answer", SSH_DOWN)):
+                             ("an error", fail("source_store_unavailable", 12))):
             with self.subTest(label):
                 grant = self.grant({"source-ask": [NEED_ALPHA, check], "source-put": TIMEOUT})
                 record, data = self.send(grant)
@@ -508,11 +508,30 @@ class LostAnswerTest(ExchangeCase):
                 self.assert_uploaded(data)
                 self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "call_timeout"})
 
+    def test_a_lost_publication_check_is_retried_without_reuploading_the_tree(self):
+        published = activation(action="published", files=4, bytes=21, sent_files=1, sent_bytes=6)
+        cases = [
+            ("put", FEATURES, {"source-ask": [NEED_ALPHA, SSH_DOWN, published], "source-put": TIMEOUT},
+             ["acquire", "source-ask", "source-put", "source-ask", "source-ask"]),
+            ("publishing ask", FEATURES + ["source_publish"], {"source-ask": [TIMEOUT, SSH_DOWN, published]},
+             ["acquire", "source-ask", "source-ask", "source-ask"]),
+        ]
+        for label, features, script, commands in cases:
+            with self.subTest(label):
+                grant = self.grant(script, features=features)
+                record, _ = self.send(grant)
+                self.assertEqual(self.transport.commands(), commands)
+                self.assertEqual(self.transport.data("source-ask", -2), self.transport.data("source-ask", -1))
+                self.assertFalse(any("--publish" in args for name, args in self.transport.arguments[-2:]))
+                self.assertEqual(record, {"via": "source_store", "manifest_files": 4, "sent_files": 1,
+                                          "sent_bytes": 6})
+                self.assert_not_packed()
+
 
 class BudgetTest(ExchangeCase):
     """The calls of the new way stay within 780 s."""
 
-    def test_the_longest_way_takes_five_calls_within_the_budget(self):
+    def test_a_check_after_the_second_put_fits_the_budget(self):
         grant = self.grant({"source-ask": [NEED_ALPHA, NEED_ALPHA, activation(action="none", op="0123456789abcdef")],
                             "source-put": [fail("source_missing", stream=True), TIMEOUT]})
         self.send(grant)
@@ -522,6 +541,25 @@ class BudgetTest(ExchangeCase):
         self.assertLessEqual(sum(timeout for _, timeout in calls), 780)
         self.assertEqual(self.transport.commands()[-1], "upload")
         self.assertEqual((server.TIMEOUTS["source-ask"], server.TIMEOUTS["source-put"]), (60, 300))
+
+    def test_a_lost_check_is_not_retried_without_time_for_the_call_and_archive(self):
+        for label, elapsed, activation_seconds in (("budget", 721, 3600), ("deadline", 300, 400)):
+            with self.subTest(label):
+                self.clock = Clock()
+
+                def lost_check():
+                    self.clock.now += elapsed
+                    return SSH_DOWN
+
+                need = activation(action="need", op="0123456789abcdef", need=[sha(b"alpha\n")], need_bytes=6,
+                                  activation_seconds=activation_seconds)
+                grant = self.grant({"source-ask": [need, lost_check], "source-put": TIMEOUT},
+                                   activation_seconds=activation_seconds)
+                record, expected = self.send(grant)
+                self.assertEqual(self.transport.commands(), ["acquire", "source-ask", "source-put", "source-ask",
+                                                            "upload"])
+                self.assertEqual(record, {"via": "archive", "reason": "fallback", "code": "call_timeout"})
+                self.assert_uploaded(expected)
 
     def test_the_time_the_calls_took_counts_against_the_budget(self):
         # a put that takes 500 s: one more ask fits (500 + 60 <= 780), one more put does not (560 + 300 > 780)
@@ -796,7 +834,8 @@ class RecordAfterLostAnswersTest(ExchangeCase):
                     self.send(grant)
                 self.assertEqual(caught.exception.code, "upload_refused")
                 self.assertEqual(self.transport.commands(),
-                                 ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
+                                 ["acquire", "source-ask", "source-put", "source-ask", "source-ask", "upload",
+                                  "diagnostics"])
                 self.assertEqual(self.recorded(), {"via": via})
 
     def test_a_put_answered_without_its_counts_is_an_unknown_outcome_too(self):
@@ -808,7 +847,7 @@ class RecordAfterLostAnswersTest(ExchangeCase):
             self.send(grant)
         self.assertEqual(caught.exception.code, "upload_refused")
         self.assertEqual(self.transport.commands(),
-                         ["acquire", "source-ask", "source-put", "source-ask", "upload", "diagnostics"])
+                         ["acquire", "source-ask", "source-put", "source-ask", "source-ask", "upload", "diagnostics"])
         self.assertEqual(self.recorded(), {"via": "source_store"})
 
 
@@ -846,7 +885,7 @@ class InterruptTest(ExchangeCase):
             ("the archive's way", FEATURES[:1], {}, ["upload"]),
             ("a fallback", FEATURES, {"source-ask": fail("source_store_unavailable", 12)}, ["source-ask", "upload"]),
             ("a check after a lost put", FEATURES, {"source-ask": [NEED_ALPHA, SSH_DOWN], "source-put": SSH_DOWN},
-             ["source-ask", "source-put", "source-ask", "upload"]),
+             ["source-ask", "source-put", "source-ask", "source-ask", "upload"]),
         ]
         for label, features, script, calls in cases:
             with self.subTest(label):

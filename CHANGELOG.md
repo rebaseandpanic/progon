@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the client retries an unanswered source publication check once if time allows, avoiding a redundant archive upload when the tree was already published. (progon-286)
+
 ### 0.33.0 - 2026-12-22
 
 #### Upgrade notes

@@ -304,7 +304,9 @@ by hand is recorded as such, with why.
    root that enables it: `upload` answers as on a root without the store, the fill takes place, the verdict is the
    same.
 4. Failures. A `source-put` whose answer is lost before the tree is published and one lost after (cut the SSH
-   connection at each point): the check `source-ask` goes on with the published tree, or the archive goes up; a store
+   connection at each point): the check `source-ask` goes on with the published tree, or the archive goes up.
+   Lose the first check's answer after publication too: if the budget and activation deadline allow a second
+   check, it finds the published tree and no archive goes up. A store
    that refuses (`source_store_unavailable`), a content removed between the answer and the put (`source_missing`, then
    one more pair) and a short `activation_seconds` (the client goes to `upload` with time left): each run ends with
    the verdict of a run without the store and `progon show <run>` names the way.
