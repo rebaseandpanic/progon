@@ -822,6 +822,24 @@ class WeekViewTest(unittest.TestCase):
 class TopViewTest(unittest.TestCase):
     """Row 48: TOP 7 DAYS sums every VM's full list before it takes five."""
 
+    def test_out_of_range_pool_totals_leave_the_other_projects_in_rank_order(self):
+        for exact in (False, True):
+            with self.subTest(exact=exact):
+                first = week_reply(projects=[("out-of-range", 1e308), ("zeta", 1), ("alpha", 3)])
+                second = week_reply(projects=[("out-of-range", 1e308), ("zeta", 2)])
+                if exact:
+                    for answer in (first, second):
+                        answer["week"]["top"]["projects"][0]["cpu_seconds"] = "36" + "0" * 310
+
+                vms = [Vm("vm1", week=first), Vm("vm2", week=second)]
+                frame = top.cycle(vms, top.WeekCache(), Clock())
+                ranking = top.document(frame, "/r")["top"]
+
+                self.assertEqual(ranking["projects"], [{"project": "alpha", "cpu_hours": 3},
+                                                       {"project": "zeta", "cpu_hours": 3}])
+                self.assertTrue(ranking["incomplete"])
+                self.assertEqual([vm["vm"] for vm in ranking["vms"]], ["vm1", "vm2"])
+
     def test_exact_contributions_preserve_ties_and_tiny_projects(self):
         first = week_reply(projects=[("zeta", 1.000556), ("alpha", 2.001111), ("tiny", 0.0)])
         second = week_reply(projects=[("zeta", 1.000556)])

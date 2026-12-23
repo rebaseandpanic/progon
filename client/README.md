@@ -355,7 +355,8 @@ the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and t
 saying `(N of M VMs, oldest data <age> old; <vm> <why>, ...)` when not every VM is counted or the data are 5 minutes
 old or more; TOP 7 DAYS,
 the five projects with the most CPU·h, ties by name. The pool ranks projects before rounding, using exact
-CPU-seconds from servers that provide them and reported CPU·h from older servers. Colours: green below 70 %,
+CPU-seconds from servers that provide them and reported CPU·h from older servers. A project whose pool total
+exceeds the finite range is omitted and the ranking is marked incomplete. Colours: green below 70 %,
 yellow below 90 %, else red; `!`, `OVERLOAD` and
 `overdue` red; a run longer than an hour yellow. Every mark is also in the text: `~` an incomplete day or window, `?`
 an unknown day, `unknown` a block no VM gave, `incomplete: <vm>, ...` the VMs a block may lack. A VM without an

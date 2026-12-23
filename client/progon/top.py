@@ -564,7 +564,14 @@ def week_view(shown, today, of):
             seconds = project.get("cpu_seconds")
             contribution = Fraction(seconds) if seconds is not None else Fraction(str(project["cpu_hours"])) * 3600
             totals[project["project"]] = totals.get(project["project"], 0) + contribution
-    leaders = sorted((name for name, seconds in totals.items() if seconds > 0), key=lambda name: (-totals[name], name))
+    out_of_range = False
+    leaders = []
+    for name, seconds in totals.items():
+        if seconds > MAX_CPU_SECONDS:
+            out_of_range = True
+        elif seconds > 0:
+            leaders.append(name)
+    leaders.sort(key=lambda name: (-totals[name], name))
     leaders = leaders[:TOP_PROJECTS]
     contributions = []
     for label, data in shown:
@@ -573,7 +580,7 @@ def week_view(shown, today, of):
                               "projects": [{"project": name, "cpu_hours": own[name]} for name in leaders
                                            if name in own]})
     top = {"projects": [{"project": name, "cpu_hours": float(round(totals[name] / 3600, 6))} for name in leaders],
-           "incomplete": any(data.week["top"]["coverage"]["state"] != "full" for _, data in shown),
+           "incomplete": out_of_range or any(data.week["top"]["coverage"]["state"] != "full" for _, data in shown),
            "vms": contributions}
     return week, top
 
