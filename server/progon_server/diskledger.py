@@ -440,7 +440,12 @@ def strict_entries(config, root, lives=None):
             raise Unavailable("grants", store.grants_dir(root)) from None
         if grant is None or grant.get("state") in store.TERMINAL_STATES or (own, gid) in published:
             continue
-        if store.open_path(root, gid).exists():
+        marker = store.open_path(root, gid)
+        try:
+            is_open = store.marker_there(marker)
+        except OSError:
+            raise Unavailable("marker", marker) from None
+        if is_open:
             raise Unavailable("separate", reserve_path(path, root, gid))
     return entries
 

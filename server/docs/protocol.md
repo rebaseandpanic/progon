@@ -1190,7 +1190,8 @@ smaller by what it freed as measured (a disk too full to write that leaves the c
 Every write into the source store (making it, an operation's record, that record written again with its writer, its `incoming/` directory, its pins, each file
 received or copied into it) is reserved first, under `ledger.lock`: the ledger must be complete (the image store
 usable; its directory and `reserves/` there; every directory and record readable, each record with its fields; every
-live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger), else
+live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger; an
+open marker that cannot be checked also makes the ledger incomplete), else
 nothing is written. The free space of the store's own filesystem (which need not be the root's; for a store not made
 yet, that of the nearest directory above its path) after the write must stay at `max(L, P)` bytes, `L` the larger of
 the preparation floor (5 GiB) and the root's `reserve.disk_mib`, plus the unused part of every live reserve on that

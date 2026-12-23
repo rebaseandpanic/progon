@@ -453,6 +453,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: source store writes are refused when the server cannot check whether a grant without a disk reserve is open. (progon-406)
+
 ### 0.20.0 - 2026-12-22
 
 - Fixed: source writer cleanup caps each polling sleep at the time left in its stop budget. (progon-312)

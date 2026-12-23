@@ -218,6 +218,20 @@ class StrictEntriesTest(unittest.TestCase):
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
         self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
 
+    def test_an_unreadable_open_marker_without_a_reserve_makes_the_ledger_unavailable(self):
+        diskledger.reserve_path(self.store, self.root, self.gid).unlink()
+        marker = str(store.open_path(self.root, self.gid))
+
+        def fail_for_marker(lookup):
+            def failing(path, *args, **kwargs):
+                if not isinstance(path, int) and os.fspath(path) == marker:
+                    raise OSError(5, "injected")
+                return lookup(path, *args, **kwargs)
+            return failing
+
+        with mock.patch("os.stat", fail_for_marker(os.stat)), mock.patch("os.lstat", fail_for_marker(os.lstat)):
+            self.assertEqual(self.unavailable(), "marker")
+
     def test_an_open_grant_whose_reserve_names_a_marker_that_is_gone_is_a_separate_ledger(self):
         from progon_server import sourceroom
         reserve = diskledger.reserve_path(self.store, self.root, self.gid)
