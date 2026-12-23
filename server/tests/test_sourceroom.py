@@ -193,6 +193,34 @@ class ReserveWriteTest(SourceRoomCase):
         self.assertEqual(self.present(self.path, self.free), [])
         self.assertEqual([self.links(self.path, digest) for digest in self.own], [2, 2])
 
+    def test_a_store_switch_while_waiting_for_the_ledger_neither_reserves_nor_evicts(self):
+        first = self.path.with_name(self.path.name + "-first")
+        second = self.path.with_name(self.path.name + "-second")
+        self.path.rename(first)
+        shutil.copytree(first, second)
+        self.path.symlink_to(first)
+        self.leave(self.site, self.line + self.NEED - MIB)
+        lock = sourceroom._ledger_lock
+
+        @contextlib.contextmanager
+        def lock_after_switch(*args):
+            with lock(*args):
+                self.path.unlink()
+                self.path.symlink_to(second)
+                yield
+
+        with mock.patch.object(sourceroom, "_ledger_lock", lock_after_switch):
+            try:
+                with self.assertRaises(ProgonError) as refused:
+                    with sourceroom.reserve_write(self.ctx_a, self.writer["grant_id"], "op2", self.NEED, 0,
+                                                  path=first):
+                        self.fail("the write was reserved after the source store changed")
+            finally:
+                self.assertEqual(self.present(second, self.free), self.free)
+        self.assertEqual(refused.exception.code, sourcestore.UNAVAILABLE)
+        self.assertEqual(self.present(first, self.free), self.free)
+        self.assertEqual(self.writes(), {})
+
     def test_an_incomplete_ledger_of_any_kind_refuses_the_write(self):
         self.leave(self.site, 1 << 40)
         ledger = self.site.image_store
@@ -1311,7 +1339,7 @@ class FullDisk:
     @staticmethod
     def _within(path, places):
         try:
-            full = os.path.abspath(os.fspath(path))
+            full = os.path.realpath(os.fspath(path))
         except TypeError:
             return False
         return any(full == place or full.startswith(place + os.sep) for place in places)

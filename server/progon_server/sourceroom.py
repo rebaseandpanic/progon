@@ -170,14 +170,25 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
     store the caller's pass writes into; a configured path that names another one now is
     `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to."""
     place = store_place(ctx)
+    with sourcestore._guard(place):
+        identity = os.stat(place)
+
+    def require_place():
+        with sourcestore._guard(place):
+            if store_place(ctx) == place and os.path.samestat(identity, os.stat(place)):
+                return
+        raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
+                          {"path": str(place), "reason": "unavailable"})
+
     if path is not None and place != Path(path):
         raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
                           {"path": str(path), "reason": "unavailable"})
     path = _ledger(ctx)
     if path is None:
         raise Refused(LEDGER)
-    fs = ctx.device(place)
     with _ledger_lock(ctx, path):
+        require_place()
+        fs = ctx.device(place)
         try:
             entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
@@ -188,11 +199,12 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
         short_inodes = line_inodes + need_inodes - free_inodes
         if short_bytes > 0 or short_inodes > 0:
             with contextlib.suppress(ProgonError):
-                sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes))
+                sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes), expected=(place, identity))
             free_bytes, free_inodes = measure(ctx, place)
             if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
                 raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
                                      "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
+        require_place()
         pid = os.getpid()
         record = diskledger.source_write_begin(path, ctx.root, gid, op, fs, need_bytes, need_inodes, pid,
                                                _ticks(ctx, pid))

@@ -1013,18 +1013,26 @@ def estimate(ctx, fs):
         return NOTHING
 
 
-def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never):
+def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=None):
     """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
     (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
     added to `evicted.json`. `stop()` is asked while the lock is waited for, where a reason ends the wait with
-    imagestore.Stopped, and before each content, where it ends the eviction."""
+    imagestore.Stopped, and before each content, where it ends the eviction. An eviction for a reservation
+    uses only the store whose path and stat were checked by the reservation (`expected`)."""
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path) or (bytes_wanted <= 0 and inodes_wanted <= 0):
         return Evicted(0, 0)
     path = found
-    with _guard(path), _locked(ctx, path, stop=stop):
+    if expected is not None and path != expected[0]:
+        return Evicted(0, 0)
+    with _guard(path), contextlib.ExitStack() as stack:
+        identity = os.lstat(path) if expected is None else expected[1]
+        directory = stack.enter_context(_locked(ctx, path, recover=False, stop=stop, identity=identity))
+        # Anchor the walk, removals and estimate to the directory whose lock is held, even if it is renamed.
+        path = Path("/proc/self/fd") / str(directory)
         if stop():
             return Evicted(0, 0)
+        _recover_busy(ctx, path)
         _drop_dead_pins(ctx, path)
         candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
         chosen, freed_bytes = [], 0
@@ -1410,30 +1418,31 @@ _held = threading.local()
 def _held_paths():
     paths = getattr(_held, "paths", None)
     if paths is None:
-        paths = _held.paths = set()
+        paths = _held.paths = {}
     return paths
 
 
 @contextlib.contextmanager
-def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never):
+def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identity=None):
     """Hold `lock` of the store (again, when this thread holds it already). A `busy` left by a holder that died is
     counted first (`recover`; else the holder calls _recover_busy itself, gc after it read the layout).
     `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes. A
-    reason `stop()` gives before a wait ends it (imagestore.Stopped)."""
+    reason `stop()` gives before a wait ends it (imagestore.Stopped). Yields the locked directory's descriptor."""
     key = str(path)
     held = _held_paths()
     if key in held:
-        yield
+        if identity is not None and not os.path.samestat(identity, os.fstat(held[key])):
+            raise _Gone()
+        yield held[key]
         return
-    fd = _acquire(ctx, path, timeout, stop)
-    held.add(key)
-    try:
-        if recover:
-            _recover_busy(ctx, path)
-        yield
-    finally:
-        held.discard(key)
-        os.close(fd)  # closing the only descriptor releases the flock
+    with _acquire(ctx, path, timeout, stop, identity) as directory:
+        held[key] = directory
+        try:
+            if recover:
+                _recover_busy(ctx, path)
+            yield directory
+        finally:
+            del held[key]
 
 
 def _recover_busy(ctx, path):
@@ -1449,13 +1458,15 @@ def _recover_busy(ctx, path):
             os.unlink(path / "busy")
 
 
-def _acquire(ctx, path, timeout, stop=imagestore.never):
-    """The descriptor that holds `lock` of the store at `path`: its file made only in a directory checked to be a
-    store, whose mark is read again once the lock is held, so no change goes into a store that lost its mark, or
-    into another directory at its path, while the caller read its input or waited here."""
+@contextlib.contextmanager
+def _acquire(ctx, path, timeout, stop, identity):
+    """Keep the store's directory open and hold its `lock` until the caller leaves. Open the lock only in a checked
+    store, bound to `identity` when given, and read its mark again once the lock is held."""
     start = ctx.monotonic()
     while True:
         with _opened(path) as directory:
+            if identity is not None and not os.path.samestat(identity, os.fstat(directory)):
+                raise _Gone()
             try:
                 fd = os.open("lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
             except FileNotFoundError:
@@ -1470,13 +1481,13 @@ def _acquire(ctx, path, timeout, stop=imagestore.never):
                         raise imagestore.Stopped(reason)
                     ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
                 on_disk = _lstat(path / "lock")
-                if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:
+                if on_disk is not None and os.path.samestat(on_disk, os.fstat(fd)):
                     _usable_or_raise(_marked(path, path, directory))
-                    return fd
-            except BaseException:
+                    yield directory
+                    return
+            finally:
                 os.close(fd)
-                raise
-            os.close(fd)  # the store was removed, or made again, while this waited: lock the one that is there
+            # The store was removed, or made again, while this waited: lock the one that is there.
 
 
 @contextlib.contextmanager

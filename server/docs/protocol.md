@@ -1200,7 +1200,9 @@ filesystem, every live claim of either pool there
 and every live write there, and `P` the largest threshold of the ordinary preparation steps of a live grant there
 (the floor plus its whole budget, a grant of the previous version's root too); and the free inodes at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
-again; still short, nothing is written. The write's record is in `source-writes/` until the write is made; one whose
+again; still short, nothing is written. A reservation refuses a source store that changed while it waited for the
+ledger lock. An eviction operates in the directory whose store lock it holds. The write's record is in
+`source-writes/` until the write is made; one whose
 marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing. The files `source-put` receives and
 the files an `upload` copies into the store are reserved a portion at a time: one record claims the next files up to
 64 MiB and 1024 inodes (for `source-put`, no more than the rest of what it was asked for; a single file larger than

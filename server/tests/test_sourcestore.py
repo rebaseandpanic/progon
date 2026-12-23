@@ -1345,6 +1345,26 @@ class EvictTest(StoreTest):
         sourcestore.pin(self.ctx, self.name, "op1", [self.shas[key] for key in ("b", "c", "d")])
         self.assertEqual(sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6), sourcestore.Evicted(0, 0))
 
+    def test_eviction_remains_in_the_locked_directory_if_the_store_is_moved(self):
+        self.arrange()
+        original = self.path.with_name("original-store")
+        replacement = self.path.with_name("replacement-store")
+        shutil.copytree(self.path, replacement)
+        polls = 0
+
+        def move_before_removal():
+            nonlocal polls
+            polls += 1
+            if polls == 2:
+                self.path.rename(original)
+                replacement.rename(self.path)
+
+        report = sourcestore.evict_lru(self.ctx, 0, 1, stop=move_before_removal)
+        self.assertEqual(report.files, 1)
+        self.assertFalse(stored(original, self.shas["a"]).exists())
+        self.assertEqual(self.left(), set(self.shas))
+        self.assertEqual(recorded_estimate(self.path).inodes, 4)
+
     def test_eviction_takes_what_it_freed_off_the_estimate_on_file_or_counts_it_again_without_one(self):
         self.arrange()
         estimate = self.path / "evictable.json"
@@ -1614,7 +1634,7 @@ class FailureTest(StoreTest):
             return real_link(source, target, *args, **kwargs)
 
         def listdir(path="."):
-            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith(objects):
+            if isinstance(path, (str, os.PathLike)) and os.path.realpath(path).startswith(objects):
                 raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
             return real_listdir(path)
 
