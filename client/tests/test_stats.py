@@ -1131,6 +1131,24 @@ class FullAndJsonTest(unittest.TestCase):
                 code, _, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
                 self.assertEqual(code, 0)
 
+    def test_out_of_range_pooled_repository_usage_keeps_other_rows_and_vm_totals(self):
+        for metric in ("cpu_hours", "gib_hours"):
+            with self.subTest(metric=metric):
+                huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: 1e308}
+                healthy = {"repository": "healthy", "cpu_hours": 2, "gib_hours": 3}
+                polls = [stats.Poll("vm1", stats.VALID, document=full_document(usage={"by_repository": [huge]})),
+                         stats.Poll("vm2", stats.VALID,
+                                    document=full_document(usage={"by_repository": [huge, healthy]}))]
+
+                code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+                self.assertEqual(code, 0)
+                reply = json.loads(out[0], parse_constant=self.fail)
+                self.assertEqual(reply["pool"]["usage"]["by_repository"], [healthy])
+                self.assertEqual(reply["by_vm"][0]["usage"]["by_repository"], [huge])
+                code, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+                self.assertEqual(code, 0)
+                self.assertNotIn("out-of-range", "\n".join(out))
+
     def test_a_repository_is_pooled_across_two_vms_that_report_it(self):
         repository = "git.example.org:team/app.git"
         first = full_document(

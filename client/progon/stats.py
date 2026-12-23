@@ -532,6 +532,11 @@ def _keyed(rows, name):
         item[0] is None, "" if item[0] is None else str(item[0])))]
 
 
+def _finite_usage(totals):
+    """Keep usage rows whose CPU and memory totals both fit in the output."""
+    return {name: amounts for name, amounts in totals.items() if all(map(_finite_number, amounts.values()))}
+
+
 def aggregates(valid):
     """The aggregates of the valid answers `valid` (one VM's, or the pool's): counts, shares as numerator and
     denominator, distributions, yours, and, from the full documents, the aggregates by name."""
@@ -604,10 +609,11 @@ def aggregates(valid):
         "expired_by_kind": _keyed(expired_kind, "run_kind"),
         "usage": {
             "by_base": [{"base": base, "belonging": kind, **value} for (base, kind), value in sorted(
-                by_base.items(), key=lambda item: (item[0][0] is None, str(item[0][0] or ""), str(item[0][1])))],
-            "by_project": _keyed(use_project, "project"),
-            "by_repository": _keyed(use_repository, "repository"),
-            "by_kind": _keyed(use_kind, "run_kind"),
+                _finite_usage(by_base).items(),
+                key=lambda item: (item[0][0] is None, str(item[0][0] or ""), str(item[0][1])))],
+            "by_project": _keyed(_finite_usage(use_project), "project"),
+            "by_repository": _keyed(_finite_usage(use_repository), "repository"),
+            "by_kind": _keyed(_finite_usage(use_kind), "run_kind"),
         },
         "refusals": {"by_vm": [{"label": label, "refusals": [{"refusal": kind, "count": count}
                                                              for kind, count in sorted(kinds.items())]}
