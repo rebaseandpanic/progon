@@ -15,8 +15,8 @@ import shutil
 import signal
 import stat
 import tarfile
-import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -1098,10 +1098,14 @@ class SlowPutTest(SourceOpsCase):
         self.assertEqual(published_tree(self.repo()), published(entries))
 
     def test_a_retried_put_keeps_its_pins_while_another_command_reads_the_store(self):
+        self.make_store(self.site)
+        digest, = self.contents(self.site, 1)
+
         def elsewhere(ctx):  # a command of another process, which knows only what the operation's record says
-            thread = threading.Thread(target=sourcestore.evict_lru, args=(ctx, 1 << 40, 1 << 30))
-            thread.start()
-            thread.join()
+            with ThreadPoolExecutor(max_workers=1) as threads:
+                report = threads.submit(sourcestore.evict_lru, ctx, 1 << 40, 1 << 30).result(timeout=10)
+            self.assertEqual(report.files, 1)
+            self.assertFalse(self.obj(digest).exists())
         self.retried_put(elsewhere)
 
     def test_a_retried_put_too_short_of_room_to_be_on_record_keeps_its_pins_as_it_evicts(self):
