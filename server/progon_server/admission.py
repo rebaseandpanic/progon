@@ -8,6 +8,7 @@ lock; the decision itself is taken under the global lock on fresh grant files, w
 a grant created after the sample counts with its full budget as startup debt.
 """
 
+import contextlib
 import math
 import os
 import time
@@ -242,9 +243,7 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
             return max(0, evictable - diskledger.held(path, diskledger.filesystem(root), root) / MIB)
         except OSError:
             return 0
-    image, held = _ledger_view(config, root, now, fs, lives)
-    if held is None:
-        return 0
+    image, held, source = _ledger_view(config, root, now, fs, lives, source)
     found = nets(image, held, source)
     return (found.image + found.source - found.writes_left) / MIB
 
@@ -252,26 +251,30 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
 def evictable_inodes(config, root, source, fs, lives=None):
     """The inodes eviction of the source store could free for this root's admission: its estimate less the live
     claims and writes on it on `fs`; below 0 by the inodes of live writes the store does not cover."""
-    _, held = _ledger_view(config, root, None, fs, lives)
-    if held is None:
-        return 0
+    _, held, source = _ledger_view(config, root, None, fs, lives, source)
     found = nets(0, held, source)
     return found.source_inodes - found.writes_left_inodes
 
 
-def _ledger_view(config, root, now, fs, lives):
-    """(the image store's evictable bytes on `fs` from its snapshot, or 0 without `now`; diskledger.Pools there),
-    read silently: a record that cannot be read counts nothing; no pools (None) when a directory cannot be, so
-    nothing evictable is counted on."""
-    from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
+def _ledger_view(config, root, now, fs, lives, source):
+    """Image and source eviction estimates and the ledger's pools on `fs`. An unreadable pool removes the credit
+    for eviction, but records of live writes in a readable pool still reduce free space."""
+    from . import diskledger, imageready, sourcestore
     try:
         path = diskledger.store_path(config)
-        if path is None:
-            return 0, diskledger.NO_POOLS
-        image = imageready.evictable(path, root, now)[0] * MIB if now is not None else 0
-        return max(0, image), diskledger.pools(path, fs, root, lives)
     except OSError:
-        return 0, None
+        return 0, diskledger.NO_POOLS, sourcestore.NOTHING
+    if path is None:
+        return 0, diskledger.NO_POOLS, source
+    unreadable = set()
+    held = diskledger.pools(path, fs, root, lives, unreadable=unreadable)
+    if unreadable:
+        return 0, held, sourcestore.NOTHING
+    image = 0
+    if now is not None:
+        with contextlib.suppress(OSError):
+            image = imageready.evictable(path, root, now)[0] * MIB
+    return max(0, image), held, source
 
 
 Nets = namedtuple("Nets", "image source source_inodes writes_left writes_left_inodes")

@@ -1173,7 +1173,9 @@ src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free
 once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
 what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
 it checks against its floor of 1000. These are read at the call itself, never walking `objects/`. While a directory of
-the ledger cannot be read, nothing evictable is counted: a grant is admitted on the free space alone.
+the ledger cannot be read, nothing evictable is counted. Measured free bytes and inodes are reduced by the
+live writes in the readable records. If `source-writes/` itself is unreadable, writes reserved there may be
+undercounted, and admission uses the measured space. If the required reserve cannot be published, no grant is made.
 
 The ledger of the image store (§4 "Disk reserves") has two more directories, which a server of the previous version
 does not read: `source-claims/<r>-<gid>.json` {grant_id, fs, bytes, inodes, marker_path} and

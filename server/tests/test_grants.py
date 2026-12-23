@@ -794,8 +794,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                                    f_favail=1_000_000, f_ffree=1_000_000, f_files=1_000_000)
         real_pools, real_secure = diskledger.pools, grants._secure
 
-        def pools(*arguments):
-            found = real_pools(*arguments)
+        def pools(*arguments, **keywords):
+            found = real_pools(*arguments, **keywords)
             land()
             return found
 
@@ -857,6 +857,47 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     code, document = site.acquire(key="fits", disk="3")
                 self.assertEqual(code, 0, document)
                 self.assertEqual(self.records(site, "source-claims"), {})
+
+    def test_acquire_accounts_for_live_source_writes_when_the_image_claims_cannot_be_read(self):
+        from progon_server import diskledger
+        site = self.make_site(5120 + 4)
+        self.make_store(site)
+        self.unpinned(site, 3)
+        writer = site.grant(key="writer", disk="1")["grant_id"]
+        diskledger.source_write_begin(site.image_store, site.root, writer, "op1", os.stat(site.root).st_dev,
+                                      2 * MIB, 1, self.LIVE_PID, self.LIVE_TICKS)
+        real_listdir = os.listdir
+        claims = site.image_store / diskledger.CLAIMS
+
+        def listdir(path="."):
+            if not isinstance(path, int) and Path(path) == claims:
+                raise PermissionError(errno.EACCES, "injected")
+            return real_listdir(path)
+
+        with mock.patch("os.listdir", listdir):
+            self.refusal(site.acquire(key="too-large", disk="2"), ["disk_mib"])
+            self.assertEqual(self.room(site), 1)
+            code, document = site.acquire(key="fits", disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(site, diskledger.SOURCE_CLAIMS), {})
+
+    def test_acquire_that_cannot_publish_its_reserve_removes_the_unpublished_grant(self):
+        from progon_server import diskledger
+        site = self.make_site(5120 + 4)
+        diskledger.ensure_directories(site.image_store)
+        reserves = site.image_store / diskledger.RESERVES
+        real_unlink = os.unlink
+
+        def unlink(path, *args, **kwargs):
+            if Path(path).parent == reserves:
+                raise PermissionError(errno.EACCES, "injected")
+            return real_unlink(path, *args, **kwargs)
+
+        with failing_open(lambda path: Path(path).parent == reserves, errno.EACCES), mock.patch("os.unlink", unlink):
+            code, document = site.acquire(key="cannot-publish", disk="1")
+        self.assertEqual((code, document["error"]["code"]), (12, "internal_error"))
+        self.assertEqual(list(store.grants_dir(site.root).iterdir()), [])
+        self.assertEqual(list((site.root / "runs").iterdir()), [])
 
     def test_the_first_grant_makes_the_image_stores_directory_its_lock_is_in(self):
         from tests.support import SERVER_TOML, force_remove

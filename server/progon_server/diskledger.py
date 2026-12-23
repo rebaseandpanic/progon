@@ -323,16 +323,26 @@ def source_writes(store_dir, lives=None):
     return [document for document in _live(Path(store_dir) / SOURCE_WRITES) if _writer_lives(document, lives)]
 
 
-def pools(store_dir, fs, root, lives=None):
+def pools(store_dir, fs, root, lives=None, unreadable=None):
     """What of the evictable space on `fs` is taken already, for admission (silent reads): the live claims on the
     image store's data (of any root), the unused part of the live reserves of the other roots' grants, the live
-    claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes)."""
+    claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes). If `unreadable` is a
+    set, add the names of directories that could not be read and return the totals from the readable ones."""
+    def on_fs(directory, read, *args):
+        try:
+            return [document for document in read(store_dir, *args) if document["fs"] == fs]
+        except OSError:
+            if unreadable is None:
+                raise
+            unreadable.add(directory)
+            return []
+
     own = str(Path(root).resolve())
-    image_claims = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
+    image_claims = sum(_count(document, "bytes") for document in on_fs(CLAIMS, claims))
     others = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-                 for document in reserves(store_dir) if document["fs"] == fs and document.get("root") != own)
-    source = [document for document in source_claims(store_dir) if document["fs"] == fs]
-    writes = [document for document in source_writes(store_dir, lives) if document["fs"] == fs]
+                 for document in on_fs(RESERVES, reserves) if document.get("root") != own)
+    source = on_fs(SOURCE_CLAIMS, source_claims)
+    writes = on_fs(SOURCE_WRITES, source_writes, lives)
     return Pools(image_claims, others, sum(_count(document, "bytes") for document in source),
                  sum(_count(document, "inodes") for document in source),
                  sum(_count(document, "bytes") for document in writes),
