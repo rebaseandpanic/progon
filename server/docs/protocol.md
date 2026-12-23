@@ -697,7 +697,8 @@ its line, an input or output error) or the copy out of its time stops the fill o
 as it would without the store, with the same answer, codes and tree, and records one grant event
 `source_store_skipped` (`code`: `unusable`, `ledger`, `line`, `io`, `time`; `details{files_skipped, bytes_skipped}`).
 A later cold `upload` of the same tree adds what was left. Nothing of the fill outlives the command, nor the grant: its
-cleanup ends the fill of an `upload` still running, which stores nothing more; a root that does
+cleanup ends the fill of an `upload` still running. The fill checks the grant's open marker before each copy
+block and again when it commits a file, including when its tombstone could not be written. A root that does
 not enable the store adds nothing to it and copies nothing out of it on `upload`; it may still evict from it, as
 every root of this version does when its admission or a write needs the room (§4 "Source store room").
 

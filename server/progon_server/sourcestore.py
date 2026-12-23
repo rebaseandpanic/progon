@@ -732,10 +732,14 @@ def _read_op(path, name):
 
 
 def _check_op(path, name, op):
-    """`source_stale` unless operation `name` is there, active and `op`."""
+    """`source_stale` unless operation `name` is there, active and `op`, and an upload fill's grant is open."""
     found = _read_op(path, name)
     if not isinstance(found, dict) or found.get("state") != ACTIVE or found.get("op") != op:
         raise _stale(name)
+    if found.get("kind") == "fill":
+        marker = found.get("marker_path")
+        if not isinstance(marker, str) or not store.marker_there(marker):
+            raise _stale(name)
 
 
 def _dead(ctx, record):
