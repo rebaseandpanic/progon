@@ -706,7 +706,8 @@ the grant's cleanup: its process, when still writing, is stopped (SIGTERM, then 
 at most), and removal of its tree, received files and pins is attempted independently. Its record in the store
 is removed once both the received files and pins are gone. What fails is left to the next end or `gc` (§2), the
 operation a tombstone when that could be written. A publication cut short is settled by the grant's next command that takes
-its lock (`source-ask`, `source-put`, `upload`, `start`): `published` when `repo/` is its tree, else ended.
+its lock (`source-ask`, `source-put`, `upload`, `start`): `published` when `repo/` is its tree, else ended. An I/O error
+checking or restoring the previous tree fails the command and leaves the replacement on record for a retry.
 
 ### Image stage (`image-build`)
 

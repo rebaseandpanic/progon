@@ -1545,6 +1545,27 @@ class ReplacementTest(SourceOpsCase):
         record = self.record()
         self.assertNotEqual((record.get("source_op") or {}).get("state"), "published")
 
+    def test_an_io_error_while_checking_the_previous_tree_leaves_it_for_a_retry(self):
+        with self.lost_on_second_rename(), self.assertRaises(_Lost):
+            self.upload_tree(self.B)
+        replacement = self.record()[repotree.REPLACING]
+        old = Path(replacement["old"])
+        lstat = os.lstat
+
+        def check(path, *args, **kwargs):
+            if Path(path) == old:
+                raise OSError(errno.EIO, "injected")
+            return lstat(path, *args, **kwargs)
+
+        with mock.patch("os.lstat", check):
+            code, document, _ = self.site.start(self.grant)
+        self.assertEqual((code, document["error"]["code"]), (12, "internal_error"))
+        self.assertEqual(self.record()[repotree.REPLACING], replacement)
+        self.assertTrue(old.is_dir())
+        self.site.ok(self.site.start(self.grant))
+        self.assertEqual(published_tree(self.repo()), published(self.A))
+        self.assertEqual(self.leftovers(), [])
+
     def test_a_repeat_ask_is_published_only_while_repo_is_the_published_tree(self):
         for label in ("another tree", "no tree"):
             with self.subTest(label):
