@@ -252,15 +252,23 @@ def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None, stop=imagest
     settled by what it freed. Whether it removed any. `stop` ends its waits (imagestore.Stopped) and the eviction."""
     if not store_on(ctx, fs):
         return False
-    before = measure(ctx, path)
+    freed_bytes = freed_inodes = 0
+
+    @contextlib.contextmanager
+    def account():
+        nonlocal freed_bytes, freed_inodes
+        before_bytes, before_inodes = measure(ctx, path)
+        yield
+        after_bytes, after_inodes = measure(ctx, path)
+        freed_bytes, freed_inodes = after_bytes - before_bytes, after_inodes - before_inodes
+
     try:
-        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes), stop=stop)
+        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes), stop=stop, account=account)
     except ProgonError:
         return False  # the store cannot be used now: nothing of it is evicted
     if not evicted.files:
         return False
-    after = measure(ctx, path)
-    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1], stop=stop)
+    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, freed_bytes, freed_inodes, stop=stop)
     return True
 
 

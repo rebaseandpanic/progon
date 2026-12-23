@@ -1013,12 +1013,13 @@ def estimate(ctx, fs):
         return NOTHING
 
 
-def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=None):
+def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=None, account=contextlib.nullcontext):
     """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
     (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
     added to `evicted.json`. `stop()` is asked while the lock is waited for, where a reason ends the wait with
     imagestore.Stopped, and before each content, where it ends the eviction. An eviction for a reservation
-    uses only the store whose path and stat were checked by the reservation (`expected`)."""
+    uses only the store whose path and stat were checked by the reservation (`expected`). `account()` brackets
+    the eviction while the store's lock is held, so measurements of its effect exclude concurrent evictions."""
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path) or (bytes_wanted <= 0 and inodes_wanted <= 0):
         return Evicted(0, 0)
@@ -1032,6 +1033,7 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=
         path = Path("/proc/self/fd") / str(directory)
         if stop():
             return Evicted(0, 0)
+        stack.enter_context(account())
         _recover_busy(ctx, path)
         _drop_dead_pins(ctx, path)
         candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
