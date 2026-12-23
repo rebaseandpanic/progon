@@ -53,7 +53,7 @@ import re
 import secrets
 import stat
 import threading
-from collections import namedtuple
+from collections import deque, namedtuple
 from pathlib import Path
 
 from . import imagestore, store, tree
@@ -1126,7 +1126,7 @@ def gc(ctx, keep_seconds, max_bytes):
         _forget_estimate(ctx, path)
         _remove_leftovers(ctx, path, removed["leftovers"])
         unpinned = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
-        kept = []
+        kept = deque()
         for used, sha, info in unpinned:
             if now - used > keep_seconds:
                 _remove_content(path, sha, info, removed["expired"])
@@ -1147,7 +1147,7 @@ def gc(ctx, keep_seconds, max_bytes):
             _forget_estimate(ctx, path)  # never more than the fact while contents go
             over = held - max_bytes
             while kept and over > 0:
-                _, sha, info = kept.pop(0)
+                _, sha, info = kept.popleft()
                 _remove_content(path, sha, info, removed["cap"])
                 over -= _size(info) + _remove_empty_prefix(object_path(path, sha).parent)
         gone = _empty_and_unused(path, now, keep_seconds)
