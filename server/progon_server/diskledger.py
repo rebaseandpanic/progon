@@ -31,8 +31,8 @@ claim on `fs` of either pool (`claims/`, `source-claims/` in bytes), plus every 
 on `fs` (`source-writes/` in bytes, its writer living). The grant's own records are not in it, and records of other
 filesystems never are. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
-`line_strict` is the line of a write into the source store: that line with the source store's claims and writes, and
-never below the threshold of any live grant's ordinary preparation steps.
+`line_strict` adds live source write reservations to the greater of the line from reserves and claims and the
+largest ordinary preparation threshold of any live grant.
 """
 
 import contextlib
