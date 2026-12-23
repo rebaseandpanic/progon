@@ -456,6 +456,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: source store writes are refused when the server cannot check whether a grant without a disk reserve is open. (progon-406)
+- Fixed: source operations release their pins even if their incoming files cannot be removed immediately. (progon-407)
 
 ### 0.20.0 - 2026-12-22
 

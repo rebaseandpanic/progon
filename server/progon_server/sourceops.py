@@ -878,12 +878,15 @@ def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
             _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
         with contextlib.suppress(OSError, ProgonError):
             _remove_staging(ctx, gid, op)
-        try:
-            sourcestore.incoming_remove(ctx, name)
-            sourcestore.unpin(ctx, name)
-            sourcestore.op_remove(ctx, name)
-        except (OSError, ProgonError):
-            continue  # its record stays: the next end, estimate or gc pass finishes it
+        cleaned = True
+        for remove in (sourcestore.incoming_remove, sourcestore.unpin):
+            try:
+                remove(ctx, name)
+            except (OSError, ProgonError):
+                cleaned = False
+        if cleaned:
+            with contextlib.suppress(OSError, ProgonError):  # the next end or gc pass removes it
+                sourcestore.op_remove(ctx, name)
     for staging in _stagings(ctx, gid):  # the trees of operations the store has nothing of
         if staging.name[len("source-"):] not in {name[len(prefix):] for name, _ in operations}:
             tree.remove(staging)

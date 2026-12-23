@@ -991,6 +991,22 @@ class EndOfOperationTest(SourceOpsCase):
         self.trigger("source-ask")  # the next end finishes it
         self.assertFalse(record.exists())
 
+    def test_incoming_cleanup_failure_releases_pins_and_preserves_the_tombstone(self):
+        self.warm([("kept.txt", "file", b"kept\n")])
+        answer = self.asked(self.ENTRIES + [("kept.txt", "file", b"kept\n")])
+        ctx, gid = self.ctx(self.site), self.grant["grant_id"]
+        name = sourcestore.op_name(self.site.root, gid, answer["op"])
+        sourcestore.incoming_begin(ctx, name, answer["op"])
+        path = self.site.source_store
+        self.assertIn(name, self.pins())
+
+        with mock.patch.object(sourcestore, "incoming_remove", side_effect=OSError(errno.EIO, "injected")):
+            sourceops.finish_op(ctx, self.record())
+
+        self.assertNotIn(name, self.pins())
+        self.assertTrue((path / "incoming" / name).is_dir())
+        self.assertEqual(json.loads((path / "ops" / (name + ".json")).read_text())["state"], "tombstone")
+
 
 class SlowPutTest(SourceOpsCase):
     """A `source-put` slow to send holds the grant lock only at its entry and its publication."""
