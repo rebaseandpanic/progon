@@ -682,6 +682,7 @@ def incoming_remove(ctx, name):
             return
         with _changing(path):
             freed_bytes = freed_inodes = 0
+            recount = False
             for entry in _names(directory):
                 sha = entry.split(".", 1)[0]
                 left = _lstat(directory / entry)
@@ -692,6 +693,9 @@ def incoming_remove(ctx, name):
                     continue
                 except FileNotFoundError:
                     continue
+                if sha == "fill" and left is not None and stat.S_ISREG(left.st_mode) and left.st_nlink > 1:
+                    # A fill's temporary name has no digest, so the object cannot be identified here.
+                    recount = True
                 if SHA_PATTERN.fullmatch(sha):
                     info = _lstat(object_path(path, sha))
                     # only the content this link held: a copy of its own beside a stored content held nothing of it
@@ -699,7 +703,11 @@ def incoming_remove(ctx, name):
                             and (info.st_dev, info.st_ino) == (left.st_dev, left.st_ino):
                         freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
             tree.remove(directory)
-            if freed_bytes or freed_inodes:
+            if recount:
+                _forget_estimate(ctx, path)
+                with _room_allowing():
+                    _recount(ctx, path)
+            elif freed_bytes or freed_inodes:
                 _adjust(ctx, path, freed_bytes, freed_inodes, durable=False)
 
 

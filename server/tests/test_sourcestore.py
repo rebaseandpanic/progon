@@ -1752,6 +1752,33 @@ class FillOpenTest(StoreTest):
         target = self.path / "objects" / sha(data)[:2] / sha(data)
         self.assertEqual((target.read_bytes(), stat.S_IMODE(os.lstat(target).st_mode)), (data, 0o400))
 
+    def test_ending_a_fill_interrupted_after_linking_makes_its_content_evictable(self):
+        self.make()
+        name = self.op(GID_A, "op1", kind="fill")
+        sourcestore.incoming_begin(self.ctx, name, "op1")
+        data = b"content"
+        fd, temporary = sourcestore.fill_open(self.ctx, name, "op1")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        unlink = os.unlink
+
+        def interrupted(path, *args, **kwargs):
+            if Path(path) == temporary:
+                raise Crash()
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch("os.unlink", interrupted), self.assertRaises(Crash):
+            sourcestore.fill_commit(self.ctx, name, "op1", sha(data), len(data), temporary)
+        target = stored(self.path, sha(data))
+        self.assertEqual(target.stat().st_nlink, 2)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0)
+
+        sourcestore.fill_end(self.ctx, name)
+
+        self.assertFalse(temporary.exists())
+        self.assertEqual(target.stat().st_nlink, 1)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
 
 if __name__ == "__main__":
     unittest.main()

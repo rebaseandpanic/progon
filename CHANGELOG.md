@@ -463,6 +463,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: concurrent source store evictions settle each grant's claim only for the space its own eviction freed. (progon-412)
 - Fixed: source store eviction checks for cancellation during scans and recounts, between filesystem calls and sorts. (progon-413)
 - Fixed: source store garbage collection counts the top directory's allocated blocks in its size ceiling and in `bytes_held`. (progon-414)
+- Fixed: the source store counts a file as evictable when cleanup removes the temporary link left by an interrupted upload fill. (progon-416)
 
 ### 0.20.0 - 2026-12-22
 
