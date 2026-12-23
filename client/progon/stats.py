@@ -171,9 +171,18 @@ def _expired_row(row, key):
     return _name_of(row, key) and _count(row.get("activation")) and _count(row.get("lease"))
 
 
-def _usage_row(row, key):
-    return _name_of(row, key) and _keys(row, ("cpu_hours", "gib_hours"),
-                                      lambda v: _number(v) and v <= sys.float_info.max)
+def _usage_number(value):
+    return _number(value) and value <= sys.float_info.max
+
+
+def _usage_rows(rows, keys, *, allow_missing=False):
+    def valid(row, keys):
+        return (isinstance(row, dict)
+                and all(_name_of(row, key) or (allow_missing and key not in row) for key in keys)
+                and all(_usage_number(row.get(metric, 0 if allow_missing else None))
+                        for metric in ("cpu_hours", "gib_hours")))
+
+    return _optional_rows(rows, valid, keys)
 
 
 def _optional_rows(rows, check, key):
@@ -194,7 +203,7 @@ def valid_document(document):
             and _keys(document.get("verdicts"), BUCKETS, _count)
             and _keys(document.get("expired"), ("activation", "lease"), _count)
             and _keys(document.get("mine"), ("confirmed", "inferred"), _count)
-            and _number((document.get("mine") or {}).get("cpu_hours"))
+            and _usage_number(document["mine"].get("cpu_hours"))
             and _projects(document.get("projects"))
             and all(_distribution(document.get(name)) for name in ("wait", "preparation", "run"))
             and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), lambda v: isinstance(
@@ -547,13 +556,15 @@ def aggregates(valid):
                 counts = table.setdefault(row.get(key), {"activation": 0, "lease": 0})
                 for reason in counts:
                     counts[reason] += row.get(reason, 0)
-        usage = document.get("usage") or {}
-        for rows, table, key in ((usage.get("by_base"), by_base, ("base", "belonging")),
-                                 (usage.get("by_project"), use_project, ("project",)),
-                                 (_optional_rows(usage.get("by_repository"), _usage_row, "repository"),
-                                  use_repository, ("repository",)),
-                                 (usage.get("by_kind"), use_kind, ("run_kind",))):
-            for row in rows or ():
+        usage = document.get("usage")
+        if not isinstance(usage, dict):
+            usage = {}
+        for breakdown, table, key in (("by_base", by_base, ("base", "belonging")),
+                                      ("by_project", use_project, ("project",)),
+                                      ("by_repository", use_repository, ("repository",)),
+                                      ("by_kind", use_kind, ("run_kind",))):
+            optional = breakdown != "by_repository"
+            for row in _usage_rows(usage.get(breakdown), key, allow_missing=optional):
                 name = tuple(row.get(part) for part in key)
                 held = table.setdefault(name if len(name) > 1 else name[0], {"cpu_hours": 0, "gib_hours": 0})
                 held["cpu_hours"] = round(held["cpu_hours"] + row.get("cpu_hours", 0), 6)

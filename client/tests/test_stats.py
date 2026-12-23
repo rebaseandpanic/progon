@@ -144,6 +144,12 @@ class ClassifyTest(unittest.TestCase):
         [result] = stats.poll(vms(transport, 1), NOW - 86400, "team", False)
         return result, [command for _, command, _, _ in transport.calls]
 
+    def test_out_of_range_mine_hours_are_a_bad_reply(self):
+        for value in (float("inf"), float("nan"), 10 ** 400):
+            with self.subTest(value=value):
+                result, _ = self.classify(ok(**vm_document(mine=mine(1, 0, value))))
+                self.assertEqual((result.status, result.code), (stats.FAILED, server.BAD_REPLY))
+
     def test_every_outcome_of_a_vm_is_one_class(self):
         daemons = []
 
@@ -1102,6 +1108,28 @@ class FullAndJsonTest(unittest.TestCase):
                     else:
                         self.assertNotIn("broken", "\n".join(out))
                         self.assertIn("usage by repository: healthy 3 cpu·h 4 GiB·h", out)
+
+    def test_nonfinite_usage_leaves_healthy_breakdowns_and_older_rows(self):
+        base = {"base": "team", "belonging": "confirmed"}
+        project = {"project": "demo"}
+        kind = {"run_kind": "unit"}
+        for part, key_fields, metric, value in (
+            ("by_base", base, "cpu_hours", float("inf")),
+            ("by_project", project, "gib_hours", float("nan")),
+            ("by_kind", kind, "cpu_hours", 10 ** 400),
+        ):
+            with self.subTest(part=part, metric=metric):
+                malformed = full_document(usage={part: [{**key_fields, metric: value}]})
+                older = full_document(usage={part: [{**key_fields, "cpu_hours": 2}]})
+                polls = [stats.Poll("vm1", stats.VALID, document=malformed),
+                         stats.Poll("vm2", stats.VALID, document=older)]
+
+                code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+                self.assertEqual(code, 0)
+                pooled = json.loads(out[0], parse_constant=self.fail)["pool"]["usage"]
+                self.assertEqual(pooled[part], [{**key_fields, "cpu_hours": 2, "gib_hours": 0}])
+                code, _, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+                self.assertEqual(code, 0)
 
     def test_a_repository_is_pooled_across_two_vms_that_report_it(self):
         repository = "git.example.org:team/app.git"

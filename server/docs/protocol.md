@@ -853,6 +853,10 @@ whose `repository` is null; the `…_by_repository` parts are absent from an old
 `broker_refusals{count, incomplete}`; `grants`, the facts of each ended grant with its `outcome`, `belonging` and
 `base`, in the order of their end.
 
+Usage measurements are nonnegative and must fit in a finite double. An invalid `mine.cpu_hours` makes the
+reply unusable. A malformed full usage breakdown is ignored on its own. For compatibility, absent hour fields
+in the base, project and kind breakdowns count as zero.
+
 `stats --week D`, sent only to a server that names `stats_week` in `features`: the pool's week on this root, for a
 view of the pool, with no grant listed. `D` is the first of 8 representable UTC days, `YYYY-MM-DD` (else
 `invalid_arguments`, `details.field: week`); with `--since`, `--base` or `--full` it is `invalid_arguments` too
