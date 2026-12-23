@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -246,6 +247,7 @@ DAY_CHECKS = (("day", _text), ("since", lambda v: moment(v) is not None), ("unti
               ("coverage", _coverage))
 PROJECT_CHECKS = (("project", _text), ("cpu_hours", lambda v: _number(v) and v >= 0))
 CPU_SECONDS = re.compile(r"[1-9][0-9]*(?:/[1-9][0-9]*)?")
+MAX_CPU_SECONDS = int(sys.float_info.max) * 3600
 
 
 def week_fault(week, dates):
@@ -277,7 +279,8 @@ def week_fault(week, dates):
             return "top.projects[%d].%s" % (index, key)
         if "cpu_seconds" in project:
             seconds = project["cpu_seconds"]
-            if not isinstance(seconds, str) or len(seconds) > 1024 or not CPU_SECONDS.fullmatch(seconds):
+            if (not isinstance(seconds, str) or len(seconds) > 1024 or not CPU_SECONDS.fullmatch(seconds)
+                    or Fraction(seconds) > MAX_CPU_SECONDS):
                 return "top.projects[%d].cpu_seconds" % index
     return None
 

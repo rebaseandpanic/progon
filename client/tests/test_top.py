@@ -495,6 +495,15 @@ class WeekCacheTest(unittest.TestCase):
                 self.assertEqual(source["state"], expected)
                 self.assertEqual(source["reason"], "top.projects[0].cpu_seconds" if expected == "bad_reply" else None)
 
+    def test_out_of_range_exact_cpu_seconds_leave_healthy_week_data(self):
+        invalid = week_reply(projects=[("invalid", 1)])
+        invalid["week"]["top"]["projects"][0]["cpu_seconds"] = "1" + "0" * 312
+        healthy = week_reply(projects=[("demo", 2)])
+        frame, _ = self.cycle([Vm("vm1", week=invalid), Vm("vm2", week=healthy)])
+
+        self.assertEqual(frame.week_sources["vm1"]["state"], "bad_reply")
+        self.assertEqual(frame.top["projects"], [{"project": "demo", "cpu_hours": 2}])
+
 
 class WhoseTest(unittest.TestCase):
     """WHOSE from the owner: the agent of its last `name=value` pair, an agent CLI's session cut to its first 8
