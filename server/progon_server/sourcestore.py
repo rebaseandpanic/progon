@@ -1191,7 +1191,8 @@ def _remove_content(path, sha, info, tally):
 
 def _blocks(path):
     """The blocks of everything in the store, each inode once."""
-    seen, total = set(), 0
+    root = os.lstat(path)
+    seen, total = {(root.st_dev, root.st_ino)}, _size(root)
     for base, directories, files in os.walk(path):
         for entry in directories + files:
             info = _lstat(Path(base) / entry)

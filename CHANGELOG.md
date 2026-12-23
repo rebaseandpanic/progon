@@ -462,6 +462,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: admission still accounts for readable source writes when another ledger directory is unreadable, and cleans up a grant whose reserve could not be published. (progon-411)
 - Fixed: concurrent source store evictions settle each grant's claim only for the space its own eviction freed. (progon-412)
 - Fixed: source store eviction checks for cancellation during scans and recounts, between filesystem calls and sorts. (progon-413)
+- Fixed: source store garbage collection counts the top directory's allocated blocks in its size ceiling and in `bytes_held`. (progon-414)
 
 ### 0.20.0 - 2026-12-22
 
