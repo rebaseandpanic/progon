@@ -378,9 +378,9 @@ def _put(ctx, gid, op, stream, offered=False):
             runs.workdir_path(ctx, grant)
             if left:
                 # After a put that was killed the operation is dead to every other command, which removes its pins:
-                # this put is its writer on record before it makes room, unless that takes the room first.
+                # record this put's writer early if there is room. If short, let normal room-making settle its claim.
                 try:
-                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
+                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid), allow_eviction=False)
                     recorded = True
                 except ProgonError as exc:
                     if (exc.details or {}).get("reason") != sourceroom.LINE:
@@ -434,11 +434,11 @@ def _put(ctx, gid, op, stream, offered=False):
             "activation_deadline": fresh["activation_deadline"]}
 
 
-def _record_writer(ctx, gid, name, op, pid, ticks):
+def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True):
     """The writer of operation `name` in its record, written anew beside the old one: reserved first, as every write
     into the store is."""
     try:
-        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1):
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction):
             sourcestore.op_writer(ctx, name, op, pid, ticks)
     except sourceroom.Refused as exc:
         raise _no_room(exc) from None

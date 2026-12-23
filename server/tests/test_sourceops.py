@@ -433,9 +433,9 @@ class AskAndPutTest(SourceOpsCase):
     def test_each_write_of_an_ask_and_a_put_reserves_what_it_makes(self):
         calls, real = [], sourceroom.reserve_write
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             calls.append((need_bytes, need_inodes))
-            return real(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real(ctx, gid, op, need_bytes, need_inodes, *place, **options)
         old, new = b"old\n", b"n" * 5000
         with mock.patch.object(sourceroom, "reserve_write", reserve):
             self.send([("old.txt", "file", old)])  # the store made by the first ask
@@ -1114,6 +1114,27 @@ class SlowPutTest(SourceOpsCase):
             return real(*args, **kwargs)
         self.retried_put(lambda ctx: sourcestore.evict_lru(ctx, 1 << 40, 1 << 30), reserve)
         self.assertEqual(refused, [True])
+
+    def test_a_retried_put_makes_its_inode_claim_free_before_recording_a_writer_that_cannot_fit(self):
+        self.make_store(self.site)
+        cold = [("cold-%d.txt" % n, "file", b"cold %d\n" % n) for n in range(5)]
+        warm = ("held.txt", "file", b"held\n")
+        self.warm([warm, *cold])
+        payload = b"new\n"
+        entries = [warm, ("new.txt", "file", payload)]
+        answer = self.asked(entries)
+        gid = self.grant["grant_id"]
+        ctx = self.ctx(self.site)
+        name = sourcestore.op_name(self.site.root, gid, answer["op"])
+        self.site.ticks[4242] = "2"
+        sourcestore.op_writer(ctx, name, answer["op"], 4242, "1")
+        diskledger.source_claim(self.site.image_store, self.site.root, gid, ctx.device(self.site.root), 0, 2)
+        self.leave(self.site, 1 << 40, diskledger.MIN_FREE_INODES - 2)
+
+        self.site.ok(self.put(answer["op"], [payload]))
+
+        self.assertEqual(self.records(self.site, diskledger.SOURCE_CLAIMS), {})
+        self.assertEqual(published_tree(self.repo()), published(entries))
 
     def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
         self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))
@@ -2049,10 +2070,10 @@ class WriteRoomTest(SourceOpsCase):
         claims, seen = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             if op == answer["op"] and (need_bytes, need_inodes) != sourceroom.directory_need():
                 claims.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options)
 
         def receive(*arguments, **keywords):
             seen.append(self.during()[0])
@@ -2081,9 +2102,9 @@ class WriteRoomTest(SourceOpsCase):
         claims, count = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             claims.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options)
 
         def receive(ctx, name, op, digest, *arguments, **keywords):
             change(len(count), self.site.source_store / "objects" / digest[:2])

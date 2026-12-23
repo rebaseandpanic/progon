@@ -466,6 +466,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: the source store counts a file as evictable when cleanup removes the temporary link left by an interrupted upload fill. (progon-416)
 - Fixed: a temporary I/O error checking the previous source tree no longer makes the server forget a replacement it could still recover. (progon-417)
 - Fixed: a released grant's upload fill stops copying and cannot publish another file even if its tombstone could not be written. (progon-418)
+- Fixed: a retried `source-put` can use space freed from the grant's source claim when its early writer reservation does not fit. (progon-419)
 
 ### 0.20.0 - 2026-12-22
 

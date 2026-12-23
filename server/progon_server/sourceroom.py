@@ -160,7 +160,7 @@ def entry_applies(ctx, grant):
 # ---- a write into the store ------------------------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
+def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None, *, allow_eviction=True):
     """Reserve a write of `need_bytes` and `need_inodes` into the source store for operation `op` of grant `gid`,
     for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space of
     the store's own filesystem (which need not be the root's) must stay at the line there after the write
@@ -168,7 +168,8 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
     `line` if still short. The record of the write (`source-writes/`, on that filesystem) holds its room for the
     other writers and admissions until the block ends. `ledger.lock` is held through that one eviction. `path`: the
     store the caller's pass writes into; a configured path that names another one now is
-    `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to."""
+    `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to.
+    With `allow_eviction=False`, a shortage is refused without eviction."""
     place = store_place(ctx)
     with sourcestore._guard(place):
         identity = os.stat(place)
@@ -197,13 +198,13 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
         free_bytes, free_inodes = measure(ctx, place)
         short_bytes = line_bytes + need_bytes - free_bytes
         short_inodes = line_inodes + need_inodes - free_inodes
-        if short_bytes > 0 or short_inodes > 0:
+        if allow_eviction and (short_bytes > 0 or short_inodes > 0):
             with contextlib.suppress(ProgonError):
                 sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes), expected=(place, identity))
             free_bytes, free_inodes = measure(ctx, place)
-            if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
-                raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
-                                     "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
+        if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
+            raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
+                                 "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
         require_place()
         pid = os.getpid()
         record = diskledger.source_write_begin(path, ctx.root, gid, op, fs, need_bytes, need_inodes, pid,

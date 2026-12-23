@@ -1218,6 +1218,8 @@ that, the whole file), and the files are written under it until it is used up, s
 that covers it. A file's need counts the directory `objects/<2 hex>/` it makes when the store lacks it; one that
 `gc` removed since is reserved before the file is linked, and what a portion claims ahead counts the directories the
 store lacks when the portion is reserved.
+A retried `source-put` can record its new writer early if the reservation fits without eviction. Otherwise it
+makes the grant's promised room free first, settling its claims, and then reserves the writer's record.
 
 Before the sources of a grant are written by `upload`, with the source store on the root's filesystem or a claim of
 the grant on it, what the grant was promised is freed: until the free bytes reach the line without the grant's own
