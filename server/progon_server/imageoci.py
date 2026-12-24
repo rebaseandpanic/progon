@@ -85,7 +85,7 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
         writer = secrets.token_hex(8)
         _ensure_layout(oci)
         claimed = []
-        with _reclaim_failed_copy(bound, oci, claimed, sleep), contextlib.ExitStack() as stack:
+        with _reclaim_failed_copy(bound, oci, claimed, stop, sleep), contextlib.ExitStack() as stack:
             with bound.oci_lock(stop=stop, sleep=sleep):
                 index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
@@ -121,14 +121,14 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
 
 
 @contextlib.contextmanager
-def _reclaim_failed_copy(bound, oci, claimed, sleep):
-    """After the writer drops its claim, reclaim its blobs that nothing else needs."""
+def _reclaim_failed_copy(bound, oci, claimed, stop, sleep):
+    """Reclaim blobs after the writer drops its claim, or leave them for collection if the lock wait is stopped."""
     try:
         yield
     except BaseException:
         if claimed:
-            with contextlib.suppress(OSError, LayoutError):
-                with bound.oci_lock(sleep=sleep):
+            with contextlib.suppress(OSError, LayoutError, imagestore.Stopped):
+                with bound.oci_lock(stop=stop, sleep=sleep):
                     _sweep(oci, _read_index(oci), candidates=claimed)
         raise
 

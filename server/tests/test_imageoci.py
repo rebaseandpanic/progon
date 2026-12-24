@@ -1,5 +1,6 @@
 """The image store's shared OCI layout (protocol §2 "Image store"): writers, eviction, recovery, unique size."""
 
+import contextlib
 import fcntl
 import hashlib
 import io
@@ -431,6 +432,28 @@ class RecoveryTest(LayoutCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual([type(error) for error in failures], [RuntimeError])
         self.assertEqual(imageoci.roots(self.store), {})
+        self.assertEqual(self.blob_names(), set())
+
+    def test_a_cancelled_writer_leaves_cleanup_to_gc_if_the_oci_lock_is_busy(self):
+        image = self.image("cancelled", SHARED_LAYER)
+        with contextlib.ExitStack() as blocker:
+            stopped = []
+
+            def cancel():
+                self.assertTrue(self.blob_names(), "no blobs were linked before cancellation")
+                blocker.enter_context(self.store.oci_lock())
+                stopped.append("cancelled")
+                raise imagestore.Stopped(stopped[0])
+
+            def sleep(_seconds):
+                self.fail("cancelled writer waited for the OCI lock during cleanup")
+
+            with self.assertRaisesRegex(imagestore.Stopped, "cancelled"):
+                imageoci.add(self.store, image.path, "key:cancelled", check=cancel,
+                             stop=lambda: stopped[0] if stopped else None, sleep=sleep)
+            self.assertEqual(os.listdir(self.oci / "incoming"), [])
+        self.assertEqual(imageoci.roots(self.store), {})
+        imageoci.collect(self.store)
         self.assertEqual(self.blob_names(), set())
 
     def test_a_living_writer_is_not_taken_for_a_dead_one(self):

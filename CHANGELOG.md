@@ -492,7 +492,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image imports can reclaim disk space that ran short after the build finished. (progon-226)
 - Fixed: runs waiting for an image build receive the leader's disk preflight refusal. (progon-227)
 - Fixed: cancelling an image stage interrupts its disk eviction waits and daemon calls. (progon-228)
-- Fixed: aborted OCI copies reclaim their unreachable blobs immediately. (progon-229)
+- Fixed: aborted OCI copies reclaim their unreachable blobs, deferring to collection if cancellation stops the cleanup lock wait. (progon-229)
 - Fixed: garbage collection releases warm image keys before removing unrelated OCI roots. (progon-230)
 - Fixed: image save uses the stream pool while waiting for Docker, stops on grant closure and retries a failed connection. (progon-231)
 - Fixed: removing an image by id leaves its hidden server tag and removes the grant's own alias. (progon-232)
