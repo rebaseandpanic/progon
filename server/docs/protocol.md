@@ -761,6 +761,9 @@ When the image stage frees image-store data, its success or failure grant event 
 belong to the grant's project and the list is limited by the event size. An upload that evicts after the stage
 outcome was recorded is accounted for in its own `image_evicted` event.
 
+`--begin` checks that the grant is open under the grant lock before publishing a stage. Once cleanup starts,
+`--begin` is refused and an executor that has yet to start work leaves the store unpinned.
+
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the

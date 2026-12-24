@@ -497,6 +497,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image save uses the stream pool while waiting for Docker, stops on grant closure and retries a failed connection. (progon-231)
 - Fixed: removing an image by id leaves its hidden server tag and removes the grant's own alias. (progon-232)
 - Fixed: cleanup waits for an image stage even while that stage is pulling its builder. (progon-234)
+- Fixed: closing a grant prevents a racing image-stage request from publishing a new stage. (progon-235)
 
 ### 0.20.2 - 2026-12-24
 

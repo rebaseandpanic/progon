@@ -299,6 +299,34 @@ CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\
 
 
 class CommandTest(Case):
+    def test_a_begin_that_loses_the_grant_to_cleanup_does_not_publish_a_stage(self):
+        grant = self.grant()
+        gid = grant["grant_id"]
+        archive, tree, entries = folder_archive("FROM scratch\n")
+        request = {"final": "app", "timeout_seconds": 60,
+                   "folders": [{"name": "app", "tree": tree, "bytes": len(archive), "entries": entries}]}
+        bind = imagestage._bind
+
+        def closing(ctx):
+            store.close_grant(ctx.root, gid)
+            return bind(ctx)
+
+        with mock.patch.object(imagestage, "_bind", closing):
+            _, answer, _ = self.command(grant, "--begin", stdin=json.dumps(request).encode())
+        self.assertEqual(answer["error"]["code"], "cleanup_pending")
+        self.assertIsNone(self.record(grant))
+        self.assertEqual(self.spawned, [])
+
+    def test_an_executor_started_after_closure_does_not_protect_or_build_anything(self):
+        grant = self.grant()
+        gid = grant["grant_id"]
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        store.close_grant(self.site.root, gid)
+        self.execute(grant)
+        self.assertEqual(self.record(grant)["outcome"]["error"]["code"], "image_grant_closed")
+        self.assertFalse(imagestage.uses_path(self.site.image_store, self.site.root, gid).exists())
+        self.assertEqual(self.builder.jobs, [])
+
     def test_a_builder_pull_refused_for_disk_ends_the_stage_with_its_disk_measurement(self):
         grant = self.grant()
         self.site.docker.images.pop(BUILDKIT_IMAGE)

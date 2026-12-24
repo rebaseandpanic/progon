@@ -131,6 +131,8 @@ def begin(ctx, gid, token, stdin):
     bound = _bind(ctx)
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
+        if store.is_closing(ctx.root, grant):
+            raise ProgonError("cleanup_pending", "the grant is being released", {"grant_id": gid})
         if not grant.get("image_build"):
             raise ProgonError("invalid_arguments", "the grant was acquired without --image-build",
                               {"field": "image_build"})
@@ -705,7 +707,10 @@ class _Executor:
     # the stage
 
     def stage(self):
-        self.store = _bind(self.ctx)
+        self.stop_now()
+        bound = _bind(self.ctx)
+        self.stop_now()
+        self.store = bound
         self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting, track_evictions=True)
         self.protect(trees=True)
         graphs = self.graphs()
