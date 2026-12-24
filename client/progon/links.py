@@ -209,7 +209,10 @@ def outside(root):
             subdirectories = []
             for name in sorted(os.listdir(fd)):
                 path = parts + (name,)
-                info = os.stat(name, dir_fd=tree.directory(parts), follow_symlinks=False)
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    raise Changed("/".join(path)) from None
                 if stat.S_ISDIR(info.st_mode):
                     subdirectories.append(path)
                 elif stat.S_ISLNK(info.st_mode):

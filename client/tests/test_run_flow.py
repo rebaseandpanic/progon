@@ -3670,6 +3670,30 @@ class PreparedBaseTest(ModeCase):
         self.assertEqual(code, 0, out + err)
         return started
 
+    def test_a_vanished_entry_in_the_local_snapshot_check_never_reaches_a_vm(self):
+        from progon import links
+        fake = FakeServer(Clock(), default_replies())
+        outside = links.outside
+        stat = os.stat
+
+        def vanished(path, *args, **kwargs):
+            if path == "go.mod" and kwargs.get("dir_fd") is not None:
+                raise FileNotFoundError(2, "file disappeared", path)
+            return stat(path, *args, **kwargs)
+
+        def validate(root):
+            with mock.patch.object(links.os, "stat", side_effect=vanished):
+                return outside(root)
+
+        with mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=fake), \
+                mock.patch.object(links, "outside", side_effect=validate):
+            code, out, err = self.run_("--full")
+        self.assertEqual(code, EXIT_INFRASTRUCTURE, out + err)
+        self.assertIn("stage=snapshot", out)
+        self.assertIn("go.mod", out)
+        self.assertEqual(fake.commands(), [])
+
     def finish(self, run_dir, host, grant_id, token, results, features=None):
         """Take a prepared part to its end through supervise against one VM: its report calls. `features`: those its
         `status` names (none without). The VM's calls are kept in `self.fake`."""
