@@ -48,8 +48,9 @@ skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, 
 `WARNING: part <N>: ...`),
 `ignored_tests` (how many tests the profile's test policy ignored), `image_build` (a kind with `image_build`, once
 its image stage gave an outcome: `final`, the kind's folder; `state` `succeeded` or `failed`; `seconds`, the whole
-stage; `images`, each folder of the chain, neighbours first, `{folder, key, result, seconds, image_id,
-registry_checked}` with `result` `built`, `present` (the VM had it) or `waited` (another run on the VM built it);
+stage; `images`, the reported folders of the chain in neighbours-first order, with
+`{folder, key, result, seconds, image_id, registry_checked}` and `result` `built`, `present` (the VM had it) or
+`waited` (another run on the VM built it). A final-key cache hit can omit ancestors and report only the final folder;
 `error` of a failed stage, else null, `{code, message, folder, step, mode, tail}` with at most 20 lines of at most 200
 characters; `logs`, `{folder, size, kept, complete}` of each folder's build log read into `image/<folder>.log` of the
 run directory; `log_incomplete`, the folders whose log did not arrive whole; the summary's `image <folder>: ...`
