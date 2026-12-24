@@ -13,6 +13,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: when mutation results cannot be collected, progon can report the last saved live counter if the results archive yielded no readable counter. (progon-272)
 - Fixed: a failed group summary write leaves the notification available to another finishing process. (progon-275)
 - Fixed: snapshot paths agree with planning paths for equivalent source destinations, and conflicting source entries are named in the error. (progon-277)
+- Fixed: malformed cached supervisor PIDs and missing split-part report metadata no longer break run commands. (progon-278)
 
 ### 0.33.0 - 2026-12-22
 

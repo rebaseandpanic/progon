@@ -389,6 +389,16 @@ class GroupResultTest(unittest.TestCase):
         self.assertEqual(code, EXIT_GREEN)
         self.assertIn("mutation: score 75.0%, 3 killed, 1 survived, 0 timeout, 0 no coverage", lines)
 
+    def test_a_part_with_null_metadata_keeps_its_mutation_results(self):
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)])
+        self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 2)])
+        path = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        report = model.read_report(path)
+        store.write_json(path, dict(report, meta=None))
+        lines, code = self.summary()
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("mutation: score 100.0%, 2 killed, 0 survived, 0 timeout, 0 no coverage", lines)
+
     def test_a_failed_part_is_named_and_decides_the_exit_code(self):
         self.add_part({"status": "finished", "exit": 0}, mutants=[mutant("Killed", 1)])
         self.add_part({"status": "finished", "exit": 2}, stages=[model.new_stage("quota", "fail", "refused: busy")])

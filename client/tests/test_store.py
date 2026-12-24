@@ -199,6 +199,15 @@ class ProcessIdentityTest(unittest.TestCase):
     def record(self, pid, identity):
         store.update_state(self.run_dir, status="running", pid=pid, pid_identity=identity)
 
+    def test_an_invalid_cached_pid_never_names_a_supervisor(self):
+        for pid in ("123", True, -1, 1 << 100):
+            with self.subTest(pid=pid):
+                self.record(pid, "recorded-supervisor")
+                state = store.read_state(self.run_dir)
+                self.assertFalse(store.run_alive(state))
+                self.assertFalse(store.unidentified(state))
+                self.assertEqual(orchestrate.cancel(self.run_dir), "gone")
+
     def test_the_identity_of_a_running_process_stays_the_same_and_a_gone_one_has_none(self):
         process = self.child()
         first = self.identity(process.pid)

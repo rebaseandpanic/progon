@@ -125,6 +125,8 @@ class Part:
             except (OSError, ValueError):  # not JSON, or no report of this form: as a part without one
                 self.report = None
         if self.report is not None:
+            if not isinstance(self.report.get("meta"), dict):
+                self.report["meta"] = {}  # display the available results without the damaged metadata
             self.code, self.label = verdict(self.report)
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"

@@ -196,8 +196,9 @@ def abandoned_start(run_dir, state):
             return None
     except (FileNotFoundError, NotADirectoryError):
         return None
-    launcher = (read_live(path).get("launcher") or {})
-    if launcher.get("identity") and process_alive(launcher.get("pid"), launcher["identity"]):
+    launcher = read_live(path).get("launcher")
+    if isinstance(launcher, dict) and launcher.get("identity") \
+            and process_alive(launcher.get("pid"), launcher["identity"]):
         return None
     if read_state(run_dir) == state:  # starting/running may have been published while the plan was read
         return "the supervisor never started"
@@ -342,11 +343,11 @@ def _ps_identity(pid):
 def process_alive(pid, identity=None):
     """Whether the process `pid` runs and, with `identity` (its `process_identity` when it was recorded), is that
     same process. Without a recorded identity (a state written by an older progon) a running pid counts as alive."""
-    if not pid:
+    if type(pid) is not int or pid <= 0:
         return False
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
+    except (OverflowError, ProcessLookupError):
         return False
     except PermissionError:
         pass  # a process of another user: never the run's own supervisor when an identity was recorded
