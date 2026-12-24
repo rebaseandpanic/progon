@@ -492,6 +492,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image imports can reclaim disk space that ran short after the build finished. (progon-226)
 - Fixed: runs waiting for an image build receive the leader's disk preflight refusal. (progon-227)
 - Fixed: cancelling an image stage interrupts its disk eviction waits and daemon calls. (progon-228)
+- Fixed: aborted OCI copies reclaim their unreachable blobs immediately. (progon-229)
 
 ### 0.20.2 - 2026-12-24
 

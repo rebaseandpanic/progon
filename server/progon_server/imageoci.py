@@ -84,7 +84,8 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
         needed = _graph_of(tar, members, manifest)
         writer = secrets.token_hex(8)
         _ensure_layout(oci)
-        with contextlib.ExitStack() as stack:
+        missing = []
+        with _reclaim_failed_copy(bound, oci, missing, sleep), contextlib.ExitStack() as stack:
             with bound.oci_lock(stop=stop, sleep=sleep):
                 index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
@@ -96,7 +97,7 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 # dead one
                 incoming = stack.enter_context(_writer(oci, writer))
                 store.write_json(oci / "incoming" / (writer + ".json"), {"digests": sorted(needed)})
-                missing = [digest for digest in sorted(needed) if not _blob_path(oci, digest).exists()]
+                missing.extend(digest for digest in sorted(needed) if not _blob_path(oci, digest).exists())
             for digest in missing:
                 _write_blob(oci, incoming, tar, members, digest, needed[digest], stop)
             if check is not None:
@@ -116,6 +117,19 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 index["manifests"].append(descriptor)
                 _write_index(oci, index)
                 return descriptor
+
+
+@contextlib.contextmanager
+def _reclaim_failed_copy(bound, oci, missing, sleep):
+    """After the writer drops its claim, reclaim blobs attempted by this copy that nothing else needs."""
+    try:
+        yield
+    except BaseException:
+        if missing:
+            with contextlib.suppress(OSError, LayoutError):
+                with bound.oci_lock(sleep=sleep):
+                    _sweep(oci, _read_index(oci), candidates=missing)
+        raise
 
 
 def archive_roots(archive):
@@ -299,20 +313,22 @@ def unique_size(bound, root):
         return total
 
 
-def _sweep(oci, index):
+def _sweep(oci, index, candidates=None):
     reachable = set(_claimed(oci))
     for descriptor in index["manifests"]:
         reachable.update(_reachable(oci, descriptor))
     directory = oci / "blobs" / "sha256"
     try:
-        names = os.listdir(directory)
+        names = os.listdir(directory) if candidates is None else [digest[7:] for digest in candidates]
     except FileNotFoundError:
         return
     removed = False
     for name in names:
         if "sha256:" + name not in reachable:
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 os.unlink(directory / name)
+            except FileNotFoundError:
+                continue
             removed = True
     if removed:
         store.sync_directory(directory)

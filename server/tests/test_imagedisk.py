@@ -724,6 +724,7 @@ class StepsTest(DiskCase):
         self.assertEqual(imageoci.roots(self.bound), {})  # nothing published
         layer_hex = image.layers[0]["digest"].split(":", 1)[1]
         self.assertNotIn(layer_hex, self.blob_files())  # stopped within the layer's copy, before its end
+        self.assertEqual(self.blob_files(), set())  # completed blobs from earlier in the copy went too
         self.assertEqual(os.listdir(imageoci.layout_path(self.bound) / "incoming"), [])  # its partial file went
         self.assertEqual((room.shortage["fs"], room.shortage["required_bytes"]), ("image_store", floor))
         self.assertLess(room.shortage["available_bytes"], floor)
@@ -741,6 +742,7 @@ class StepsTest(DiskCase):
         self.assertEqual((raised.exception.details["fs"], raised.exception.details["required_bytes"]),
                          ("image_store", floor))
         self.assertEqual(imageoci.roots(self.bound), {})
+        self.assertEqual(self.blob_files(), set())
         other = Image(self.base, "other", [os.urandom(2 * imageoci.COPY_CHUNK)])
         tree = self.context(2, 3 * imageoci.COPY_CHUNK, 50)  # an unused folder on the same filesystem
         floor = CAPACITY - self.written() - imageoci.COPY_CHUNK // 2
