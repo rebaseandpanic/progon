@@ -186,8 +186,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
 - Removed least recently used first, and an entry only while no other entry names it as its parent (the steps above
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build
-  of anyone that reused it), and the entry stays for a later pass. An entry whose image is gone, or that someone
-  named meanwhile, is dropped without a removal. As at release (§6), a tag someone adds between that inspect and the
+  of anyone that reused it), and the entry stays for a later pass. A missing image is dropped from the cache.
+  When someone names an image, the cache drops its entry and the entries of its ancestors, leaving those images
+  in Docker. As at release (§6), a tag someone adds between that inspect and the
   removal can go with the image: only a user of the daemon tagging an untagged step of the root's builds meets it.
 - An untagged image of a finished grant that its release could not remove (a container of another used it) becomes an
   entry with `used_at` 0 in the next `gc` pass (§6 "Loading images"), so every later removal tries it first.

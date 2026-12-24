@@ -456,6 +456,20 @@ class ReclaimTest(unittest.TestCase):
         self.assertEqual(buildcache.reclaim(self.root, self.docker), {"removed": 0, "kept": 1})
         self.assertIn(image_id("6"), self.docker.images)
 
+    def test_the_ancestors_of_a_newly_named_image_survive_later_reclaims(self):
+        self.docker.parent_with_child_refused = False
+        self.image("6")
+        self.image("7", image_id("6"))
+        self.image("8", image_id("7"))
+        self.docker.images["team/kept:1"] = self.docker.images[image_id("8")]
+        buildcache.write(self.root, {image_id("6"): entry(None, 1.0), image_id("7"): entry(image_id("6"), 2.0),
+                                     image_id("8"): entry(image_id("7"), 3.0)})
+        for _ in range(2):
+            self.assertEqual(buildcache.reclaim(self.root, self.docker)["removed"], 0)
+        self.assertIn("team/kept:1", self.docker.images)
+        self.assertIn(image_id("7"), self.docker.images)
+        self.assertIn(image_id("6"), self.docker.images)
+
     def test_it_stops_once_there_is_enough(self):
         for char in "678":
             self.image(char)

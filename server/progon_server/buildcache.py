@@ -396,8 +396,14 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
                 break
             _, image_id = heapq.heappop(ready)
             info = docker.image_inspect(image_id)
-            if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-                pass  # gone, or named meanwhile: no longer the root's to remove
+            if info is not None and (info.get("RepoTags") or info.get("RepoDigests")):
+                # Leave the image's ancestry with its new owner, including across later reclaim passes.
+                while image_id in entries:
+                    image_id = entries.pop(image_id).get("parent")
+                changed = True
+                continue
+            if info is None:
+                pass  # gone: the step under it can now be considered
             elif enough is not None and enough():
                 break  # what the inspect took may have made it enough (or spent a caller's time): no removal
             elif docker.remove_image(image_id):
