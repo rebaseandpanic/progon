@@ -56,7 +56,7 @@ import shutil
 import time
 from pathlib import Path
 
-from . import diskledger, imagecontext, imageoci, imagestore, store
+from . import diskledger, dockerfile, imagecontext, imageoci, imagestore, store
 from .errors import ProgonError
 
 NEIGHBOUR, EXTERNAL, KEY, CONTEXT = "neighbour", "external", "key", "context"
@@ -156,10 +156,15 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
             docker_fs = device(imagestore.image_dir(daemon))
         except (OSError, TypeError):
             records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
-        unique = docker.unique_sizes(**options) if records else {}
+        usage = docker.image_disk_usage(**options) if records else {}
+        tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
+                  if imagestore.is_reserved(tag)}
         for key, record in records:
             image_id = record["image_id"]
-            found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": unique.get(image_id, 0),
+            tag = dockerfile.normalize_reference(imagestore.image_reference(key))
+            if tag not in tagged or tagged[tag][0] != image_id:
+                continue
+            found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": tagged[tag][1],
                           "used": _moment(record.get("used_at")), "image_id": image_id,
                           "projects": [pair[0] for pair in record.get("projects") or []
                                        if isinstance(pair, list) and pair]})
@@ -183,7 +188,7 @@ def is_protected(candidate, guard):
 
 
 @contextlib.contextmanager
-def _eligible(bound, docker, candidate, guard, stop=imagestore.never):
+def _eligible(bound, candidate, guard):
     """Keep the key lock held through removal, or yield False if the candidate cannot go."""
     if is_protected(candidate, guard):
         yield False
@@ -194,8 +199,7 @@ def _eligible(bound, docker, candidate, guard, stop=imagestore.never):
         return
     key = name if kind == KEY else name[len("key:"):]
     with bound.try_key_lock(key) as held:
-        yield held and (kind == NEIGHBOUR or
-                        bound.ready_image(key, docker, **_stop_options(stop)) == candidate["image_id"])
+        yield held
 
 
 def _stop_options(stop):
@@ -205,7 +209,7 @@ def _stop_options(stop):
 def _estimates(bound, docker, device, guard, fs, info, stop, sleep):
     for candidate in candidates(bound, docker, device, info, stop, sleep):
         if fs is None or candidate["fs"] == fs:
-            with _eligible(bound, docker, candidate, guard, stop) as eligible:
+            with _eligible(bound, candidate, guard) as eligible:
                 if eligible:
                     yield candidate
 
@@ -226,6 +230,8 @@ def _remove(bound, docker, candidate, guard, stop, sleep):
     """Remove an eligible candidate under its key lock where applicable; False if removal is refused."""
     if candidate["kind"] == KEY:
         key = candidate["name"]
+        if bound.ready_image(key, docker, **_stop_options(stop)) != candidate["image_id"]:
+            return False  # the tag or record changed after the inventory
         if not docker.untag_image(imagestore.image_reference(key), **_stop_options(stop)):
             return False  # the daemon uses it
         with contextlib.suppress(FileNotFoundError):
@@ -269,7 +275,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
             tried.add((candidate["kind"], candidate["name"]))
             before = free()
             imagestore.check_stop(stop)
-            with _eligible(bound, docker, candidate, guard, stop) as eligible:
+            with _eligible(bound, candidate, guard) as eligible:
                 if not eligible or not _remove(bound, docker, candidate, guard, stop, sleep):
                     continue
             report["count"] += 1

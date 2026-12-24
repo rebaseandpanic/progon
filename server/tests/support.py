@@ -171,9 +171,10 @@ class FakeDocker:
         import fnmatch
         return sorted(tag for tag in self.images if ":" in tag and fnmatch.fnmatchcase(tag, reference + "*"))
 
-    def unique_sizes(self, stop=None):
-        """`GET /system/df` as {id: Size − SharedSize}: an image's `Size` and `SharedSize` as a test gives them."""
-        return {info["Id"]: max(0, info.get("Size", 0) - info.get("SharedSize", 0)) for info in self.images.values()}
+    def image_disk_usage(self, stop=None):
+        """`GET /system/df` as {tag: (id, Size − SharedSize)} for the images a test gives the daemon."""
+        return {tag: (info["Id"], max(0, info.get("Size", 0) - info.get("SharedSize", 0)))
+                for tag, info in self.images.items()}
 
     def untag_image(self, tag, stop=None):
         return self.images.pop(tag, None) is not None

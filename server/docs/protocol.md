@@ -1287,7 +1287,9 @@ requests and prevents further candidates from being removed. What an eviction di
 measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
 evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
-keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers.
+keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. One Docker
+disk-usage response supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
+lock before removing it.
 
 Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
 writes nothing (not even a lock); a store not made or not bound yet is left alone (`removed: null`), and one that

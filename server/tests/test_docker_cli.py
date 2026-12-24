@@ -116,6 +116,16 @@ class CopyTest(unittest.TestCase):
 
 
 class ImageRemovalTest(unittest.TestCase):
+    def test_disk_usage_names_the_tags_and_unique_bytes_of_each_image(self):
+        used_id = "sha256:" + "d" * 64
+        unused_id = "sha256:" + "e" * 64
+        usage = {"Images": [{"Id": used_id, "RepoTags": ["example:1", "alias:1"], "Size": 100, "SharedSize": 40},
+                            {"Id": unused_id, "RepoTags": None, "Size": 200, "SharedSize": 0}]}
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            client.return_value.json.return_value = usage
+            found = Docker().image_disk_usage()
+        self.assertEqual(found, {"example:1": (used_id, 60), "alias:1": (used_id, 60)})
+
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,
         # which may be another owner's.

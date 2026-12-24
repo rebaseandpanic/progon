@@ -446,7 +446,7 @@ class EvictableAdmissionTest(unittest.TestCase):
 
         def unanswered():
             raise ProgonError("docker_unavailable", "the daemon does not answer")
-        with mock.patch.object(self.docker, "unique_sizes", unanswered):
+        with mock.patch.object(self.docker, "image_disk_usage", unanswered):
             document = self.a.ok(self.a.call("gc"))
         self.assertIsNotNone(document["image_store"]["removed"])
         self.assertEqual(self.inventory(), written)  # left to the next pass

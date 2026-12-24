@@ -186,8 +186,11 @@ class GrantRoomTest(Case):
 
     def test_a_folder_of_many_files_writes_the_snapshot_once_and_asks_docker_once(self):
         key = "1" * 64
-        self.store.write_record(key, {"key": key, "image_id": "sha256:" + "2" * 64, "projects": []})  # sized by Docker
-        docker = CountingDocker(FakeDocker(FakeClock()))
+        image_id = "sha256:" + "2" * 64
+        self.store.write_record(key, {"key": key, "image_id": image_id, "projects": []})
+        fake = FakeDocker(FakeClock())
+        fake.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": 128}
+        docker = CountingDocker(fake)
         room = imagedisk.Room(self.store, docker, "a" * 32, "demo", 0, statvfs=lambda _path: PLENTY,
                               device=lambda _path: 1, clock=lambda: 1_000_000)
         files = dict({"src/f%03d" % n: b"file %d" % n for n in range(200)}, Dockerfile=DOCKERFILE)
@@ -195,7 +198,7 @@ class GrantRoomTest(Case):
         tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(body).hexdigest())
                                      for name, body in files.items()}, {})
         self.assertEqual(self.receive(data, tree, room=room), {"tree": tree, "stored": True})
-        self.assertEqual(docker.calls, ["daemon_info", "unique_sizes"])  # what one snapshot asks
+        self.assertEqual(docker.calls, ["daemon_info", "image_disk_usage"])  # one snapshot, no per-key inspect
         self.assertEqual(imagedisk.read_inventory(self.store.path)["measured_at"], store.iso(1_000_000))
 
 

@@ -130,18 +130,19 @@ class Docker:
             args += ["--filter", "label=" + label]
         return sorted(set(self._ids(args)))
 
-    def unique_sizes(self, stop=None):
-        """{image id: bytes only that image holds} from the daemon's disk usage (`GET /system/df`: Size − SharedSize;
-        an unknown SharedSize counts as none shared)."""
+    def image_disk_usage(self, stop=None):
+        """{tag: (image id, unique bytes)} from one disk-usage request. API v1.48 still returns Images with RepoTags,
+        Size and SharedSize. An unknown SharedSize counts as none shared."""
+        path = "/v1.48/system/df"
         try:
             client = DockerClient()
             if stop is None:
-                usage = client.json("GET", "/system/df")
+                usage = client.json("GET", path)
             else:
                 imagestore.check_stop(stop)
                 with SocketWatch(stop) as watch:
                     try:
-                        usage = client.json("GET", "/system/df", opened=watch.attach)
+                        usage = client.json("GET", path, opened=watch.attach)
                     finally:
                         if watch.reason:
                             raise imagestore.Stopped(watch.reason)
@@ -152,12 +153,13 @@ class Docker:
         except DockerError as exc:
             raise ProgonError("docker_error", "the daemon refused its disk usage: %s" % exc,
                               {"command": "system/df"}) from None
-        sizes = {}
+        found = {}
         for image in (usage or {}).get("Images") or []:
             if isinstance(image, dict) and isinstance(image.get("Id"), str):
                 size, shared = image.get("Size") or 0, image.get("SharedSize") or 0
-                sizes[image["Id"]] = max(0, int(size) - max(0, int(shared)))
-        return sizes
+                entry = image["Id"], max(0, int(size) - max(0, int(shared)))
+                found.update((tag, entry) for tag in image.get("RepoTags") or [] if isinstance(tag, str))
+        return found
 
     def remove_image(self, image_id):
         """`docker image rm --no-prune <id>`, never forced: the daemon refuses while a container uses the image or
