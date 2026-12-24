@@ -659,6 +659,21 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual((code, document["state"]), (0, "released"))
                 self.assertIn(image_id, site.docker.images)
 
+    def test_incomplete_ownership_leaves_a_peer_image_even_when_there_are_no_dangling_heads(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        base, child = ("sha256:" + digit * 64 for digit in "67")
+        self.site.docker.images[base] = {"Id": base, "Config": {"Labels": dict(self.labels)}}
+        self.site.docker.images[child] = {"Id": child, "Parent": base, "Config": {}}
+        self.site.docker.parent_with_child_refused = False
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=base,
+                  grant_steps=[base], grant_steps_complete=False)
+        write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[base])
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertIn(base, self.site.docker.images)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

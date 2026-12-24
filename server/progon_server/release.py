@@ -357,26 +357,30 @@ def _remove_images(ctx, grant, label):
             can_remove = False
         else:
             can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root))
+        try:
+            protected = _peer_images(ctx) if not known else set()
+        except (OSError, ValueError, ProgonError) as exc:
+            grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+            return
         if not can_remove:
             if not known:
-                own = _legacy_steps(ctx, grant, label, own, cached)
-            _defer_images(ctx, grant, tags, own)
+                own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
+            _defer_images(ctx, grant, tags, own, protected)
             return
-        _remove_image_refs(ctx, grant, label, tags, own, known, cached)
+        _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected)
 
 
-def _legacy_steps(ctx, grant, label, own, cached):
+def _legacy_steps(ctx, grant, label, own, protected):
     try:
         listed = ctx.docker.list_dangling_images([label])
         if listed:
-            protected = _peer_images(ctx) | cached.keys()
             return _merged(own, [image_id for image_id in listed if image_id not in protected])
     except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
     return own
 
 
-def _defer_images(ctx, grant, tags, own):
+def _defer_images(ctx, grant, tags, own, protected):
     """Keep enough of the grant's ownership for GC to untag and adopt its images once builders stop."""
     parents, kept = {}, set()
     for image_id in own:
@@ -384,8 +388,11 @@ def _defer_images(ctx, grant, tags, own):
         if state == "gone":
             continue
         parents[image_id] = info.get("Parent") or None
-        if state == "kept" and not _named_by_the_grant_alone(grant, info):
+        if image_id in protected or state == "kept" and not _named_by_the_grant_alone(grant, info):
             kept.add(image_id)
+    if tags and protected:
+        order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
+        tags = [tag for tag, _, _ in order]
     held = _with_ancestors(kept, parents)
     images = {image_id: parent for image_id, parent in parents.items() if image_id not in held}
     if tags or images:
@@ -394,9 +401,9 @@ def _defer_images(ctx, grant, tags, own):
         grant.pop("images_left", None)
 
 
-def _remove_image_refs(ctx, grant, label, tags, own, known, cached):
+def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected):
     tags_left, waiting_for = [], set()
-    order, _ = _untag_plan(ctx, grant, tags, own)
+    order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
     for tag, image_id, under in order:
         if image_id in waiting_for or not ctx.docker.untag_image(tag):
             tags_left.append(tag)
@@ -404,7 +411,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached):
     for tag in tags_left:
         grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
-        own = _legacy_steps(ctx, grant, label, own, cached)
+        own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
     done, kept, refused, parents = set(), set(), {}, {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
@@ -418,9 +425,9 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached):
                 done.add(image_id)
                 continue
             parents[image_id] = info.get("Parent") or None
-            if state == "kept":
+            if image_id in protected or state == "kept":
                 kept.add(image_id)
-                if tags_left and _named_by_the_grant_alone(grant, info):
+                if image_id not in protected and tags_left and _named_by_the_grant_alone(grant, info):
                     waiting.add(image_id)
             else:
                 live[image_id] = parents[image_id]
@@ -466,7 +473,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached):
         grant.pop("images_left", None)  # not before: a cleanup that fails above keeps what the last one left
 
 
-def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=()):
+def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=(), protected=()):
     """The namespace's `tags` to remove [(tag, image id, ancestor ids)] in children-first order, plus the ids
     kept for named images. An image goes with
     its last tag, and a daemon of the containerd image store takes one that others are built on as well. Left out are
@@ -508,7 +515,10 @@ def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=()):
     prefix, held = image_namespace(grant["grant_id"]) + "/", set()
     for image_id in _merged(chains, own) if chains else ():
         info = look(image_id) or {}
-        if any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
+        if image_id in protected:
+            held.add(image_id)
+            held.update(chains.get(image_id) or under(image_id))
+        elif any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
             held.update(chains.get(image_id) or under(image_id))
     ordered = [[tag, image_id, chains.get(image_id, [])] for tag, image_id in targets if image_id not in held]
     return sorted(ordered, key=lambda item: -len(item[2])), held
