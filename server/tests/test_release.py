@@ -703,6 +703,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual((code, document["state"]), (0, "released"))
         self.assertIn(base, self.site.docker.images)
 
+    def test_gc_respects_peer_ownership_published_after_an_incomplete_release(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        final, step, _ = self.grant_build()
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        dangling = "sha256:" + "8" * 64
+        unclaimed = "sha256:" + "9" * 64
+        for image_id in (dangling, unclaimed):
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+            buildcache.write(peer.root, {dangling: {"parent": None, "used_at": peer.clock.now}})
+            write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[final])
+
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertIn(tag, self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+        self.assertIn(dangling, self.site.docker.images)
+        # When the peer no longer owns the tagged result, the grant can finish its cleanup. The
+        # separately recorded dangling step remains in the peer's cache alone.
+        write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[])
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertNotIn(tag, self.site.docker.images)
+        self.assertNotIn(unclaimed, self.site.docker.images)
+        self.assertIn(dangling, self.site.docker.images)
+        self.assertNotIn(dangling, buildcache.read(self.site.root))
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

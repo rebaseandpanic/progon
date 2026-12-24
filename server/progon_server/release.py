@@ -367,7 +367,7 @@ def _remove_images(ctx, grant, label):
         if not can_remove:
             if not known:
                 own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
-            _defer_images(ctx, grant, tags, own, protected)
+            _defer_images(ctx, grant, tags, own, protected, known)
             return
         _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected)
 
@@ -382,7 +382,7 @@ def _legacy_steps(ctx, grant, label, own, protected):
     return own
 
 
-def _defer_images(ctx, grant, tags, own, protected):
+def _defer_images(ctx, grant, tags, own, protected, known):
     """Keep enough of the grant's ownership for GC to untag and adopt its images once builders stop."""
     parents, kept = {}, set()
     for image_id in own:
@@ -398,7 +398,7 @@ def _defer_images(ctx, grant, tags, own, protected):
     held = _with_ancestors(kept, parents)
     images = {image_id: parent for image_id, parent in parents.items() if image_id not in held}
     if tags or images:
-        grant["images_left"] = {"tags": tags, "images": images}
+        grant["images_left"] = {"tags": tags, "images": images, "incomplete": not known}
     else:
         grant.pop("images_left", None)
 
@@ -468,7 +468,8 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected):
     held = _with_ancestors(kept - below, parents)
     images_left = [i for i in own if (i in live or i in below) and i not in done and i not in held]
     if tags_left or images_left:
-        grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left}}
+        grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left},
+                                "incomplete": not known}
         if tags_left:
             grant["images_left"]["tag_plan"] = [item for item in order if item[0] in tags_left]
     else:
@@ -569,9 +570,15 @@ def _take_left(ctx, gid, enough):
         with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
             if not free_of_builds:
                 return
+            # A build may have recorded the image since release or since the last GC turn. Old records
+            # do not say how ownership was established, so check them as well.
+            try:
+                protected = _peer_images(ctx) if left.get("incomplete", True) else set()
+            except (OSError, ValueError, ProgonError):
+                return  # ambiguous ownership: keep the record for the next turn
             updated, finished = dict(left), False
             try:
-                finished = _retry_images(ctx, grant, updated, enough)
+                finished = _retry_images(ctx, grant, updated, enough, protected)
             except _ImageRetryBudget:
                 pass
             finally:
@@ -583,11 +590,12 @@ def _take_left(ctx, gid, enough):
                     store.write_grant(ctx.root, grant)
 
 
-def _retry_images(ctx, grant, left, enough):
+def _retry_images(ctx, grant, left, enough, protected):
     """Resume one scan and untag pass. Check results and the tag cursor go in the same record as the work left."""
     retry = left["retry"] = dict(left.get("retry") or {})
     checks = retry["checked"] = dict(retry.get("checked") or {})
     images = left.get("images") or {}
+    held = _with_ancestors(protected, images)
 
     def inspect(ref):
         if ref not in checks:
@@ -608,10 +616,13 @@ def _retry_images(ctx, grant, left, enough):
             tags = left["tags"] = [tag for tag, _, _ in order]
             left["tag_plan"] = retry["order"] = order
             checks.clear()
+        for _, image_id, ancestors in order:
+            if image_id in protected:
+                held.update(ancestors)
         waiting_for = set(retry.get("blocked") or ())
         for index in range(retry.get("next_tag", 0), len(order)):
             tag, image_id, ancestors = order[index]
-            if image_id not in waiting_for:
+            if image_id not in held and image_id not in waiting_for:
                 if image_id is not None and enough():
                     raise _ImageRetryBudget
                 if image_id is None or ctx.docker.untag_image(tag):
@@ -626,7 +637,7 @@ def _retry_images(ctx, grant, left, enough):
         left.pop("tag_plan", None)
         retry["checked"] = checks
     named = [image_id for image_id in images if _has_names(inspect(image_id))]
-    kept = _with_ancestors(named, images)
+    kept = held | _with_ancestors(named, images)
     images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
     return buildcache.adopt(ctx.root, images, ctx.now())
 
