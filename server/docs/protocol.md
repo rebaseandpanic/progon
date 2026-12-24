@@ -1869,7 +1869,9 @@ caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older
 
 Save takes a stream slot before it opens the daemon's connection or waits for headers. The broker retries a failed
 connection once when the request could not have been sent. Grant closure interrupts the daemon wait starting at
-connection setup, and writes to a caller that stops reading have a timeout.
+connection setup. Each socket write to the reader can stall for up to 300 s, so a save piped to a load
+can wait for disk admission. A write that times out ends the response without the final chunk and records
+`client_disconnected`.
 
 The archive is the daemon's, passed on member by member as it arrives, with its names filtered: a name of the
 repository of key images or of another grant's namespace is left out of `manifest.json` (`RepoTags`) and of
