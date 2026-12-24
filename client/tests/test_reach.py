@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -278,6 +278,29 @@ class ChoiceTest(MemoryCase):
         worker.join(10)
         self.assertEqual(srv.status(REQUEST["owner"])["room"]["cpu"], 8)
         self.assertIsNone(memory.state("h1"))
+
+    def test_a_failed_status_returns_with_the_host_lock_held_and_later_records_backoff(self):
+        memory = self.memory()
+        memory.failed("h1", self.now(), "previous timeout")
+        earlier = memory.state("h1")
+        self.now.value = earlier["next_probe"] + 1
+        transport = FakeTransport({("h1", "status"): TIMED_OUT})
+        srv = Server(transport, "h1", ROOT, "vm1", memory=memory)
+        lock, = memory.directory.glob("*.lock")
+
+        with ThreadPoolExecutor(max_workers=1) as pool, lock.open("r+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            failure = pool.submit(srv.status, REQUEST["owner"])
+            with self.assertRaises(ServerError) as caught:
+                failure.result(timeout=2)  # a hang guard while the lock holder is still here
+            self.assertEqual(caught.exception.code, server.SSH_FAILED)
+            self.assertTrue(reach.counts(caught.exception, "status"))
+            self.assertEqual(memory.state("h1"), earlier)
+
+        with self.assertRaises(ServerError) as caught:
+            srv.status(REQUEST["owner"])
+        self.assertEqual(caught.exception.code, server.SSH_FAILED)
+        self.assertEqual(memory.state("h1")["failures"], 2)
 
     def test_a_backed_off_host_is_not_asked_and_the_choice_names_it(self):
         self.memory().failed("h2", self.now(), "timeout")
