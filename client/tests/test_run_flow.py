@@ -760,6 +760,7 @@ class ImageStageServer(FakeServer):
         self.chunk = chunk  # at most this many bytes in one `--log` answer
         self.stage = []  # (action, argv, timeout) of every image-build call, in order
         self.live_states = []  # live-state.json as each poll found it
+        self.context_states = []  # live-state.json when each upload began
         self.run_dir = None
         self.interrupt_on = None
         self.seen = {}  # action: its calls so far
@@ -796,6 +797,8 @@ class ImageStageServer(FakeServer):
         if action == "--begin":
             return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
         if action == "--context":
+            path = self.run_dir / "live-state.json"
+            self.context_states.append(store.read_live(path))
             if host.split("@")[-1] in self.contexts:
                 return self.contexts[host.split("@")[-1]]
             return ok(tree=argv[argv.index("--tree") + 1], stored=True)
@@ -1013,12 +1016,18 @@ class ImageStageFlowTest(ImageStageCase):
     def test_the_live_state_during_the_stage_names_where_it_is(self):
         fake = self.fake(self.green_polls())
         self.run_with(fake, self.spec)
-        # the first poll finds the state of none before it; the next ones the line of the poll before
+        for state in fake.context_states:
+            self.assertEqual(state.get("phase"), "image")
+            self.assertIn("base", state.get("activity", ""))
+            self.assertNotIn(BASE_TREE, state["activity"])
+        self.assertEqual(len(fake.context_states), 2)
+        self.assertIn("sending image folder base", self.lines)
+        # A poll sees the last published activity, including uploads requested by begin or a previous poll.
         self.assertEqual([s and (s["phase"], s["activity"]) for s in fake.live_states],
-                         [None, ("image", "preparing image base: awaiting_context (1s)"),
+                         [("image", "sending image folder base"), ("image", "sending image folder base"),
                           ("image", "building image base (step 2/5, 12s)")])
         states = [s for s in fake.live_states if s is not None]
-        self.assertEqual(len(states), 2)
+        self.assertEqual(len(states), 3)
         for state in states:
             self.assertRegex(state["updated"], r"\A\d\d:\d\d:\d\d\Z")  # `progon status`: `as of 13:24:54 UTC`
         self.assertFalse((self.run_dir / "live-state.json").exists())

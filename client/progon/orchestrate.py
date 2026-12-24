@@ -976,7 +976,7 @@ def _append(path, data):
         pass
 
 
-def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log):
+def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, writes):
     """The project image's stage (protocol §3 "Image stage"): begin, the folders the server needs, polls until the
     outcome, every folder's log read to the size the outcome names before the grant is released. Returns the final
     image's id, or None when the stage failed (`outcome["error"]`). A server's refusal raises ServerError.
@@ -987,7 +987,7 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
     follow = {"offset": 0}
     try:
         image_id = _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
-                                    follow)
+                                    follow, writes)
         if interrupted():
             raise server.Interrupted()  # one a call that answered hid: the same way out
         return image_id
@@ -1037,19 +1037,29 @@ class _SessionLost(Exception):
     """No answer of the stage for IMAGE_SESSION_SECONDS: the client gives it up."""
 
 
-def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, follow):
+def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, follow, writes):
     wanted = plan["images"]
     document = {key: wanted[key] for key in ("final", "timeout_seconds", "folders")}
-    trees = {folder["tree"] for folder in wanted["folders"]}
+    folders = {}
+    for folder in wanted["folders"]:
+        folders.setdefault(folder["tree"], folder["name"])
     stored = Path(wanted["dir"])
+    state_path = run_dir / LIVE_STATE
     emit("stage: image")
     printer.phase = "image"
 
+    def publish(activity):
+        printer.activity = activity
+        writes.spare(store.write_json, state_path, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
+                                                    "phase": "image", "activity": activity,
+                                                    "failures": [], "survivors": []})
+
     def send(need):
         for tree in need or ():
-            if tree not in trees:
+            if tree not in folders:
                 continue  # never one of this stage's folders: nothing of the run's to send
-            printer.activity = "sending image folder %s" % tree
+            publish("sending image folder %s" % folders[tree])
+            emit(printer.activity)
             with open(images.archive_path(stored, tree), "rb") as folder_archive:
                 grant.image_build_context(tree, folder_archive, interrupt=interrupted)
 
@@ -1057,10 +1067,6 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
     answered = clock.monotonic()  # the last answer of the stage: its session counts from it
     log("image stage %s: %s%s" % (begun.get("stage_id"), begun.get("state"), " (replayed)" if begun.get("replayed")
                                                                               else ""))
-    send(begun.get("need"))
-    answered = clock.monotonic()
-    deadline = clock.monotonic() + int(wanted["timeout_seconds"]) + IMAGE_STAGE_SLACK
-
     def poll():
         """One answer of `--poll`; a call that gets none is tried again every IMAGE_RETRY_SECONDS, never past
         IMAGE_SESSION_SECONDS from the last answer (its network timeout ends there too): _SessionLost then."""
@@ -1081,6 +1087,9 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
     reply = {}
     try:
+        send(begun.get("need"))
+        answered = clock.monotonic()
+        deadline = answered + int(wanted["timeout_seconds"]) + IMAGE_STAGE_SLACK
         while True:
             if interrupted():
                 raise server.Interrupted()
@@ -1101,17 +1110,12 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
             follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
             if isinstance(reply.get("outcome"), dict):
                 break
-            printer.activity = image_activity(reply.get("current"))
-            store.write_json(run_dir / LIVE_STATE, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
-                                                    "phase": "image", "activity": printer.activity,
-                                                    "failures": [], "survivors": []})
+            publish(image_activity(reply.get("current")))
             printer.heartbeat(int(clock.monotonic() - started))
             send(reply.get("need"))
     finally:
         # the stage's live state is for `progon status` while it goes on only
-        state_path = run_dir / LIVE_STATE
-        if state_path.exists():
-            state_path.unlink()
+        state_path.unlink(missing_ok=True)
     result = reply["outcome"]
     outcome["image_stage"] = dict(result, state=reply.get("state"))  # an interrupt from here reads the logs again
     outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)
@@ -1185,7 +1189,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
     try:
         runner = spec["runner"]
         if plan.get("images"):
-            image_id = _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log)
+            image_id = _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log,
+                                    writes)
             if image_id is None:
                 return
             runner = dict(runner, image=image_id)
