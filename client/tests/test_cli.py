@@ -162,6 +162,22 @@ class ListAndWaitTest(unittest.TestCase):
     def test_wait_all_with_nothing_going(self):
         self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
 
+    def test_wait_ends_for_an_abandoned_preparation_even_without_state(self):
+        run_dir = self.config.runs_dir / "demo-unit-abandoned"
+        run_dir.mkdir()
+        plan = run_dir / "plan.json"
+        store.write_json(plan, {"run_id": run_dir.name, "kind": "unit"})
+        old = time.time() - 3600
+        os.utime(plan, (old, old))
+        with mock.patch("time.sleep", side_effect=AssertionError("waited for an abandoned launch")):
+            with self.assertRaises(ProgonError) as failure:
+                cmd_wait(self.config, [run_dir.name])
+            self.assertEqual(failure.exception.stage, "collection")
+            code, lines = self.output(cmd_wait, [run_dir.name, "demo-unit-1"])
+            self.assertEqual(code, EXIT_INFRASTRUCTURE)
+            self.assertIn("all 2 ended: demo-unit-abandoned exit=2, demo-unit-1 exit=0", lines)
+            self.assertEqual(self.output(cmd_wait, ["--all"]), (0, ["no run is going"]))
+
     def test_wait_for_several_says_which_the_run_cache_cleanup_removed_meanwhile(self):
         from progon import cli
         real = cli._resolve_ref
@@ -1939,6 +1955,9 @@ class TemporaryProfileTest(ShowSurvivedCase):
         nested.mkdir()
         subprocess.run(["git", "init", "-q", str(nested)], check=True)
         self.add_run("demo-n", [self.mutant(1), self.mutant(2)], **self.temporary(repo_of=nested))
+        refused = self.refused(["demo-n", literal_handle(None, 1), "--reason", "equivalent"],
+                               [("profile", "outside-repository")], cwd=self.repo)
+        self.assertIn("run progon accept from the repository of %s" % nested, why_of(refused, "profile"))
         code, _, err = self.accept("demo-n", literal_handle(None, 1), "--reason", "equivalent", cwd=nested)
         self.assertEqual((code, err), (0, ""))
         path = nested / ".progon/accepted/demo.json"
@@ -1947,7 +1966,8 @@ class TemporaryProfileTest(ShowSurvivedCase):
         (nested / ".git").rename(nested / "former-git")
         for args in ((literal_handle(None, 2), "--reason", "equivalent"), ("--drop", accepted["id"])):
             with self.subTest(args=args):
-                self.refused(["demo-n", *args], [("profile", "outside-repository")], cwd=nested)
+                refused = self.refused(["demo-n", *args], [("profile", "outside-repository")], cwd=nested)
+                self.assertIn("run the kind again", why_of(refused, "profile"))
                 self.assertEqual(path.read_bytes(), before)
 
     def test_old_temporary_profile_plans_with_two_root_sources_have_no_registry_owner(self):

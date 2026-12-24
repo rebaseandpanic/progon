@@ -81,10 +81,17 @@ def _renamed(name, call, *arguments):
         raise _invalid(name, option + " " + exc.message.removeprefix(name + " ")) from None
 
 
-def _decimal(name, text):
+def _decimal(name, text, minimum):
     """A MiB budget in decimal digits only, within the wait announcement's wire bounds."""
     from . import grants  # grants imports this module
-    return _renamed(name, grants._whole, name, text, MIB_LIMIT)
+    try:
+        # The grant's lower bound is checked with the other budget rules, after decoding both fields.
+        return grants._whole(name, text, MIB_LIMIT)
+    except ProgonError as exc:
+        if exc.code != "invalid_arguments":
+            raise
+        raise _invalid(name, "--wait-%s must be a whole number %d..%d"
+                       % (name.replace("_", "-"), minimum, MIB_LIMIT)) from None
 
 
 def validate(arguments):
@@ -112,11 +119,11 @@ def validate(arguments):
     if not isinstance(cpu_text, str) or not CPU_NUMBER.fullmatch(cpu_text):
         raise _invalid("cpu", "--wait-cpu must be a positive finite number in ASCII decimal notation")
     cpu = float(cpu_text)
-    memory_mib = _decimal("memory_mib", arguments["memory_mib"])
-    disk_mib = _decimal("disk_mib", arguments["disk_mib"])
+    memory_mib = _decimal("memory_mib", arguments["memory_mib"], grants.MIN_MEMORY_MIB)
+    disk_mib = _decimal("disk_mib", arguments["disk_mib"], grants.MIN_DISK_MIB)
     for name, value in (("cpu", cpu), ("memory_mib", memory_mib), ("disk_mib", disk_mib)):
         # the rules of acquire's budget, one at a time, so the refusal names this argument
-        budget = {"cpu": 1.0, "memory_mib": 6, "disk_mib": 1, name: value}
+        budget = {"cpu": 1.0, "memory_mib": grants.MIN_MEMORY_MIB, "disk_mib": grants.MIN_DISK_MIB, name: value}
         _renamed(name, grants._budget, budget["cpu"], budget["memory_mib"], budget["disk_mib"])
     seconds = _renamed("seconds", grants._whole, "seconds", arguments["seconds"], SECONDS_LIMIT)
     ttl = _renamed("ttl", grants._whole, "ttl", arguments["ttl"], TTL_LIMIT, 1)

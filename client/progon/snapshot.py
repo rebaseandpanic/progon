@@ -41,11 +41,19 @@ def _inside_work_tree(repo):
     return result.returncode == 0 and result.stdout.strip() == b"true"
 
 
-def repository_state(repo):
-    """HEAD of the repository and whether the source directory (only it) has changes."""
+def repository_state(source):
+    """HEAD and whether Git reports changes to paths that the source would include."""
+    repo = source["repo"]
     head = _git(repo, "rev-parse", "HEAD").decode().strip() if _has_commits(repo) else None
-    status = _git(repo, "status", "--porcelain", "--untracked-files=normal", "--", ".")
-    return {"head": head, "dirty": bool(status.strip())}
+    status = _git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all",
+                  "--no-renames", "--", ".")
+    if not status:
+        return {"head": head, "dirty": False}
+    # Porcelain names are relative to the repository root, even for a source in a subdirectory.
+    prefix = _git(repo, "rev-parse", "--show-prefix").removesuffix(b"\n")
+    names = (entry[3:].removeprefix(prefix).decode("utf-8", errors="surrogateescape")
+             for entry in status.split(b"\0") if entry)
+    return {"head": head, "dirty": any(not source_excluded(name, source) for name in names)}
 
 
 # The longest repository name `acquire` takes (protocol §3 `--repository`).
@@ -252,14 +260,14 @@ def snapshot_files(sources):
         repo = Path(source["repo"])
         if not _inside_work_tree(repo):
             raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
-        prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
+        dest = PurePosixPath(source["dest"])
         with links.Tree(repo) as tree:
             for name in list_files(repo):
                 if source_excluded(name, source):
                     continue
                 info = tree.lstat(PurePosixPath(name).parts)  # a path below a link is not one of the tree
                 if info is not None and stat.S_ISREG(info.st_mode):
-                    files[prefix + name] = repo / name
+                    files[(dest / name).as_posix()] = repo / name
     return files
 
 
@@ -271,14 +279,14 @@ def snapshot_links(sources):
         repo = Path(source["repo"])
         if not _inside_work_tree(repo):
             raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
-        prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
+        dest = PurePosixPath(source["dest"])
         with links.Tree(repo) as tree:
             for name in list_files(repo):
                 if source_excluded(name, source):
                     continue
                 info = tree.lstat(PurePosixPath(name).parts)
                 if info is not None and stat.S_ISLNK(info.st_mode):
-                    found[prefix + name] = repo / name
+                    found[(dest / name).as_posix()] = repo / name
     return found
 
 
@@ -414,8 +422,8 @@ def excluded_files(sources):
     """The snapshot-relative names the profile's `exclude` keeps out of a snapshot of `sources`."""
     hidden = set()
     for source in sources:
-        prefix = "" if source["dest"] == "." else source["dest"].rstrip("/") + "/"
-        hidden.update(prefix + name for name in list_files(Path(source["repo"])) if source_excluded(name, source))
+        dest = PurePosixPath(source["dest"])
+        hidden.update((dest / name).as_posix() for name in list_files(Path(source["repo"])) if source_excluded(name, source))
     return hidden
 
 
@@ -495,13 +503,15 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
     total_bytes = 0
     total_files = 0
     repos = []
-    with _Output(target) as out:
+    if origins is None and len(sources) > 1:
+        origins = {}  # the previous placement to name when files and directories collide
+    with _Output(target, sources, origins) as out:
         for index, source in enumerate(sources):
             repo = Path(source["repo"])
             if not _inside_work_tree(repo):
                 raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
-            state = repository_state(repo)
-            dest = () if source["dest"] == "." else PurePosixPath(source["dest"]).parts
+            state = repository_state(source)
+            dest = PurePosixPath(source["dest"]).parts
             count = 0
             with links.Tree(repo) as tree:
                 for name in list_files(repo):
@@ -538,7 +548,7 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
             # The state is taken before the copy and again after it: a HEAD moved meanwhile (a checkout or a commit
             # while the files were read) leaves a tree that may be of neither commit, so the snapshot is refused; a
             # tree that had changes at either time is marked as having them.
-            after = repository_state(repo)
+            after = repository_state(source)
             if after["head"] != state["head"]:
                 raise ProgonError("snapshot", "%s: HEAD moved from %s to %s while the snapshot was taken; run again"
                                   % (repo, state["head"] or "no commit", after["head"] or "no commit"))
@@ -565,8 +575,10 @@ class _Output:
     """The snapshot being written: its directories are made and opened one by one without following a link, so a
     link one source put there is never written through by another."""
 
-    def __init__(self, target):
+    def __init__(self, target, sources, origins):
         self.tree = links.Tree(target)
+        self.sources = sources
+        self.origins = origins if origins is not None else {}
 
     def __enter__(self):
         return self
@@ -575,9 +587,19 @@ class _Output:
         self.tree.close()
 
     def _overlap(self, parts, repo, name):
-        return ProgonError("config", "%s: %s would be written at %s, which goes through a symlink or a file another "
-                           "source put in the snapshot; give the sources destinations that do not overlap"
-                           % (repo, name, "/".join(parts)))
+        path = "/".join(parts)
+        # A previous file or link can block a parent component, or an earlier source can need this path as a directory.
+        conflict = next((self.origins[key][-1] for n in range(len(parts), 0, -1)
+                         if (key := "/".join(parts[:n])) in self.origins), None)
+        if conflict is None:
+            prefix = path + "/"
+            conflict = next((placed[-1] for key, placed in self.origins.items() if key.startswith(prefix)), None)
+        other = "an existing entry in the snapshot"
+        if conflict is not None:
+            index, previous = conflict
+            other = "%s of source %s" % (previous, self.sources[index]["repo"])
+        return ProgonError("config", "%s of source %s cannot be placed at %s: it conflicts with %s"
+                           % (name, repo, path, other))
 
     def directory(self, parts, repo, name):
         fd = self.tree.directory(parts)

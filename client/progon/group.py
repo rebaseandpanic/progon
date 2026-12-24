@@ -82,11 +82,17 @@ def create(config, profile, adapter, selections, run_options, works=None, stoppe
             store.remove_tree(run_dir)
         store.remove_tree(group_dir)
         raise
-    for run_dir in prepared:
-        if stopped is not None and stopped():
-            orchestrate.supervise(config, run_dir, lambda line, final=False: None, cancelled=True)
-        else:
-            orchestrate.start_background(config, run_dir)
+    pending = iter(prepared)
+    try:
+        for run_dir in pending:
+            if stopped is not None and stopped():
+                orchestrate.supervise(config, run_dir, lambda line, final=False: None, cancelled=True)
+            else:
+                orchestrate.start_background(config, run_dir)
+    except BaseException:
+        for run_dir in pending:
+            store.fail_launch(run_dir, "the group launch stopped before this part started")
+        raise
     return group_dir
 
 
@@ -104,7 +110,10 @@ class Part:
         self.run_dir = run_dir
         self.state = store.settled_state(run_dir)
         status = self.state.get("status", "unknown")
-        if status != "finished" and not store.run_alive(self.state):
+        self.start_failure = store.abandoned_start(run_dir, self.state)
+        if status == "prepared" and not self.start_failure:
+            status = "starting"
+        elif status != "finished" and not store.run_alive(self.state):
             # `unknown`: its pid runs a process that cannot be proven to be its supervisor; not followed either.
             status = "unknown" if store.unidentified(self.state) else "lost"
         self.status = status
@@ -116,6 +125,8 @@ class Part:
             except (OSError, ValueError):  # not JSON, or no report of this form: as a part without one
                 self.report = None
         if self.report is not None:
+            if not isinstance(self.report.get("meta"), dict):
+                self.report["meta"] = {}  # display the available results without the damaged metadata
             self.code, self.label = verdict(self.report)
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
@@ -131,7 +142,7 @@ class Part:
         if self.report is not None:
             return [s for s in self.report["stages"] if s["status"] == "fail"]
         if self.status == "lost":
-            return [model.new_stage("collection", "fail", "the supervisor is gone without a result",
+            return [model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
                                     self.run_dir / "progress.log")]
         if self.status == "unknown":
             return [model.new_stage("collection", "fail", "the supervisor (pid %s) cannot be told apart from another "

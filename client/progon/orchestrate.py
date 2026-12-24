@@ -9,6 +9,7 @@ background run is `supervise` in a detached process.
 
 import base64
 import errno
+import fcntl
 import json
 import math
 import re
@@ -90,9 +91,11 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         snapshot_files = {} if adapter.kind == "mutation" else None
         snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret, origins=snapshot_files)
         tooling = src / script.SCRIPT_DIR
-        if tooling.exists():
-            raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
-        tooling.mkdir()
+        try:
+            tooling.mkdir()
+        except FileExistsError:
+            raise ProgonError("snapshot", "the snapshot already contains %s; the generated runner needs that path"
+                              % script.SCRIPT_DIR) from None
         baseline_patch = None
         if run_options.get("baseline_without"):
             patch = Path(run_options["baseline_without"])
@@ -198,6 +201,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             "state": {"files": state_files, "dir": str(state_dir), "restored": restored,
                       "restored_from": restored_from, "dropped": dropped, "fresh": bool(run_options.get("fresh"))},
             "snapshot": snapshot_meta,
+            "launcher": {"pid": os.getpid(), "identity": store.process_identity(os.getpid())},
             "created": time.time(),
         }
         if group:
@@ -351,19 +355,23 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
                                                     % retention.no_space_text(run_dir)) if retention.no_space(exc)
                                     else model.new_stage("collection", "fail",
                                                          _internal_text("while finishing the run", exc)))
+        # A late cancel must not kill the process while the completed report exists only in memory.
+        lines, code = summary_lines(report)
+        # Record the space an intact result took before _cleanup so the next run can budget for it.
+        recorded = {}
+        if outcome and outcome.get("results_whole"):
+            recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
+                run_dir / files.ASIDE)
+        # Collection and mutant fingerprinting are done. Free the snapshot before trying the final writes.
+        try:
+            store.remove_tree(run_dir / "src")
+        except OSError:
+            pass
+        if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
+            return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    lines, code = summary_lines(report)
-    # The result is kept: the run is finished now, whatever printing it or tidying up after it meets. With what its
-    # results take on the disk while they are there (before _cleanup), when they arrived whole: the next run of the
-    # project and kind asks room for as much (retention.ensure_room).
-    recorded = {}
-    if outcome and outcome.get("results_whole"):
-        recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
-            run_dir / files.ASIDE)
-    if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
-        return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     try:
         for line in lines:
             emit(line, final=True)
@@ -834,27 +842,34 @@ def _files(report, run_dir, outcome, adapter):
     files.collect(meta, run_dir / "results", adapter.name, workdir, view, incomplete, run_dir / "src")
 
 
-def _died_without_results(report, results, adapter):
-    """A mutation run that died with nothing per mutant: progon's own count of done mutants, when the progress kept
-    one (it says how many were done, never which: nothing is measured by it), else no data at all, `none`, with the
-    numbers unknown. After the stages are decided, so a run without the tool's report keeps its failed stage."""
+def _recover_mutation_counter(report, run_dir, adapter, outcome):
+    """Keep the progress counter when a mutation run died or its results could not be collected."""
     mutation = report.get("mutation")
-    if adapter.kind != "mutation" or report["meta"].get("death") is None:
+    results_lost = outcome.get("results_whole") is False
+    if adapter.kind != "mutation" or not (results_lost or report["meta"].get("death") is not None):
         return
     if mutation is not None and (mutation["mutants"] or model.completeness(mutation) != model.NONE):
         return
-    path = results / MUTANTS_FILE
+    path = run_dir / "results" / MUTANTS_FILE
     try:
-        counted = parse_mutants(path.read_text(errors="replace")) if path.is_file() else None
+        counted = parse_mutants(path.read_text(errors="replace"))
     except OSError:
         counted = None
+    previous = mutation or {}
+    reason = previous.get("incomplete_reason")
+    if counted is None and results_lost:
+        saved = outcome.get("live_mutants")
+        if isinstance(saved, dict):
+            done, total = saved.get("done"), saved.get("total")
+            if type(done) is int and done >= 0 and (total is None or type(total) is int and total >= 0):
+                counted = (done, total)
+                reason = "the results did not arrive whole; counts are from the last live read"
     if counted is not None:
         # only the data changes: what the adapter found out (an unbound signal, unreadable records, bound evidence,
         # its notes) stays
-        previous = mutation or {}
         report["mutation"] = model.new_mutation(
             adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
-            incomplete_reason=previous.get("incomplete_reason"), notes=previous.get("notes"),
+            incomplete_reason=reason, notes=previous.get("notes"),
             bound_kernel_oom=previous.get("bound_kernel_oom") or 0, unbound_signal=previous.get("unbound_signal"),
             unreadable=previous.get("unreadable") or 0)
     elif mutation is None:
@@ -1222,6 +1237,9 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
     printer.activity = "runner started; waiting for its first stage"
     try:
         _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
+        if get_adapter(plan["adapter"]).kind == "mutation":
+            # A disk-space wait can shorten the status file; the file itself is removed before finalization.
+            outcome["live_mutants"] = store.read_live(run_dir / LIVE_STATE).get("mutants")
         _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
     finally:
         # the live state is for `progon status` while the run goes on, its results' collection included
@@ -1248,6 +1266,7 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
     wait is said in the progress and in `progon status` (the live state's activity); the time it took is a warning of
     the report. Past it, they are lost as before: `results_no_space`.
     """
+    outcome["results_whole"] = False
     waited, lost = None, None  # when the first attempt found the disk full, and what it lost
     until = outcome.get("lease_end")
     last = None  # the time reserved for the last transfer starts here
@@ -1719,7 +1738,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"].setdefault("warnings", []).append(
             "the client's disk was full during the run: %d of its progress lines and live records were not written "
             "(the run went on)" % outcome["local_writes_dropped"])
-    _died_without_results(report, run_dir / "results", adapter)
+    _recover_mutation_counter(report, run_dir, adapter, outcome or {})
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)
     memory.apply(report, run_dir / "results")
@@ -2385,10 +2404,7 @@ def _refusal_stage(refusal, log):
 
 
 def _cleanup(run_dir, plan, code, files_meta=None):
-    """Remove local temporary files; raw results stay only with --keep or when the run was not green, but for the
-    project's files the profile names (results/<adapter>/files when `files_meta` says they were put there; the run
-    directory's files/ is not under results), which stay with the run in any case."""
-    store.remove_tree(run_dir / "src")
+    """Keep the raw results with --keep or a non-green result. Files the profile asks to retain always stay."""
     if code == 0 and not plan.get("keep"):
         retention.remove_raw(run_dir, plan["adapter"], files_meta, names=("results", SERVER_DIR, "run.json"))
 
@@ -2413,14 +2429,20 @@ def _notify_group(config, group_id):
     parts = groups.parts_of(config, info)
     if not all(p.done for p in parts):
         return
-    try:
-        # The last parts can end together: exactly one of them notifies.
-        os.close(os.open(group_dir / GROUP_NOTIFIED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    except FileExistsError:
-        return
-    lines, code = groups.summary_with_tail(config, info, parts)
     summary = group_dir / "summary.txt"
-    summary.write_text("\n".join(lines) + "\n")
+    marker = group_dir / GROUP_NOTIFIED
+    with (group_dir / groups.GROUP_FILE).open("rb") as descriptor:
+        # The last parts can end together. Publish the entire summary before claiming the notification.
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if marker.exists():
+            return
+        lines, code = groups.summary_with_tail(config, info, parts)
+        with store.atomic_file(summary) as temporary:
+            temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return
     _run_notify(config, group_id, code, summary)
 
 
@@ -2438,7 +2460,6 @@ def start_background(config, run_dir):
     of the archive, given on its stdin (progon.pyzimage): the build that prepared the run, whatever replaced the file
     since."""
     from . import pyzimage
-    log = open(Path(run_dir) / "progress.log", "ab")
     image = pyzimage.running_image()
     if image is None:
         root = str(Path(__file__).resolve().parent.parent)
@@ -2448,12 +2469,16 @@ def start_background(config, run_dir):
     else:
         argv = [sys.executable, "-I", "-c", pyzimage.SUPERVISOR_BOOT, image[0], "_supervise", str(run_dir)]
     env = config.child_environment(os.environ)
+    process = None
     try:
-        process = subprocess.Popen(argv, stdout=log, stderr=log,
-                                   stdin=subprocess.DEVNULL if image is None else subprocess.PIPE, env=env,
-                                   start_new_session=True, cwd=str(run_dir))
-    finally:
-        log.close()
+        with open(Path(run_dir) / "progress.log", "ab") as log:
+            process = subprocess.Popen(argv, stdout=log, stderr=log,
+                                       stdin=subprocess.DEVNULL if image is None else subprocess.PIPE, env=env,
+                                       start_new_session=True, cwd=str(run_dir))
+    except OSError as exc:
+        if process is None:
+            store.fail_launch(run_dir, "cannot start the supervisor: %s" % " ".join(str(exc).split())[:REASON_MAX])
+        raise
     # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
     # Recorded before the image is sent: a supervisor that dies before taking it is then a lost run for `wait`.
     store.advance_state(run_dir, "starting", pid=process.pid, pid_identity=store.process_identity(process.pid))

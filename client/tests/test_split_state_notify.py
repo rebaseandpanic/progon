@@ -1,10 +1,12 @@
 """Split groups: each part keeps its own incremental state; notify_command fires once per group."""
 
+import errno
 import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon import model, state, store
 from progon.orchestrate import _notify
@@ -93,6 +95,21 @@ class GroupNotifyTest(unittest.TestCase):
         store.update_state(self.config.runs_dir / "demo-g-p2", status="running", pid=None)
         self.finish(1, "Killed")
         self.assertEqual(self.notified(), ["demo-g 2"])
+
+    def test_a_failed_summary_write_leaves_the_group_eligible_for_notification(self):
+        self.finish(1, "Killed")
+        original = Path.write_text
+
+        def disk_full(path, *args, **kwargs):
+            if path.name == "summary.txt" or path.name.startswith(".summary.txt."):
+                raise OSError(errno.ENOSPC, "disk full")
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "write_text", disk_full), self.assertRaises(OSError):
+            self.finish(2, "Killed")
+        self.assertEqual(self.notified(), [])
+        self.finish(2, "Killed")
+        self.assertEqual(self.notified(), ["demo-g 0"])
 
 
 class GroupNotifyTailTest(unittest.TestCase):

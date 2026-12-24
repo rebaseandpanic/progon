@@ -131,7 +131,7 @@ A run command also says on stderr, once per command, each agent session variable
    connections apart: `340 relay connection(s) in 3 relay_busy event(s)`),
    and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
    digits; `no commit` in a repository without one) of the source's repository when the run started, followed by
-   ` + uncommitted changes` when its directory had changes (that it had changes, not which); several sources are
+   ` + uncommitted changes` when the source had changes to paths it includes; several sources are
    named by their `dest` (a JSON string, in ASCII, when it has a space, a comma, a quote, a backslash or a character
    that is not printable ASCII), each with its own mark, `source: . 0123456789ab + uncommitted changes, lib
    89abcdef0123`; a group's says it once when
@@ -272,6 +272,8 @@ survivors"). `progon wait <run>` blocks until the summary;
 `progon wait <id> <id>...` or `progon wait --all` prints each summary as its run
 ends and exits with the worst code: several background runs are waited for with
 this one command, never with a polling loop of the agent's own.
+If a background run or split part never starts, an explicit wait ends with
+infrastructure exit 2. `wait --all` skips already abandoned launches.
 `progon status <run> --json` is the run's state with its `owner`, the grant owner it was prepared with (kept after
 the cleanup of a green run; `null` for a run an earlier client prepared); `progon status <group> --json` has it in
 each part's row. The text of `status`, `show` (also `--json`) and `list` do not show it.

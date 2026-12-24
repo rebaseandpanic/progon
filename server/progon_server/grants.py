@@ -36,6 +36,8 @@ STARTED_STATES = ("running", "exited")
 FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
             "stats_week")
 MIB = admission.MIB
+MIN_MEMORY_MIB = 6
+MIN_DISK_MIB = 1
 ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -124,7 +126,7 @@ def validate_text(name, value, limit=NAME_LIMIT):
 def _budget(cpu, memory_mib, disk_mib):
     if isinstance(cpu, bool) or not isinstance(cpu, (int, float)) or not math.isfinite(cpu) or cpu <= 0:
         raise ProgonError("invalid_arguments", "cpu must be a positive number", {"field": "cpu"})
-    for name, value, minimum in (("memory_mib", memory_mib, 6), ("disk_mib", disk_mib, 1)):
+    for name, value, minimum in (("memory_mib", memory_mib, MIN_MEMORY_MIB), ("disk_mib", disk_mib, MIN_DISK_MIB)):
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
             raise ProgonError("invalid_arguments", "%s must be an integer >= %d" % (name, minimum), {"field": name})
     return {"cpu": float(cpu), "memory_mib": memory_mib, "disk_mib": disk_mib}

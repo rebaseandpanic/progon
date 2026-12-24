@@ -290,7 +290,8 @@ mutant first, then `mutmut show`, 30 s each, for the ones it gave none of): such
 next take). The file keeps each mutant's exit code too: one whose `.meta` did not reach the client whole (the stop
 cut it while mutmut rewrote it, or the export left it out) is still listed with its status from there
 (`statusReason` says it was taken while mutmut ran), and the data is `partial`. An undetected mutant measured after
-the last of those, or whose lookup failed then (`locate-live-errors.txt`), has no `diff`, and a note of the mutation
+the last of those, or whose lookup failed then (`progon/loop-mutants.log` while running,
+`locate-live-errors.txt` at a stop), has no `diff`, and a note of the mutation
 part says how many lack one and why. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (each hunk's body by its
@@ -322,8 +323,8 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | Field | Meaning |
 |---|---|
 | `completeness` | `complete` (every mutant of the plan has a result other than `Pending`, and no loss is known), `partial` (results per mutant, some `Pending` or lost), `counter` (only "done K of M" is known), `none` (nothing) |
-| `source` | where the results came from: `final` (the tool's final report), `incremental` (a report the tool rewrote on the way), `per-mutant` (one record per mutant as it was measured), `counter` (progon's own progress count, `progon/mutants.tsv`) |
-| `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total of `progon/mutants.tsv`. Each part of a split has its own |
+| `source` | where the results came from: `final` (the tool's final report), `incremental` (a report the tool rewrote on the way), `per-mutant` (one record per mutant as it was measured), `counter` (progon's progress count, from `progon/mutants.tsv` or the last saved live read if collection failed and that file is missing or unreadable) |
+| `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total it recorded. Each part of a split has its own |
 | `done` | K of a counter (only with `counter`) |
 | `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |

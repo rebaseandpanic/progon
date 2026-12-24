@@ -232,9 +232,15 @@ class ArgumentsTest(unittest.TestCase):
                 message = document["error"]["message"]
                 self.assertEqual(message.split()[0], "--wait-ttl")
                 self.assertTrue(message.endswith("1..300"))
-        code, document = announce(self.site, memory_mib="bad")
-        self.assertEqual((code, document["error"]["details"]["field"]), (2, "wait_memory_mib"))
-        self.assertEqual(document["error"]["message"].split()[0], "--wait-memory-mib")
+        for field, option, minimum in (("memory_mib", "--wait-memory-mib", 6), ("disk_mib", "--wait-disk-mib", 1)):
+            for value in ("bad", str(2 ** 63)):
+                with self.subTest(field=field, value=value):
+                    code, document = announce(self.site, **{field: value})
+                    error = document["error"]
+                    self.assertEqual((code, error["code"], error["details"]["field"]),
+                                     (2, "invalid_arguments", "wait_" + field))
+                    self.assertEqual(error["message"].split()[0], option)
+                    self.assertTrue(error["message"].endswith("%d..%d" % (minimum, 2 ** 63 - 1)))
 
 
 class StoreTest(unittest.TestCase):

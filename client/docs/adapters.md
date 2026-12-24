@@ -382,6 +382,10 @@ through (the pid not handed over, the holder lost) ends the holder, waits until 
 it holds the tool's pipeline, and runs the tool as a plain child instead, `unknown`, with its exit code in the exit
 file.
 
+If a mutation console file cannot be opened or written, the runner records one
+warning for that stream in `runner.log` and drains the remaining output so the
+tool can finish and write its results.
+
 ### The place of a mutant (`progon/adapters/place.py`)
 
 The hook `fingerprint(mutation, snapshot)` of `MutationAdapter` gives the mutants of the mutation part `collect`

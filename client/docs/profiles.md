@@ -155,9 +155,10 @@ exit 64, before anything is sent, also by `progon check`; exclude it to leave it
 out. A target is read as a POSIX path, as the VM reads it: `C:\x` is a name. A
 source is read without going through a link: a file below a link that took a
 tracked directory's place is no file of the tree (git, too, takes it for deleted).
-Sources whose destinations meet at a link (a link of one on the path of another's
-`dest` or files) are refused, exit 64, and so is a snapshot whose links lead out of
-it through one another's sources' links. A place on a link's way that the tree does
+If one source's file or link blocks another source's path, progon names both
+entries and refuses the snapshot with exit 64. Where two regular files land at
+the same path, the later source's file is used. A snapshot whose links lead out
+of it through one another's sources' links is also refused. A place on a link's way that the tree does
 not have (or that is a file) is read by its text, as the run may make it a
 directory; a `..` back from it looks at the tree again, so `missing/../up` follows
 the link `up`. The archive sent holds each link with the
@@ -174,10 +175,11 @@ and a link in a kept state, a single file too, stops the run. A git submodule is
 not entered: its files come only from a `[[source]]` of its own (`repo` = the
 submodule's directory, `dest` = its path). The snapshot is taken when the run
 starts, before it asks for a grant: an edit made while it waits is not in it. The run
-records each repository's HEAD and whether the source's directory was dirty, both read
+records each repository's HEAD and whether the source had changes to paths it includes, both read
 before and after its files are copied, and the summary names them in its `source:` line:
 a HEAD that moved while they were copied stops the run (stage `snapshot`), and a directory
-dirty at either time is marked dirty.
+with such changes at either time is marked dirty. Excluded files and submodules
+that are not sources of their own do not contribute to the mark.
 
 ### `[snapshot]`
 
@@ -822,6 +824,10 @@ cause; a file that executed no test that was not skipped adds a skipped
 target is depends on `mode`: pytest takes node ids (`tests/test_a.py::test_x`) and paths; `unittest-discover`
 takes test names (`tests.test_a.TestA.test_x`); `unittest-files` takes files or directories. `"paths"` in `allow`
 admits all of these.
+
+With pytest's `--keep-duplicates`, the live counter may miss a repeated
+execution's skip or setup error. The final result comes from JUnit and
+includes those executions.
 
 ## Robot Framework adapter keys
 
@@ -1671,7 +1677,8 @@ Notes per tool:
   untested or timed-out mutant keeps that whole diff in the report (`diff`, whatever its length), since `mutants/`
   does not outlive the run. A run stopped before `mutmut results` (its timeout, a cancel) keeps the place and the diff
   of the undetected mutants measured until then: while mutmut runs the helper takes them every 60 s, and once more
-  at the stop, into `located-live.json` (its errors in `locate-live-errors.txt`), from the `.meta` of the files
+  at the stop, into `located-live.json` (periodic errors in `progon/loop-mutants.log`, stop errors in
+  `locate-live-errors.txt`), from the `.meta` of the files
   mutmut mutates, with its exit code, which keeps a survivor whose `.meta` the stop cut or the export left out; a
   lookup that failed is tried again at the next take (mutmut's own lookup of each first, then `mutmut show`, 30 s
   each); one measured after the last take, or whose lookup failed, has none, said in a note. It needs a server that

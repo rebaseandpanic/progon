@@ -635,6 +635,8 @@ A full disk anywhere else in the run is `during the run: ...` or `while finishin
 and one met by a command outside a run is `progon: no space left on the disk of <path> ...` on stderr with exit 2.
 A path longer than 100 characters is shown by its end.
 
-After releasing the grant, progon retries local writes of the report, summary and finished state for up to a
-minute if the disk is full. If the writes still fail, the supervisor exits 2 with the disk diagnosis on stderr
+After releasing the grant and assembling the report, progon removes its local
+source snapshot. It retries local writes of the report, summary and finished state for up to a
+minute if the disk is full. A cancel during this retry leaves the completed
+result intact and lets the retry finish. If the writes still fail, the supervisor exits 2 with the disk diagnosis on stderr
 when it is writable. The run stays unfinished and any collected raw results stay in its run directory.

@@ -4907,6 +4907,7 @@ class MutmutStoppedRunTest(MutmutMetaCase):
     @unittest.skipUnless(shutil.which("sh") and shutil.which("python3"), "the fragment runs in sh, with python3")
     def test_the_runner_takes_them_while_mutmut_runs_and_at_a_stop(self):
         from progon import script
+        from progon.adapters.base import LOOP_LINES
         from progon.adapters import mutmut as mutmut_module
         directory = MutmutTest.workspace(self, self.FIXTURE)
         lib = MutmutTest.fake_module(self, directory, self.FIXTURE)
@@ -4915,7 +4916,8 @@ class MutmutStoppedRunTest(MutmutMetaCase):
         for name in ("results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
         python = directory / "bin" / "py"
-        python.write_text('#!/bin/sh\nPYTHONPATH="%s" exec python3 "$@"\n' % lib)
+        python.write_text('#!/bin/sh\nif [ "${2:-}" = --live ]; then echo helper-diagnostic >&2; fi\n'
+                          'PYTHONPATH="%s" exec python3 "$@"\n' % lib)
         # `mutmut run` lasts a few of the helper's periods; `mutmut results` fails: no located.json is written
         (directory / "bin" / "mutmut").write_text("#!%s\nimport sys, time\nif sys.argv[1:2] == ['run']:\n"
                                                   "    time.sleep(4)\nsys.exit(0 if sys.argv[1:2] == ['run'] else 1)\n"
@@ -4931,19 +4933,22 @@ class MutmutStoppedRunTest(MutmutMetaCase):
             fragment = MutmutAdapter().test_fragment(profile, {"targets": []}, ctx)
         base = ["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch]
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), HOME=str(directory))
-        subprocess.run(["sh", "-c", "\n".join(base + ["progon_progress() { cat; }"] + script.PROGON_TOOL
+        subprocess.run(["sh", "-c", "\n".join(base + LOOP_LINES + ["progon_progress() { cat; }"] + script.PROGON_TOOL
                                               + ["cd %s" % paths.repo, fragment])],
                        env=env, capture_output=True, timeout=60)
         report = directory / "results" / "mutmut"
         self.assertFalse((report / "located.json").stat().st_size)
         during = json.loads((report / "located-live.json").read_text())
         self.assertIn("calc.core.x_clamp__mutmut_2", during)
+        self.assertIn("helper-diagnostic", (directory / "results/progon/loop-mutants.log").read_text().splitlines())
+        self.assertFalse((report / "locate-live-errors.txt").exists())
         # the stop's own call, from the runner's directory, after the run's file is gone
         (report / "located-live.json").unlink()
         stop = MutmutAdapter().stop_fragment(profile, {"targets": []}, ctx)
         subprocess.run(["sh", "-c", "\n".join(base + ["cd %s" % directory] + stop)], env=env, capture_output=True,
                        timeout=60)
         self.assertEqual(json.loads((report / "located-live.json").read_text()), during)
+        self.assertIn("helper-diagnostic", (report / "locate-live-errors.txt").read_text().splitlines())
         # the stop's call finds a python as the test fragment does, in $HOME/.local/bin too
         (report / "located-live.json").unlink()
         (directory / ".local" / "bin").mkdir(parents=True)
@@ -5910,6 +5915,25 @@ class MutmutTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("awk"), "awk is not installed in this environment")
 class MutationProgressTest(unittest.TestCase):
+    @unittest.skipUnless(Path("/dev/full").exists(), "/dev/full is unavailable")
+    def test_a_failed_console_write_does_not_stop_the_mutation_tool(self):
+        from types import SimpleNamespace
+        from progon.adapters.mutation import tool_pipeline
+        from progon.script import PROGON_TOOL
+
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            (directory / "source.log").write_bytes(b"tool output\n" * 100000)
+            ctx = SimpleNamespace(exit_file=str(directory / "tool.exit"))
+            command = ["sh", "-ec", "cat source.log; printf done > tool-report"]
+            runner = "\n".join(["set -u", "P=%s" % root, "W=%s" % root] + PROGON_TOOL
+                               + _progress_function(GomutantsAdapter())
+                               + [tool_pipeline(command, ctx, "/dev/full")])
+            result = subprocess.run(["sh", "-c", runner], cwd=root, capture_output=True, timeout=30)
+            self.assertEqual((directory / "tool-report").read_text(), "done")
+            self.assertEqual(Path(ctx.exit_file).read_text().strip(), "0")
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+
     def run_filter(self, adapter, data):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)

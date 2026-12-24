@@ -6,6 +6,22 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
+- Fixed: a failed mutation console write no longer breaks the mutation tool's output pipe, and the runner logs that the console is incomplete. (progon-273)
+- Fixed: when mutation results cannot be collected, progon can report the last saved live counter if the results archive yielded no readable counter. (progon-272)
+- Fixed: a failed group summary write leaves the notification available to another finishing process. (progon-275)
+- Fixed: snapshot paths agree with planning paths for equivalent source destinations, and conflicting source entries are named in the error. (progon-277)
+- Fixed: malformed cached supervisor PIDs and missing split-part report metadata no longer break run commands. (progon-278)
+- Fixed: excluded paths and submodule changes outside the snapshot no longer add the uncommitted-changes mark. (progon-280)
+- Fixed: forcing pytest colour no longer turns an empty selection into an infrastructure failure. (progon-403)
+- Fixed: periodic mutmut location diagnostics use the runner's bounded loop log. (progon-404)
+- Fixed: cancellation during a full-disk retry no longer interrupts publication of an already completed run. (progon-437)
+- Fixed: the client frees the source snapshot before writing the final report, leaving more room for the report and its summary. (progon-438)
+- Fixed: accepting from an outer workspace now points to the intact nested checkout that owns the existing run's registry. (progon-439)
+- Fixed: a disappearing entry during local snapshot validation is reported as a snapshot failure before any upload. (progon-441)
+
 ### 0.33.1 - 2026-12-24
 
 - Fixed: `progon top` keeps healthy VMs' weekly data when a VM sends an out-of-range exact CPU contribution. (progon-435)
@@ -461,6 +477,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: wait-budget parsing reports the supported minimum for memory and disk. (progon-451)
 
 ### 0.20.1 - 2026-12-24
 

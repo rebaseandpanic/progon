@@ -3670,6 +3670,30 @@ class PreparedBaseTest(ModeCase):
         self.assertEqual(code, 0, out + err)
         return started
 
+    def test_a_vanished_entry_in_the_local_snapshot_check_never_reaches_a_vm(self):
+        from progon import links
+        fake = FakeServer(Clock(), default_replies())
+        outside = links.outside
+        stat = os.stat
+
+        def vanished(path, *args, **kwargs):
+            if path == "go.mod" and kwargs.get("dir_fd") is not None:
+                raise FileNotFoundError(2, "file disappeared", path)
+            return stat(path, *args, **kwargs)
+
+        def validate(root):
+            with mock.patch.object(links.os, "stat", side_effect=vanished):
+                return outside(root)
+
+        with mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=fake), \
+                mock.patch.object(links, "outside", side_effect=validate):
+            code, out, err = self.run_("--full")
+        self.assertEqual(code, EXIT_INFRASTRUCTURE, out + err)
+        self.assertIn("stage=snapshot", out)
+        self.assertIn("go.mod", out)
+        self.assertEqual(fake.commands(), [])
+
     def finish(self, run_dir, host, grant_id, token, results, features=None):
         """Take a prepared part to its end through supervise against one VM: its report calls. `features`: those its
         `status` names (none without). The VM's calls are kept in `self.fake`."""
@@ -4226,6 +4250,32 @@ class ClientDiskFullTest(RunFlowCase):
         code = supervise(self.config, self.run_dir, emit, transport=fake, clock=self.clock)
         return code, model.read_report(self.run_dir / "report.json")
 
+    def test_a_mutation_archive_lost_to_a_full_disk_can_keep_the_live_counter(self):
+        for with_counter in (True, False):
+            with self.subTest(with_counter=with_counter):
+                run_dir = self.home / ("run-with-counter" if with_counter else "run-without-counter")
+                (run_dir / "src").mkdir(parents=True)
+                (run_dir / "src" / "a.go").write_text("package p\n")
+                self.run_dir = run_dir
+                store.write_json(run_dir / "plan.json", dict(PLAN, run_id=run_dir.name,
+                                                            kind="mutation", adapter="gomutants"))
+                replies = self.replies()
+                if with_counter:
+                    replies["live"] = ok(state={}, files={live.PHASE_FILE: live_file("test\n"),
+                                                        live.MUTANTS_FILE: live_file("5\t12\t2\n")})
+                fake = FakeServer(self.clock, replies)
+                with mock.patch.object(archive, "unpack", side_effect=NO_SPACE), \
+                        mock.patch.object(retention, "free_bytes", return_value=0):
+                    code, report = self.run_with(fake, SPEC)
+                self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                self.assertEqual(self.failed(report)["name"], "collection")
+                mutation = report["mutation"]
+                expected = ("counter", 5, 12) if with_counter else ("none", None, None)
+                self.assertEqual((model.completeness(mutation), mutation.get("done"), mutation.get("plan_size")),
+                                 expected)
+                if with_counter:
+                    self.assertIn("last live read", mutation["incomplete_reason"])
+
     def test_a_full_disk_while_the_run_goes_on_drops_its_progress_and_live_state_and_the_run_ends_green(self):
         real, update = store.write_json, store.update_state
 
@@ -4309,7 +4359,8 @@ class ClientDiskFullTest(RunFlowCase):
             return unpack(tar, dest)
 
         def write(path, report):
-            seen.append((fake.commands().count("release"), store.read_state(self.run_dir)["status"]))
+            seen.append((fake.commands().count("release"), store.read_state(self.run_dir)["status"],
+                         (self.run_dir / "src").exists()))
             if len(seen) == 1:
                 raise NO_SPACE
             return write_report(path, report)
@@ -4319,10 +4370,40 @@ class ClientDiskFullTest(RunFlowCase):
                 mock.patch.object(model, "write_report", side_effect=write):
             code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_GREEN, report["stages"])
-        self.assertEqual(seen, [(1, "running"), (1, "running")])
+        self.assertEqual(seen, [(1, "running", False), (1, "running", False)])
         self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
         self.assertEqual(fake.commands().count("results"), 2)
         self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
+
+    def test_a_cancel_during_terminal_write_retry_leaves_the_completed_result(self):
+        fake = FakeServer(self.clock, self.replies())
+        original_handler = signal.getsignal(signal.SIGTERM)
+        outside = mock.Mock()
+        write = model.write_report
+        self.addCleanup(signal.signal, signal.SIGTERM, original_handler)
+        signal.signal(signal.SIGTERM, outside)
+        self.previous[signal.SIGTERM] = outside
+        failed_once = False
+
+        def sometimes_full(path, report):
+            nonlocal failed_once
+            if not failed_once:
+                failed_once = True
+                raise NO_SPACE
+            return write(path, report)
+
+        def cancel_on_retry(seconds):
+            os.kill(os.getpid(), signal.SIGTERM)
+            self.clock.now += seconds
+
+        with mock.patch.object(model, "write_report", side_effect=sometimes_full), \
+                mock.patch.object(self.clock, "sleep", side_effect=cancel_on_retry):
+            code, report = self.run_with(fake)
+        outside.assert_not_called()
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
+        self.assertEqual(fake.commands().count("acquire"), 1)
+        self.assertEqual(fake.commands().count("release"), 1)
 
     def test_terminal_disk_full_leaves_the_run_unfinished_with_its_raw_results(self):
         fake = FakeServer(self.clock, self.replies())
