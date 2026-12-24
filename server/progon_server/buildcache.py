@@ -59,20 +59,29 @@ def path(root):
     return store.state_dir(root) / FILE
 
 
-def read(root):
-    """The entries of the root's file ({} when there is none, or it is not a file of this format)."""
+def read(root, *, strict=False):
+    """The entries of the root's file. Strict readers require reliable ownership data when the file exists."""
     try:
         fd = os.open(path(root), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
         with os.fdopen(fd, "rb") as handle:
             data = handle.read(READ_LIMIT + 1)
         document = json.loads(data) if len(data) <= READ_LIMIT else None
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
     if not isinstance(document, dict) or document.get("format") != FORMAT or not isinstance(document.get("entries"),
                                                                                               dict):
+        if strict:
+            raise ValueError("invalid build cache record")
         return {}
-    return {key: value for key, value in document["entries"].items()
-            if isinstance(key, str) and isinstance(value, dict) and isinstance(value.get("used_at"), (int, float))}
+    entries = {key: value for key, value in document["entries"].items()
+               if isinstance(key, str) and isinstance(value, dict) and isinstance(value.get("used_at"), (int, float))}
+    if strict and len(entries) != len(document["entries"]):
+        raise ValueError("invalid build cache entry")
+    return entries
 
 
 def write(root, entries):

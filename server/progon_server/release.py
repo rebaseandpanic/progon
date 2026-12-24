@@ -371,7 +371,7 @@ def _legacy_steps(ctx, grant, label, own, cached):
         if listed:
             protected = _peer_images(ctx) | cached.keys()
             return _merged(own, [image_id for image_id in listed if image_id not in protected])
-    except (OSError, ProgonError) as exc:
+    except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
     return own
 
@@ -686,14 +686,28 @@ def _own_images(ctx, grant):
     return list(dict.fromkeys(ids)), known
 
 
-def _job_images(job):
+def _job_images(job, *, strict=False):
     kind = job.get("kind")
+    if strict and (not isinstance(kind, str) or kind not in preparation.FAILURE_CODES):
+        raise ValueError("invalid preparation kind")
     found = [job.get("image_id")] if kind in ("build", "commit") else []
-    if kind == "build" and isinstance(job.get("grant_steps"), list):
-        found.extend(job["grant_steps"])
+    if kind == "build":
+        steps = job.get("grant_steps")
+        if isinstance(steps, list):
+            found.extend(steps)
+        elif strict and steps is not None:
+            raise ValueError("invalid build image steps")
     if kind == "load":
-        found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
-    return (image for image in found if isinstance(image, str) and IMAGE_ID.fullmatch(image))
+        images = job.get("images")
+        if strict and images is not None and not (
+                isinstance(images, list) and all(isinstance(image, dict) and "id" in image for image in images)):
+            raise ValueError("invalid loaded images")
+        found.extend(image.get("id") for image in images or () if isinstance(image, dict))
+    for image in found:
+        if isinstance(image, str) and IMAGE_ID.fullmatch(image):
+            yield image
+        elif strict and image is not None:
+            raise ValueError("invalid preparation image ID")
 
 
 def _peer_images(ctx):
@@ -703,10 +717,10 @@ def _peer_images(ctx):
     if path is not None:
         own_root = Path(ctx.root).resolve()
         for root in imagestore.registered_roots(path):
-            if root != own_root and root.is_dir():
-                images.update(buildcache.read(root))
-                for job in preparation.list_jobs(root):
-                    images.update(_job_images(job))
+            if root != own_root:
+                images.update(buildcache.read(root, strict=True))
+                for job in preparation.list_jobs(root, strict=True):
+                    images.update(_job_images(job, strict=True))
     return images
 
 

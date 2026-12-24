@@ -640,6 +640,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(cached, self.site.docker.images)
         self.assertIn(recorded, self.site.docker.images)
 
+    def test_legacy_cleanup_leaves_label_only_images_when_peer_ownership_is_unreadable(self):
+        for name in ("build-cache.json", "preparations/" + "b" * 24 + ".json"):
+            with self.subTest(record=name):
+                site = Site(self)
+                grant = site.grant()
+                gid = grant["grant_id"]
+                peer = Site(self, toml=site.toml)
+                peer.docker = site.docker
+                self.assertEqual(peer.call("gc")[0], 0)
+                record = peer.root / "state" / name
+                record.parent.mkdir(exist_ok=True)
+                record.write_text("[]")
+                image_id = "sha256:" + "6" * 64
+                site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": {"progon.grant": gid}}}
+                write_job(site.root, "a" * 24, gid, state="succeeded", kind="build", image_id=None)
+                code, document, _ = site.call("release", *site.cred(grant))
+                self.assertEqual((code, document["state"]), (0, "released"))
+                self.assertIn(image_id, site.docker.images)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

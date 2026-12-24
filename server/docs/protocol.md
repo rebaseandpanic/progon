@@ -1827,7 +1827,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   records name it. The shared image store's `roots.json` lists the absolute paths of the roots that have run
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
-  roots are skipped, and roots that have yet to register are unknown. A failed listing or unreadable registry is
+  roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
+  record leaves label-only candidates in place. A failed listing, unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace

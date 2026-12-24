@@ -134,18 +134,33 @@ def _write_job(root, job):
     atomic_write_json(_job_path(root, job["job_id"]), job)
 
 
-def list_jobs(root):
+def list_jobs(root, *, strict=False):
     directory = _jobs_dir(root)
     jobs = []
-    if not directory.is_dir():
-        return jobs
-    for path in directory.glob("*.json"):
+    try:
+        paths = list(directory.iterdir())
+    except FileNotFoundError:
+        return []
+    except OSError:
+        if strict:
+            raise
+        return []
+    for path in paths:
+        if not path.name.endswith(".json"):
+            continue
         try:
             job = json.loads(path.read_text())
-        except (OSError, ValueError):
+        except FileNotFoundError:
             continue
-        if isinstance(job, dict) and isinstance(job.get("job_id"), str):
+        except (OSError, ValueError):
+            if strict:
+                raise
+            continue
+        if isinstance(job, dict) and isinstance(job.get("job_id"), str) \
+                and (not strict or isinstance(job.get("started_at") or "", str)):
             jobs.append(job)
+        elif strict:
+            raise ValueError("invalid preparation record")
     jobs.sort(key=lambda job: (job.get("started_at") or "", job["job_id"]))
     return jobs
 
