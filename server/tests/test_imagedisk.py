@@ -138,20 +138,21 @@ class DiskCase(unittest.TestCase):
 class InventoryTest(DiskCase):
     def test_each_candidates_bytes_count_on_its_own_filesystem_and_the_snapshot_has_measured_at(self):
         self.key(1, 5000, 100, shared=1000)
-        digest = self.external("ext", 50)
+        image = Image(self.base, "ext", [b"an external layer"])
+        root = imageoci.root_name("ext", image.digest)
+        imageoci.add(self.bound, image.path, root, sleep=quick)
         tree = self.context(2, 300, 70)
         found = {item["name"]: item for item in imagedisk.candidates(self.bound, self.docker, self.device)}
         self.assertEqual(found[key_of(1)]["fs"], DOCKER_FS)
         self.assertEqual(found[key_of(1)]["estimate_bytes"], 4000)  # Size − SharedSize
-        self.assertEqual(found["ext:" + digest]["fs"], STORE_FS)
-        self.assertEqual(found["ext:" + digest]["estimate_bytes"], imageoci.unique_sizes(self.bound)["ext:" + digest])
-        self.assertGreater(found["ext:" + digest]["estimate_bytes"], 0)
+        self.assertEqual(found[root]["fs"], STORE_FS)
+        self.assertEqual(found[root]["estimate_bytes"], image.full_size())
         held = directory_bytes(imagecontext.content_path(self.bound, tree))  # allocated, as the disk counts it
         self.assertEqual((found[tree]["fs"], found[tree]["estimate_bytes"]), (STORE_FS, held))
         document = imagedisk.snapshot(self.bound, self.docker, self.device, 1_000_000)
         self.assertEqual(document["measured_at"], store.iso(1_000_000))
         by_fs = {entry["st_dev"]: entry["evictable_bytes"] for entry in document["filesystems"]}
-        self.assertEqual(by_fs, {DOCKER_FS: 4000, STORE_FS: found["ext:" + digest]["estimate_bytes"] + held})
+        self.assertEqual(by_fs, {DOCKER_FS: 4000, STORE_FS: image.full_size() + held})
         self.assertNotIn(ROOT_FS, by_fs)
         self.assertEqual(imagedisk.read_inventory(self.bound.path), document)
 
@@ -499,7 +500,8 @@ class LifecycleTest(DiskCase):
     def attempt(self, key, name, current=False):
         directory = self.bound.attempt_dir(key, name)
         directory.mkdir(parents=True)
-        (directory / "build.log").write_text("log")
+        imagestage.attempt_log(self.bound, key, name).write(b"build failed after checking disk\n")
+        self.bound.write_outcome(key, name, {"code": "image_disk_full", "message": "disk full", "details": {}})
         if current:
             self.bound.write_attempt(key, name)
         return directory
@@ -513,9 +515,13 @@ class LifecycleTest(DiskCase):
             self.assertEqual(self.gc()["attempts"], 0)
         self.assertEqual(self.gc()["attempts"], 1)
         self.assertFalse(superseded.exists())
-        self.assertTrue(current.is_dir())  # its log and outcome are what a waiting stage reads
+        attempt = self.bound.read_attempt(key)
+        self.assertEqual(self.bound.read_outcome(key, attempt)["code"], "image_disk_full")
+        log, _ = imagestage.attempt_log(self.bound, key, attempt).read_view(0, imagestage.LOG_LIMIT)
+        self.assertEqual(log, b"build failed after checking disk\n")
         store.open_path(self.roots[0], "a" * 32).unlink()  # no stage runs any more
         self.assertEqual(self.gc()["attempts"], 1)
+        self.assertFalse(current.exists())
         self.assertFalse((self.bound.path / "attempts" / key).exists())
 
     def test_gc_of_the_server_runs_the_lifecycle_of_a_bound_store(self):
@@ -664,27 +670,6 @@ class StepsTest(DiskCase):
 
     def item(self, key):
         return SimpleNamespace(folder="app", key=key, refs=[], neighbours={}, reach=None)
-
-    def test_a_build_its_export_and_its_import_stop_on_the_watch_and_the_import_is_checked_after(self):
-        executor = self.executor(self.room(0))
-        job = imagestage.BuildJob(executor, self.item(key_of(5)), "builder")
-        self.assertIsNone(job.stop())  # what the builder's exec, the export and daemon.load poll
-        self.reserve(self.roots[1], "b" * 32, DOCKER_FS, 2 * CAPACITY)
-        self.clock[0] = 5.0
-        self.assertEqual(job.stop(), imagedisk.DISK_FULL)
-        other, _ = self.key(1, 4000, 100)
-        with self.assertRaises(ProgonError) as raised:
-            job.after_import()  # below the line after the import, eviction cannot help
-        self.assertEqual(raised.exception.code, "image_disk_full")
-        self.assertEqual(self.keys_left(), [])  # it tried: the other key went, still short
-
-    def test_after_an_import_below_the_line_eviction_brings_it_back(self):
-        self.key(1, 4000, 100)
-        self.frees[STORE_FS] = lambda: CAPACITY  # the image store's filesystem, checked after the import too, has room
-        executor = self.executor(self.room(CAPACITY - 2000))
-        imagestage.BuildJob(executor, self.item(key_of(5)), "builder").after_import()
-        self.assertEqual(self.keys_left(), [])
-        self.assertEqual(executor.room.take()["count"], 1)
 
     def written(self):
         """The bytes of the files in the image store, as they are written (their sizes, not their blocks)."""

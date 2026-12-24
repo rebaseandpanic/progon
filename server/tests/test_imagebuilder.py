@@ -16,7 +16,7 @@ from pathlib import Path
 from progon_server import imagebuilder, imagecontext, imagedisk, imageinputs, imageoci, imagestore, store
 from progon_server.errors import ProgonError
 from tests.test_imageexternal import OCI_INDEX, OCI_MANIFEST
-from tests.test_imagestage import ALPINE, NONE_LEFT, PLENTY, Case as StageCase
+from tests.test_imagestage import ALPINE, CHAIN, NONE_LEFT, PLENTY, Case as StageCase
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "buildctl"
 SUCCESS = (FIXTURES / "success.rawjson").read_bytes()
@@ -536,6 +536,50 @@ class DiskLineTest(Builder):
         self.assertEqual(shared["code"], "image_disk_full")
         self.assertEqual({name: shared["details"][name] for name in expected}, expected)
         self.assert_nothing_under(key, failed=True)
+
+    def below_line_after_load(self, reclaims):
+        grant, tree = self.cold_stage()
+        earlier = imagecontext.content_path(self.store(), tree)
+        load = self.daemon.load
+
+        def fill_after_load(archive, stop):
+            load(archive, stop)
+            self.disk = lambda: PLENTY if reclaims and not earlier.exists() else NONE_LEFT
+
+        self.daemon.load = fill_after_load
+        self.execute(grant)
+        self.assertFalse(earlier.exists())
+        return self.poll(grant)["outcome"]
+
+    def test_after_import_eviction_makes_room_to_publish_the_image(self):
+        outcome = self.below_line_after_load(reclaims=True)
+        self.assertEqual(outcome["images"][0]["evicted"]["count"], 1)
+
+    def test_an_import_that_cannot_make_room_does_not_publish_the_image(self):
+        outcome = self.below_line_after_load(reclaims=False)
+        self.assertEqual(outcome["error"]["code"], "image_disk_full")
+        self.assert_nothing_under(self.attempts[-1]["key"], failed=True)
+
+
+class NeighbourUseTest(Builder):
+    def test_a_warm_neighbour_is_used_even_if_the_child_fails_or_is_cancelled(self):
+        self.image(ALPINE)
+        first, prepared = self.build({"base": CHAIN["base"]}, final="base")
+        key = prepared["outcome"]["images"][0]["key"]
+        self.site.ok(self.site.call("release", *self.site.cred(first)))
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                self.site.clock.advance(30)
+                grant = self.grant()
+                self.exit_codes["app"] = 1
+                def cancel(_attempt, _stopped):
+                    self.ok(grant, "--cancel")
+
+                self.during = cancel if cancelled else None
+                _, answer = self.build(CHAIN, grant=grant)
+                self.assertEqual(answer["outcome"]["error"]["code"],
+                                 "image_grant_closed" if cancelled else "image_build_failed")
+                self.assertEqual(self.store().read_record(key)["used_at"], store.iso(self.site.clock()))
 
 
 def grant_owner(case, grant):
