@@ -225,6 +225,7 @@ PYTEST_SUMMARY_RE = re.compile(r"^(?:=+ )?(?P<counts>.+?) in [\d.]+s(?: \(\d+:\d
 PYTEST_COUNT_RE = re.compile(r"^(?:no tests ran|\d+ (?:passed|failed|errors?|skipped|deselected|xfailed|xpassed|"
                               r"warnings?|rerun|reruns|subtests? passed|subtests? failed))$")
 PYTEST_RAN_RE = re.compile(r"^([1-9]\d*) (?:passed|failed|errors?|skipped|xfailed|xpassed|rerun|reruns)$")
+PYTEST_COLOR_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _ran_none(line):
@@ -252,7 +253,7 @@ def _not_an_empty_selection(report_dir, tests):
     if not suites or any(s.get("tests") != "0" for s in suites) or any(True for _ in root.iter("testcase")):
         return "its JUnit report does not say zero tests"
     stream = Path(report_dir) / STREAM_FILE
-    lines = stream.read_text(errors="replace").splitlines() if stream.is_file() else []
+    lines = PYTEST_COLOR_RE.sub("", stream.read_text(errors="replace")).splitlines() if stream.is_file() else []
     if any(line.startswith("!!!") for line in lines):
         return "the run was stopped (%s)" % next(l for l in lines if l.startswith("!!!")).strip("! ")
     if not any(_ran_none(line) for line in lines):

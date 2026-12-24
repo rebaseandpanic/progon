@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: snapshot paths agree with planning paths for equivalent source destinations, and conflicting source entries are named in the error. (progon-277)
 - Fixed: malformed cached supervisor PIDs and missing split-part report metadata no longer break run commands. (progon-278)
 - Fixed: excluded paths and submodule changes outside the snapshot no longer add the uncommitted-changes mark. (progon-280)
+- Fixed: forcing pytest colour no longer turns an empty selection into an infrastructure failure. (progon-403)
 
 ### 0.33.0 - 2026-12-22
 

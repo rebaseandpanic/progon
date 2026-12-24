@@ -1,0 +1,8 @@
+[1m============================= test session starts ==============================[0m
+platform linux -- Python 3.15.3, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python3
+rootdir: /work/repo
+plugins: xdist-3.9.0
+[1mcollecting ... [0mcollected 9 items / 9 deselected / 0 selected
+
+-------------- generated xml file: /work/results/python/junit.xml --------------
+[33m============================ [33m[1m9 deselected[0m[33m in 0.11s[0m[33m =============================[0m

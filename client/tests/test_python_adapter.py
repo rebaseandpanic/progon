@@ -205,7 +205,7 @@ class PytestExitTest(unittest.TestCase):
     def test_a_selection_of_none(self):
         # real runs: `-k no_such_test` (4 deselected / 0 selected), a directory without tests (0 items), a selection of
         # none with a warning at collection (an unregistered mark), and the same with -qq (no frame, no collection line)
-        for case in ("pytest-none", "pytest-no-files", "pytest-none-warning", "pytest-none-quiet"):
+        for case in ("pytest-none", "pytest-no-files", "pytest-none-warning", "pytest-none-quiet", "pytest-none-color"):
             with self.subTest(case=case):
                 self.assertEqual((FIXTURES / case / "pytest-exit.txt").read_text().strip(), "5")
                 self.assertEqual(self.collect(case)[:2], ([], []))
