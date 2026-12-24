@@ -136,14 +136,18 @@ def grant_path(root, gid):
     return grants_dir(root) / (gid + ".json")
 
 
-def set_new_directory_mode(path, mode):
+def set_new_directory_mode(path, mode, *, dir_fd=None):
     """Set a directory's mode without following a replaced entry or needing read access to it."""
-    fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
     try:
-        # An O_PATH descriptor cannot be fchmod'd. The proc path refers to the open directory.
-        os.chmod("/proc/self/fd/%d" % fd, mode)
+        set_directory_descriptor_mode(fd, mode)
     finally:
         os.close(fd)
+
+
+def set_directory_descriptor_mode(fd, mode):
+    """Set the mode of a directory held open with O_PATH, which fchmod does not accept."""
+    os.chmod("/proc/self/fd/%d" % fd, mode)
 
 
 def make_private_dir(path, exist_ok=False):
