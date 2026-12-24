@@ -15,8 +15,8 @@ import shutil
 import signal
 import stat
 import tarfile
-import threading
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -433,9 +433,9 @@ class AskAndPutTest(SourceOpsCase):
     def test_each_write_of_an_ask_and_a_put_reserves_what_it_makes(self):
         calls, real = [], sourceroom.reserve_write
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             calls.append((need_bytes, need_inodes))
-            return real(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real(ctx, gid, op, need_bytes, need_inodes, *place, **options)
         old, new = b"old\n", b"n" * 5000
         with mock.patch.object(sourceroom, "reserve_write", reserve):
             self.send([("old.txt", "file", old)])  # the store made by the first ask
@@ -991,6 +991,22 @@ class EndOfOperationTest(SourceOpsCase):
         self.trigger("source-ask")  # the next end finishes it
         self.assertFalse(record.exists())
 
+    def test_incoming_cleanup_failure_releases_pins_and_preserves_the_tombstone(self):
+        self.warm([("kept.txt", "file", b"kept\n")])
+        answer = self.asked(self.ENTRIES + [("kept.txt", "file", b"kept\n")])
+        ctx, gid = self.ctx(self.site), self.grant["grant_id"]
+        name = sourcestore.op_name(self.site.root, gid, answer["op"])
+        sourcestore.incoming_begin(ctx, name, answer["op"])
+        path = self.site.source_store
+        self.assertIn(name, self.pins())
+
+        with mock.patch.object(sourcestore, "incoming_remove", side_effect=OSError(errno.EIO, "injected")):
+            sourceops.finish_op(ctx, self.record())
+
+        self.assertNotIn(name, self.pins())
+        self.assertTrue((path / "incoming" / name).is_dir())
+        self.assertEqual(json.loads((path / "ops" / (name + ".json")).read_text())["state"], "tombstone")
+
 
 class SlowPutTest(SourceOpsCase):
     """A `source-put` slow to send holds the grant lock only at its entry and its publication."""
@@ -1082,10 +1098,14 @@ class SlowPutTest(SourceOpsCase):
         self.assertEqual(published_tree(self.repo()), published(entries))
 
     def test_a_retried_put_keeps_its_pins_while_another_command_reads_the_store(self):
+        self.make_store(self.site)
+        digest, = self.contents(self.site, 1)
+
         def elsewhere(ctx):  # a command of another process, which knows only what the operation's record says
-            thread = threading.Thread(target=sourcestore.evict_lru, args=(ctx, 1 << 40, 1 << 30))
-            thread.start()
-            thread.join()
+            with ThreadPoolExecutor(max_workers=1) as threads:
+                report = threads.submit(sourcestore.evict_lru, ctx, 1 << 40, 1 << 30).result(timeout=10)
+            self.assertEqual(report.files, 1)
+            self.assertFalse(self.obj(digest).exists())
         self.retried_put(elsewhere)
 
     def test_a_retried_put_too_short_of_room_to_be_on_record_keeps_its_pins_as_it_evicts(self):
@@ -1098,6 +1118,27 @@ class SlowPutTest(SourceOpsCase):
             return real(*args, **kwargs)
         self.retried_put(lambda ctx: sourcestore.evict_lru(ctx, 1 << 40, 1 << 30), reserve)
         self.assertEqual(refused, [True])
+
+    def test_a_retried_put_makes_its_inode_claim_free_before_recording_a_writer_that_cannot_fit(self):
+        self.make_store(self.site)
+        cold = [("cold-%d.txt" % n, "file", b"cold %d\n" % n) for n in range(5)]
+        warm = ("held.txt", "file", b"held\n")
+        self.warm([warm, *cold])
+        payload = b"new\n"
+        entries = [warm, ("new.txt", "file", payload)]
+        answer = self.asked(entries)
+        gid = self.grant["grant_id"]
+        ctx = self.ctx(self.site)
+        name = sourcestore.op_name(self.site.root, gid, answer["op"])
+        self.site.ticks[4242] = "2"
+        sourcestore.op_writer(ctx, name, answer["op"], 4242, "1")
+        diskledger.source_claim(self.site.image_store, self.site.root, gid, ctx.device(self.site.root), 0, 2)
+        self.leave(self.site, 1 << 40, diskledger.MIN_FREE_INODES - 2)
+
+        self.site.ok(self.put(answer["op"], [payload]))
+
+        self.assertEqual(self.records(self.site, diskledger.SOURCE_CLAIMS), {})
+        self.assertEqual(published_tree(self.repo()), published(entries))
 
     def test_a_start_during_the_put_wins_and_a_put_after_it_is_refused(self):  # row 43
         self.site.ok(self.upload_tree([("old.txt", "file", b"old\n")]))
@@ -1528,6 +1569,27 @@ class ReplacementTest(SourceOpsCase):
         self.assertNotEqual(answer["action"], "published")
         record = self.record()
         self.assertNotEqual((record.get("source_op") or {}).get("state"), "published")
+
+    def test_an_io_error_while_checking_the_previous_tree_leaves_it_for_a_retry(self):
+        with self.lost_on_second_rename(), self.assertRaises(_Lost):
+            self.upload_tree(self.B)
+        replacement = self.record()[repotree.REPLACING]
+        old = Path(replacement["old"])
+        lstat = os.lstat
+
+        def check(path, *args, **kwargs):
+            if Path(path) == old:
+                raise OSError(errno.EIO, "injected")
+            return lstat(path, *args, **kwargs)
+
+        with mock.patch("os.lstat", check):
+            code, document, _ = self.site.start(self.grant)
+        self.assertEqual((code, document["error"]["code"]), (12, "internal_error"))
+        self.assertEqual(self.record()[repotree.REPLACING], replacement)
+        self.assertTrue(old.is_dir())
+        self.site.ok(self.site.start(self.grant))
+        self.assertEqual(published_tree(self.repo()), published(self.A))
+        self.assertEqual(self.leftovers(), [])
 
     def test_a_repeat_ask_is_published_only_while_repo_is_the_published_tree(self):
         for label in ("another tree", "no tree"):
@@ -2012,10 +2074,10 @@ class WriteRoomTest(SourceOpsCase):
         claims, seen = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             if op == answer["op"] and (need_bytes, need_inodes) != sourceroom.directory_need():
                 claims.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options)
 
         def receive(*arguments, **keywords):
             seen.append(self.during()[0])
@@ -2044,9 +2106,9 @@ class WriteRoomTest(SourceOpsCase):
         claims, count = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options):
             claims.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place, **options)
 
         def receive(ctx, name, op, digest, *arguments, **keywords):
             change(len(count), self.site.source_store / "objects" / digest[:2])
@@ -2103,6 +2165,23 @@ class WriteRoomTest(SourceOpsCase):
             for name in dirs + files:
                 found.append(os.path.relpath(os.path.join(base, name), self.site.source_store))
         return sorted(name for name in found if not name.startswith(("last_use", "evictable", "evicted")))
+
+    def test_a_put_refused_by_the_ledger_does_not_recover_a_busy_store(self):
+        answer = self.asked([("a.txt", "file", b"a\n")])
+        self.assertEqual(answer["action"], "need")
+        busy = self.site.source_store / "busy"
+        busy.touch()
+        estimate = self.site.source_store / "evictable.json"
+        before = estimate.stat()
+        (self.site.image_store / diskledger.SOURCE_CLAIMS / "x-broken.json").write_text("{")
+
+        code, document, _ = self.put(answer["op"], [b"a\n"])
+
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, sourcestore.UNAVAILABLE, "ledger"))
+        self.assertTrue(busy.is_file())
+        self.assertTrue(os.path.samestat(before, estimate.stat()))
 
     def test_a_write_below_the_line_or_on_a_ledger_not_whole_changes_nothing(self):  # row 87
         entries = [("a.txt", "file", b"a\n")]

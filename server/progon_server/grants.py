@@ -386,7 +386,8 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
                 tree.remove(workdir_of(ctx, gid))
-            diskledger.withdraw(ctx.config, ctx.root, gid)
+            with contextlib.suppress(OSError):
+                diskledger.withdraw(ctx.config, ctx.root, gid)
             with contextlib.suppress(OSError):
                 store.delete_grant(ctx.root, gid)
         raise
@@ -480,13 +481,11 @@ def _secure(ctx, gid, requested, sample, grants):
         fs = ctx.device(ctx.root)
         # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
         # counted by both, never by neither.
-        counted = path is not None  # whether there is a ledger to count evictable space by, and to claim it in
+        unreadable = set()
         held = diskledger.NO_POOLS
-        if counted:
-            try:
-                held = diskledger.pools(path, fs, ctx.root, _lives(ctx))
-            except OSError:  # what is taken of the evictable space is unknown: only the free space counts
-                counted = False
+        if path is not None:
+            held = diskledger.pools(path, fs, ctx.root, _lives(ctx), unreadable=unreadable)
+        counted = path is not None and not unreadable
         info = ctx.statvfs(ctx.root)
         fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                     inodes_free=info.f_favail)

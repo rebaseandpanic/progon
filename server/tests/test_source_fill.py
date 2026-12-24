@@ -252,6 +252,42 @@ class ReleasedMidwayTest(FillCase):
         self.assertEqual(sizes, [sourceops.READ_CHUNK])
         self.assertEqual((self.objects(), self.leftovers()), ({}, ([], [], [])))
 
+    def test_release_stops_a_fill_even_when_its_tombstone_cannot_be_written(self):
+        for where in ("copy", "commit"):
+            with self.subTest(where=where):
+                self.setUp()
+                self.make_store(self.site)
+                payload = os.urandom(3 * sourceops.READ_CHUNK)
+                real_write, real_commit = os.write, sourcestore.fill_commit
+                sizes, releases = [], []
+
+                def release():
+                    with mock.patch.object(sourcestore, "op_tombstone", side_effect=OSError(errno.EIO, "injected")):
+                        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                    releases.append(self.leftovers())
+
+                def write(fd, data):
+                    count = real_write(fd, data)
+                    if "/incoming/" in os.readlink("/proc/self/fd/%d" % fd):
+                        sizes.append(count)
+                        if where == "copy" and len(sizes) == 1:
+                            release()
+                    return count
+
+                def commit(*args, **kwargs):
+                    if where == "commit":
+                        release()
+                    return real_commit(*args, **kwargs)
+
+                with mock.patch("os.write", write), mock.patch.object(sourcestore, "fill_commit", commit):
+                    code, document, _ = self.upload_tree([("big.bin", "file", payload)])
+                self.assertNotEqual(code, 0, document)
+                self.assertEqual(len(releases), 1)
+                self.assertTrue(any(releases[0]), "tombstone failure should leave files for cleanup")
+                if where == "copy":
+                    self.assertEqual(sizes, [sourceops.READ_CHUNK])
+                self.assertEqual(self.objects(), {})
+
     def test_a_fill_that_begins_after_the_release_records_nothing(self):
         self.make_store(self.site)
         real, begun = sourceops.Fill.begin, []

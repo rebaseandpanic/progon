@@ -31,8 +31,8 @@ claim on `fs` of either pool (`claims/`, `source-claims/` in bytes), plus every 
 on `fs` (`source-writes/` in bytes, its writer living). The grant's own records are not in it, and records of other
 filesystems never are. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
-`line_strict` is the line of a write into the source store: that line with the source store's claims and writes, and
-never below the threshold of any live grant's ordinary preparation steps.
+`line_strict` adds live source write reservations to the greater of the line from reserves and claims and the
+largest ordinary preparation threshold of any live grant.
 """
 
 import contextlib
@@ -323,16 +323,26 @@ def source_writes(store_dir, lives=None):
     return [document for document in _live(Path(store_dir) / SOURCE_WRITES) if _writer_lives(document, lives)]
 
 
-def pools(store_dir, fs, root, lives=None):
+def pools(store_dir, fs, root, lives=None, unreadable=None):
     """What of the evictable space on `fs` is taken already, for admission (silent reads): the live claims on the
     image store's data (of any root), the unused part of the live reserves of the other roots' grants, the live
-    claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes)."""
+    claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes). If `unreadable` is a
+    set, add the names of directories that could not be read and return the totals from the readable ones."""
+    def on_fs(directory, read, *args):
+        try:
+            return [document for document in read(store_dir, *args) if document["fs"] == fs]
+        except OSError:
+            if unreadable is None:
+                raise
+            unreadable.add(directory)
+            return []
+
     own = str(Path(root).resolve())
-    image_claims = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
+    image_claims = sum(_count(document, "bytes") for document in on_fs(CLAIMS, claims))
     others = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-                 for document in reserves(store_dir) if document["fs"] == fs and document.get("root") != own)
-    source = [document for document in source_claims(store_dir) if document["fs"] == fs]
-    writes = [document for document in source_writes(store_dir, lives) if document["fs"] == fs]
+                 for document in on_fs(RESERVES, reserves) if document.get("root") != own)
+    source = on_fs(SOURCE_CLAIMS, source_claims)
+    writes = on_fs(SOURCE_WRITES, source_writes, lives)
     return Pools(image_claims, others, sum(_count(document, "bytes") for document in source),
                  sum(_count(document, "inodes") for document in source),
                  sum(_count(document, "bytes") for document in writes),
@@ -440,16 +450,21 @@ def strict_entries(config, root, lives=None):
             raise Unavailable("grants", store.grants_dir(root)) from None
         if grant is None or grant.get("state") in store.TERMINAL_STATES or (own, gid) in published:
             continue
-        if store.open_path(root, gid).exists():
+        marker = store.open_path(root, gid)
+        try:
+            is_open = store.marker_there(marker)
+        except OSError:
+            raise Unavailable("marker", marker) from None
+        if is_open:
             raise Unavailable("separate", reserve_path(path, root, gid))
     return entries
 
 
 def line_strict(entries, fs, except_gid=None, reserve_bytes=0, floor_bytes=FLOOR_BYTES):
-    """(bytes, inodes) a write into the source store must leave free on `fs`: bytes `max(L, P)`, `L` the larger of
+    """(bytes, inodes) a write into the source store must leave free on `fs`: bytes `max(L, P) + W`, `L` the larger of
     the floor and the root's reserve plus the unused part of every live reserve there, every claim on the image store's
-    data and on the source store there and every live write into the source store there; `P` the threshold of the
-    ordinary preparation steps of the live grant there that needs most (the floor plus its whole budget); inodes the
+    data and on the source store there; `P` the threshold of the ordinary preparation steps of the live grant there
+    that needs most (the floor plus its whole budget); `W` the live source write reservations there. Inodes are the
     inode floor of admission plus the inodes of those claims and writes. The records of `except_gid` are left out."""
     def here(documents):
         return [document for document in documents if document["fs"] == fs and document["grant_id"] != except_gid]
@@ -458,9 +473,9 @@ def line_strict(entries, fs, except_gid=None, reserve_bytes=0, floor_bytes=FLOOR
                  for document in reserves_here)
     source_here, writes_here = here(entries.source_claims), here(entries.writes)
     lower = (max(floor_bytes, reserve_bytes) + unused + sum(_count(document, "bytes") for document in here(entries.claims))
-             + sum(_count(document, "bytes") for document in source_here)
-             + sum(_count(document, "bytes") for document in writes_here))
+             + sum(_count(document, "bytes") for document in source_here))
     upper = max((floor_bytes + _count(document, "budget_bytes") for document in reserves_here), default=0)
+    writing = sum(_count(document, "bytes") for document in writes_here)
     inodes = (MIN_FREE_INODES + sum(_count(document, "inodes") for document in source_here)
               + sum(_count(document, "inodes") for document in writes_here))
-    return max(lower, upper), inodes
+    return max(lower, upper) + writing, inodes

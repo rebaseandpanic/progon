@@ -43,8 +43,9 @@ class GcCase(SourceOpsCase):
         return other
 
     def blocks(self):
-        """The allocated blocks of everything under the store, each inode once, counted here."""
-        seen, total = set(), 0
+        """The allocated blocks of the whole store, each inode once, counted here."""
+        root = os.lstat(self.site.source_store)
+        seen, total = {(root.st_dev, root.st_ino)}, root.st_blocks * 512
         for base, directories, files in os.walk(self.site.source_store):
             for entry in directories + files:
                 info = os.lstat(os.path.join(base, entry))
@@ -127,6 +128,22 @@ class CeilingTest(GcCase):
         self.configure(max_bytes=self.blocks())
         self.assertEqual(self.gc()["removed"]["cap"]["files"], 0)
         self.assertEqual(self.present(shas), shas)
+
+    def test_the_ceiling_counts_the_source_store_directory_itself(self):
+        self.make_store(self.site)
+        _, shas = self.operation(count=2)
+        self.gc()
+        directory_bytes = size(self.site.source_store)
+        self.assertGreater(directory_bytes, 0)
+        ceiling = self.blocks() - directory_bytes // 2
+        self.configure(max_bytes=ceiling)
+
+        answer = self.gc()
+
+        self.assertEqual(answer["removed"]["cap"]["files"], 1)
+        self.assertEqual(self.present(shas), shas[1:])
+        self.assertEqual(answer["bytes_held"], self.blocks())
+        self.assertLessEqual(answer["bytes_held"], ceiling)
 
     def test_a_pass_ends_at_its_ceiling_or_below_with_the_stores_own_files_counted(self):
         self.make_store(self.site)

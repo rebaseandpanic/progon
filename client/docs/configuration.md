@@ -486,9 +486,10 @@ client cannot read, the store refused or unusable, a content still missing after
 more `source-ask` and `source-put`, or too little time left before the grant's
 activation deadline for the next call
 and the start of `upload` (the client counts that deadline from the sending of its
-calls, not from their answers). A `source-put` without an answer is followed by one
-`source-ask` with the same manifest: a tree it published is used as it is; so is a
-publishing `source-ask` without an answer. What
+calls, not from their answers). When a `source-put` or publishing `source-ask` has no usable
+reply, the client checks the same manifest with a plain `source-ask` and uses the tree
+if it is already published. If the check itself has no usable reply, the client repeats
+it once within the same time limits. What
 `upload` would not survive either (the grant expired, released or started, the
 snapshot refused or over the grant's disk budget, an outdated client, an interrupt)
 ends the run as `upload` would. The calls of the store's way take at most 780 s from

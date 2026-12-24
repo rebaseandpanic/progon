@@ -218,6 +218,20 @@ class StrictEntriesTest(unittest.TestCase):
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
         self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
 
+    def test_an_unreadable_open_marker_without_a_reserve_makes_the_ledger_unavailable(self):
+        diskledger.reserve_path(self.store, self.root, self.gid).unlink()
+        marker = str(store.open_path(self.root, self.gid))
+
+        def fail_for_marker(lookup):
+            def failing(path, *args, **kwargs):
+                if not isinstance(path, int) and os.fspath(path) == marker:
+                    raise OSError(5, "injected")
+                return lookup(path, *args, **kwargs)
+            return failing
+
+        with mock.patch("os.stat", fail_for_marker(os.stat)), mock.patch("os.lstat", fail_for_marker(os.lstat)):
+            self.assertEqual(self.unavailable(), "marker")
+
     def test_an_open_grant_whose_reserve_names_a_marker_that_is_gone_is_a_separate_ledger(self):
         from progon_server import sourceroom
         reserve = diskledger.reserve_path(self.store, self.root, self.gid)
@@ -302,7 +316,7 @@ class StrictRecordTest(unittest.TestCase):
 
 
 class StrictLineTest(LedgerCase):
-    """line_strict = max(L, P) in bytes; the inode floor plus the source store's claims and writes in inodes."""
+    """line_strict = max(L, P) plus live write reservations in bytes, and the inode floor plus claims and writes."""
 
     def setUp(self):
         super().setUp()
@@ -324,7 +338,7 @@ class StrictLineTest(LedgerCase):
         self.assertEqual(diskledger.line_strict(self.entries(), self.fs),
                          (FLOOR + 10 * GIB, diskledger.MIN_FREE_INODES))  # L = floor + 6 GiB
 
-    def test_claims_and_live_writes_of_both_pools_make_l_the_line_above_p(self):
+    def test_claims_make_l_the_line_above_p_and_live_writes_raise_it(self):
         self.grant(self.roots[0], "a" * 32, 4 * GIB)
         self.grant(self.roots[1], "b" * 32, 4 * GIB)
         self.records("c" * 32, self.fs, 1 * GIB, 2 * GIB, 30, GIB // 2, 5)

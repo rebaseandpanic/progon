@@ -160,7 +160,7 @@ def entry_applies(ctx, grant):
 # ---- a write into the store ------------------------------------------------------------------------------------------
 
 @contextlib.contextmanager
-def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
+def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None, *, allow_eviction=True):
     """Reserve a write of `need_bytes` and `need_inodes` into the source store for operation `op` of grant `gid`,
     for the block's time: under `ledger.lock`, the ledger read whole (Refused `ledger` otherwise), the free space of
     the store's own filesystem (which need not be the root's) must stay at the line there after the write
@@ -168,16 +168,28 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
     `line` if still short. The record of the write (`source-writes/`, on that filesystem) holds its room for the
     other writers and admissions until the block ends. `ledger.lock` is held through that one eviction. `path`: the
     store the caller's pass writes into; a configured path that names another one now is
-    `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to."""
+    `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to.
+    With `allow_eviction=False`, a shortage is refused without eviction."""
     place = store_place(ctx)
+    with sourcestore._guard(place):
+        identity = os.stat(place)
+
+    def require_place():
+        with sourcestore._guard(place):
+            if store_place(ctx) == place and os.path.samestat(identity, os.stat(place)):
+                return
+        raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
+                          {"path": str(place), "reason": "unavailable"})
+
     if path is not None and place != Path(path):
         raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
                           {"path": str(path), "reason": "unavailable"})
     path = _ledger(ctx)
     if path is None:
         raise Refused(LEDGER)
-    fs = ctx.device(place)
     with _ledger_lock(ctx, path):
+        require_place()
+        fs = ctx.device(place)
         try:
             entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
@@ -186,13 +198,14 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None):
         free_bytes, free_inodes = measure(ctx, place)
         short_bytes = line_bytes + need_bytes - free_bytes
         short_inodes = line_inodes + need_inodes - free_inodes
-        if short_bytes > 0 or short_inodes > 0:
+        if allow_eviction and (short_bytes > 0 or short_inodes > 0):
             with contextlib.suppress(ProgonError):
-                sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes))
+                sourcestore.evict_lru(ctx, max(0, short_bytes), max(0, short_inodes), expected=(place, identity))
             free_bytes, free_inodes = measure(ctx, place)
-            if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
-                raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
-                                     "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
+        if free_bytes - need_bytes < line_bytes or free_inodes - need_inodes < line_inodes:
+            raise Refused(LINE, {"available_bytes": free_bytes, "required_bytes": line_bytes + need_bytes,
+                                 "available_inodes": free_inodes, "required_inodes": line_inodes + need_inodes})
+        require_place()
         pid = os.getpid()
         record = diskledger.source_write_begin(path, ctx.root, gid, op, fs, need_bytes, need_inodes, pid,
                                                _ticks(ctx, pid))
@@ -240,15 +253,23 @@ def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None, stop=imagest
     settled by what it freed. Whether it removed any. `stop` ends its waits (imagestore.Stopped) and the eviction."""
     if not store_on(ctx, fs):
         return False
-    before = measure(ctx, path)
+    freed_bytes = freed_inodes = 0
+
+    @contextlib.contextmanager
+    def account():
+        nonlocal freed_bytes, freed_inodes
+        before_bytes, before_inodes = measure(ctx, path)
+        yield
+        after_bytes, after_inodes = measure(ctx, path)
+        freed_bytes, freed_inodes = after_bytes - before_bytes, after_inodes - before_inodes
+
     try:
-        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes), stop=stop)
+        evicted = sourcestore.evict_lru(ctx, max(0, want_bytes), max(0, want_inodes), stop=stop, account=account)
     except ProgonError:
         return False  # the store cannot be used now: nothing of it is evicted
     if not evicted.files:
         return False
-    after = measure(ctx, path)
-    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, after[0] - before[0], after[1] - before[1], stop=stop)
+    _settle(ctx, gid, fs, diskledger.SOURCE_CLAIMS, freed_bytes, freed_inodes, stop=stop)
     return True
 
 

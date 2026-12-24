@@ -378,9 +378,9 @@ def _put(ctx, gid, op, stream, offered=False):
             runs.workdir_path(ctx, grant)
             if left:
                 # After a put that was killed the operation is dead to every other command, which removes its pins:
-                # this put is its writer on record before it makes room, unless that takes the room first.
+                # record this put's writer early if there is room. If short, let normal room-making settle its claim.
                 try:
-                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
+                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid), allow_eviction=False)
                     recorded = True
                 except ProgonError as exc:
                     if (exc.details or {}).get("reason") != sourceroom.LINE:
@@ -434,11 +434,11 @@ def _put(ctx, gid, op, stream, offered=False):
             "activation_deadline": fresh["activation_deadline"]}
 
 
-def _record_writer(ctx, gid, name, op, pid, ticks):
+def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True):
     """The writer of operation `name` in its record, written anew beside the old one: reserved first, as every write
     into the store is."""
     try:
-        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1):
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction):
             sourcestore.op_writer(ctx, name, op, pid, ticks)
     except sourceroom.Refused as exc:
         raise _no_room(exc) from None
@@ -878,12 +878,15 @@ def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
             _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
         with contextlib.suppress(OSError, ProgonError):
             _remove_staging(ctx, gid, op)
-        try:
-            sourcestore.incoming_remove(ctx, name)
-            sourcestore.unpin(ctx, name)
-            sourcestore.op_remove(ctx, name)
-        except (OSError, ProgonError):
-            continue  # its record stays: the next end, estimate or gc pass finishes it
+        cleaned = True
+        for remove in (sourcestore.incoming_remove, sourcestore.unpin):
+            try:
+                remove(ctx, name)
+            except (OSError, ProgonError):
+                cleaned = False
+        if cleaned:
+            with contextlib.suppress(OSError, ProgonError):  # the next end or gc pass removes it
+                sourcestore.op_remove(ctx, name)
     for staging in _stagings(ctx, gid):  # the trees of operations the store has nothing of
         if staging.name[len("source-"):] not in {name[len(prefix):] for name, _ in operations}:
             tree.remove(staging)

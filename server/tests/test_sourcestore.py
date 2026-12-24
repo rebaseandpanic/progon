@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import config, sourcestore, store
+from progon_server import config, imagestore, sourcestore, store
 from progon_server.errors import ProgonError
 from tests.support import Site, failing_open
 
@@ -1345,6 +1345,26 @@ class EvictTest(StoreTest):
         sourcestore.pin(self.ctx, self.name, "op1", [self.shas[key] for key in ("b", "c", "d")])
         self.assertEqual(sourcestore.evict_lru(self.ctx, 10 ** 12, 10 ** 6), sourcestore.Evicted(0, 0))
 
+    def test_eviction_remains_in_the_locked_directory_if_the_store_is_moved(self):
+        self.arrange()
+        original = self.path.with_name("original-store")
+        replacement = self.path.with_name("replacement-store")
+        shutil.copytree(self.path, replacement)
+        polls = 0
+
+        def move_before_removal():
+            nonlocal polls
+            polls += 1
+            if polls == 2:
+                self.path.rename(original)
+                replacement.rename(self.path)
+
+        report = sourcestore.evict_lru(self.ctx, 0, 1, stop=move_before_removal)
+        self.assertEqual(report.files, 1)
+        self.assertFalse(stored(original, self.shas["a"]).exists())
+        self.assertEqual(self.left(), set(self.shas))
+        self.assertEqual(recorded_estimate(self.path).inodes, 4)
+
     def test_eviction_takes_what_it_freed_off_the_estimate_on_file_or_counts_it_again_without_one(self):
         self.arrange()
         estimate = self.path / "evictable.json"
@@ -1358,6 +1378,41 @@ class EvictTest(StoreTest):
         sourcestore.evict_lru(self.ctx, 1, 1)  # b
         self.assertEqual(self.left(), {"pinned", "c", "d"})
         self.assertEqual(recorded_estimate(self.path), fact(self.path))
+
+    def test_eviction_checks_for_cancellation_during_the_object_scan(self):
+        self.arrange()
+        inspected = []
+        lstat = os.lstat
+
+        def inspect(path, *args, **kwargs):
+            if Path(path).name in self.shas.values():
+                inspected.append(Path(path).name)
+                self.site.clock.advance(1)
+            return lstat(path, *args, **kwargs)
+
+        def stop():
+            return "cancelled" if inspected else None
+
+        with mock.patch("os.lstat", inspect):
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                sourcestore.evict_lru(self.ctx, 0, 3, stop=stop)
+        self.assertEqual(stopped.exception.reason, "cancelled")
+        self.assertEqual(len(inspected), 1)
+        self.assertEqual(self.left(), set(self.shas))
+
+    def test_cancelled_eviction_leaves_a_missing_estimate_for_the_next_reader(self):
+        self.arrange()
+        estimate = self.path / "evictable.json"
+        estimate.unlink()
+        removed = stored(self.path, self.shas["a"])
+
+        def stop():
+            return "cancelled" if not removed.exists() else None
+
+        report = sourcestore.evict_lru(self.ctx, 0, 3, stop=stop)
+        self.assertEqual(report.files, 1)
+        self.assertFalse(estimate.exists())
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
 
     def test_an_operation_begun_twice_is_stale_by_its_name(self):
         self.make()
@@ -1614,7 +1669,7 @@ class FailureTest(StoreTest):
             return real_link(source, target, *args, **kwargs)
 
         def listdir(path="."):
-            if isinstance(path, (str, os.PathLike)) and os.fspath(path).startswith(objects):
+            if isinstance(path, (str, os.PathLike)) and os.path.realpath(path).startswith(objects):
                 raise OSError(errno.EACCES, os.strerror(errno.EACCES), os.fspath(path))
             return real_listdir(path)
 
@@ -1696,6 +1751,33 @@ class FillOpenTest(StoreTest):
         self.assertTrue(sourcestore.fill_commit(self.ctx, name, "op1", sha(data), len(data), copy()))
         target = self.path / "objects" / sha(data)[:2] / sha(data)
         self.assertEqual((target.read_bytes(), stat.S_IMODE(os.lstat(target).st_mode)), (data, 0o400))
+
+    def test_ending_a_fill_interrupted_after_linking_makes_its_content_evictable(self):
+        self.make()
+        name = self.op(GID_A, "op1", kind="fill")
+        sourcestore.incoming_begin(self.ctx, name, "op1")
+        data = b"content"
+        fd, temporary = sourcestore.fill_open(self.ctx, name, "op1")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        unlink = os.unlink
+
+        def interrupted(path, *args, **kwargs):
+            if Path(path) == temporary:
+                raise Crash()
+            return unlink(path, *args, **kwargs)
+
+        with mock.patch("os.unlink", interrupted), self.assertRaises(Crash):
+            sourcestore.fill_commit(self.ctx, name, "op1", sha(data), len(data), temporary)
+        target = stored(self.path, sha(data))
+        self.assertEqual(target.stat().st_nlink, 2)
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0)
+
+        sourcestore.fill_end(self.ctx, name)
+
+        self.assertFalse(temporary.exists())
+        self.assertEqual(target.stat().st_nlink, 1)
+        self.assertEqual(recorded_estimate(self.path), fact(self.path))
 
 
 if __name__ == "__main__":

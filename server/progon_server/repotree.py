@@ -369,7 +369,7 @@ def _lstat(path):
         return None
     try:
         return os.lstat(path)
-    except OSError:
+    except FileNotFoundError:
         return None
 
 

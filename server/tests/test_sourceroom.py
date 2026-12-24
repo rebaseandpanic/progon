@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -193,6 +194,53 @@ class ReserveWriteTest(SourceRoomCase):
         self.assertEqual(self.present(self.path, self.free), [])
         self.assertEqual([self.links(self.path, digest) for digest in self.own], [2, 2])
 
+    def test_overlapping_writes_leave_the_full_preparation_budget_free(self):
+        site, ctx = self.site, self.ctx_a
+        preparing = site.grant(key="preparing", disk="8")["grant_id"]
+        diskledger.refresh(ctx.config, site.root, preparing, 7 * MIB)
+        first = self.writer["grant_id"]
+        pin = sourcestore.op_name(site.root, first, "op1")
+        self.assertEqual(sourcestore.pin(ctx, pin, "op1", self.free), [])
+        # 3 MiB beyond the full preparation budget. Each 2 MiB reservation fits alone, but both do not.
+        self.leave(site, FLOOR + 8 * MIB + 3 * MIB)
+
+        with sourceroom.reserve_write(ctx, first, "op2", 2 * MIB, 0):
+            with self.assertRaises(sourceroom.Refused) as refused:
+                with sourceroom.reserve_write(ctx, preparing, "overlap", 2 * MIB, 0):
+                    self.fail("overlapping reservations took space from the preparation budget")
+            self.assertEqual(refused.exception.reason, sourceroom.LINE)
+            self.assertEqual(self.writes(), {first: (2 * MIB, 0)})
+        with sourceroom.reserve_write(ctx, preparing, "overlap", 2 * MIB, 0):
+            self.assertEqual(self.writes(), {preparing: (2 * MIB, 0)})
+
+    def test_a_store_switch_while_waiting_for_the_ledger_neither_reserves_nor_evicts(self):
+        first = self.path.with_name(self.path.name + "-first")
+        second = self.path.with_name(self.path.name + "-second")
+        self.path.rename(first)
+        shutil.copytree(first, second)
+        self.path.symlink_to(first)
+        self.leave(self.site, self.line + self.NEED - MIB)
+        lock = sourceroom._ledger_lock
+
+        @contextlib.contextmanager
+        def lock_after_switch(*args):
+            with lock(*args):
+                self.path.unlink()
+                self.path.symlink_to(second)
+                yield
+
+        with mock.patch.object(sourceroom, "_ledger_lock", lock_after_switch):
+            try:
+                with self.assertRaises(ProgonError) as refused:
+                    with sourceroom.reserve_write(self.ctx_a, self.writer["grant_id"], "op2", self.NEED, 0,
+                                                  path=first):
+                        self.fail("the write was reserved after the source store changed")
+            finally:
+                self.assertEqual(self.present(second, self.free), self.free)
+        self.assertEqual(refused.exception.code, sourcestore.UNAVAILABLE)
+        self.assertEqual(self.present(first, self.free), self.free)
+        self.assertEqual(self.writes(), {})
+
     def test_an_incomplete_ledger_of_any_kind_refuses_the_write(self):
         self.leave(self.site, 1 << 40)
         ledger = self.site.image_store
@@ -289,7 +337,7 @@ class ReserveWriteTest(SourceRoomCase):
 
 class LineOfTwoRootsTest(SourceRoomCase):
     """A live grant of root A holds its unused budget; a write of a live grant of root B into the store keeps
-    max(L, P) free on their filesystem, so the grant's preparation steps still pass and its whole budget can still be
+    max(L, P) plus live write reservations free on their filesystem, so the grant's preparation steps still pass and its whole budget can still be
     written."""
 
     NEED = 2 * MIB
@@ -521,13 +569,15 @@ class UploadEntryTest(SourceRoomCase):
         self.assertEqual(self.records(self.site, "claims"), {})
         self.assertEqual(self.records(self.site, "source-claims"),
                          {self.other["grant_id"]: (0, 3), gid: (2 * MIB, 0)})
-        real = sourcestore.evict_lru
+        unlink = os.unlink
 
-        def less(ctx, *arguments, **keywords):  # half of each content's blocks stay taken after its removal
-            evicted = real(ctx, *arguments, **keywords)
-            self.site.filesystem.added_bytes -= (MIB // 2) * evicted.files
-            return evicted
-        with mock.patch.object(sourcestore, "evict_lru", less):
+        def less(path, *args, **kwargs):  # half of each content's blocks stay taken after its removal
+            content = Path(path).name in contents and os.path.realpath(path).startswith(
+                str(self.path / "objects") + os.sep)
+            unlink(path, *args, **kwargs)
+            if content:
+                self.site.filesystem.added_bytes -= MIB // 2
+        with mock.patch("os.unlink", less):
             self.upload_watched(grant)
         self.assertEqual(self.present(self.path, contents), [])
         # settled by what was freed as measured (1 MiB), not by the estimate (2 MiB); the other's claim as it was
@@ -800,13 +850,18 @@ class ImageStepSourceTest(SourceRoomCase):
         def measure(ctx, path=None):
             log.append(("measure", path))
             return next(measures)
+
+        def evict(ctx, bytes_wanted, inodes_wanted, *, stop, account):
+            with account():
+                return sourcestore.Evicted(200, 1)
+
         with mock.patch.object(sourceroom, "store_on", lambda ctx, fs: log.append(("on", fs)) or True), \
                 mock.patch.object(sourceroom, "measure", measure), \
-                mock.patch.object(sourcestore, "evict_lru", return_value=sourcestore.Evicted(200, 1)) as evict, \
+                mock.patch.object(sourcestore, "evict_lru", side_effect=evict) as eviction, \
                 mock.patch.object(sourceroom, "_settle") as settle:
             self.assertTrue(sourceroom._evict_source(ctx, "g", 7, 0, 0, "/at"))
         self.assertEqual(log, [("on", 7), ("measure", "/at"), ("measure", "/at")])
-        self.assertEqual([call.args for call in evict.call_args_list], [(ctx, 0, 0)])
+        self.assertEqual([call.args for call in eviction.call_args_list], [(ctx, 0, 0)])
         self.assertEqual([call.args for call in settle.call_args_list], [(ctx, "g", 7, diskledger.SOURCE_CLAIMS, 200, 3)])
         cases = [("not on the filesystem", False, None), ("unusable", True, ProgonError("source_store_unavailable", "x")),
                  ("nothing evicted", True, sourcestore.Evicted(0, 0))]
@@ -819,6 +874,46 @@ class ImageStepSourceTest(SourceRoomCase):
                         mock.patch.object(sourceroom, "_settle") as settle:
                     self.assertFalse(sourceroom._evict_source(ctx, "g", 7, 5, 1))
                 settle.assert_not_called()
+
+    def test_overlapping_evictions_settle_each_grant_by_its_own_removal(self):
+        site = self.make_site()
+        path = self.make_store(site)
+        contents = self.contents(site, 3)
+        first, second = [site.grant(key=key, disk="1")["grant_id"] for key in ("first", "second")]
+        first_ctx, second_ctx = self.ctx(site), self.ctx(site)
+        fs = first_ctx.device(site.root)
+        for gid in (first, second):
+            diskledger.source_claim(site.image_store, site.root, gid, fs, 2 * MIB, 2)
+
+        before_remove, waiting, first_done = threading.Event(), threading.Event(), threading.Event()
+        original_forget = sourcestore._forget_estimate
+
+        def forget(ctx, path):
+            if ctx is first_ctx:
+                before_remove.set()
+                self.assertTrue(waiting.wait(5), "the second eviction did not wait for the store")
+            return original_forget(ctx, path)
+
+        def wait_for_first(seconds):
+            waiting.set()
+            self.assertTrue(first_done.wait(5), "the first eviction did not finish")
+
+        def evict_first():
+            try:
+                return sourceroom._evict_source(first_ctx, first, fs, MIB, 1)
+            finally:
+                first_done.set()
+
+        second_ctx.sleep = wait_for_first
+        with mock.patch.object(sourcestore, "_forget_estimate", forget), ThreadPoolExecutor(2) as threads:
+            evict_a = threads.submit(evict_first)
+            self.assertTrue(before_remove.wait(5), "the first eviction did not reach the removal")
+            evict_b = threads.submit(sourceroom._evict_source, second_ctx, second, fs, MIB, 1)
+            self.assertTrue(evict_a.result(timeout=10))
+            self.assertTrue(evict_b.result(timeout=10))
+
+        self.assertEqual(len(self.present(path, contents)), 1)
+        self.assertEqual(self.records(site, diskledger.SOURCE_CLAIMS), {first: (MIB, 1), second: (MIB, 1)})
 
     def test_the_entry_applies_with_the_store_on_the_roots_filesystem_or_a_claim_of_the_grant(self):
         site = self.make_site()
@@ -1311,7 +1406,7 @@ class FullDisk:
     @staticmethod
     def _within(path, places):
         try:
-            full = os.path.abspath(os.fspath(path))
+            full = os.path.realpath(os.fspath(path))
         except TypeError:
             return False
         return any(full == place or full.startswith(place + os.sep) for place in places)

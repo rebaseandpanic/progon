@@ -4115,7 +4115,7 @@ class SourceStoreRunTest(RunFlowCase):
         self.assertEqual(self.upload_record(), {"via": "source_store", "manifest_files": 9, "sent_files": 1,
                                                 "sent_bytes": 6})
 
-    def test_after_both_answers_lost_and_a_failed_upload_the_way_comes_from_diagnostics(self):
+    def test_after_publication_checks_are_lost_and_upload_fails_the_way_comes_from_diagnostics(self):
         refused = fail("internal_error", 1)
         diagnostics_with = ok(events=[], refusal_digest={"groups": [], "dropped": 0},
                               uploaded={"via": "source_store", "files": 9, "bytes": 80})
@@ -4127,14 +4127,14 @@ class SourceStoreRunTest(RunFlowCase):
             with self.subTest(label):
                 plain_code, plain = self.run_with(self.fake(dict(default_replies(), upload=refused)))
                 fake = self.fake(store_replies(upload=refused, diagnostics=diagnostics),
-                                 {"source-put": lost, ("source-ask", 2): lost})
+                                 {"source-put": lost, ("source-ask", 2): lost, ("source-ask", 3): lost})
                 code, report = self.run_with(fake)
                 self.assertEqual((code, verdict(report)), (plain_code, verdict(plain)))
                 self.assertEqual(self.failed_stage(report)[0], self.failed_stage(plain)[0])
                 self.assertIn("internal_error", self.failed_stage(report)[1])
                 after = fake.commands()[fake.commands().index("acquire") + 1:]
-                self.assertEqual(after[:6], ["image", "source-ask", "source-put", "source-ask", "upload",
-                                             "diagnostics"])
+                self.assertEqual(after[:7], ["image", "source-ask", "source-put", "source-ask", "source-ask",
+                                             "upload", "diagnostics"])
                 self.assertEqual(self.upload_record(), {"via": via})
 
     def test_a_miss_takes_exactly_the_ask_and_upload(self):

@@ -697,15 +697,18 @@ its line, an input or output error) or the copy out of its time stops the fill o
 as it would without the store, with the same answer, codes and tree, and records one grant event
 `source_store_skipped` (`code`: `unusable`, `ledger`, `line`, `io`, `time`; `details{files_skipped, bytes_skipped}`).
 A later cold `upload` of the same tree adds what was left. Nothing of the fill outlives the command, nor the grant: its
-cleanup ends the fill of an `upload` still running, which stores nothing more; a root that does
+cleanup ends the fill of an `upload` still running. The fill checks the grant's open marker before each copy
+block and again when it commits a file, including when its tombstone could not be written. A root that does
 not enable the store adds nothing to it and copies nothing out of it on `upload`; it may still evict from it, as
 every root of this version does when its admission or a write needs the room (§4 "Source store room").
 
 One operation at a time per grant, held in its record: a `source-ask` or `upload` ends the previous one, and so does
 the grant's cleanup: its process, when still writing, is stopped (SIGTERM, then SIGKILL after 5 s, waited for 10 s
-at most), its tree, received files and pins are removed, then its record in the store, each whether the one before
-failed or not; what fails is left to the next end or `gc` (§2), the operation a tombstone when that could be written. A publication cut short is settled by the grant's next command that takes
-its lock (`source-ask`, `source-put`, `upload`, `start`): `published` when `repo/` is its tree, else ended.
+at most), and removal of its tree, received files and pins is attempted independently. Its record in the store
+is removed once both the received files and pins are gone. What fails is left to the next end or `gc` (§2), the
+operation a tombstone when that could be written. A publication cut short is settled by the grant's next command that takes
+its lock (`source-ask`, `source-put`, `upload`, `start`): `published` when `repo/` is its tree, else ended. An I/O error
+checking or restoring the previous tree fails the command and leaves the replacement on record for a retry.
 
 ### Image stage (`image-build`)
 
@@ -754,6 +757,9 @@ deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor s
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
 for a lock or a folder (it asks every second). An executor that died is started again by the next call (`--begin`,
 `--poll`), from its pid and the pid's start ticks; after 3 starts the stage fails with `docker_error`.
+Source store eviction also checks for cancellation while scanning pins and contents and while recounting a missing
+estimate. A filesystem call or sort already in progress finishes first. An interrupted recount leaves the
+estimate for the next reader.
 
 The executor's order: the folders' graphs; the builder's id (`buildkit_image` as the daemon has it, pulled only when
 absent, and its derived image, §6); the keys of the chain (§5; an external base whose ONBUILD triggers are unknown is
@@ -1179,7 +1185,9 @@ src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free
 once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
 what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
 it checks against its floor of 1000. These are read at the call itself, never walking `objects/`. While a directory of
-the ledger cannot be read, nothing evictable is counted: a grant is admitted on the free space alone.
+the ledger cannot be read, nothing evictable is counted. Measured free bytes and inodes are reduced by the
+live writes in the readable records. If `source-writes/` itself is unreadable, writes reserved there may be
+undercounted, and admission uses the measured space. If the required reserve cannot be published, no grant is made.
 
 The ledger of the image store (§4 "Disk reserves") has two more directories, which a server of the previous version
 does not read: `source-claims/<r>-<gid>.json` {grant_id, fs, bytes, inodes, marker_path} and
@@ -1192,20 +1200,24 @@ floor (`inodes`), the free bytes and inodes taken less the uncovered live writes
 (`transient_shortage`, `resources` `disk_mib`, `inodes` or both) and no grant is made. An admission refusal for those
 resources alone is decided again so while the source store is on the root's filesystem. A cleanup removes the
 grant's records of both directories with its reserve; each eviction for the grant makes its claim of that pool
-smaller by what it freed as measured (a disk too full to write that leaves the claim as it was).
+smaller by what it freed as measured (a disk too full to write that leaves the claim as it was). For a source store
+eviction both measurements are made under its lock, so each claim is paid down by its own eviction.
 
 Every write into the source store (making it, an operation's record, that record written again with its writer, its `incoming/` directory, its pins, each file
 received or copied into it) is reserved first, under `ledger.lock`: the ledger must be complete (the image store
 usable; its directory and `reserves/` there; every directory and record readable, each record with its fields; every
-live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger), else
+live grant of the root with its reserve, on whatever filesystem: otherwise the root keeps a separate ledger; an
+open marker that cannot be checked also makes the ledger incomplete), else
 nothing is written. The free space of the store's own filesystem (which need not be the root's; for a store not made
-yet, that of the nearest directory above its path) after the write must stay at `max(L, P)` bytes, `L` the larger of
+yet, that of the nearest directory above its path) after the write must stay at `max(L, P) + W` bytes, `L` the larger of
 the preparation floor (5 GiB) and the root's `reserve.disk_mib`, plus the unused part of every live reserve on that
-filesystem, every live claim of either pool there
-and every live write there, and `P` the largest threshold of the ordinary preparation steps of a live grant there
-(the floor plus its whole budget, a grant of the previous version's root too); and the free inodes at the inode floor
+filesystem and every live claim of either pool there; `P` is the largest threshold of the ordinary preparation
+steps of a live grant there (the floor plus its whole budget, a grant of the previous version's root too), and
+`W` is the sum of the live source write reservations there. The free inodes must stay at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
-again; still short, nothing is written. The write's record is in `source-writes/` until the write is made; one whose
+again; still short, nothing is written. A reservation refuses a source store that changed while it waited for the
+ledger lock. An eviction operates in the directory whose store lock it holds. The write's record is in
+`source-writes/` until the write is made; one whose
 marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing. The files `source-put` receives and
 the files an `upload` copies into the store are reserved a portion at a time: one record claims the next files up to
 64 MiB and 1024 inodes (for `source-put`, no more than the rest of what it was asked for; a single file larger than
@@ -1213,6 +1225,8 @@ that, the whole file), and the files are written under it until it is used up, s
 that covers it. A file's need counts the directory `objects/<2 hex>/` it makes when the store lacks it; one that
 `gc` removed since is reserved before the file is linked, and what a portion claims ahead counts the directories the
 store lacks when the portion is reserved.
+A retried `source-put` can record its new writer early if the reservation fits without eviction. Otherwise it
+makes the grant's promised room free first, settling its claims, and then reserves the writer's record.
 
 Before the sources of a grant are written by `upload`, with the source store on the root's filesystem or a claim of
 the grant on it, what the grant was promised is freed: until the free bytes reach the line without the grant's own

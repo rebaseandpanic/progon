@@ -13,6 +13,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon top` keeps rendering healthy VM data when a VM sends out-of-range load or wait measurements. (progon-446)
 - Fixed: TOP 7 DAYS keeps ranking the other projects when a pooled CPU-hour total is too large to display. (progon-447)
 - Fixed: `progon stats` keeps other usage rows when a pooled CPU-hour or GiB-hour total is too large to display. (progon-448)
+- Fixed: the client retries an unanswered source publication check once if time allows, avoiding a redundant archive upload when the tree was already published. (progon-286)
 
 ### 0.33.0 - 2026-12-22
 
@@ -460,6 +461,22 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: source store writes are refused when the server cannot check whether a grant without a disk reserve is open. (progon-406)
+- Fixed: source operations release their pins even if their incoming files cannot be removed immediately. (progon-407)
+- Fixed: changing the configured source store during a disk reservation or eviction no longer evicts files from the replacement store. (progon-408)
+- Fixed: `source-put` leaves the source store's estimate alone if the disk ledger refuses its first write. (progon-409)
+- Fixed: admission still accounts for readable source writes when another ledger directory is unreadable, and cleans up a grant whose reserve could not be published. (progon-411)
+- Fixed: concurrent source store evictions settle each grant's claim only for the space its own eviction freed. (progon-412)
+- Fixed: source store eviction checks for cancellation during scans and recounts, between filesystem calls and sorts. (progon-413)
+- Fixed: source store garbage collection counts the top directory's allocated blocks in its size ceiling and in `bytes_held`. (progon-414)
+- Fixed: the source store counts a file as evictable when cleanup removes the temporary link left by an interrupted upload fill. (progon-416)
+- Fixed: a temporary I/O error checking the previous source tree no longer makes the server forget a replacement it could still recover. (progon-417)
+- Fixed: a released grant's upload fill stops copying and cannot publish another file even if its tombstone could not be written. (progon-418)
+- Fixed: a retried `source-put` can use space freed from the grant's source claim when its early writer reservation does not fit. (progon-419)
+- Fixed: overlapping source write reservations keep enough disk space available for grants' full preparation budgets. (progon-287)
 
 ### 0.20.0 - 2026-12-22
 

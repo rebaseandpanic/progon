@@ -14,8 +14,9 @@ checked against it as it is packed: `src/` that is no longer the tree the manife
 member) fails the stage with archive.ArchiveError rather than send other sources than the run's.
 
 The attempts are bounded: a `source-ask` takes at most 60 s, a `source-put` and a publishing `source-ask` 300 s, one
-more pair only after `source_missing` or `source_mismatch`, one more `source-ask` after a call that may have published
-and whose outcome is unknown. A call begins only while the time since the first call was sent (on a monotonic clock) and
+more pair only after `source_missing` or `source_mismatch`, and a plain `source-ask` to check a publication whose
+outcome is unknown. The check is retried once if its own answer is lost. A call begins only while the time since
+the first call was sent (on a monotonic clock) and
 its own timeout stay within 780 s, less than one `upload` may take, and while the grant's activation deadline, as the
 client estimates it from the sending of its calls (Grant.activation_deadline), leaves its own time and 60 s for the
 archive to be packed and `upload` to begin; otherwise `upload` goes at once.
@@ -51,7 +52,7 @@ NO_TIME = "activation_deadline"  # too little left before the grant's activation
 CLIENT_IO = "client_io"  # the contents to send could not be read from src/ or written into the run's directory
 MANIFEST_FORMAT = 1
 UPLOAD_ENTRY_SECONDS = 60  # what a call leaves before the activation deadline for packing and `upload` to begin
-BUDGET_SECONDS = 780  # the most the new way takes from its first call: 60 + 300 + 60 + 300 + 60
+BUDGET_SECONDS = 780  # elapsed time and the next call's timeout, including any repeated publication check
 # The codes `upload` would not survive either: raised as they are, never followed by `upload`.
 FATAL = frozenset(("grant_expired", "grant_released", "grant_started", "cleanup_pending", "unknown_grant",
                    "invalid_credential", "ownership_mismatch", "unsafe_path", "unsafe_archive", "upload_too_large",
@@ -391,9 +392,10 @@ class _Exchange:
         if self.began is None:
             self.began = monotonic()
 
-    def _ask(self, publish=False):
+    def _ask(self, publish=False, checking=False):
         """A `source-ask`'s valid reply. An error of a plain one that `upload` survives is _Fallback; a publishing one
-        raises its ServerError for `_failed`, an answer without the fields of its action as `bad_reply`. A publishing
+        raises its ServerError for `_failed`, an answer without the fields of its action as `bad_reply`. A check
+        also raises transport errors so its caller can repeat it. A publishing
         one sends the offered contents after the manifest, read as those of `source-put` are."""
         timeout = server.TIMEOUTS["source-put" if publish else "source-ask"]
         self._usable(timeout)
@@ -403,26 +405,32 @@ class _Exchange:
             reply = self.grant.source_ask(self.prepared.manifest, publish=publish, offer=offer,
                                           interrupt=self.interrupt)
         except server.ServerError as exc:
-            if exc.code in FATAL or publish:
+            if exc.code in FATAL or publish or (checking and exc.transport):
                 raise
             raise _Fallback(FALLBACK, exc.code) from None
         if not _valid_ask(reply):
-            if publish:  # what it did is not said: as if no answer came
+            if publish or checking:  # what it did is not said: as if no answer came
                 raise server.ServerError(getattr(self.grant, "label", ""), "source-ask", server.BAD_REPLY,
                                          "the answer lacks the fields of its action")
             raise _Fallback(FALLBACK, server.BAD_REPLY)
         return reply
 
     def _check(self, lost):
-        """After a `source-put` or a publishing `source-ask` without an answer: one plain `source-ask` with the same
-        manifest; `published` goes on with its counts, anything else (or no answer) ends in `upload`."""
-        try:
-            reply = self._ask()
-        except _Fallback:
-            raise _Fallback(FALLBACK, lost.code) from None
-        if reply.get("action") != "published":
-            raise _Fallback(FALLBACK, lost.code)
-        return self._published(reply)
+        """Check the same manifest with a plain ask after a lost publication reply. Only an unanswered check
+        is repeated, once and within the usual time limits."""
+        for _ in range(2):
+            try:
+                reply = self._ask(checking=True)
+            except _Fallback:
+                break
+            except server.ServerError as exc:
+                if not exc.transport:
+                    raise
+            else:
+                if reply.get("action") == "published":
+                    return self._published(reply)
+                break
+        raise _Fallback(FALLBACK, lost.code)
 
     def _offer(self):
         """The gzip tar of the offered contents (b"" for none); a local failure reading them is `client_io`."""

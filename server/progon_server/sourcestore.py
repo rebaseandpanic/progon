@@ -53,7 +53,7 @@ import re
 import secrets
 import stat
 import threading
-from collections import namedtuple
+from collections import deque, namedtuple
 from pathlib import Path
 
 from . import imagestore, store, tree
@@ -543,7 +543,7 @@ def op_unwritten(ctx, name, op, pid):
     until its own `op_writer`, so no other writer comes between. Returns whether the record names a writer already:
     one that ended, whose operation the caller takes over (`taking_over`)."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, recover=False):
         _check_op(path, name, op)
         found = _read_op(path, name)
         if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
@@ -682,6 +682,7 @@ def incoming_remove(ctx, name):
             return
         with _changing(path):
             freed_bytes = freed_inodes = 0
+            recount = False
             for entry in _names(directory):
                 sha = entry.split(".", 1)[0]
                 left = _lstat(directory / entry)
@@ -692,6 +693,9 @@ def incoming_remove(ctx, name):
                     continue
                 except FileNotFoundError:
                     continue
+                if sha == "fill" and left is not None and stat.S_ISREG(left.st_mode) and left.st_nlink > 1:
+                    # A fill's temporary name has no digest, so the object cannot be identified here.
+                    recount = True
                 if SHA_PATTERN.fullmatch(sha):
                     info = _lstat(object_path(path, sha))
                     # only the content this link held: a copy of its own beside a stored content held nothing of it
@@ -699,7 +703,11 @@ def incoming_remove(ctx, name):
                             and (info.st_dev, info.st_ino) == (left.st_dev, left.st_ino):
                         freed_bytes, freed_inodes = freed_bytes + _size(info), freed_inodes + 1
             tree.remove(directory)
-            if freed_bytes or freed_inodes:
+            if recount:
+                _forget_estimate(ctx, path)
+                with _room_allowing():
+                    _recount(ctx, path)
+            elif freed_bytes or freed_inodes:
                 _adjust(ctx, path, freed_bytes, freed_inodes, durable=False)
 
 
@@ -724,10 +732,14 @@ def _read_op(path, name):
 
 
 def _check_op(path, name, op):
-    """`source_stale` unless operation `name` is there, active and `op`."""
+    """`source_stale` unless operation `name` is there, active and `op`, and an upload fill's grant is open."""
     found = _read_op(path, name)
     if not isinstance(found, dict) or found.get("state") != ACTIVE or found.get("op") != op:
         raise _stale(name)
+    if found.get("kind") == "fill":
+        marker = found.get("marker_path")
+        if not isinstance(marker, str) or not store.marker_there(marker):
+            raise _stale(name)
 
 
 def _dead(ctx, record):
@@ -796,15 +808,16 @@ def _grant_over(ctx, grant):
         return False
 
 
-def _drop_dead_pins(ctx, path):
+def _drop_dead_pins(ctx, path, checkpoint=imagestore.never):
     """Under the lock: remove the pins of every dead operation, and those no record names."""
     for name in _names(path / "pins"):
+        checkpoint()
         if NAME_PATTERN.fullmatch(name) is None:
             continue
         found = _read_op(path, name)
         if found is False or (found is not None and not _dead(ctx, found)):
             continue
-        _unpin(ctx, path, name)
+        _unpin(ctx, path, name, checkpoint)
 
 
 # ---- receiving -----------------------------------------------------------------------------------------------------
@@ -946,7 +959,7 @@ def unpin(ctx, name):
         _unpin(ctx, path, name)
 
 
-def _unpin(ctx, path, name):
+def _unpin(ctx, path, name, checkpoint=imagestore.never):
     _require_name(name)
     directory = path / "pins" / name
     if not os.path.lexists(directory):
@@ -956,6 +969,7 @@ def _unpin(ctx, path, name):
     value = _forget_estimate(ctx, path)
     freed_bytes = freed_inodes = 0
     for sha in _names(directory):
+        checkpoint()
         try:
             os.unlink(directory / sha)
         except FileNotFoundError:
@@ -1013,22 +1027,49 @@ def estimate(ctx, fs):
         return NOTHING
 
 
-def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never):
+def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never, expected=None, account=contextlib.nullcontext):
     """Remove contents no pin holds, the least recently used first, until what was removed covers `bytes_wanted`
     (allocated blocks) and `inodes_wanted`; a pinned content is never removed. Returns Evicted(bytes, files), also
     added to `evicted.json`. `stop()` is asked while the lock is waited for, where a reason ends the wait with
-    imagestore.Stopped, and before each content, where it ends the eviction."""
+    imagestore.Stopped, during scans, and before each removal. An eviction for a reservation
+    uses only the store whose path and stat were checked by the reservation (`expected`). `account()` brackets
+    the eviction while the store's lock is held, so measurements of its effect exclude concurrent evictions."""
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path) or (bytes_wanted <= 0 and inodes_wanted <= 0):
         return Evicted(0, 0)
     path = found
-    with _guard(path), _locked(ctx, path, stop=stop):
+    if expected is not None and path != expected[0]:
+        return Evicted(0, 0)
+    with _guard(path), contextlib.ExitStack() as stack:
+        identity = os.lstat(path) if expected is None else expected[1]
+        directory = stack.enter_context(_locked(ctx, path, recover=False, stop=stop, identity=identity))
+        # Anchor the walk, removals and estimate to the directory whose lock is held, even if it is renamed.
+        path = Path("/proc/self/fd") / str(directory)
         if stop():
             return Evicted(0, 0)
-        _drop_dead_pins(ctx, path)
-        candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
+        stack.enter_context(account())
+        next_poll = ctx.monotonic() + LOCK_INTERVAL
+
+        def check_cancelled():
+            reason = stop()
+            if reason:
+                raise imagestore.Stopped(reason)
+
+        def checkpoint():
+            nonlocal next_poll
+            now = ctx.monotonic()
+            if now >= next_poll:
+                next_poll = now + LOCK_INTERVAL
+                check_cancelled()
+
+        scan = imagestore.never if stop is imagestore.never else checkpoint
+        _recover_busy(ctx, path, scan)
+        _drop_dead_pins(ctx, path, scan)
+        candidates = sorted((info.st_mtime, sha, info) for sha, info in _objects(path, scan) if info.st_nlink == 1)
+        scan()
         chosen, freed_bytes = [], 0
         for _, sha, info in candidates:
+            scan()
             if freed_bytes >= bytes_wanted and len(chosen) >= inodes_wanted:
                 break
             chosen.append((sha, info))
@@ -1050,7 +1091,10 @@ def evict_lru(ctx, bytes_wanted, inodes_wanted, stop=imagestore.never):
                 _write_estimate(ctx, path, Estimate(max(0, value.bytes - freed_bytes),
                                                     max(0, value.inodes - removed)), durable=True)
             else:
-                _recount(ctx, path)
+                # On cancellation, a later reader will recount the estimate.
+                with contextlib.suppress(imagestore.Stopped):
+                    check_cancelled()
+                    _recount(ctx, path, scan)
             evicted = imagestore.read_json(path / "evicted.json")
             files = _count(evicted, "files") + removed
             total = _count(evicted, "bytes") + freed_bytes
@@ -1094,7 +1138,7 @@ def gc(ctx, keep_seconds, max_bytes):
         _forget_estimate(ctx, path)
         _remove_leftovers(ctx, path, removed["leftovers"])
         unpinned = sorted((info.st_mtime, sha, info) for sha, info in _objects(path) if info.st_nlink == 1)
-        kept = []
+        kept = deque()
         for used, sha, info in unpinned:
             if now - used > keep_seconds:
                 _remove_content(path, sha, info, removed["expired"])
@@ -1115,7 +1159,7 @@ def gc(ctx, keep_seconds, max_bytes):
             _forget_estimate(ctx, path)  # never more than the fact while contents go
             over = held - max_bytes
             while kept and over > 0:
-                _, sha, info = kept.pop(0)
+                _, sha, info = kept.popleft()
                 _remove_content(path, sha, info, removed["cap"])
                 over -= _size(info) + _remove_empty_prefix(object_path(path, sha).parent)
         gone = _empty_and_unused(path, now, keep_seconds)
@@ -1159,7 +1203,8 @@ def _remove_content(path, sha, info, tally):
 
 def _blocks(path):
     """The blocks of everything in the store, each inode once."""
-    seen, total = set(), 0
+    root = os.lstat(path)
+    seen, total = {(root.st_dev, root.st_ino)}, _size(root)
     for base, directories, files in os.walk(path):
         for entry in directories + files:
             info = _lstat(Path(base) / entry)
@@ -1301,27 +1346,28 @@ def recount(ctx):
         return _recount(ctx, path)
 
 
-def _objects(path):
+def _objects(path, checkpoint=imagestore.never):
     """(sha, lstat) of every content in `objects/`."""
-    found = []
     objects = path / "objects"
     for prefix in _names(objects):
+        checkpoint()
         if len(prefix) != 2:
             continue
         for sha in _names(objects / prefix):
+            checkpoint()
             if SHA_PATTERN.fullmatch(sha) is None or sha[:2] != prefix:
                 continue
             info = _lstat(objects / prefix / sha)
             if info is not None and stat.S_ISREG(info.st_mode):
-                found.append((sha, info))
-    return found
+                yield sha, info
 
 
-def _recount(ctx, path):
+def _recount(ctx, path, checkpoint=imagestore.never):
     value = NOTHING
-    for _, info in _objects(path):
+    for _, info in _objects(path, checkpoint):
         if info.st_nlink == 1:
             value = Estimate(value.bytes + _size(info), value.inodes + 1)
+    checkpoint()
     _write_estimate(ctx, path, value, durable=True)
     return value
 
@@ -1410,37 +1456,38 @@ _held = threading.local()
 def _held_paths():
     paths = getattr(_held, "paths", None)
     if paths is None:
-        paths = _held.paths = set()
+        paths = _held.paths = {}
     return paths
 
 
 @contextlib.contextmanager
-def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never):
+def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identity=None):
     """Hold `lock` of the store (again, when this thread holds it already). A `busy` left by a holder that died is
     counted first (`recover`; else the holder calls _recover_busy itself, gc after it read the layout).
     `timeout`: seconds of `ctx.monotonic` to wait at most (_Timeout), None: as long as it takes. A
-    reason `stop()` gives before a wait ends it (imagestore.Stopped)."""
+    reason `stop()` gives before a wait ends it (imagestore.Stopped). Yields the locked directory's descriptor."""
     key = str(path)
     held = _held_paths()
     if key in held:
-        yield
+        if identity is not None and not os.path.samestat(identity, os.fstat(held[key])):
+            raise _Gone()
+        yield held[key]
         return
-    fd = _acquire(ctx, path, timeout, stop)
-    held.add(key)
-    try:
-        if recover:
-            _recover_busy(ctx, path)
-        yield
-    finally:
-        held.discard(key)
-        os.close(fd)  # closing the only descriptor releases the flock
+    with _acquire(ctx, path, timeout, stop, identity) as directory:
+        held[key] = directory
+        try:
+            if recover:
+                _recover_busy(ctx, path)
+            yield directory
+        finally:
+            del held[key]
 
 
-def _recover_busy(ctx, path):
+def _recover_busy(ctx, path, checkpoint=imagestore.never):
     """Under the lock: the estimate of a change whose holder died (`busy` left) counted again, and `busy` removed."""
     if os.path.lexists(path / "busy"):
         try:
-            _recount(ctx, path)
+            _recount(ctx, path, checkpoint)
         except OSError as exc:
             if exc.errno not in NO_ROOM:
                 raise
@@ -1449,13 +1496,15 @@ def _recover_busy(ctx, path):
             os.unlink(path / "busy")
 
 
-def _acquire(ctx, path, timeout, stop=imagestore.never):
-    """The descriptor that holds `lock` of the store at `path`: its file made only in a directory checked to be a
-    store, whose mark is read again once the lock is held, so no change goes into a store that lost its mark, or
-    into another directory at its path, while the caller read its input or waited here."""
+@contextlib.contextmanager
+def _acquire(ctx, path, timeout, stop, identity):
+    """Keep the store's directory open and hold its `lock` until the caller leaves. Open the lock only in a checked
+    store, bound to `identity` when given, and read its mark again once the lock is held."""
     start = ctx.monotonic()
     while True:
         with _opened(path) as directory:
+            if identity is not None and not os.path.samestat(identity, os.fstat(directory)):
+                raise _Gone()
             try:
                 fd = os.open("lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=directory)
             except FileNotFoundError:
@@ -1470,13 +1519,13 @@ def _acquire(ctx, path, timeout, stop=imagestore.never):
                         raise imagestore.Stopped(reason)
                     ctx.sleep(LOCK_INTERVAL if timeout is None else min(LOCK_INTERVAL, timeout - elapsed))
                 on_disk = _lstat(path / "lock")
-                if on_disk is not None and on_disk.st_ino == os.fstat(fd).st_ino:
+                if on_disk is not None and os.path.samestat(on_disk, os.fstat(fd)):
                     _usable_or_raise(_marked(path, path, directory))
-                    return fd
-            except BaseException:
+                    yield directory
+                    return
+            finally:
                 os.close(fd)
-                raise
-            os.close(fd)  # the store was removed, or made again, while this waited: lock the one that is there
+            # The store was removed, or made again, while this waited: lock the one that is there.
 
 
 @contextlib.contextmanager
