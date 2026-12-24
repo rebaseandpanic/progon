@@ -2345,7 +2345,7 @@ def _vm_reason(vm, info):
         return server.builder_text(vm, info)
     if info.get("reason") == server.UNREACHABLE and isinstance(info.get("next_probe"), (int, float)):
         return "%s: unreachable, skipped until %s UTC" % (vm, reach.clock_text(info["next_probe"]))
-    if info.get("resources") == ["disk_mib"]:
+    if "disk_mib" in (info.get("resources") or ()):
         return server.capacity_text(vm, info)
     return "%s: %s" % (vm, info.get("kind") or info.get("reason", "?"))
 

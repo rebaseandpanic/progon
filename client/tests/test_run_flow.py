@@ -1137,7 +1137,8 @@ class PoolStageServer(ImageStageServer):
         if argv[2] == "status" and name in self.statuses:
             self.calls.append((host, "status"))
             self.argvs.append(list(argv))
-            return self.statuses[name]
+            answers = self.statuses[name]
+            return answers.pop(0) if len(answers) > 1 else answers[0]
         if argv[2] == "status" and name not in ("h1", "h2"):  # FakeServer knows the room of h1 and h2 only
             self.calls.append((host, "status"))
             self.argvs.append(list(argv))
@@ -1296,12 +1297,27 @@ class NextVmTest(ImageStageCase):
 
     def test_a_status_disk_shortage_is_kept_when_the_next_vm_runs_out_of_image_disk(self):
         fake = self.pool({"h1": [], "h2": self.failed_stage(SHORT_OF_DISK)})
-        fake.statuses["h1"] = ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 1024}, active_grants=0, own=[],
-                                 image_build={"state": "ready"})
+        fake.statuses["h1"] = [ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 1024}, active_grants=0, own=[],
+                                  image_build={"state": "ready"})]
         status, report = self.run_with(fake, self.spec)
         self.assertEqual(status, EXIT_INFRASTRUCTURE)
         self.assertEqual(fake.on("h1"), ["status"])
         self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
+
+    def test_a_vm_that_recovers_during_the_quota_wait_can_take_the_fallback(self):
+        fake = self.pool({"h1": self.green_polls(), "h2": self.failed_stage(SHORT_OF_DISK)})
+
+        def ready(memory, disk):
+            return ok(room={"cpu": 8, "memory_mib": memory, "disk_mib": disk}, active_grants=0, own=[],
+                      image_build={"state": "ready"})
+
+        fake.statuses["h1"] = [ready(8192, 1024), ready(8192, 100000)]
+        fake.statuses["h2"] = [ready(1024, 100000), ready(16384, 100000)]
+        status, report = self.run_with(fake, dict(self.spec, quota_wait_seconds=600))
+        self.assertEqual(status, EXIT_GREEN)
+        self.assertEqual([h for h, command in fake.calls if command == "acquire"], ["u@h2", "u@h1"])
+        self.assertIn("vm2: %s; ran on vm1" % VM_RESOURCE_FAILURES["image_insufficient_disk"][1],
+                      report["meta"]["vm_notes"])
 
     def test_a_mixed_disk_refusal_on_the_final_fallback_keeps_its_measurements(self):
         refused = fail("insufficient_capacity", 10, {
@@ -1317,6 +1333,17 @@ class NextVmTest(ImageStageCase):
                 self.assertEqual(fake.on("h2"), ["status", "status", "acquire"])
                 self.assertIn("vm2: no room now for disk_mib (requested 4096, room 1024), "
                               "inodes (requested 400, room 100); ran on vm3", report["meta"]["vm_notes"])
+
+    def test_a_mixed_disk_refusal_reports_both_shortages_when_no_vm_grants(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "resources": ["disk_mib", "inodes"],
+            "room": {"disk_mib": 1024, "inodes": 100}, "requested": {"disk_mib": 4096, "inodes": 400}})
+        fake = self.pool({"h1": []}, acquires={"h1": [refused]}, hosts=("h1",))
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        reason = self.failed(report)["reason"]
+        self.assertIn("disk_mib (requested 4096, room 1024)", reason)
+        self.assertIn("inodes (requested 400, room 100)", reason)
 
     def test_a_final_acquire_disk_refusal_reports_its_measured_room(self):
         refused = fail("insufficient_capacity", 10, {

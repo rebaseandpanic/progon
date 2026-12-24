@@ -1110,12 +1110,13 @@ def _capacity_reason(details):
     kind = details.get("kind")
     if kind not in NEVER_FITS:
         reason = {"reason": INSUFFICIENT_CAPACITY, "kind": TRANSIENT_SHORTAGE}
-        if "disk_mib" in (details.get("resources") or ()):
-            reason["resources"] = ["disk_mib"]
+        resources = [resource for resource in details.get("resources") or () if isinstance(resource, str)]
+        if "disk_mib" in resources:
+            reason["resources"] = resources
             for name in ("room", "requested"):
                 values = details.get(name)
-                if isinstance(values, dict) and "disk_mib" in values:
-                    reason[name] = {"disk_mib": values["disk_mib"]}
+                if isinstance(values, dict):
+                    reason[name] = {resource: values[resource] for resource in resources if resource in values}
         return reason
     capacity = details.get("capacity") if isinstance(details.get("capacity"), dict) else {}
     resources = [r for r in details.get("resources") or [] if r in RESOURCES]
@@ -1198,6 +1199,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
             line = capacity_text(label, details)
             if "disk_mib" in (details.get("resources") or ()):
                 choice.disk_refusals[label] = line
+            else:
+                choice.disk_refusals.pop(label, None)
             lines.append(line)
 
         unknown = bool(failed)
@@ -1252,6 +1255,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     unknown = True
                     failed[srv.label] = reasons[srv.label]
                     continue
+                # The current measurements supersede a disk shortage seen earlier in the quota wait.
+                choice.disk_refusals.pop(srv.label, None)
                 if srv.label in choice.silent:
                     # the grant its acquire may have made takes room and is in its status, and a drain does not
                     # stop a replay: the VM gives the grant of the key back before it looks at either
