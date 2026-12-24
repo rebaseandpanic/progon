@@ -1654,6 +1654,21 @@ class StageImageStartTest(StageCase):
         self.site.ok(self.site.start(self.grant_, image=self.image_id))
         self.assertEqual(list((self.workdir / "repo" / "x").iterdir()), [])
 
+    def test_runner_and_volume_directories_are_created_with_a_restrictive_umask(self):
+        mkdir = os.mkdir
+
+        def masked_mkdir(path, mode=0o777, *, dir_fd=None):
+            previous = os.umask(0o400 if dir_fd is not None else 0)
+            try:
+                return mkdir(path, mode, dir_fd=dir_fd)
+            finally:
+                os.umask(previous)
+
+        with mock.patch.object(os, "mkdir", side_effect=masked_mkdir):
+            self.site.ok(self.site.start(self.grant_, image=self.image_id))
+        for directory in ("repo", "results", "home", "repo/x"):
+            self.assertEqual(stat.S_IMODE((self.workdir / directory).stat().st_mode), 0o777)
+
     def test_a_volume_under_work_through_a_symlink_is_refused(self):
         (self.workdir / "repo").mkdir(parents=True, exist_ok=True)
         os.symlink("/etc", self.workdir / "repo" / "x")

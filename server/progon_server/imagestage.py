@@ -460,7 +460,8 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
     def cache(fs, path, required_bytes, evicting, stop=stop):  # under the flock a materialization holds, or taking it now
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
                                         required_bytes, locked=room.preparation_held, evicting=evicting,
-                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop)
+                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop,
+                                        image_directory=ctx.config.docker_image_dir)
 
     def free(fs, path, required_bytes, evicting):
         cache(fs, path, required_bytes, evicting)
@@ -471,7 +472,8 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
-                          cache=cache, on_evict=(lambda report: _record_eviction(ctx, gid, report))
+                          cache=cache, image_directory=ctx.config.docker_image_dir,
+                          on_evict=(lambda report: _record_eviction(ctx, gid, report))
                           if track_evictions else None)
     return room
 
@@ -940,7 +942,7 @@ class _Executor:
                 "registry_checked": checked, "evicted": evicted}
 
     def daemon(self):
-        return self.ctx.image_daemon or imageexternal.Daemon()
+        return self.ctx.image_daemon or imageexternal.Daemon(image_directory=self.ctx.config.docker_image_dir)
 
     def places(self):
         """The filesystems a build writes: the daemon's (the import) and the image store's (its inputs, its archive)."""

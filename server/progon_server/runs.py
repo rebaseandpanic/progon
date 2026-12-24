@@ -64,6 +64,7 @@ IMAGE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}")
 LIVE_STATES = ("created", "running", "paused", "restarting")
 RUN_SUFFIX = "run"
 O_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+O_DIR_PATH = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 # ---- workdir ----------------------------------------------------------------
@@ -113,13 +114,9 @@ def ensure_run_dirs(ctx, workdir, names=RUN_DIRS):
                     raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(workdir / name)})
                 continue
             try:
-                fd = os.open(name, O_DIR, dir_fd=top)
+                store.set_new_directory_mode(name, directory_mode, dir_fd=top)
             except OSError:
                 raise ProgonError("unsafe_path", "%s is not a directory" % name, {"path": str(workdir / name)}) from None
-            try:
-                os.fchmod(fd, directory_mode)
-            finally:
-                os.close(fd)
 
 
 @contextlib.contextmanager
@@ -524,7 +521,7 @@ def start(ctx, gid, token, text):
         grant["spec_fingerprint"] = fingerprint
         grants.refresh_activation(ctx, grant)
         snapshot = json.loads(json.dumps(grant))
-    # Phase 2 (unlocked): the broker process may write events to the grant.
+    # Phase 2: broker startup holds the grant lock only until its socket is ready. Event writes can follow.
     tools = None
     if uses_broker(spec):
         tools = _start_broker(ctx, snapshot, spec)
@@ -678,15 +675,15 @@ def _make_volume_directory(ctx, workdir, relative):
                 except FileExistsError:
                     made = False
                 try:
-                    following = os.open(part, O_DIR, dir_fd=current)
+                    following = os.open(part, O_DIR_PATH if made else O_DIR, dir_fd=current)
                 except OSError:
                     raise ProgonError("unsafe_path", "a VOLUME of the image is not a directory of the work directory",
                                       {"path": "%s/%s" % (WORK_MOUNT, relative)}) from None
-                if made:
-                    os.fchmod(following, directory_mode)
                 if current != top:
                     os.close(current)
                 current = following
+                if made:
+                    store.set_directory_descriptor_mode(current, directory_mode)
         finally:
             if current != top:
                 os.close(current)

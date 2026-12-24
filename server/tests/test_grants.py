@@ -107,8 +107,12 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual(code, 0)
 
     def test_invalid_budget_is_a_usage_error(self):
-        code, document = self.site.acquire(cpu="0")
-        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+        for option, field, value in (("cpu", "cpu", "0"), ("memory", "memory_mib", "5"), ("disk", "disk_mib", "0")):
+            with self.subTest(field=field):
+                code, document = self.site.acquire(**{option: value})
+                self.assertEqual(code, 2)
+                self.assertEqual(document["error"]["code"], "invalid_arguments")
+                self.assertEqual(document["error"]["details"]["field"], field)
 
 
 class RepositoryTest(unittest.TestCase):

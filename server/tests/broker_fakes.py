@@ -13,7 +13,7 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from progon_server import dockerfile
+from progon_server import dockerfile, store
 from progon_server.broker.docker_api import DockerClient
 
 GID = "0123456789abcdef0123456789abcdef"
@@ -35,7 +35,7 @@ def make_root(cpu=2.0, memory_mib=2048, disk_mib=1024, state="running", containe
     (root / "state" / "grants").mkdir(parents=True)
     for name in ("repo", "results", "home"):
         (root / "runs" / GID / name).mkdir(parents=True)
-    (root / "proxies" / GID).mkdir(parents=True)
+    store.make_private_dirs(root / "proxies" / GID)
     write_grant(root, cpu=cpu, memory_mib=memory_mib, disk_mib=disk_mib, state=state, containers=containers,
                 spec=spec, run_container=run_container)
     return root

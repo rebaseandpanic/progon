@@ -116,9 +116,11 @@ class StepTap:
     the builder's lines around a container (`Running in <id>`, `Removed intermediate container <id>`: every build asks
     the daemon to remove them, preparation.Native.build) is the command's and says nothing. A command that prints the
     second line itself gains nothing either: the daemon's own comes after all of its output, and each such line takes
-    back everything since the container's first (`_marks`). Only a build cut short while such a command runs lacks the
+    back everything since the container's first (`_marks`). A build cut short while its command runs can lack the
     daemon's line; what it named then counts as the top of the failed stage only while it continues the stage's chain
-    of images (`unfinished`)."""
+    of images (`unfinished`). If the daemon retries removing an earlier container, the stream cannot distinguish
+    its late removal line from a command printing that line. Taking back the following lines can leave images of
+    a failed stage unrecorded."""
 
     def __init__(self, write):
         self._write, self._pending, self._text = write, b"", b""
@@ -394,8 +396,14 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
                 break
             _, image_id = heapq.heappop(ready)
             info = docker.image_inspect(image_id)
-            if info is None or info.get("RepoTags") or info.get("RepoDigests"):
-                pass  # gone, or named meanwhile: no longer the root's to remove
+            if info is not None and (info.get("RepoTags") or info.get("RepoDigests")):
+                # Leave the image's ancestry with its new owner, including across later reclaim passes.
+                while image_id in entries:
+                    image_id = entries.pop(image_id).get("parent")
+                changed = True
+                continue
+            if info is None:
+                pass  # gone: the step under it can now be considered
             elif enough is not None and enough():
                 break  # what the inspect took may have made it enough (or spent a caller's time): no removal
             elif docker.remove_image(image_id):
@@ -415,10 +423,10 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
                 write(root, entries)  # unwritten (a full disk): the next pass finds the removed ones gone
 
 
-def device(docker_info):
+def device(docker_info, image_directory=None):
     """The filesystem (`st_dev`) the daemon keeps its images on, as the image store counts it
     (imagestore.image_dir); None when it cannot be told."""
-    directory = imagestore.image_dir(docker_info)
+    directory = imagestore.image_dir(docker_info, image_directory)
     if directory is None:
         return None
     try:

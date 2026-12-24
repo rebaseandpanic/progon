@@ -253,13 +253,14 @@ class Daemon:
     """The Docker daemon of the VM as materialization uses it: the CLI of the server's user for a pull (its registry
     credentials, its environment untouched), the Engine API for the rest."""
 
-    def __init__(self, binary="docker", client=None):
+    def __init__(self, binary="docker", client=None, *, image_directory=None):
         self.binary = binary
         self.client = client or DockerClient()
+        self.image_directory = image_directory
 
     def root_dir(self):
         info = self.client.json("GET", "/info")
-        path = imagestore.image_dir(info)  # what a pull fills: containerd's root may be mounted apart
+        path = imagestore.image_dir(info, self.image_directory)
         if path is None:
             raise ProgonError("docker_error", "the daemon names no DockerRootDir", {"command": "info"})
         return path

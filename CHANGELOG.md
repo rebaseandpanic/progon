@@ -9,6 +9,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: image-stage VM fallback keeps current disk shortages and their measurements from status checks or acquisition, and can use a VM that recovered during the quota wait. (progon-221)
+- The acceptance harness counts runs against `--parallel` and reserves two places for an overlapping pair, so pair rows require a limit of at least two. (progon-241)
+- Linked acceptance rows start only after their predecessor reports that its grant was released or expired. (progon-242)
+- Fixed: VM choice waits for outstanding probes before acquiring on a VM that only has provisional disk room. (progon-426)
 
 ### 0.33.2 - 2026-12-24
 
@@ -499,6 +502,15 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: cleanup waits for an image stage even while that stage is pulling its builder. (progon-234)
 - Fixed: closing a grant prevents a racing image-stage request from publishing a new stage. (progon-235)
 - Fixed: garbage collection continues when the image-stage directory cannot be listed. (progon-236)
+- Added: operators can set `docker_image_dir` to account for Docker images stored at a custom path. (progon-422)
+- Fixed: legacy grant cleanup leaves untagged build steps recorded by other server roots. (progon-425)
+- Fixed: cleanup of a grant's leftover images makes progress across GC passes when Docker is slow. (progon-428)
+- Fixed: cleanup orders the tags of a grant's loaded base images after the builds that use them. (progon-429)
+- Fixed: cache eviction leaves the ancestors of a cached image that someone has named. (progon-430)
+- Fixed: admission can reclaim the build cache for inodes before creating the grant's files. (progon-431)
+- Fixed: the broker can retry an interrupted setup under a restrictive umask. (progon-434)
+- Fixed: runner work and volume directories get their required permissions even when the host umask masks owner access. (progon-436)
+- Fixed: concurrent creation of the source store on its expected filesystem no longer makes a reservation fall back to archive transfer. (progon-459)
 
 ### 0.20.2 - 2026-12-24
 

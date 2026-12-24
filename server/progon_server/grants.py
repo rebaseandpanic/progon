@@ -286,7 +286,8 @@ def _reclaim_cache(ctx, fs, target_bytes, target_inodes):
         return info.f_bavail * info.f_frsize
     preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, target_bytes,
                                     short=lambda: ctx.statvfs(ctx.root).f_favail < target_inodes,
-                                    seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic)
+                                    seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic,
+                                    image_directory=ctx.config.docker_image_dir)
     return True
 
 
@@ -381,6 +382,9 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
+    if secure is not None and _cache_present(ctx) and ctx.statvfs(ctx.root).f_favail < admission.MIN_FREE_INODES:
+        # A workdir and its markers need inodes before the ledger can secure the grant.
+        _reclaim_cache(ctx, ctx.device(ctx.root), 0, admission.MIN_FREE_INODES)
     try:
         return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure,
                      repository)
@@ -542,7 +546,8 @@ def _measured_evictable(ctx, path, fs, now):
         anchor = imagestore.read_json(path / "anchor.json")
         if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
             return 0
-        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now)
+        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now,
+                                      image_directory=ctx.config.docker_image_dir)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return 0
     return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)

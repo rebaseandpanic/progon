@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "${1:-}" = run ]; then
+    echo "e2e-musl: image docker CLI" >&2
+fi
+exec /usr/local/bin/docker-image "$@"

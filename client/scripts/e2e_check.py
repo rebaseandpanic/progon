@@ -2,7 +2,7 @@
 
     python3 client/scripts/e2e_check.py [name...]        the whole set over the pool, or the named projects
     python3 client/scripts/e2e_check.py --each-vm        the whole set on each configured VM alone
-    --parallel N                                         at most N rows going at once (PARALLEL by default)
+    --parallel N                                         at most N runs at once (PARALLEL by default)
     python3 client/scripts/e2e_check.py --also-root ROOT2 'project kind [args]'
                                                          one row whose key is new, run again from a second root of
                                                          the same VM while the first builds its image
@@ -29,7 +29,7 @@ the row as always, and, once that run's live state shows it building a folder of
 from ROOT2 on the same VM. The two must share one build: the folder `built` by the first and `waited` for by the
 second, every folder of the chain with one image id in both reports. The first run shows no build within
 BUILDING_DEADLINE_SECONDS, or ends first: the row is a mismatch with the reason and the second root never starts.
-Nothing here removes an image: what the VM holds besides the row's images stays as it was.
+The harness does not remove images. The server may evict unprotected images under disk pressure.
 
 With `--top-root ROOT` one row runs on ROOT, a dedicated (staging) root of every VM, at least 2 of them, while the
 mode holds ROOT in drain with its own owner: the row waits for quota with `--cpu` TOP_ROOT_CPU, its announcement
@@ -98,14 +98,14 @@ REPO = CLIENT.parent
 E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
-from progon import acceptance, model, store  # noqa: E402  (the checkout's client, the one the runs use)
+from progon import acceptance, cli, model, store  # noqa: E402  (the checkout's client, the one the runs use)
 from progon.adapters import stryker_net  # noqa: E402
 from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
 PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
-# Rows going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
+# Runs going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
 # few seconds over ssh, and a set that starts all its rows together exceeds sshd's MaxStartups (connections reset).
 PARALLEL = 12
 START_GAP_SECONDS = 1
@@ -961,14 +961,22 @@ def compare_run_image(row, report):
 
 
 def compare_image_ids(row, report, followed):
-    """`same_image_ids`: the report's image stage has the folders of the run the row follows, each with an image id,
-    the same as there."""
+    """`same_image_ids`: the same final key and image IDs as the predecessor. A final cache hit may omit ancestors."""
     if not row.get("same_image_ids"):
         return []
     mine, theirs = _chain(report), _chain(followed)
     if mine is None or theirs is None:
         return ["same_image_ids: %s has no images of an image stage"
                 % ("the run's report" if mine is None else "the report of the run it follows")]
+    build = report["meta"]["image_build"]
+    previous = followed["meta"]["image_build"]
+    final = build.get("final")
+    key = build["images"][-1].get("key")
+    if (not final or final != previous.get("final") or final != mine[-1][0] or final != theirs[-1][0]
+            or not key or key != previous["images"][-1].get("key")):
+        return ["same_image_ids: the final image key is not that of the run it follows"]
+    if len(mine) == 1 and mine[0][1] == "present":
+        theirs = theirs[-1:]
     mine = [(folder, image_id) for folder, _, image_id in mine]
     theirs = [(folder, image_id) for folder, _, image_id in theirs]
     if mine != theirs or not all(image_id for _, image_id in mine):
@@ -1892,9 +1900,14 @@ def identity(row, project, run_id, report, state, adapter, source, hosts=None):
             problems.append("run: its selection is %r, not %r" % (meta.get("selection"), row["selection"]))
     else:
         selection = " ".join([meta.get("selection") or "", *(meta.get("targets") or [])]).split()
-        for arg in row.get("args", []):
-            if not arg.startswith("-") and arg not in selection:
-                problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
+        try:
+            _, narrowing = cli._parse_run_args(row.get("args", []))
+        except cli.UsageError as exc:
+            problems.append("run: invalid row arguments: %s" % exc)
+        else:
+            for arg in narrowing:
+                if not arg.startswith("-") and arg not in selection:
+                    problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
     if source is not None:  # the pinned commit, whole, of the source at the repository root
         head = next((r.get("head") for r in (meta.get("snapshot") or {}).get("repositories", [])
                      if r.get("dest") == "."), None)
@@ -2544,12 +2557,14 @@ def say(line):
 def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=None, tag="",
             resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended, clock=time.monotonic,
             room=None):
-    """Start every row, at most `parallel` going at once, one `progon wait` for all (and one more for a pair that
+    """Start every row, at most `parallel` runs at once, one `progon wait` for all (and one more for a pair that
     runs again), compare; the exit code of the set. The whole set must also have run on every configured VM; a
     selection need not. What it prints: a line as it starts, a progress line now and then (_Progress), a line for
     a pair that runs again, the rows that do not match and the count; the whole table, the runs and the summaries go
     to the files of e2e/.work/ (_Files, `tag` in their names). `room(prepared, hosts, left)`: the VM with room for
     both runs of a pair (pair_room), None for no such VM now."""
+    if parallel < 2 and any(row.get("pair") for _, row, *_ in rows):
+        raise SetError("a pair row needs --parallel 2 or more")
     work = Path(work or E2E / ".work")
     prepared = _prepare(rows, work, resolve)
     first = [p for p in prepared if "same_vm_as" not in p[1]]
@@ -2731,8 +2746,9 @@ class _Waiters:
     (folder, host, waiter's run id), or (None, why, None) when it was never seen building (the run ended first,
     BUILDING_DEADLINE_SECONDS passed, or its VM is not one it was started on)."""
 
-    def __init__(self, runs_dir, run, ended, clock, deadline=BUILDING_DEADLINE_SECONDS, files=None):
+    def __init__(self, runs_dir, run, ended, clock, before_start, deadline=BUILDING_DEADLINE_SECONDS, files=None):
         self.runs_dir, self.run, self.ended, self.clock, self.deadline = runs_dir, run, ended, clock, deadline
+        self.before_start = before_start
         self.files = files
         self.pending, self.outcome = {}, {}
 
@@ -2742,21 +2758,19 @@ class _Waiters:
     def ids(self):
         return [waiter for _, _, waiter in self.outcome.values() if waiter is not None]
 
-    def going(self):
-        return sum(1 for waiter in self.ids() if not self.ended(self.runs_dir, waiter))
+    def slots(self):
+        return len(self.pending) + sum(1 for waiter in self.ids() if not self.ended(self.runs_dir, waiter))
 
     def poll(self):
         """Start the waiter of each builder now seen building; settle those that never will be."""
         for builder_id in list(self.pending):
             prepared, env, hosts, end = self.pending[builder_id]
-            seen = _building_seen(self.runs_dir, builder_id, hosts)
+            seen = _build_observation(self.runs_dir, builder_id, hosts, self.ended, self.clock, end, self.deadline)
+            if seen is not None and seen[0] is not None:
+                self.before_start()
+                seen = _build_observation(self.runs_dir, builder_id, hosts, self.ended, self.clock, end, self.deadline)
             if seen is None:
-                if self.ended(self.runs_dir, builder_id):
-                    seen = (None, NOT_BUILDING_ENDED)
-                elif self.clock() >= end:
-                    seen = (None, NOT_BUILDING_IN_TIME % self.deadline)
-                else:
-                    continue
+                continue
             del self.pending[builder_id]
             folder, where = seen
             waiter = None
@@ -2788,11 +2802,17 @@ class _Step:
         self.progress, self.room = progress, room
         self.nonces = nonces  # {project: its workspace.nonce}
         self.waited_before = False  # a `progon wait` ran: the next one appends to wait.log
+        self.started_before = False
+
+    def before_start(self):
+        if self.started_before:
+            self.sleep(START_GAP_SECONDS)
+        self.started_before = True
 
     def started(self, entries, by_key, alone):
         """The results of `entries` (prepared row, environment, VMs) started together and waited for."""
         config = self.config
-        waiters = _Waiters(config.runs_dir, self.runner, self.ended, self.clock, files=self.files)
+        waiters = _Waiters(config.runs_dir, self.runner, self.ended, self.clock, self.before_start, files=self.files)
         step_key = dict(by_key)  # the runs this step follows
         started_rows = _start_rows(
             entries, config, self.runner, self.parallel, self.sleep, self.ended, waiters, self.files, self.progress,
@@ -3038,37 +3058,37 @@ def _prepare(rows, work, resolve):
     return prepared
 
 
-def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, files=None, progress=None, compare=None,
+def _start_rows(entries, config, run, parallel, sleep, ended, waiters, files=None, progress=None, compare=None,
                 room=None, clock=time.monotonic):
-    """Start each (prepared row, environment, the VMs it may run on), at most `parallel` going at once; the started
+    """Start each (prepared row, environment, the VMs it may run on), at most `parallel` runs at once; the started
     rows, each with the VMs it was started on and the one VM it was pinned to (or None). A pair row's builder starts
     once `room(prepared, hosts, left)` names a VM with room for both runs of the pair, pinned to it
     (PROGON_VM_HOSTS), or as any row after QUOTA_WAIT seconds without one; its waiter starts once the builder is
-    seen building (`waiters`, read between starts, while a pair waits for room and after them). Each run started
+    seen building (`waiters`, read between starts, while a pair waits for room and after them). Pending waiters
+    reserve a slot from the moment their builders start. Each run started
     goes to runs.txt (`files`), and but for a pair row to `progress`, which compares it by `compare(started row, its
     VMs)` once it has finished, beside the step's `progon wait`; while rows start it only prints its line. On a
     SetError the runs already started are cancelled (they would hold their grants until their timeouts)."""
     started_rows = []
     try:
         for index, ((project, row, adapter, source, (target, images)), env, hosts) in enumerate(entries):
-            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) + (
-                    waiters.going() if waiters else 0) >= parallel:
-                if waiters:
-                    waiters.poll()
+            needed = 2 if row.get("pair") else 1
+            while (sum(1 for r in started_rows if not ended(config.runs_dir, r[2]))
+                   + waiters.slots() + needed > parallel):
+                waiters.poll()
                 if progress:
                     progress.poll(compare=False)
                 sleep(ENDED_POLL_SECONDS)
             if index:
-                if waiters:
-                    waiters.poll()
+                waiters.poll()
                 if progress:  # starts may take long: the line comes now and then here too
                     progress.poll(compare=False)
-                sleep(START_GAP_SECONDS)
             pinned = None
             if row.get("pair") and room is not None:
                 pinned = await_room(room, entries[index][0], hosts, waiters, sleep, clock, progress=progress)
                 if pinned is not None:
                     env, hosts = dict(env, PROGON_VM_HOSTS=pinned), [pinned]
+            waiters.before_start()
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images, hosts, pinned))
             if files:
@@ -3077,13 +3097,12 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
                 progress.watch(run_id, lambda started=started_rows[-1], hosts=hosts: compare(started, hosts))
             if row.get("pair"):
                 waiters.add(run_id, entries[index][0], env, hosts)
-        if waiters:
-            waiters.finish(sleep, progress)
-        ids = [r[2] for r in started_rows] + (waiters.ids() if waiters else [])
+        waiters.finish(sleep, progress)
+        ids = [r[2] for r in started_rows] + waiters.ids()
         if len(set(ids)) != len(ids):
             raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
     except SetError:
-        for run_id in dict.fromkeys([r[2] for r in started_rows] + (waiters.ids() if waiters else [])):
+        for run_id in dict.fromkeys([r[2] for r in started_rows] + waiters.ids()):
             run([sys.executable, str(PROGON), "cancel", run_id], env=dict(entries[0][1]) if entries else None,
                 cwd=str(REPO), capture_output=True, text=True)
         raise
@@ -3110,7 +3129,8 @@ def _run_linked(linked, results, config, stepper):
     """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
     it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
     (an image, a cache) is what it finds; a row's `edit` is committed in its project's tree before its step starts. A
-    row whose first did not reach a VM is a mismatch, not run, and so is every row after it."""
+    row whose predecessor did not reach a VM or has no confirmed grant cleanup is a mismatch; it and its
+    successors do not start."""
     progress = stepper.progress
     by_key = {row_key(r["project"], r["row"]): r for r in results if not r.get("waiter")}
     keys = {row_key(p[0], p[1]): p[1] for p in linked}
@@ -3128,11 +3148,15 @@ def _run_linked(linked, results, config, stepper):
             if refusal(row, stepper.env):
                 missed.append(dict(_refused(prepared, refusal(row, stepper.env)), linked=True))
                 continue
-            if not reached_vm(first.get("report")) or host is None:
-                missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
-                               "versions": [], "known": [], "linked": True, "images": prepared[4][1],
-                               "problems": ["linked: %s did not run on a VM; this row follows it there"
-                                            % row["same_vm_as"]]})
+            report = first.get("report")
+            if not reached_vm(report) or host is None:
+                why = "linked: %s did not run on a VM; this row follows it there" % row["same_vm_as"]
+                missed.append(dict(_refused(prepared, why), linked=True))
+                continue
+            cleanup = report["meta"].get("cleanup")
+            if cleanup not in ("released", "expired"):
+                why = "linked: %s has no confirmed grant cleanup (%s)" % (row["same_vm_as"], cleanup or "no state")
+                missed.append(dict(_refused(prepared, why), linked=True))
                 continue
             entries.append((prepared, dict(stepper.env, PROGON_VM_HOSTS=host), [host]))
         step_found = []
@@ -3167,24 +3191,30 @@ def building_folder(runs_dir, run_id):
 
 
 def await_building(runs_dir, run_id, hosts, ended=_ended, sleep=time.sleep, clock=time.monotonic,
-                   deadline=BUILDING_DEADLINE_SECONDS):
+                   deadline=BUILDING_DEADLINE_SECONDS, *, end=None):
     """(folder, host): the folder the run is seen building and the configured VM its state names, read every
     BUILDING_POLL_SECONDS; (None, why) when the run ends first, nothing is seen within `deadline` seconds, or the
     VM is not one of `hosts`."""
-    end = clock() + deadline
+    if end is None:
+        end = clock() + deadline
     while True:
-        seen = _building_seen(runs_dir, run_id, hosts)
+        seen = _build_observation(runs_dir, run_id, hosts, ended, clock, end, deadline)
         if seen is not None:
             return seen
-        if ended(runs_dir, run_id):
-            return None, NOT_BUILDING_ENDED
-        if clock() >= end:
-            return None, NOT_BUILDING_IN_TIME % deadline
         sleep(BUILDING_POLL_SECONDS)
 
 
 NOT_BUILDING_ENDED = "it ended without showing `building image <folder>` in its live state"
 NOT_BUILDING_IN_TIME = "its live state showed no `building image <folder>` within %d s"
+
+
+def _build_observation(runs_dir, run_id, hosts, ended, clock, end, deadline):
+    seen = _building_seen(runs_dir, run_id, hosts)
+    if ended(runs_dir, run_id):
+        return None, NOT_BUILDING_ENDED
+    if clock() >= end:
+        return None, NOT_BUILDING_IN_TIME % deadline
+    return seen
 
 
 def _building_seen(runs_dir, run_id, hosts):
@@ -3241,7 +3271,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
     a folder of its image, the row again from `root2` on that VM alone; the exit code. The first is compared with
     the row as in the set; the second by its identity, the row's verdict and exit, and with the first: one build
     of that folder (`built`, `waited`), one image id per folder. A first run that shows no build is a mismatch
-    with the reason, and the second root does not start. Nothing removes an image."""
+    with the reason, and the second root does not start. The harness does not remove images."""
     work = Path(work or E2E / ".work")
     (project, row, adapter, source, (target, images)), = _prepare([entry], work, resolve)
     files = _Files(work, "-also-root")
@@ -3254,7 +3284,11 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
     def waiting(seconds):
         progress.poll()
         sleep(seconds)
-    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, waiting, clock, deadline)
+    end = clock() + deadline
+    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, waiting, clock, deadline, end=end)
+    if folder is not None:
+        folder, where = (_build_observation(config.runs_dir, first_id, config.hosts, ended, clock, end, deadline)
+                         or (None, "its live state stopped showing a build before dispatch"))
     second_id = None
     if folder is not None:
         try:
@@ -3867,13 +3901,13 @@ def _also_root(names):
 
 
 def _parallel(names):
-    """(the names without `--parallel N`, N): the rows going at once, PARALLEL without the option."""
+    """(the names without `--parallel N`, N): the run limit, PARALLEL without the option."""
     if "--parallel" not in names:
         return names, PARALLEL
     at = names.index("--parallel")
     value = names[at + 1] if at + 1 < len(names) else ""
     if not (value.isascii() and value.isdigit()) or int(value) < 1:
-        raise SetError("--parallel needs a whole number of rows of 1 or more")
+        raise SetError("--parallel needs a whole number of runs of 1 or more")
     return names[:at] + names[at + 2:], int(value)
 
 

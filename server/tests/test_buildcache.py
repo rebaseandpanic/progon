@@ -3,6 +3,7 @@ marked used; they go least recently used first and children first, by gc once un
 and before an ordinary preparation step is refused for disk; never an image someone named, uses or built on."""
 
 import contextlib
+import errno
 import itertools
 import fcntl
 import json
@@ -456,6 +457,26 @@ class ReclaimTest(unittest.TestCase):
         self.assertEqual(buildcache.reclaim(self.root, self.docker), {"removed": 0, "kept": 1})
         self.assertIn(image_id("6"), self.docker.images)
 
+    def test_the_ancestors_of_a_newly_named_image_survive_later_reclaims(self):
+        self.docker.parent_with_child_refused = False
+        for name, (base, parent, child) in (("team/kept:1", "678"), ("team/kept@" + image_id("e"), "9cd")):
+            with self.subTest(reference=name):
+                self.image(base)
+                self.image(parent, image_id(base))
+                self.image(child, image_id(parent))
+                self.docker.images[name] = self.docker.images[image_id(child)]
+                info = self.docker.image_inspect(image_id(child))
+                self.assertEqual(info.get("RepoTags"), [] if "@" in name else [name])
+                buildcache.write(self.root, {image_id(base): entry(None, 1.0),
+                                             image_id(parent): entry(image_id(base), 2.0),
+                                             image_id(child): entry(image_id(parent), 3.0)})
+                for _ in range(2):
+                    self.assertEqual(buildcache.reclaim(self.root, self.docker)["removed"], 0)
+                self.assertIn(name, self.docker.images)
+                self.assertIn(image_id(parent), self.docker.images)
+                self.assertIn(image_id(base), self.docker.images)
+                self.assertEqual(buildcache.read(self.root), {})
+
     def test_it_stops_once_there_is_enough(self):
         for char in "678":
             self.image(char)
@@ -661,6 +682,15 @@ class GrantAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(buildcache.read(self.site.root), {})
 
+    def test_acquire_reclaims_from_the_configured_docker_image_directory(self):
+        self.site.docker.info["DockerRootDir"] = str(self.site.root / "other-docker")
+        (self.site.root / "server.toml").write_text(
+            "docker_image_dir = %s\n%s" % (json.dumps(str(self.site.root)), self.site.toml))
+
+        code, grant = self.site.acquire(disk="1024")
+        self.assertEqual(code, 0, grant)
+        self.assertNotIn(image_id("6"), self.site.docker.images)
+
     def test_a_cache_that_cannot_go_admits_nothing_on_its_estimate(self):
         self.site.docker.images_in_use.add(image_id("6"))
         code, document = self.site.acquire(disk="1024")
@@ -702,6 +732,20 @@ class GrantAdmissionTest(unittest.TestCase):
         code, grant = self.site.acquire(disk="1024")
         self.assertEqual(code, 0, grant)
         self.assertEqual(list(buildcache.read(self.site.root)), [newer])
+
+    def test_a_cache_frees_inodes_before_acquire_creates_the_workdir(self):
+        self.site.sample = host_sample(inodes_free=0)
+        make_private_dir = store.make_private_dir
+
+        def needs_inode(path, *args, **kwargs):
+            if path.parent == self.site.root / "runs" and not self.site.sample.inodes_free:
+                raise OSError(errno.ENOSPC, "no free inode")
+            return make_private_dir(path, *args, **kwargs)
+
+        with mock.patch.object(store, "make_private_dir", side_effect=needs_inode):
+            code, document = self.site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(buildcache.read(self.site.root), {})
 
     def test_a_cache_whose_estimate_counts_too_little_is_still_given_back_and_admits(self):
         step = image_id("6")

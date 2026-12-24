@@ -166,13 +166,19 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
   line and no container run between, and the build had not reported it before without one: a later stage that hits a step
   an earlier stage of the same build made keeps it the build's; of the ONBUILD triggers a stage inherits, which share
-  one line, the steps of the first as many as were hits); an older one, or a cache hit, that is an entry already is marked used now. `fs`
+  one line, the steps of the first as many as were hits). If an inherited ONBUILD trigger fails before the
+  daemon reports the first image of the stage, any images committed by earlier triggers in that stage stay
+  unrecorded. The daemon has supplied no image id from which the server can establish that they belong to the
+  build. An older image, or a cache hit that is an entry already, is marked used now. `fs`
   is null when the daemon does not answer `docker info` right after the build: the steps are recorded all the same. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
   root reused it. The output also carries what the build's commands print: what comes between ` ---> Running in <id>` and the
   line that says that container was removed is a command's and counts for nothing; of several such
-  lines for one container the last is the daemon's, which prints it after all of the command's output (only a build cut
-  short while its command runs lacks it, and then what the command printed counts of the unfinished stage alone). Of a build that reports more than
+  lines for one container the last is the daemon's, which prints it after all of the command's output (a build cut
+  short while its command runs can lack it, and then what the command printed counts of the unfinished stage alone).
+  If the daemon delays that line until a later step because removal had to be retried, the server discards the lines
+  since that container began, since the text also could have been printed by a command. A stage that later fails can
+  leave those intervening steps unrecorded. Of a build that reports more than
   4096 steps no new step is recorded: which of them were cache hits is not known. A record that cannot be written (a full disk) does not fail the build; its steps stay unrecorded.
 - The file is at most 64 MiB: a longer one would read as none. A build that finds it past nine tenths of that first
   removes entries, least recently used first, none started later than 10 s; steps that still do not fit are not
@@ -180,8 +186,9 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
 - Removed least recently used first, and an entry only while no other entry names it as its parent (the steps above
   it go first): by id, unforced and with `--no-prune`, once an inspect right before shows neither a tag nor a digest
   reference; the daemon refuses while a container uses the image or another image has it as its parent (a later build
-  of anyone that reused it), and the entry stays for a later pass. An entry whose image is gone, or that someone
-  named meanwhile, is dropped without a removal. As at release (§6), a tag someone adds between that inspect and the
+  of anyone that reused it), and the entry stays for a later pass. A missing image is dropped from the cache.
+  When someone names an image, the cache drops its entry and the entries of its ancestors, leaving those images
+  in Docker. As at release (§6), a tag someone adds between that inspect and the
   removal can go with the image: only a user of the daemon tagging an untagged step of the root's builds meets it.
 - An untagged image of a finished grant that its release could not remove (a container of another used it) becomes an
   entry with `used_at` 0 in the next `gc` pass (§6 "Loading images"), so every later removal tries it first.
@@ -191,7 +198,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
   images on (the root of the system's containerd, `root` of `/etc/containerd/config.toml` or `/var/lib/containerd`,
   when the daemon's image store is containerd and its `Containerd.Address` that one's socket; else its
-  `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
+  `DockerRootDir`; when the optional absolute path `docker_image_dir` in `server.toml` is set, it overrides
+  this detection), before the source store's contents, and a step that falls below its line while it
   writes, before the watch stops it (`image_disk_full`). An ordinary step on a VM whose daemon keeps
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:
@@ -1111,7 +1119,9 @@ admitted only on what that measure and the claims below hold, never on the estim
 little (a layer of many small files frees more blocks than its size): an `acquire` refused only for disk
 or inodes (`transient_shortage`, `resources` of `disk_mib` and `inodes` alone; no estimate counts the cache's inodes)
 while the root's build cache holds entries on its filesystem is
-decided again so, the cache given back first, and `status` names the room as provisional meanwhile
+decided again so, the cache given back first. When the measured inodes are already below the admission floor,
+the cache is tried before the workdir and markers are made, then the regular ledger check measures again.
+`status` names the room as provisional meanwhile
 (`room_provisional`, §3), so a client asks. A grant that fits only with the rest gets a claim: under the image
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
 latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
@@ -1235,8 +1245,9 @@ filesystem and every live claim of either pool there; `P` is the largest thresho
 steps of a live grant there (the floor plus its whole budget, a grant of the previous version's root too), and
 `W` is the sum of the live source write reservations there. The free inodes must stay at the inode floor
 plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
-again; still short, nothing is written. A reservation refuses a source store that changed while it waited for the
-ledger lock. An eviction operates in the directory whose store lock it holds. The write's record is in
+again; still short, nothing is written. A reservation refuses a source store that was replaced while it waited for
+the ledger lock. For a store that was absent, it accepts creation at the same configured location on the same
+filesystem, including creation of an intervening directory. An eviction operates in the directory whose store lock it holds. The write's record is in
 `source-writes/` until the write is made; one whose
 marker is gone or whose process (`pid`, `start_ticks`) has ended holds nothing. The files `source-put` receives and
 the files an `upload` copies into the store are reserved a portion at a time: one record claims the next files up to
@@ -1811,14 +1822,17 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   listing of the namespace's tags filters by reference, which reads none of the images it does not name). When a
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
-  name (a build whose record lost its result), and the grant's untagged images are listed as well (`docker image ls
-  --filter dangling=true` with the grant's label; one the root's build cache holds is a step of another build that
-  named this grant itself, and stays there), each one walked down the same way (a listing names the head of an
-  untagged chain only); a failure of that listing is recorded as an `image_list_failed` diagnostics event and does
-  not fail the cleanup.
-  Children go first, tags too: of two tagged builds of the grant, one made from the other, the upper one's tag goes
+  name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
+  --filter dangling=true`); a step listed this way is left alone if a root's build cache or another root's job
+  records name it. The shared image store's `roots.json` lists the absolute paths of the roots that have run
+  `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
+  without waiting for a busy lock. Missing
+  roots are skipped, and roots that have yet to register are unknown. A failed listing or unreadable registry is
+  recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
+  Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
-  names the upper one. An untagged image goes once no other image of the grant has it as its `Parent`, and what an image of the
+  names the upper one. This ordering follows parent links through unlabelled steps and loaded images.
+  An untagged image goes once no other image of the grant has it as its `Parent`, and what an image of the
   grant that stays (named meanwhile, another owner's) was built on stays with it. A pass goes on with the step a
   removal (or an image gone meanwhile) freed and is repeated while it removes something, so an image Docker refused is tried again then. The steps
   under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
@@ -1828,7 +1842,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
   the root's build cache (§2 "Build cache") that were never used. The tags go in the order of a release, what someone
   named since stays with what it was built on, none goes while a build of another root runs or later than 2 s into the
-  pass, and the grant's record outlives its retention until then.
+  pass, and the grant's record outlives its retention until then. Optional `tag_plan` records each pending tag, its
+  image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
+  saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
+  child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
+  refused has its names and ancestry checked again on the next attempt.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 

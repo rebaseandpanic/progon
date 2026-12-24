@@ -133,7 +133,10 @@ def store_on(ctx, fs=None):
 def store_place(ctx):
     """Where the source store's filesystem is measured: the store, or the nearest directory above its configured
     path that is there (a store not made yet is made on that filesystem); the root when no path is configured."""
-    found = sourcestore.check(ctx.config, ctx.root)
+    return _store_place(ctx, sourcestore.check(ctx.config, ctx.root))
+
+
+def _store_place(ctx, found):
     if isinstance(found, Path):
         return found
     configured = sourcestore.configured_path(ctx.config)
@@ -170,14 +173,34 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None, *, allow_evi
     store the caller's pass writes into; a configured path that names another one now is
     `source_store_unavailable`, since the room would be reserved on a filesystem the pass does not write to.
     With `allow_eviction=False`, a shortage is refused without eviction."""
-    place = store_place(ctx)
+    found = sourcestore.check(ctx.config, ctx.root)
+    place = _store_place(ctx, found)
     with sourcestore._guard(place):
         identity = os.stat(place)
+        fs = ctx.device(place)
+        configured = found.path if isinstance(found, sourcestore.Absent) and path is None else None
+        destination = Path(os.path.realpath(configured)) if configured is not None else None
 
     def require_place():
+        nonlocal place, identity, destination
         with sourcestore._guard(place):
-            if store_place(ctx) == place and os.path.samestat(identity, os.stat(place)):
+            current = sourcestore.check(ctx.config, ctx.root)
+            actual = _store_place(ctx, current)
+            same_anchor = os.path.samestat(identity, os.stat(place))
+            usable = isinstance(current, (Path, sourcestore.Absent))
+            if same_anchor and actual == place and (destination is None or usable):
+                if isinstance(current, Path):
+                    destination = None
                 return
+            if same_anchor and destination is not None and usable:
+                resolved = Path(os.path.realpath(actual))
+                if (Path(os.path.realpath(configured)) == destination
+                        and resolved.is_relative_to(Path(os.path.realpath(place)))
+                        and destination.is_relative_to(resolved) and ctx.device(actual) == fs):
+                    place, identity = actual, os.stat(actual)
+                    if isinstance(current, Path):
+                        destination = None
+                    return
         raise ProgonError(sourcestore.UNAVAILABLE, "the configured path names another source store now",
                           {"path": str(place), "reason": "unavailable"})
 
@@ -189,7 +212,6 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None, *, allow_evi
         raise Refused(LEDGER)
     with _ledger_lock(ctx, path):
         require_place()
-        fs = ctx.device(place)
         try:
             entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
@@ -292,7 +314,7 @@ def _evict_images(ctx, gid, fs, target_bytes, project):
         if bound is None:
             return False
         report = imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
-                                 sleep=ctx.sleep)
+                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return False
     _settle(ctx, gid, fs, diskledger.CLAIMS, report["freed_bytes"])

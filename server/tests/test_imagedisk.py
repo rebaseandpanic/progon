@@ -606,9 +606,9 @@ class StepsTest(DiskCase):
     def statvfs(self, path):
         return SimpleNamespace(f_bavail=self.frees[self.device(path)](), f_frsize=1)
 
-    def room(self, floor):
+    def room(self, floor, **options):
         return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
-                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0])
+                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0], **options)
 
     def reserve(self, root, gid, fs, budget):
         """A live grant of `root` whose reserve lies on `fs`."""
@@ -643,6 +643,19 @@ class StepsTest(DiskCase):
         self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
         self.assertEqual(room.take()["count"], 1)
+
+    def test_a_step_reports_eviction_from_the_configured_docker_image_directory(self):
+        image_directory = str(self.roots[0] / "docker-images")
+        self.frees[ROOT_FS] = self.free(DOCKER_FS)
+        key, _ = self.key(1, 4000, 100)
+        reports = []
+        room = self.room(self.frees[ROOT_FS]() + 1, image_directory=image_directory, on_evict=reports.append)
+
+        room.require("docker", image_directory)
+
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(len(reports), 1)
+        self.assertEqual((reports[0]["keys"], reports[0]["freed_bytes"]), ([key], 4000))
 
     def test_a_step_short_of_its_line_is_refused_with_the_numbers_of_its_filesystem(self):
         self.reserve(self.roots[1], "b" * 32, STORE_FS, 10 ** 6)

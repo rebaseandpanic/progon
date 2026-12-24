@@ -16,7 +16,7 @@ e2e/run.sh go shell                # some projects (the names of e2e/expect/*.to
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
 PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # another root of the
                                    # same VMs, e.g. a staging server, once over the pool
-e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
+e2e/run.sh --parallel 6 go shell   # at most 6 runs at once (12 by default)
 e2e/run.sh --also-root /srv/progon-staging 'image-build-roots roots'   # one row from two roots of one VM (below)
 e2e/run.sh --top-root /srv/progon-staging 'shell exit'   # one run waiting on a drained root, seen by progon top
 ```
@@ -24,10 +24,11 @@ e2e/run.sh --top-root /srv/progon-staging 'shell exit'   # one run waiting on a 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
 the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner; the configuration is read from the repository root,
 as the runs read it, and handed to every progon of the set as absolute settings. Each row starts in the background
-with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
-apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
-rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
-an earlier one has ended. A row is compared with its expectation as soon as its run has finished and its step's
+with its own profile file and `--keep`. The set allows at most `--parallel` runs (12 by default) at once, with at
+least a second between starts. Every run that waits for a grant asks each VM's status over ssh every few seconds,
+and starting the runs together can exceed sshd's limit of connections being set up (`MaxStartups`). A pair
+reserves two slots when its builder starts, so a set with a pair requires `--parallel 2` or higher.
+A row is compared with its expectation as soon as its run has finished and its step's
 `progon wait` runs (none is compared while rows start or a pair's builder is watched, so the progress count moves
 on after that); a pair row (below) once its step has ended, and the row of `--also-root` once both its runs have, so its progress line says `0 of 1`
 until then. One `progon wait` for a step's runs (the rows that follow another are later steps) starts once they have
@@ -111,8 +112,8 @@ one, with progon-server installed on the VM by its release process (`RELEASING.m
    `present`, or ended on another image id is a mismatch.
 
 The first run shows no build within 1800 s, or ends before it does: its row is a mismatch with that reason and the
-second root never starts. The mode removes no image: whatever else the VM holds stays as it was. Exit codes are the
-set's (0, 1, 2); the VMs' coverage is not asked for.
+second root never starts. The harness does not remove images. The server may evict unprotected images under disk
+pressure. Exit codes are the set's (0, 1, 2); the VMs' coverage is not asked for.
 
 ## A root held in drain (`--top-root`)
 
@@ -183,9 +184,8 @@ Rows of one project can run in a sequence on one VM, each step on what the steps
 present, a key to build again). A row with `same_vm_as` is a step after the row it names; that row may itself follow
 another, so a sequence has any number of steps (a loop, or a link to another project's row, is refused before
 anything runs). The set runs step by step: the rows that follow none, all waited for; then every row of step 1, each
-alone (`PROGON_VM_HOSTS`) on the VM the row it follows ran on, all waited for (their grants released); then step 2,
-and so on. A row whose predecessor reached no VM (no runner and no image stage there) is a mismatch and does not start,
-and nor does any step after it.
+alone (`PROGON_VM_HOSTS`) on its predecessor's VM, all waited for; then step 2, and so on. A linked row and its
+successors are reported as mismatches when the predecessor reached no VM or its grant cleanup was unconfirmed.
 
 - `[[row.edit]]` (`file` and one of `text`, `remove`, `to`, `executable`, `target`; a row with `same_vm_as` in a
   project with a `[workspace]`): before its step starts, in order, each `file` of the project's tree (`e2e/.work/<name>`,
@@ -199,8 +199,8 @@ and nor does any step after it.
 - `images` (`{ <folder> = "built" | "present" | "waited" | "absent" }`): each named folder's result in
   `meta.image_build.images` of the run's `report.json`, once; `absent`, no result of it (a failed image stage
   reports none).
-- `same_image_ids = true` (a row with `same_vm_as`): the run's image stage has the folders of the run it follows, in
-  that order, each with an image id, the same as there.
+- `same_image_ids = true` (a row with `same_vm_as`): the final image key and the ordered folder image IDs match
+  the predecessor's. A cache hit reported with just the final folder checks only that folder's key and image ID.
 
 `pair = true` runs the row twice at once from the configured root, for one key on one VM, in a project whose
 `[workspace]` has a `nonce` the image of the row's kind sends (the folder is its `image_build` or a folder of its
@@ -432,9 +432,9 @@ folder (`f00000.bin`, ...), each its own content made from a new nonce the same 
 commit: git keeps only whether a file is executable, and the client takes an image folder's modes from the working
 tree (`".progon/images/app/key.txt" = "0600"` is sent with that mode). A path that is not a file of the tree stops
 the set (exit 2).
-`same_vm_as` (a row's `project kind [args]`): the row starts once that row has ended, alone on the VM it ran on
-(`PROGON_VM_HOSTS`), so it finds what the first left there (an image present, a build to wait for); it counts for no
-VM's coverage, and may be followed itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
+`same_vm_as` (a row's `project kind [args]`): the row starts on its predecessor's VM (`PROGON_VM_HOSTS`) once the
+predecessor ends and reports its grant as released or expired. It counts for no VM's coverage and may be followed
+itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
 stage of the runner is its run, and covers no VM. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
 are the latest.
