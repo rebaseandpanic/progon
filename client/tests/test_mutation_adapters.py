@@ -6179,6 +6179,24 @@ class InitialTestRunTest(unittest.TestCase):
         self.assertIn("exit status 1", tests[0]["message"].splitlines()[0])
         self.assertIn("results/gomutants/baseline-rerun.log", tests[0]["message"])
 
+    def test_gomutants_baseline_rerun_reads_go_json_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory)
+            shutil.copyfile(GOMUTANTS_BASELINE / "stream.log", report / "stream.log")
+            (report / "baseline-rerun.status").write_text("exit 1\n")
+            shutil.copyfile(FIXTURES.parent / "go" / "work-report" / "test.jsonl", report / "baseline-rerun.log")
+
+            tests, _, _ = GomutantsAdapter().collect(report, {}, {"targets": []})
+
+        by_name = {test["name"]: test for test in tests}
+        failure = by_name["TestGreetFails"]
+        self.assertEqual(failure["suite"], ["example.com/svc/handler"])
+        self.assertEqual(failure["rawStatus"], "initial-run")
+        self.assertEqual(failure["line"], 18)
+        self.assertTrue(failure["filePath"].endswith("/handler/handler_test.go"))
+        self.assertIn('Greet(bob) = "hello, bob", want "hi, bob"', failure["message"])
+        self.assertNotIn("TestGreetPasses", by_name)
+
     def test_gomutants_baseline_failure_says_what_its_rerun_gave(self):
         passed = "ok  \texample.com/mgo/calc\t0.002s\n"
         build = "# example.com/mgo/calc\ncalc/x.go:3:1: syntax error\nFAIL\texample.com/mgo/calc [build failed]\n"

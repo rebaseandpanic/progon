@@ -57,9 +57,10 @@ from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs,
                    channel_decision, quote,
                    resource_text)
-from .go import GoAdapter
-from .mutation import (UTF8, MutationAdapter, initial_failure, mte_fingerprint, prune_json, read_report_or_none,
-                       read_stream, recorded_version, tool_pipeline, unreadable_reason, version_option)
+from .go import GoAdapter, parse_events, read_events
+from .mutation import (INITIAL_RUN, UTF8, MutationAdapter, initial_failure, mte_fingerprint, prune_json,
+                       read_report_or_none, read_stream, recorded_version, tool_pipeline, unreadable_reason,
+                       version_option)
 
 BINARY = "/work/.progon/go/bin/gomutants"
 REPORT = "mutation.json"
@@ -1059,7 +1060,7 @@ def baseline_failures(text, report_dir, version):
         log = (report_dir / RERUN_LOG).read_text(errors="replace")
     except OSError:
         log = None
-    named = go_failures(log) if status.startswith("exit ") and log is not None else []
+    named = _rerun_failures(log) if status.startswith("exit ") and log is not None else []
     where = "progon ran the same go test again (results/gomutants/%s)" % RERUN_LOG
     if status.startswith("skipped: "):
         message.append("progon did not run it again: %s." % status[len("skipped: "):])
@@ -1076,6 +1077,14 @@ def baseline_failures(text, report_dir, version):
                                                                                                       status))
         message += [l for l in log.splitlines() if l.strip()][-SHOWN_RERUN_LINES:]
     return [initial_failure("baseline test run", "gomutants", "\n".join(message))] + named
+
+
+def _rerun_failures(log):
+    """The forwarded test flags can make the rerun emit Go test JSON events."""
+    events = read_events(log.splitlines())
+    if any(event.get("Action") and ("Package" in event or "ImportPath" in event) for event in events):
+        return [dict(test, rawStatus=INITIAL_RUN) for test in parse_events(events) if test["status"] == model.FAILED]
+    return go_failures(log)
 
 
 def _shown_baseline(error):

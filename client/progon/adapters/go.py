@@ -177,16 +177,7 @@ class GoAdapter(Adapter):
         events = []
         if stream.is_file():
             with open(stream, encoding="utf-8", errors="replace") as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line.startswith("{"):
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(event, dict):
-                        events.append(event)
+                events = read_events(handle)
         stderr_text = stderr.read_text(errors="replace") if stderr.is_file() else ""
         tests = parse_events(events, stderr_text)
         place_from_root(tests, Listing.read(Path(report_dir) / PACKAGES_FILE), _workdir(Path(report_dir) / WORKDIR_FILE),
@@ -402,6 +393,22 @@ class _Test:
             if self.line_type == "error":
                 self.errors.add("".join(self.line_parts).rstrip("\n").split("\n", 1)[0])
             self.line_parts = []
+
+
+def read_events(lines):
+    """Decode JSON lines, skipping ordinary output and incomplete records."""
+    events = []
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
 
 
 def parse_events(events, stderr_text=""):

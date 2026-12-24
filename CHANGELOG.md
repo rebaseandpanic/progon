@@ -12,6 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: image-stage reports and `progon show --infra` retain the registry's reason for a failed image lookup. (progon-246)
 - Fixed: `progon check` rejects Dockerfile `RUN --network` and `--security` flags without `=value`. (progon-249)
 - Fixed: progress and `progon status` name an image folder as it is being uploaded. (progon-250)
+- Fixed: gomutants baseline reruns with Go test JSON output report failed tests with their package and location. (progon-255)
 
 ### 0.33.3 - 2026-12-24
 

@@ -1379,7 +1379,8 @@ Notes per tool:
   MiB): progon takes them from there, and its message says when that output names no test progon can name (its last
   lines) or gomutants left out its middle. If the omission hides a failed test's package summary, progon lists
   the test without attributing it to a package. Earlier versions discard the output: the runner runs the same go test once
-  more, in the run's time, into `results/gomutants/baseline-rerun.log`, and the message says when that run passed (the
+  more, in the run's time, into `results/gomutants/baseline-rerun.log`. It reads both plain output and the Go test
+  events produced with `-json` in the test flags. The message says when that run passed (the
   failure did not repeat), failed without a test progon can name (its last lines), or was skipped and why: with
   `--integration` or `--config` in `args`, or a `.gomutants.yml` with a top-level key `tags`, `test-flags` or
   `integration`, plain or quoted, a comment being none (gomutants' baseline scope then is one progon does not
