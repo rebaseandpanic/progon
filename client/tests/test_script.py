@@ -637,7 +637,9 @@ class BrokerPathTest(ScriptCase):
         if profile_path is not None:
             profile.env = dict(profile.env, PATH=profile_path)
         if env_path is not None:
-            profile.prepare = ["printf 'PATH=%%s\\n' %s >> \"$PROGON_ENV\"" % shlex.quote(env_path)]
+            profile.prepare = [
+                'command -v docker > %s' % shlex.quote(str(self.root / "prepare-docker.txt")),
+                "printf 'PATH=%%s\\n' %s >> \"$PROGON_ENV\"" % shlex.quote(env_path)]
         if fixture:
             profile.fixture = [Fixture({"name": "tg", "image": "stub:1", "cpu": 1, "memory_mib": 64, "env": {},
                                         "command": [], "ready": [], "ready_timeout_seconds": 5, "init": [],
@@ -645,7 +647,8 @@ class BrokerPathTest(ScriptCase):
         text = generate(profile, PathAdapter(0), {}, "demo-unit-20260101-000000-abcd", "fake", paths=self.paths)
         (self.root / "run.sh").write_text(text)
         env = dict(os.environ, PATH="%s:%s" % (self.tools, self.base), HOSTNAME="runner",
-                   DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_MODE="ready")
+                   DOCKER_STUB_NETWORKS="bridge net", DOCKER_STUB_MODE="ready",
+                   DOCKER_STUB_LOG=str(self.root / "broker-calls.log"))
         result = guarded_run(["sh", str(self.root / "run.sh")], capture_output=True, text=True,
                              timeout=HANG_GUARD_SECONDS, env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -668,6 +671,15 @@ class BrokerPathTest(ScriptCase):
         tools, profile_dir = str(self.tools), str(self.profile_dir)
         self.assertEqual(self.run_kind(ImageProfile(), profile_dir + ":" + self.base, fixture=True),
                          (":".join([tools, profile_dir, self.base]), tools + "/docker", "not found"))
+
+    def test_fixture_start_and_preparation_both_use_the_broker_docker(self):
+        (self.profile_dir / "docker").write_text("#!/bin/sh\nexit 77\n")
+        tools, profile_dir, declared = str(self.tools), str(self.profile_dir), str(self.declared)
+        path, docker, _ = self.run_kind(ImageProfile(), profile_dir + ":" + self.base, declared + ":" + self.base,
+                                       fixture=True)
+        self.assertIn("start run", (self.root / "broker-calls.log").read_text().splitlines())
+        self.assertEqual((self.root / "prepare-docker.txt").read_text().strip(), tools + "/docker")
+        self.assertEqual((path, docker), (":".join([tools, declared, self.base]), tools + "/docker"))
 
     def test_a_kind_without_image_build_keeps_the_path_it_is_given(self):
         declared, profile_dir = str(self.declared), str(self.profile_dir)

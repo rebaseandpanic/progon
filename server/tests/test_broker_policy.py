@@ -1149,7 +1149,7 @@ class KeyImageVisibilityTest(PolicyCase):
         members = self.saved("/v1.43/images/get?names=" + self.run_id)
         self.assertEqual(self.save_requests(start), ["/v1.43/images/get?names=" + urllib.parse.quote(self.run_id)])
         manifest = json.loads(members["manifest.json"])
-        self.assertEqual([entry["RepoTags"] for entry in manifest], [[]])
+        self.assertEqual([entry["RepoTags"] for entry in manifest], [None])
         index = json.loads(members["index.json"])
         self.assertTrue(index["manifests"])
         self.assertEqual([entry.get("annotations") for entry in index["manifests"]], [None] * len(index["manifests"]))

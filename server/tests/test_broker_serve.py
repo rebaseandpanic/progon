@@ -1,5 +1,6 @@
 """The broker's socket server: forwarding, hijacked streams, chunked bodies and refusals over real Unix sockets."""
 
+import gzip
 import io
 import json
 import logging
@@ -11,6 +12,7 @@ import tarfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from progon_server import preparation, store
@@ -32,6 +34,7 @@ from tests.broker_fakes import (
     oci_archive,
     own_labels,
     remove_root,
+    tar_bytes,
     write_grant,
 )
 
@@ -287,6 +290,87 @@ class SaveEndTest(ServeCase):
     def last_refusal(self):
         event = store.read_grant(self.root, GID)["events"][-1]
         return event["kind"], event["code"]
+
+    def saved_fixture(self, shape):
+        path = Path(__file__).parent / "fixtures" / "docker-save" / (shape + ".tar.gz")
+        return gzip.decompress(path.read_bytes())
+
+    def wire_answer(self, name, response):
+        class SaveDaemon(FakeDaemon):
+            def _handle(self, conn):
+                with conn:
+                    request = b""
+                    while b"\r\n\r\n" not in request:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        request += chunk
+                    conn.sendall(response)
+
+        daemon = SaveDaemon(self.root / (name + ".sock"))
+        self.addCleanup(daemon.close)
+        with mock.patch.object(self.docker, "open_stream", wraps=DockerClient(daemon.path).open_stream):
+            return self.exchange(self.REQUEST)
+
+    def test_recorded_docker_archives_survive_http_streaming_by_tag_or_id(self):
+        for shape, tags in (("tagged", ["fixture/visible:one"]), ("by-id", None)):
+            with self.subTest(shape=shape):
+                data = self.saved_fixture(shape)
+                response = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                            + b"%X\r\n" % len(data) + data + b"\r\n0\r\n\r\n")
+                status, body = self.wire_answer(shape, response)
+                data, ended = dechunked(body)
+                self.assertEqual((status, ended), ("HTTP/1.1 200 OK", True))
+                with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                    manifest = json.load(archive.extractfile("manifest.json"))
+                    self.assertEqual(manifest[0]["RepoTags"], tags)
+                    self.assertNotIn("repositories", archive.getnames())
+                    layer = archive.extractfile(manifest[0]["Layers"][0]).read()
+                    with tarfile.open(fileobj=io.BytesIO(layer), mode="r:*") as files:
+                        self.assertEqual(files.extractfile("message").read(), b"progon image save test\n")
+
+    def test_a_real_archive_with_an_incomplete_upstream_http_body_gets_no_final_chunk(self):
+        data = self.saved_fixture("tagged")
+        # Docker advertises more bytes inside its chunk than it sends, even though the tar itself is complete.
+        response = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+                    + b"%X\r\n" % (len(data) + 1) + data)
+        status, body = self.wire_answer("incomplete", response)
+        self.assertEqual((status, dechunked(body)[1]), ("HTTP/1.1 200 OK", False))
+        self.assertEqual(self.last_refusal(), ("broker_refusal", "broker_error"))
+
+    def test_legacy_repositories_and_oci_metadata_keep_only_visible_names(self):
+        entries = []
+        hidden = "progon-image:" + "f" * 64
+        visible = "fixture/visible:one"
+        with tarfile.open(fileobj=io.BytesIO(self.saved_fixture("tagged"))) as archive:
+            for member in archive:
+                data = archive.extractfile(member).read() if member.isreg() else b""
+                if member.name == "manifest.json":
+                    manifest = json.loads(data)
+                    manifest[0]["RepoTags"].append(hidden)
+                    data = json.dumps(manifest).encode()
+                if member.name == "index.json":
+                    index = json.loads(data)
+                    index["manifests"].append(dict(index["manifests"][0], annotations={
+                        "io.containerd.image.name": "docker.io/library/" + hidden,
+                        "org.opencontainers.image.ref.name": "f" * 64}))
+                    data = json.dumps(index).encode()
+                entries.append((member.name, "file" if member.isreg() else "dir", data))
+        entries.append(("repositories", "file",
+                        json.dumps({"fixture/visible": {"one": "a" * 64},
+                                    "progon-image": {"f" * 64: "a" * 64}}).encode()))
+        self.answer(lambda _archive: tar_bytes(entries))
+        status, body = self.exchange(self.REQUEST)
+        data, ended = dechunked(body)
+        self.assertEqual((status, ended), ("HTTP/1.1 200 OK", True))
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            manifest = json.load(archive.extractfile("manifest.json"))
+            self.assertEqual(manifest[0]["RepoTags"], [visible])
+            index = json.load(archive.extractfile("index.json"))
+            self.assertEqual([entry.get("annotations", {}).get("io.containerd.image.name")
+                              for entry in index["manifests"] if "annotations" in entry],
+                             ["docker.io/" + visible])
+            self.assertEqual(json.load(archive.extractfile("repositories")), {"fixture/visible": {"one": "a" * 64}})
 
     def test_a_whole_archive_ends_with_its_last_chunk(self):
         self.answer(lambda archive: archive)

@@ -414,12 +414,9 @@ class FakeDocker(DockerClient):
         return connection, response
 
     def saved_archive(self, found):
-        """The tar of `docker save` of [(name, image)] as Docker 25+ writes it: blobs (each image's config and
-        manifest), `oci-layout`, `index.json` (an entry per name, annotated with the containerd name and its tag),
-        `manifest.json` and `repositories`. An image saved by a name is named by it; one saved by its id is named by
-        every tag the image has, the most a daemon could name in an archive."""
+        """A containerd-style docker save: a name is annotated, while a save by ID has null RepoTags."""
         members = [("blobs/", "dir", b""), ("blobs/sha256/", "dir", b"")]
-        entries, manifest, repositories, blobs = [], [], {}, set()
+        entries, manifest, blobs = [], [], set()
         for name, image in found:
             config = self.config_blob(image)
             config_digest = "sha256:" + hashlib.sha256(config).hexdigest()
@@ -432,25 +429,19 @@ class FakeDocker(DockerClient):
                 if data_digest not in blobs:
                     blobs.add(data_digest)
                     members.append(("blobs/sha256/" + data_digest[7:], "file", data))
-            tags = self._tags(image["Id"])
-            tags = [name] if name in tags else tags
             descriptor = {"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": digest,
                           "size": len(blob)}
-            for tag in tags:
-                repository, _, version = tag.rpartition(":") if ":" in tag.rsplit("/", 1)[-1] else (tag, "", "latest")
-                entries.append(dict(descriptor, annotations={
-                    "io.containerd.image.name": dockerfile.normalize_reference(tag),
-                    "org.opencontainers.image.ref.name": version}))
-                repositories.setdefault(repository, {})[version] = image["Id"][7:]
-            if not tags:
-                entries.append(descriptor)
+            tags = [name] if name in self._tags(image["Id"]) else None
+            if tags:
+                normalized = dockerfile.normalize_reference(name)
+                descriptor["annotations"] = {"io.containerd.image.name": normalized,
+                                             "org.opencontainers.image.ref.name": normalized.rsplit(":", 1)[-1]}
+            entries.append(descriptor)
             manifest.append({"Config": "blobs/sha256/" + config_digest[7:], "RepoTags": tags, "Layers": []})
         index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": entries}
         members += [("oci-layout", "file", b'{"imageLayoutVersion":"1.0.0"}'),
                     ("index.json", "file", json.dumps(index).encode()),
                     ("manifest.json", "file", json.dumps(manifest).encode())]
-        if repositories:
-            members.append(("repositories", "file", json.dumps(repositories).encode()))
         return tar_bytes(members)
 
     @staticmethod
