@@ -592,6 +592,41 @@ class DiskLineTest(Builder):
         self.assertFalse(earlier.exists())
         self.assertEqual(answer["outcome"]["images"][0]["evicted"]["count"], 1)
 
+    def test_import_preflight_reclaims_a_separate_image_store_before_load(self):
+        self.daemon.root = str(self.site.root)
+        self.site.docker.info["DockerRootDir"] = str(self.site.root)
+        make_context = self.site.context
+
+        def context(root, site_config):
+            ctx = make_context(root, site_config)
+            ctx.statvfs = lambda path: PLENTY if Path(path) == self.site.root else self.disk()
+            return ctx
+
+        self.site.context = context
+        grant, tree = self.cold_stage()
+        earlier = imagecontext.content_path(self.store(), tree)
+        execute = self.site.docker.exec_handler
+        load = self.daemon.load
+
+        def finish_below_line(*args):
+            result = execute(*args)
+            self.disk = lambda: NONE_LEFT if earlier.exists() else PLENTY
+            self.site.clock.advance(imagedisk.WATCH_SECONDS)
+            return result
+
+        def load_after_the_reclaim(archive, stop):
+            if reason := stop():
+                raise imagestore.Stopped(reason)
+            self.assertFalse(earlier.exists())
+            load(archive, stop)
+
+        self.site.docker.exec_handler = finish_below_line
+        self.daemon.load = load_after_the_reclaim
+        self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual(answer["outcome"]["images"][0]["evicted"]["count"], 1)
+
     def test_after_import_eviction_makes_room_to_publish_the_image(self):
         outcome = self.below_line_after_load(reclaims=True)
         self.assertEqual(outcome["images"][0]["evicted"]["count"], 1)

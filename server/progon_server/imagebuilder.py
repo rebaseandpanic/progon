@@ -505,7 +505,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
     reference = imagestore.image_reference(job.key)
     loaded = tagged = False
     try:
-        job.before_import()  # the line on the daemon's filesystem, evicting when short, before the image is loaded
+        job.before_import()  # reclaim on any filesystem the import's watch checks, before loading
         job.check_active()
         _check_attempt(job, attempt)
         job.log(b"importing the image\n")

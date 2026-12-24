@@ -950,7 +950,7 @@ class _Executor:
         """The stage's stop with the watch on the filesystems a build writes, for a build whose room was required."""
         return self.room.watch(self.stop, self.places())
 
-    def before_build(self):
+    def preflight(self):
         for fs, path in self.places():
             self.room.require(fs, path)
 
@@ -1072,9 +1072,10 @@ class BuildJob:
     the bound store, the grant's snapshot, the folder, its key and tree, what its build reaches (`reach`,
     imagegraph.Reach), the resolved references (`refs` {name: manifest digest}, `resolved` {name:
     imageresolve.Resolved}) and neighbours ({folder: key}), the builder's id; and
-    `log(bytes)`, `progress(step, steps)` (steps None until known), `stop()` (a reason, or None: the stage's stop with
-    the watch of the filesystems the build writes, whose room the stage required before), `disk_full()` (the failure
-    of a step the watch stopped), `before_import()` and `after_import()` (the room checks around the import)."""
+    `log(bytes)`, `progress(step, steps)` (steps None until known), `check_active()` (a stage stop without a disk
+    check), `before_build()` (preflight inside the attempt), `stop()` (the build's stop with its disk watch),
+    `watch()` (a fresh stop callback for import), `disk_full()` (the failure of a step the watch stopped),
+    `before_import()` and `after_import()` (room checks on the two filesystems around import)."""
 
     def __init__(self, executor, item, builder):
         self.store, self.grant = executor.store, store.read_grant(executor.ctx.root, executor.gid)
@@ -1087,13 +1088,12 @@ class BuildJob:
         self.log = executor.logs[item.folder].write
         self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
         self.check_active = executor.stop_now
-        self.before_build = executor.before_build
+        self.before_build = executor.preflight
         self.watch = executor.watched
         self.stop = self.watch()  # the build's disk watch
         # the failure of a step the watch stopped: image_disk_full with the filesystem and its numbers
         self.disk_full = lambda: executor.room.disk_full(item.folder)
-        # before the import: the line on the daemon's filesystem, evicting when short; else image_insufficient_disk
-        self.before_import = lambda: executor.room.require("docker", executor.daemon().root_dir())
+        self.before_import = executor.preflight
         # after it: the line on both filesystems, evicting when short; else image_disk_full
         self.after_import = lambda: executor.room.after(executor.places())
 
