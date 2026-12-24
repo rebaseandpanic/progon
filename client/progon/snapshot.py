@@ -41,11 +41,19 @@ def _inside_work_tree(repo):
     return result.returncode == 0 and result.stdout.strip() == b"true"
 
 
-def repository_state(repo):
-    """HEAD of the repository and whether the source directory (only it) has changes."""
+def repository_state(source):
+    """HEAD and whether Git reports changes to paths that the source would include."""
+    repo = source["repo"]
     head = _git(repo, "rev-parse", "HEAD").decode().strip() if _has_commits(repo) else None
-    status = _git(repo, "status", "--porcelain", "--untracked-files=normal", "--", ".")
-    return {"head": head, "dirty": bool(status.strip())}
+    status = _git(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=all",
+                  "--no-renames", "--", ".")
+    if not status:
+        return {"head": head, "dirty": False}
+    # Porcelain names are relative to the repository root, even for a source in a subdirectory.
+    prefix = _git(repo, "rev-parse", "--show-prefix").removesuffix(b"\n")
+    names = (entry[3:].removeprefix(prefix).decode("utf-8", errors="surrogateescape")
+             for entry in status.split(b"\0") if entry)
+    return {"head": head, "dirty": any(not source_excluded(name, source) for name in names)}
 
 
 # The longest repository name `acquire` takes (protocol §3 `--repository`).
@@ -502,7 +510,7 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
             repo = Path(source["repo"])
             if not _inside_work_tree(repo):
                 raise ProgonError("snapshot", "%s is not inside a git working tree" % repo)
-            state = repository_state(repo)
+            state = repository_state(source)
             dest = PurePosixPath(source["dest"]).parts
             count = 0
             with links.Tree(repo) as tree:
@@ -540,7 +548,7 @@ def build_snapshot(sources, target, max_mib, secret=None, origins=None):
             # The state is taken before the copy and again after it: a HEAD moved meanwhile (a checkout or a commit
             # while the files were read) leaves a tree that may be of neither commit, so the snapshot is refused; a
             # tree that had changes at either time is marked as having them.
-            after = repository_state(repo)
+            after = repository_state(source)
             if after["head"] != state["head"]:
                 raise ProgonError("snapshot", "%s: HEAD moved from %s to %s while the snapshot was taken; run again"
                                   % (repo, state["head"] or "no commit", after["head"] or "no commit"))

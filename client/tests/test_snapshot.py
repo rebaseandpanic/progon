@@ -176,6 +176,19 @@ class SnapshotTest(unittest.TestCase):
         meta = build_snapshot([{"repo": repo / "svc", "dest": ".", "exclude": []}], self.directory / "snap2", 10)
         self.assertFalse(meta["repositories"][0]["dirty"])
 
+    def test_only_changes_to_included_paths_mark_a_source_dirty(self):
+        repo = self.make_repo("mono", {"svc/a\nb.py": "included", "svc/reports/old": "excluded", "other": "outside"})
+        source = repo / "svc"
+        (source / "reports" / "old").write_text("changed")
+        (source / "reports" / "new").write_text("untracked")
+        (repo / "other").write_text("changed outside the source")
+        sources = [{"repo": source, "dest": ".", "exclude": ["reports"]}]
+        clean = build_snapshot(sources, self.directory / "clean", 10)
+        self.assertFalse(clean["repositories"][0]["dirty"])
+        (source / "a\nb.py").unlink()
+        dirty = build_snapshot(sources, self.directory / "dirty", 10)
+        self.assertTrue(dirty["repositories"][0]["dirty"])
+
     def test_directory_outside_git_is_refused(self):
         plain = self.directory / "plain"
         plain.mkdir()
@@ -401,12 +414,16 @@ class SnapshotTest(unittest.TestCase):
         outer = self.make_repo("outer", {"main.txt": "outer"})
         git(outer, "-c", "protocol.file.allow=always", "submodule", "-q", "add", str(inner), "sub")
         git(outer, "commit", "-qm", "submodule")
+        (outer / "sub" / "lib.txt").write_text("edited in submodule")
         alone = [{"repo": outer, "dest": ".", "exclude": []}]
-        build_snapshot(alone, self.directory / "snap", 10)
+        meta = build_snapshot(alone, self.directory / "snap", 10)
+        self.assertFalse(meta["repositories"][0]["dirty"])
         self.assertFalse(os.path.lexists(self.directory / "snap" / "sub" / "lib.txt"))  # a gitlink is no file
         shutil.rmtree(self.directory / "snap")
-        build_snapshot(alone + [{"repo": outer / "sub", "dest": "sub", "exclude": []}], self.directory / "snap", 10)
-        self.assertEqual((self.directory / "snap" / "sub" / "lib.txt").read_text(), "inner")
+        meta = build_snapshot(alone + [{"repo": outer / "sub", "dest": "sub", "exclude": []}],
+                              self.directory / "snap", 10)
+        self.assertEqual([repo["dirty"] for repo in meta["repositories"]], [False, True])
+        self.assertEqual((self.directory / "snap" / "sub" / "lib.txt").read_text(), "edited in submodule")
 
     def test_files_below_a_link_in_a_tracked_directory_s_place_are_not_read(self):
         # src/ is tracked; in the working tree it is now a link out of the tree, which git keeps out (ignored):
