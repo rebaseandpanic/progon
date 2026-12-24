@@ -2100,8 +2100,8 @@ class WriteRoomTest(SourceOpsCase):
         reserved, before it is received. The answer of the put and what it reserved for the contents."""
         if held:
             self.warm([("held%d.txt" % n, "file", data) for n, data in enumerate(held)])
-        else:
-            self.make_store(self.site)
+        # With no held contents, source-ask creates a fresh store. Priming it by writing and evicting an
+        # object would leave a random prefix directory that could coincide with the one the test creates.
         answer = self.asked([("f%d.txt" % n, "file", data) for n, data in enumerate(files)])
         claims, count = [], []
         real_reserve, real_receive = sourceroom.reserve_write, sourcestore.receive
