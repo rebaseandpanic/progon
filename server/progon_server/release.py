@@ -8,8 +8,8 @@ records and the grant's lines of the disk ledger. Key images are never the grant
 cannot finish leaves `cleanup_pending` set; `release` and `gc` retry it.
 
 Release and expiry close the grant to image preparation (`closing`) before the
-broker cleanup and do not take the VM-wide preparation flock (protocol §5): an image
-preparation of another grant never delays them. A pending image preparation of the
+broker cleanup. Image removal tries the preparation and shared builder fences without
+waiting (protocol §6); if busy, GC handles the images later. A pending image preparation of the
 grant refuses release with `preparation_pending` and leaves an expiring grant
 `expired`; both keep `cleanup_pending`, so gc finishes the cleanup. One cleanup of a
 grant runs at a time (`store.cleanup_lock`).
@@ -347,6 +347,54 @@ def _remove_images(ctx, grant, label):
     # this grant reused it
     cached = buildcache.read(ctx.root) if own or not known else {}
     own = [image_id for image_id in own if image_id not in cached]
+    with contextlib.ExitStack() as locks:
+        if not (tags or own or not known):
+            grant.pop("images_left", None)
+            return
+        try:
+            locks.enter_context(preparation.preparation_lock(ctx.root, None, 0))
+        except (preparation.PreparationError, OSError):
+            can_remove = False
+        else:
+            can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root))
+        if not can_remove:
+            if not known:
+                own = _legacy_steps(ctx, grant, label, own, cached)
+            _defer_images(ctx, grant, tags, own)
+            return
+        _remove_image_refs(ctx, grant, label, tags, own, known, cached)
+
+
+def _legacy_steps(ctx, grant, label, own, cached):
+    try:
+        listed = ctx.docker.list_dangling_images([label])
+        if listed:
+            protected = _peer_images(ctx) | cached.keys()
+            return _merged(own, [image_id for image_id in listed if image_id not in protected])
+    except (OSError, ProgonError) as exc:
+        grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+    return own
+
+
+def _defer_images(ctx, grant, tags, own):
+    """Keep enough of the grant's ownership for GC to untag and adopt its images once builders stop."""
+    parents, kept = {}, set()
+    for image_id in own:
+        state, info = _grant_image(ctx, grant, image_id)
+        if state == "gone":
+            continue
+        parents[image_id] = info.get("Parent") or None
+        if state == "kept" and not _named_by_the_grant_alone(grant, info):
+            kept.add(image_id)
+    held = _with_ancestors(kept, parents)
+    images = {image_id: parent for image_id, parent in parents.items() if image_id not in held}
+    if tags or images:
+        grant["images_left"] = {"tags": tags, "images": images}
+    else:
+        grant.pop("images_left", None)
+
+
+def _remove_image_refs(ctx, grant, label, tags, own, known, cached):
     tags_left, waiting_for = [], set()
     order, _ = _untag_plan(ctx, grant, tags, own)
     for tag, image_id, under in order:
@@ -356,13 +404,7 @@ def _remove_images(ctx, grant, label):
     for tag in tags_left:
         grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
-        try:
-            listed = ctx.docker.list_dangling_images([label])
-            if listed:
-                protected = _peer_images(ctx) | cached.keys()
-                own = _merged(own, [image_id for image_id in listed if image_id not in protected])
-        except (OSError, ProgonError) as exc:
-            grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+        own = _legacy_steps(ctx, grant, label, own, cached)
     done, kept, refused, parents = set(), set(), {}, {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:

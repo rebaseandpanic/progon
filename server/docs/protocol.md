@@ -1413,8 +1413,8 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 - `preparation_pending` (exit 10) names the blocking job in `details`: `job_id`,
   `kind`, `image`, `grant_id`, `state`, `started_at`, and, when admission refuses,
   `same_grant` (whether it is the caller's own grant's job).
-- Release and expiry do not take that flock: a pull or build of another grant may
-  hold it for up to its deadline, and must not delay or fail them. Before the broker
+- Release and expiry never wait for that flock. If it is held by another preparation,
+  their physical image removal is deferred to GC (§6). Before the broker
   cleanup they close the grant to preparation (`closing` in the grant record; the
   broker and preparation treat the grant as closed), wait for the image stage if present (including its builder
   bootstrap pull), then run the recovery above only if
@@ -1836,7 +1836,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   grant that stays (named meanwhile, another owner's) was built on stays with it. A pass goes on with the step a
   removal (or an image gone meanwhile) freed and is repeated while it removes something, so an image Docker refused is tried again then. The steps
   under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
-  removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
+  removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. Before
+  removing references or image IDs, release and expiry try the root's preparation flock and the shared image
+  store's classic build fence without waiting. If either is busy, the grant still ends and its image references
+  and steps are recorded for GC. A tag or
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
   the cleanup: the grant's record keeps it (`images_left{tags[], images{id: parent}}`), and the `gc` passes after it
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of

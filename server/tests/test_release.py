@@ -303,6 +303,21 @@ class ReleaseTest(unittest.TestCase):
         ids = {info["Id"] for info in self.site.docker.images.values()}
         self.assertEqual(ids & {final, grant_step, run_step}, {run_step})
         self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_release_leaves_build_images_for_gc_while_another_root_builds(self):
+        final, grant_step, run_step = self.grant_build()
+        self.built("a" * 24, final, grant_step)
+        starting_images = {image["Id"] for image in self.site.docker.images.values()}
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            code, document, _ = self.site.call("release", *self.cred)
+            self.assertEqual((code, document["state"]), (0, "released"))
+            self.site.call("gc")
+            self.assertEqual({image["Id"] for image in self.site.docker.images.values()},
+                             starting_images)
+        self.site.call("gc")
+        self.assertEqual({image["Id"] for image in self.site.docker.images.values()},
+                         starting_images - {final, grant_step})
+        self.assertIn(run_step, self.site.docker.images)
         self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
 
     def refused_tags(self):

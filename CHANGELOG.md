@@ -485,6 +485,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: releasing a grant defers Docker image removal while another classic build may be using the same daemon, preventing missing-image failures during concurrent builds. (progon-482)
+
 ### 0.21.0 - 2026-12-24
 
 - Fixed: image disk estimates exclude keys under build, mismatched key records and OCI blobs held by live writers. (progon-220)
