@@ -2,7 +2,7 @@
 
     python3 client/scripts/e2e_check.py [name...]        the whole set over the pool, or the named projects
     python3 client/scripts/e2e_check.py --each-vm        the whole set on each configured VM alone
-    --parallel N                                         at most N rows going at once (PARALLEL by default)
+    --parallel N                                         at most N runs at once (PARALLEL by default)
     python3 client/scripts/e2e_check.py --also-root ROOT2 'project kind [args]'
                                                          one row whose key is new, run again from a second root of
                                                          the same VM while the first builds its image
@@ -105,7 +105,7 @@ NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
 PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
-# Rows going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
+# Runs going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
 # few seconds over ssh, and a set that starts all its rows together exceeds sshd's MaxStartups (connections reset).
 PARALLEL = 12
 START_GAP_SECONDS = 1
@@ -2544,12 +2544,14 @@ def say(line):
 def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=None, tag="",
             resolve=resolve_digest, parallel=PARALLEL, sleep=time.sleep, ended=_ended, clock=time.monotonic,
             room=None):
-    """Start every row, at most `parallel` going at once, one `progon wait` for all (and one more for a pair that
+    """Start every row, at most `parallel` runs at once, one `progon wait` for all (and one more for a pair that
     runs again), compare; the exit code of the set. The whole set must also have run on every configured VM; a
     selection need not. What it prints: a line as it starts, a progress line now and then (_Progress), a line for
     a pair that runs again, the rows that do not match and the count; the whole table, the runs and the summaries go
     to the files of e2e/.work/ (_Files, `tag` in their names). `room(prepared, hosts, left)`: the VM with room for
     both runs of a pair (pair_room), None for no such VM now."""
+    if parallel < 2 and any(row.get("pair") for _, row, *_ in rows):
+        raise SetError("a pair row needs --parallel 2 or more")
     work = Path(work or E2E / ".work")
     prepared = _prepare(rows, work, resolve)
     first = [p for p in prepared if "same_vm_as" not in p[1]]
@@ -2731,8 +2733,9 @@ class _Waiters:
     (folder, host, waiter's run id), or (None, why, None) when it was never seen building (the run ended first,
     BUILDING_DEADLINE_SECONDS passed, or its VM is not one it was started on)."""
 
-    def __init__(self, runs_dir, run, ended, clock, deadline=BUILDING_DEADLINE_SECONDS, files=None):
+    def __init__(self, runs_dir, run, ended, clock, before_start, deadline=BUILDING_DEADLINE_SECONDS, files=None):
         self.runs_dir, self.run, self.ended, self.clock, self.deadline = runs_dir, run, ended, clock, deadline
+        self.before_start = before_start
         self.files = files
         self.pending, self.outcome = {}, {}
 
@@ -2742,14 +2745,17 @@ class _Waiters:
     def ids(self):
         return [waiter for _, _, waiter in self.outcome.values() if waiter is not None]
 
-    def going(self):
-        return sum(1 for waiter in self.ids() if not self.ended(self.runs_dir, waiter))
+    def slots(self):
+        return len(self.pending) + sum(1 for waiter in self.ids() if not self.ended(self.runs_dir, waiter))
 
     def poll(self):
         """Start the waiter of each builder now seen building; settle those that never will be."""
         for builder_id in list(self.pending):
             prepared, env, hosts, end = self.pending[builder_id]
             seen = _build_observation(self.runs_dir, builder_id, hosts, self.ended, self.clock, end, self.deadline)
+            if seen is not None and seen[0] is not None:
+                self.before_start()
+                seen = _build_observation(self.runs_dir, builder_id, hosts, self.ended, self.clock, end, self.deadline)
             if seen is None:
                 continue
             del self.pending[builder_id]
@@ -2783,11 +2789,17 @@ class _Step:
         self.progress, self.room = progress, room
         self.nonces = nonces  # {project: its workspace.nonce}
         self.waited_before = False  # a `progon wait` ran: the next one appends to wait.log
+        self.started_before = False
+
+    def before_start(self):
+        if self.started_before:
+            self.sleep(START_GAP_SECONDS)
+        self.started_before = True
 
     def started(self, entries, by_key, alone):
         """The results of `entries` (prepared row, environment, VMs) started together and waited for."""
         config = self.config
-        waiters = _Waiters(config.runs_dir, self.runner, self.ended, self.clock, files=self.files)
+        waiters = _Waiters(config.runs_dir, self.runner, self.ended, self.clock, self.before_start, files=self.files)
         step_key = dict(by_key)  # the runs this step follows
         started_rows = _start_rows(
             entries, config, self.runner, self.parallel, self.sleep, self.ended, waiters, self.files, self.progress,
@@ -3033,37 +3045,37 @@ def _prepare(rows, work, resolve):
     return prepared
 
 
-def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, files=None, progress=None, compare=None,
+def _start_rows(entries, config, run, parallel, sleep, ended, waiters, files=None, progress=None, compare=None,
                 room=None, clock=time.monotonic):
-    """Start each (prepared row, environment, the VMs it may run on), at most `parallel` going at once; the started
+    """Start each (prepared row, environment, the VMs it may run on), at most `parallel` runs at once; the started
     rows, each with the VMs it was started on and the one VM it was pinned to (or None). A pair row's builder starts
     once `room(prepared, hosts, left)` names a VM with room for both runs of the pair, pinned to it
     (PROGON_VM_HOSTS), or as any row after QUOTA_WAIT seconds without one; its waiter starts once the builder is
-    seen building (`waiters`, read between starts, while a pair waits for room and after them). Each run started
+    seen building (`waiters`, read between starts, while a pair waits for room and after them). Pending waiters
+    reserve a slot from the moment their builders start. Each run started
     goes to runs.txt (`files`), and but for a pair row to `progress`, which compares it by `compare(started row, its
     VMs)` once it has finished, beside the step's `progon wait`; while rows start it only prints its line. On a
     SetError the runs already started are cancelled (they would hold their grants until their timeouts)."""
     started_rows = []
     try:
         for index, ((project, row, adapter, source, (target, images)), env, hosts) in enumerate(entries):
-            while sum(1 for r in started_rows if not ended(config.runs_dir, r[2])) + (
-                    waiters.going() if waiters else 0) >= parallel:
-                if waiters:
-                    waiters.poll()
+            needed = 2 if row.get("pair") else 1
+            while (sum(1 for r in started_rows if not ended(config.runs_dir, r[2]))
+                   + waiters.slots() + needed > parallel):
+                waiters.poll()
                 if progress:
                     progress.poll(compare=False)
                 sleep(ENDED_POLL_SECONDS)
             if index:
-                if waiters:
-                    waiters.poll()
+                waiters.poll()
                 if progress:  # starts may take long: the line comes now and then here too
                     progress.poll(compare=False)
-                sleep(START_GAP_SECONDS)
             pinned = None
             if row.get("pair") and room is not None:
                 pinned = await_room(room, entries[index][0], hosts, waiters, sleep, clock, progress=progress)
                 if pinned is not None:
                     env, hosts = dict(env, PROGON_VM_HOSTS=pinned), [pinned]
+            waiters.before_start()
             run_id = start(project, row, target, env, run)
             started_rows.append((project, row, run_id, adapter, source, images, hosts, pinned))
             if files:
@@ -3072,13 +3084,12 @@ def _start_rows(entries, config, run, parallel, sleep, ended, waiters=None, file
                 progress.watch(run_id, lambda started=started_rows[-1], hosts=hosts: compare(started, hosts))
             if row.get("pair"):
                 waiters.add(run_id, entries[index][0], env, hosts)
-        if waiters:
-            waiters.finish(sleep, progress)
-        ids = [r[2] for r in started_rows] + (waiters.ids() if waiters else [])
+        waiters.finish(sleep, progress)
+        ids = [r[2] for r in started_rows] + waiters.ids()
         if len(set(ids)) != len(ids):
             raise SetError("progon gave one run id to two rows: %s" % " ".join(ids))
     except SetError:
-        for run_id in dict.fromkeys([r[2] for r in started_rows] + (waiters.ids() if waiters else [])):
+        for run_id in dict.fromkeys([r[2] for r in started_rows] + waiters.ids()):
             run([sys.executable, str(PROGON), "cancel", run_id], env=dict(entries[0][1]) if entries else None,
                 cwd=str(REPO), capture_output=True, text=True)
         raise

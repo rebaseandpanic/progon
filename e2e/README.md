@@ -16,7 +16,7 @@ e2e/run.sh go shell                # some projects (the names of e2e/expect/*.to
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
 PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # another root of the
                                    # same VMs, e.g. a staging server, once over the pool
-e2e/run.sh --parallel 6 go shell   # at most 6 rows going at once (12 by default)
+e2e/run.sh --parallel 6 go shell   # at most 6 runs at once (12 by default)
 e2e/run.sh --also-root /srv/progon-staging 'image-build-roots roots'   # one row from two roots of one VM (below)
 e2e/run.sh --top-root /srv/progon-staging 'shell exit'   # one run waiting on a drained root, seen by progon top
 ```
@@ -24,10 +24,11 @@ e2e/run.sh --top-root /srv/progon-staging 'shell exit'   # one run waiting on a 
 It runs the checkout's client (`client/bin/progon`) with the usual configuration (`client/docs/configuration.md`):
 the VMs, the root (`vm.root`, or `PROGON_VM_ROOT`), the owner; the configuration is read from the repository root,
 as the runs read it, and handed to every progon of the set as absolute settings. Each row starts in the background
-with its own profile file and `--keep`, at most `--parallel` of them (12 by default) going at once and a second
-apart: every run that waits for a grant asks each VM's status over ssh every few seconds, and a set that starts all its
-rows together goes past sshd's limit of connections being set up (`MaxStartups`), which resets them; a row starts when
-an earlier one has ended. A row is compared with its expectation as soon as its run has finished and its step's
+with its own profile file and `--keep`. The set allows at most `--parallel` runs (12 by default) at once, with at
+least a second between starts. Every run that waits for a grant asks each VM's status over ssh every few seconds,
+and starting the runs together can exceed sshd's limit of connections being set up (`MaxStartups`). A pair
+reserves two slots when its builder starts, so a set with a pair requires `--parallel 2` or higher.
+A row is compared with its expectation as soon as its run has finished and its step's
 `progon wait` runs (none is compared while rows start or a pair's builder is watched, so the progress count moves
 on after that); a pair row (below) once its step has ended, and the row of `--also-root` once both its runs have, so its progress line says `0 of 1`
 until then. One `progon wait` for a step's runs (the rows that follow another are later steps) starts once they have

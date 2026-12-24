@@ -2,7 +2,7 @@
 # The acceptance set (e2e/README.md): every project of e2e/, or the named ones, through progon on the VMs, compared
 # with its expectations. Usage: e2e/run.sh [--each-vm] [--parallel N] [name...]   (names: the files of e2e/expect/
 # without .toml; --each-vm: the whole set on each configured VM alone, one after the other; --parallel N: at most N
-# rows going at once, 12 by default)
+# runs at once, 12 by default, at least 2 for a pair)
 #        e2e/run.sh --also-root ROOT2 'project kind [args]'   (one row whose image key is new, run again from the
 # second root ROOT2 of the same VM once the first run is building its image: one build, one wait, one image id)
 #        e2e/run.sh --top-root ROOT 'project kind [args]'   (one row waiting for quota on ROOT, a dedicated root of

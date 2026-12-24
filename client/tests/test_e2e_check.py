@@ -2813,6 +2813,37 @@ class StepsTest(unittest.TestCase):
 
     # -- a pair --------------------------------------------------------------------------------------------------------
 
+    def test_a_pair_requires_two_parallel_slots(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("app", "waited", APP)), 1)
+        self.live("r1", "building image app (9s)")
+        with self.assertRaises(check.SetError):
+            self.run_set([row(failed=1, pair=True)],
+                         self.fake(self.started("r1", "r2"), builders=("r1",)), parallel=1)
+        self.assertEqual(self.calls, [])
+
+    def test_a_pair_reserves_its_waiter_slot_and_spaces_its_starts(self):
+        self.finished("r0", report(MIXED, vm="vm1", run_id="r0"), 1)
+        self.finished("r1", self.image_report("r1", "vm2", ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("app", "waited", APP)), 1)
+        self.live("r1", "building image app (9s)")
+        now, starts = [0], []
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        def ended(runs_dir, run_id):
+            if run_id == "r0":
+                return now[0] >= 5
+            return check._ended(runs_dir, run_id)
+
+        run = self.fake(self.started("r0", "r1", "r2"), at_start=lambda: starts.append(now[0]), builders=("r1",))
+        code, lines = self.run_set([row(failed=1), row(failed=1, pair=True)], run,
+                                   parallel=2, clock=lambda: now[0], sleep=sleep, ended=ended)
+        self.assertEqual(code, 0, lines)
+        self.assertGreaterEqual(starts[1], 5)
+        self.assertGreaterEqual(starts[2] - starts[1], 1)
+
     def test_a_pair_s_waiter_starts_on_the_builders_vm_once_it_is_seen_building_and_shares_its_build(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
         self.finished("r2", self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP)), 1)
