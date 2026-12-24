@@ -428,8 +428,8 @@ def _untag_order(ctx, grant, tags, own):
     """[(tag, image id, the ids under it)] of the namespace's `tags` to take away, children first: an image goes with
     its last tag, and a daemon of the containerd image store takes one that others are built on as well. Left out are
     the tags of the images under one of the grant's (`tags`, `own`) that something outside the namespace names: that
-    one stays, and what it was built on with it. The images between two of the grant's builds carry the label of the
-    lower one, so each walk down ends at the first image without it."""
+    one stays, and what it was built on with it. A loaded base and the steps above it can have no grant label, so
+    ordering walks the parent links independently of which images are eligible for removal by id."""
     inspected = {}
 
     def look(image_id):
@@ -438,14 +438,13 @@ def _untag_order(ctx, grant, tags, own):
         return inspected[image_id]
 
     def under(image_id):
-        found, info = [], look(image_id)
+        found, info = set(), look(image_id)
         for _ in range(buildcache.MAX_DEPTH):
             parent = (info or {}).get("Parent") or None
-            info = look(parent) if parent else None
-            if info is None or parent in found \
-                    or ((info.get("Config") or {}).get("Labels") or {}).get(grants.LABEL_GRANT) != grant["grant_id"]:
+            if not isinstance(parent, str) or parent == image_id or parent in found:
                 break
-            found.append(parent)
+            found.add(parent)
+            info = look(parent)
         return found
     targets = []
     for tag in tags:

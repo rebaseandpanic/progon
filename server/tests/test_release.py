@@ -177,6 +177,30 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.untagged, [tags[1]])
         self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
 
+    def test_a_loaded_base_is_untagged_after_its_build_and_stays_with_a_named_build(self):
+        for named_build in (False, True):
+            with self.subTest(named_build=named_build):
+                sid = Site(self)
+                grant = sid.grant()
+                gid = grant["grant_id"]
+                parent, step, child = ("sha256:" + digit * 64 for digit in "123")
+                base_tag = "pg-%s/base:1" % gid[:12]
+                build_tag = "pg-%s/build:1" % gid[:12]
+                sid.docker.images[base_tag] = {"Id": parent, "Config": {}}
+                sid.docker.images[step] = {"Id": step, "Parent": parent, "Config": {}}
+                sid.docker.images[build_tag] = {"Id": child, "Parent": step,
+                                                "Config": {"Labels": {"progon.grant": gid}}}
+                if named_build:
+                    sid.docker.images["team/app:1"] = sid.docker.images[build_tag]
+                write_job(sid.root, "a" * 24, gid, state="succeeded", kind="load", images=[{"id": parent}])
+                write_job(sid.root, "b" * 24, gid, state="succeeded", kind="build", image_id=child, grant_steps=[])
+                untagged = []
+                untag = sid.docker.untag_image
+                sid.docker.untag_image = lambda tag: untagged.append(tag) or untag(tag)
+                self.assertEqual(sid.call("release", *sid.cred(grant))[0], 0)
+                self.assertEqual(untagged, [build_tag] if named_build else [build_tag, base_tag])
+                self.assertEqual(base_tag in sid.docker.images, named_build)
+
     def test_a_tagged_build_waits_with_the_refused_one_made_from_it_until_gc_takes_both(self):
         tags, _ = self.stacked_builds()
         accepting, refused = self.site.docker.untag_image, [tags[1]]
