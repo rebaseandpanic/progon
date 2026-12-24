@@ -488,8 +488,7 @@ class _Parser:
             raise self.refusal("copy_arguments", logical.line, "%s needs a source and a destination" % keyword)
 
     def run(self, logical):
-        """RUN: the references of its mounts; `--network host` and `--security insecure` are refused however they are
-        written (`=` or a separate value, quoted or not, any case)."""
+        """RUN: the references of its mounts and the network/security flags, whose values require `=`."""
         tokens = _tokens(logical.text)[1:]
         position = 0
         while position < len(tokens) and tokens[position][0].startswith("--"):
@@ -500,12 +499,13 @@ class _Parser:
             if name in ("network", "security"):
                 if not has_value and position < len(tokens):
                     value = tokens[position][0]
-                    position += 1
                 value = _unquote(value).lower()
             if name == "network" and value == "host":
                 raise self.refusal("network_host", logical.line, "RUN --network=host is not allowed")
             if name == "security" and value == "insecure":
                 raise self.refusal("security_insecure", logical.line, "RUN --security=insecure is not allowed")
+            if name in ("network", "security") and not has_value:
+                raise self.refusal("run_flag_value", logical.line, "RUN --%s requires --%s=<value>" % (name, name))
             if name == "mount":
                 column = offset + len("--mount=")  # where each field of the value starts in the instruction
                 if _unquote(value) != value:

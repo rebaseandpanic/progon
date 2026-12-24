@@ -316,7 +316,8 @@ sent and counted once. `progon check` and the start of every run refuse before a
 code `image_build_invalid`, the rule, the place and a hint: a missing folder or `Dockerfile`, a folder outside git, a
 `progon.local` reference to a missing folder, with a tag or through a variable, a cycle or a chain too deep, a
 Dockerfile its parser refuses (syntax, an `ARG` without a default in a reference, a `COPY --from` index past the
-stages, a reference that is no image reference, `RUN --network=host`, `--security=insecure`, a literal `--platform`
+stages, a reference that is no image reference, `RUN --network=host`, `--security=insecure`, `--network` or
+`--security` without `=value`, a literal `--platform`
 other than `linux/amd64`), and the content rules above; what only a base image shows (its ONBUILD triggers, a
 frontend that refuses the Dockerfile) comes from the VM with the same code before any step runs. The folders are
 read once, by that check: a run in front, one with `--background` and every part of a group take that one copy (kept

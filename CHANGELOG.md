@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Documented that the runner image needs trusted CA certificates for registry access with BuildKit. (progon-245)
 - Fixed: image-stage reports and `progon show --infra` retain the registry's reason for a failed image lookup. (progon-246)
+- Fixed: `progon check` rejects Dockerfile `RUN --network` and `--security` flags without `=value`. (progon-249)
 
 ### 0.33.3 - 2026-12-24
 
@@ -489,6 +490,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: the image stage rejects Dockerfile `RUN --network` and `--security` flags without `=value`. (progon-249)
 
 ### 0.21.0 - 2026-12-24
 
