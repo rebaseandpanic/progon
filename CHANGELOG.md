@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: a failed Cosmic Ray baseline leaves previously saved incremental state in place without an export warning. (progon-483)
+
 ### 0.33.4 - 2026-12-24
 
 - Documented that the runner image needs trusted CA certificates for registry access with BuildKit. (progon-245)

@@ -2272,7 +2272,9 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     report["meta"]["state"] = {"restored": kept["restored"], "dropped": kept.get("dropped", 0), "saved": []}
     results = Path(run_dir) / "results"
     finished = _read_stages(results).get("test", {}).get("status") == "done"
-    produced = report.get("mutation") is not None or bool(report["results"]["tests"])
+    # A failed unmutated baseline stops the mutation run before it has state to export.
+    produced = report.get("mutation") is not None or any(
+        test.get("rawStatus") != INITIAL_RUN for test in report["results"]["tests"])
     # A collection that failed (the results could not be fetched or unpacked whole) may have left any file half
     # written: nothing of it is kept.
     collected = results_whole and not any(s["name"] == "collection" and s["status"] == "fail"

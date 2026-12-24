@@ -17,6 +17,7 @@ from unittest import mock
 
 from progon import model, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
+from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.config import Config
@@ -755,6 +756,27 @@ class KeepStateTest(unittest.TestCase):
         report = self.report("fail", with_report=True)
         _keep_state(report, self.run_dir, self.plan, Adapter(), True)
         self.assertEqual((self.kept / "gomutants-cache.json").read_bytes(), CACHE)
+
+    def test_a_failed_cosmic_ray_baseline_leaves_the_previous_state_without_a_warning(self):
+        adapter = CosmicRayAdapter()
+        bundle = STATE_TREE + "/"
+        earlier = self.run_dir / "earlier"
+        shutil.copytree(FIXTURES / "cosmic-ray", earlier / STATE_TREE)
+        self.assertEqual(state.save(earlier, [bundle], self.kept), [bundle])
+        self.plan["state"].update(files=[bundle], restored=[bundle])
+
+        report = self.report("done", with_report=False)
+        tests, _, report["mutation"] = adapter.collect(FIXTURES / "initial-run" / "cosmic-ray", {}, {})
+        self.assertTrue(tests)
+        report["results"]["tests"] = tests
+        _keep_state(report, self.run_dir, self.plan, adapter, True)
+
+        self.assertEqual(report["meta"]["state"]["saved"], [])
+        self.assertNotIn("warnings", report["meta"])
+        restored = self.run_dir / "restored"
+        self.assertEqual(state.restore(self.kept, [bundle], restored), [bundle])
+        session = Path(STATE_TREE) / "cosmic-ray-session.sqlite"
+        self.assertEqual((restored / session).read_bytes(), (earlier / session).read_bytes())
 
 
 class DroppingAdapter(Adapter):
