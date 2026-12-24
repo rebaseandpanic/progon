@@ -36,9 +36,9 @@ SUMMARY = "progon demo unit: %s (vm1, 3s)\n"
 
 
 def report(tests=(), stages=(), mutants=None, project="demo", kind="unit", vm="vm1", run_id="r1", adapter="go",
-           selection="./...", head="abc"):
+           selection="./...", head="abc", cleanup="released"):
     data = model.new_report({"run_id": run_id, "project": project, "kind": kind, "vm": vm, "adapter": adapter,
-                             "selection": selection, "grant_id": "g",
+                             "selection": selection, "grant_id": "g", "cleanup": cleanup,
                              "snapshot": {"repositories": [{"path": ".", "dest": ".", "head": head}]}})
     data["results"]["tests"] = list(tests)
     data["stages"] = list(stages) or [{"name": "test", "status": "ok"}]
@@ -1764,6 +1764,19 @@ class SetTest(unittest.TestCase):
         steps = [("start" if "--profile" in argv else argv[2], env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
         self.assertEqual(steps, [("start", None), ("wait", None), ("start", "u@h2"), ("wait", None)])
         self.assertTrue(any(line.startswith("ok   demo · again") for line in self.table()), lines)
+
+    def test_a_linked_row_does_not_start_without_confirmed_cleanup(self):
+        for index, cleanup in enumerate(("release failed: ssh_failed", None)):
+            with self.subTest(cleanup=cleanup):
+                self.calls.clear()
+                first, second = "builder%d" % index, "successor%d" % index
+                self.finished(first, report(MIXED, vm="vm2", run_id=first, cleanup=cleanup), 1)
+                self.finished(second, report(MIXED, vm="vm1", run_id=second, kind="again"), 1)
+                code, lines = self.run_set([row(), row(kind="again", same_vm_as="demo unit")],
+                                           self.started(first, second), whole=False)
+                self.assertEqual(code, 1, lines)
+                self.assertEqual(sum(1 for argv, _ in self.calls if "--profile" in argv), 1)
+                self.assertTrue(any("cleanup" in line for line in lines), lines)
 
     def test_a_run_its_step_collected_is_compared_once_though_the_next_step_reads_the_progress(self):
         now, moving, compared, polled, slept = [0], [False], [], threading.Event(), threading.Event()

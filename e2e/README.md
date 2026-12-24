@@ -433,9 +433,9 @@ folder (`f00000.bin`, ...), each its own content made from a new nonce the same 
 commit: git keeps only whether a file is executable, and the client takes an image folder's modes from the working
 tree (`".progon/images/app/key.txt" = "0600"` is sent with that mode). A path that is not a file of the tree stops
 the set (exit 2).
-`same_vm_as` (a row's `project kind [args]`): the row starts once that row has ended, alone on the VM it ran on
-(`PROGON_VM_HOSTS`), so it finds what the first left there (an image present, a build to wait for); it counts for no
-VM's coverage, and may be followed itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
+`same_vm_as` (a row's `project kind [args]`): the row starts on its predecessor's VM (`PROGON_VM_HOSTS`) once the
+predecessor ends and reports its grant as released or expired. It counts for no VM's coverage and may be followed
+itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
 stage of the runner is its run, and covers no VM. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image
 are the latest.

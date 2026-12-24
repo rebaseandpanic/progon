@@ -3116,7 +3116,8 @@ def _run_linked(linked, results, config, stepper):
     """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
     it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
     (an image, a cache) is what it finds; a row's `edit` is committed in its project's tree before its step starts. A
-    row whose first did not reach a VM is a mismatch, not run, and so is every row after it."""
+    row whose predecessor did not reach a VM or has no confirmed grant cleanup is a mismatch; it and its
+    successors do not start."""
     progress = stepper.progress
     by_key = {row_key(r["project"], r["row"]): r for r in results if not r.get("waiter")}
     keys = {row_key(p[0], p[1]): p[1] for p in linked}
@@ -3134,11 +3135,15 @@ def _run_linked(linked, results, config, stepper):
             if refusal(row, stepper.env):
                 missed.append(dict(_refused(prepared, refusal(row, stepper.env)), linked=True))
                 continue
-            if not reached_vm(first.get("report")) or host is None:
-                missed.append({"project": project, "row": row, "run_id": None, "report": None, "summary": "",
-                               "versions": [], "known": [], "linked": True, "images": prepared[4][1],
-                               "problems": ["linked: %s did not run on a VM; this row follows it there"
-                                            % row["same_vm_as"]]})
+            report = first.get("report")
+            if not reached_vm(report) or host is None:
+                why = "linked: %s did not run on a VM; this row follows it there" % row["same_vm_as"]
+                missed.append(dict(_refused(prepared, why), linked=True))
+                continue
+            cleanup = report["meta"].get("cleanup")
+            if cleanup not in ("released", "expired"):
+                why = "linked: %s has no confirmed grant cleanup (%s)" % (row["same_vm_as"], cleanup or "no state")
+                missed.append(dict(_refused(prepared, why), linked=True))
                 continue
             entries.append((prepared, dict(stepper.env, PROGON_VM_HOSTS=host), [host]))
         step_found = []
