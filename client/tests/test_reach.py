@@ -508,6 +508,43 @@ class ChoiceTest(MemoryCase):
                 if remaining < server.PROBE_SECONDS:
                     self.assertEqual(record, earlier)
 
+    def test_quota_deadline_expires_while_the_probe_future_is_still_pending(self):
+        clock = Clock()
+        started = clock.monotonic()
+        wait = server.QUOTA_POLL_SECONDS + 2
+        disk = REQUEST["disk_mib"] - 1
+        transport = FakeTransport({("h1", "status"): [status(8, 16384, disk),
+                                                       status(8, 16384, disk, room_provisional=["disk_mib"])],
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        regular, probe = self.servers(transport)
+
+        class PendingProbe(Future):
+            def result(self, timeout=None):
+                if timeout is None:
+                    raise AssertionError("a pending probe needs a quota deadline")
+                clock.sleep(timeout)
+                raise TimeoutError
+
+        pending = PendingProbe()
+
+        def start_calls(servers, call):
+            ready = Future()
+            ready.set_result(call(regular, None))
+            probes = [] if clock.monotonic() == started else [(probe, pending)]
+            return [(regular, ready)], probes, {}
+
+        with (mock.patch.object(server, "call_all", side_effect=start_calls), self.assertRaises(Refused) as caught):
+            acquire([regular, probe], REQUEST, quota_wait_seconds=wait, clock=clock)
+
+        self.assertEqual(clock.monotonic(), started + wait)
+        self.assertFalse(pending.done())
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+        reasons = caught.exception.refusal["vm_reasons"]
+        self.assertEqual(reasons["vm1"]["resources"], ["disk_mib"])
+        self.assertEqual(reasons["vm1"]["room"]["disk_mib"], disk)
+        self.assertEqual(reasons["vm2"]["reason"], server.CALL_TIMEOUT)
+        self.assertEqual(transport.commands(), [("h1", "status"), ("h1", "status")])
+
 
 if __name__ == "__main__":
     unittest.main()
