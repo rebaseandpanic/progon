@@ -825,6 +825,10 @@ target is depends on `mode`: pytest takes node ids (`tests/test_a.py::test_x`) a
 takes test names (`tests.test_a.TestA.test_x`); `unittest-files` takes files or directories. `"paths"` in `allow`
 admits all of these.
 
+With pytest's `--keep-duplicates`, the live counter may miss a repeated
+execution's skip or setup error. The final result comes from JUnit and
+includes those executions.
+
 ## Robot Framework adapter keys
 
 `adapter = "robot"` runs `python3 -m robot` in `workdir` with `--console quiet`, progon's listener (one line per
