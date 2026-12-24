@@ -116,9 +116,11 @@ class StepTap:
     the builder's lines around a container (`Running in <id>`, `Removed intermediate container <id>`: every build asks
     the daemon to remove them, preparation.Native.build) is the command's and says nothing. A command that prints the
     second line itself gains nothing either: the daemon's own comes after all of its output, and each such line takes
-    back everything since the container's first (`_marks`). Only a build cut short while such a command runs lacks the
+    back everything since the container's first (`_marks`). A build cut short while its command runs can lack the
     daemon's line; what it named then counts as the top of the failed stage only while it continues the stage's chain
-    of images (`unfinished`)."""
+    of images (`unfinished`). If the daemon retries removing an earlier container, the stream cannot distinguish
+    its late removal line from a command printing that line. Taking back the following lines can leave images of
+    a failed stage unrecorded."""
 
     def __init__(self, write):
         self._write, self._pending, self._text = write, b"", b""
