@@ -98,7 +98,7 @@ REPO = CLIENT.parent
 E2E = REPO / "e2e"
 sys.path.insert(0, str(CLIENT))
 
-from progon import acceptance, model, store  # noqa: E402  (the checkout's client, the one the runs use)
+from progon import acceptance, cli, model, store  # noqa: E402  (the checkout's client, the one the runs use)
 from progon.adapters import stryker_net  # noqa: E402
 from progon.summary import MAX_FAILURE_LINES, SPECIAL_RAW_STATUSES  # noqa: E402
 NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
@@ -1900,9 +1900,14 @@ def identity(row, project, run_id, report, state, adapter, source, hosts=None):
             problems.append("run: its selection is %r, not %r" % (meta.get("selection"), row["selection"]))
     else:
         selection = " ".join([meta.get("selection") or "", *(meta.get("targets") or [])]).split()
-        for arg in row.get("args", []):
-            if not arg.startswith("-") and arg not in selection:
-                problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
+        try:
+            _, narrowing = cli._parse_run_args(row.get("args", []))
+        except cli.UsageError as exc:
+            problems.append("run: invalid row arguments: %s" % exc)
+        else:
+            for arg in narrowing:
+                if not arg.startswith("-") and arg not in selection:
+                    problems.append("run: its selection %r does not name %s" % (meta.get("selection"), arg))
     if source is not None:  # the pinned commit, whole, of the source at the repository root
         head = next((r.get("head") for r in (meta.get("snapshot") or {}).get("repositories", [])
                      if r.get("dest") == "."), None)

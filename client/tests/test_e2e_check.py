@@ -1149,6 +1149,14 @@ class IdentityTest(unittest.TestCase):
                                        selection="Calc/A.cs{255..442}"), [])
         self.assertEqual(self.identity(report(MIXED, head=self.SHA), source={"commit": self.SHA}), [])
 
+    def test_cli_option_values_are_not_test_selection_terms(self):
+        ran = report(MIXED, selection="./calc")
+        for option in (["--cpu", "3"], ["--cpu=3"]):
+            with self.subTest(option=option):
+                self.assertEqual(self.identity(ran, args=[*option, "./calc"]), [])
+        self.assertEqual(len(self.identity(ran, args=["--cpu", "3", "./other"])), 1)
+        self.assertEqual(len(self.identity(ran, args=["--", "--cpu", "3", "./calc"])), 1)
+
     def test_each_identity_gives_its_mismatch(self):
         cases = {
             "another run id": (dict(run_id="r0"), {}, "run: the report is of run r0, not r1"),
