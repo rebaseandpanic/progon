@@ -1,6 +1,6 @@
 #!/bin/sh
-# The run of the image of .progon/images/run: its ENTRYPOINT never runs its arguments and its HEALTHCHECK would leave
-# a trace, so neither may apply; its VOLUME /data holds the image's file and its VOLUME /work/repo/vol hides no file of
+# The run of the image of .progon/images/run: its ENTRYPOINT never runs its arguments and its HEALTHCHECK is disabled
+# in the runner; its VOLUME /data holds the image's file and its VOLUME /work/repo/vol hides no file of
 # the repository; PATH has the broker's tools first, then the profile's own directory and the one a prepare step
 # named through $PROGON_ENV, whose tool runs a container through the broker.
 set -u
@@ -44,6 +44,14 @@ absent() {
   [ ! -e "$1" ] || { echo "$1 is there: $(cat "$1")"; return 1; }
 }
 
+healthcheck_disabled() {
+  runner=$(docker container ls --quiet --filter label=progon.role=run) || return 1
+  case "$runner" in
+    ''|*[!0123456789abcdef]*) echo "expected one running test container, got: $runner"; return 1 ;;
+  esac
+  same '["NONE"]' docker container inspect --format '{{json .Config.Healthcheck.Test}}' "$runner"
+}
+
 first_path() {
   echo "${PATH%%:*}"
 }
@@ -57,9 +65,8 @@ broker_docker() {
 }
 
 echo "1..8"
-sleep 3  # the HEALTHCHECK's interval is 1 s: had it been applied, it would have run by now
 check 1 "the image's ENTRYPOINT did not run" absent /tmp/e2e-entrypoint-ran
-check 2 "the image's HEALTHCHECK did not run" absent /tmp/e2e-healthcheck-ran
+check 2 "the runner disables the image's HEALTHCHECK" healthcheck_disabled
 check 3 "VOLUME /data holds the image's file" same "from the image" cat /data/image.txt
 check 4 "VOLUME /work/repo/vol hides no file of the repository" same "from the repository" cat /work/repo/vol/repo.txt
 check 5 "the broker's tools come first in PATH" same /work/.progon-tools first_path
