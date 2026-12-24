@@ -495,6 +495,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: releasing a grant defers Docker image removal while another classic build may be using the same daemon, preventing missing-image failures during concurrent builds. (progon-482)
 - Fixed: broker image saves tolerate a paused reader for up to the archive stream's idle limit. (progon-474)
 - Fixed: cancelling an image stage interrupts Docker archive transfers even when the response owns the socket. (progon-477)
+- Fixed: cancelling an image stage interrupts Docker image checks while pinning an input or handing out the final image. (progon-478)
 
 ### 0.21.0 - 2026-12-24
 

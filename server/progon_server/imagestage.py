@@ -887,7 +887,7 @@ class _Executor:
                                            room=self.room)
 
     def ready(self, key, image_id):
-        return self.store.ready_image(key, self.ctx.docker) == image_id
+        return self.store.ready_image(key, self.ctx.docker, stop=self.stop) == image_id
 
     def materialize(self, folder, resolved):
         """The base `resolved` in `oci/`: pulled by its digest and exported unless it is there whole. Without its
@@ -960,10 +960,10 @@ class _Executor:
         """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
         after its protection was written (DP: check, write, check again)."""
         with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
-            if self.store.ready_image(key, self.ctx.docker) != image_id:
+            if not self.ready(key, image_id):
                 return False
             self.protect(trees=True, image_id=image_id)
-            if self.store.ready_image(key, self.ctx.docker) != image_id:
+            if not self.ready(key, image_id):
                 self.protect(trees=True)
                 return False
         return True
