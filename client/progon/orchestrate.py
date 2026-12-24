@@ -603,10 +603,9 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
     announcer = server.WaitAnnouncer(spec["owner"], spec["project"], spec["task"].split()[1], spec["request_key"],
                                      budget["cpu"], budget["memory_mib"], budget["disk_mib"], asked, clock)
 
-    def attempt(pool, wait):
+    def attempt(pool, wait, choice):
         """Acquire on `pool`, run and release: ((outcome, activity, broker digest, delivery), the VM or None when
         no grant was made)."""
-        choice = server.Choice()
         outcome = new_outcome()
         # The wait ends with the acquire's return: the announcement is withdrawn at once, in parallel with the rest.
         try:
@@ -673,8 +672,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
                                         {label: result for label, (_, result) in reclaims.items()}, log)
         return (outcome, printer.activity, printer.broker, delivery), chosen
 
-    # The VMs whose image stage lacked a resource of their own, {label: line with the numbers}, in the order met: the
-    # grant there is released and the same call acquires on the others; `last` is what that VM's grant came to.
+    # VMs that refused the acquire for disk or whose image stage lacked a host resource, in the order met.
+    # A fallback acquires on the rest; `last` is the outcome of the last grant whose stage failed there.
     left_out = {}
     last = None
     try:
@@ -683,7 +682,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             if last is not None and not pool:
                 return _left_out(last, left_out, None)
             wait = quota_wait if last is None else max(0, quota_wait - int(clock.monotonic() - asked))
-            result, chosen = attempt(pool, wait)
+            choice = server.Choice()
+            result, chosen = attempt(pool, wait, choice)
             outcome = result[0]
             if last is not None and chosen is None:
                 if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
@@ -696,6 +696,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
                     and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
                 line = server.resource_text(chosen.label, failure)
+                left_out.update(choice.disk_refusals)
                 left_out[chosen.label] = line
                 log("%s; its grant is released, the run goes to the next VM" % line)
                 emit("run %s: %s; trying the next VM" % (plan["run_id"], line))
@@ -2342,6 +2343,8 @@ def _vm_reason(vm, info):
         return server.builder_text(vm, info)
     if info.get("reason") == server.UNREACHABLE and isinstance(info.get("next_probe"), (int, float)):
         return "%s: unreachable, skipped until %s UTC" % (vm, reach.clock_text(info["next_probe"]))
+    if info.get("resources") == ["disk_mib"]:
+        return server.capacity_text(vm, info)
     return "%s: %s" % (vm, info.get("kind") or info.get("reason", "?"))
 
 

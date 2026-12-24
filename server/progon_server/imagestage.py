@@ -54,6 +54,7 @@ from pathlib import Path
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imagekey, imageoci, imageready, imageresolve
 from . import imagedisk, imagestore, store
 from .errors import ProgonError
+from .broker.errors import BrokerError
 
 FORMAT = 1
 SESSION_SECONDS = 60  # the stage is alive while its last heartbeat is younger
@@ -714,8 +715,13 @@ class _Executor:
         try:
             base = self.ctx.docker.image_inspect(self.ctx.config.buildkit_image)
             if base is None:
-                pulled = self.ctx.preparation.pull(self.ctx.root, snapshot, self.ctx.config.buildkit_image,
-                                                   check_seconds=self.ctx.config.image_check_seconds)
+                try:
+                    pulled = self.ctx.preparation.pull(self.ctx.root, snapshot, self.ctx.config.buildkit_image,
+                                                       check_seconds=self.ctx.config.image_check_seconds)
+                except BrokerError as exc:
+                    if exc.code == "insufficient_disk":
+                        raise ProgonError("image_insufficient_disk", exc.message, dict(exc.details, fs="root")) from exc
+                    raise ProgonError(exc.code, exc.message, exc.details) from exc
                 base = self.ctx.docker.image_inspect(pulled["image_id"])
             image = buildkit.runner_image(self.ctx, snapshot, base)
         except ProgonError as exc:

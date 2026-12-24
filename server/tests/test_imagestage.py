@@ -298,6 +298,19 @@ CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\
 
 
 class CommandTest(Case):
+    def test_a_builder_pull_refused_for_disk_ends_the_stage_with_its_disk_measurement(self):
+        grant = self.grant()
+        self.site.docker.images.pop(BUILDKIT_IMAGE)
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        with mock.patch.object(self.site.preparation, "pull", side_effect=preparation.short_of_disk(64, 128, 16)):
+            self.execute(grant)
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual(error["code"], "image_insufficient_disk")
+        self.assertEqual(error["details"]["fs"], "root")
+        self.assertEqual(error["details"]["available_bytes"], 64)
+        self.assertEqual(error["details"]["required_bytes"], 128)
+        self.assertEqual(error["details"]["evictable_bytes"], 16)
+
     def test_a_replayed_begin_joins_the_stage_and_starts_no_second_executor(self):
         self.image(ALPINE)
         grant = self.grant()

@@ -74,7 +74,7 @@ BUILDER_TEMPORARY = ("builder_failed", "check_unavailable")
 # Failures of the image stage that are the VM's own resources (protocol §3, "Image stage"): the builder failed to start
 # after the acquire, or the disk was short even after eviction. The grant is released and the same call goes to the
 # next VM; a failure of the project's description or a closed grant is never tried elsewhere.
-VM_RESOURCE_CODES = (IMAGE_BUILDER_UNAVAILABLE, "image_insufficient_disk", "image_disk_full")
+VM_RESOURCE_CODES = (IMAGE_BUILDER_UNAVAILABLE, "image_insufficient_disk", "image_disk_full", "insufficient_disk")
 MIB = 1024 * 1024
 
 CONNECT_TIMEOUT = 10
@@ -937,6 +937,7 @@ class Choice:
     def __init__(self, now=time.time):
         self.skipped = {}
         self.silent = {}
+        self.disk_refusals = {}
         self.now = now
 
 
@@ -1108,7 +1109,14 @@ def _capacity_reason(details):
     """The per-VM reason of a capacity refusal; a never-fits one names the resources and the VM's capacity."""
     kind = details.get("kind")
     if kind not in NEVER_FITS:
-        return {"reason": INSUFFICIENT_CAPACITY, "kind": TRANSIENT_SHORTAGE}
+        reason = {"reason": INSUFFICIENT_CAPACITY, "kind": TRANSIENT_SHORTAGE}
+        if details.get("resources") == ["disk_mib"]:
+            reason["resources"] = ["disk_mib"]
+            for name in ("room", "requested"):
+                values = details.get(name)
+                if isinstance(values, dict) and "disk_mib" in values:
+                    reason[name] = {"disk_mib": values["disk_mib"]}
+        return reason
     capacity = details.get("capacity") if isinstance(details.get("capacity"), dict) else {}
     resources = [r for r in details.get("resources") or [] if r in RESOURCES]
     return {"reason": INSUFFICIENT_CAPACITY, "kind": kind, "capacity": {r: capacity.get(r) for r in resources}}
@@ -1293,9 +1301,13 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     if exc.code != INSUFFICIENT_CAPACITY:
                         raise
                     reasons[srv.label] = _capacity_reason(exc.details)
-                    lines.append(capacity_text(srv.label, exc.details))
+                    line = capacity_text(srv.label, exc.details)
+                    if exc.details.get("resources") == ["disk_mib"]:
+                        choice.disk_refusals[srv.label] = line
+                    lines.append(line)
                     continue
                 choice.silent.pop(srv.label, None)
+                choice.disk_refusals.pop(srv.label, None)
                 return srv, grant
         if rejected and not polled and last is not None:
             raise Refused(*last)  # no VM polled in a round after the deadline: as a round the deadline stops

@@ -1276,6 +1276,29 @@ class NextVmTest(ImageStageCase):
         self.assertEqual(fake.on("h2")[:2], ["status", "acquire"])
         self.assertIn("start", fake.on("h2"))
 
+    def test_an_acquire_disk_refusal_is_kept_when_the_next_vm_runs_out_of_image_disk(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "resources": ["disk_mib"],
+            "room": {"disk_mib": 1024}, "requested": {"disk_mib": 4096}})
+        fake = self.pool({"h1": [], "h2": self.failed_stage(SHORT_OF_DISK)},
+                         acquires={"h1": [refused], "h2": [grant_reply(2)]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertEqual(fake.on("h1"), ["status", "acquire"])
+        reason = self.failed(report)["reason"]
+        self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", reason)
+        self.assertIn("vm2: image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB", reason)
+
+    def test_a_final_acquire_disk_refusal_reports_its_measured_room(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "resources": ["disk_mib"],
+            "room": {"disk_mib": 1024}, "requested": {"disk_mib": 4096}})
+        fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h2": []},
+                         acquires={"h1": [grant_reply(1)], "h2": [refused]})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertIn("vm2: no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
+
     def test_an_exhausted_pool_ends_with_every_vm_and_its_numbers(self):
         second = {"code": "image_insufficient_disk", "message": "short",
                   "details": {"fs": "image_store", "available_bytes": 100 * MIB, "required_bytes": 6144 * MIB,

@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: image-stage VM fallback keeps prior acquire disk refusals with their measurements and avoids retrying those VMs. (progon-221)
+
 ### 0.33.2 - 2026-12-24
 
 - Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
@@ -481,6 +485,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: image disk estimates exclude keys under build, mismatched key records and OCI blobs held by live writers. (progon-220)
+- Fixed: a builder bootstrap pull refused for disk ends the image stage with a retryable disk refusal. (progon-221)
 
 ### 0.20.2 - 2026-12-24
 
