@@ -18,6 +18,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import progon_server
 from tests.support import SERVER_TOML, force_remove
@@ -335,16 +336,19 @@ class RolloutTest(unittest.TestCase):
                                    text=True, start_new_session=True)
         try:
             stdout, stderr = process.communicate(timeout=120)
-        except subprocess.TimeoutExpired as exc:
-            # A double can inherit a pipe from the shell. End the whole walk and reap the shell with a deadline.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+        except BaseException as exc:
+            # A double can inherit a pipe from the shell. End the whole walk even when communication is interrupted.
             try:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                self.fail("the timed-out rollout shell did not exit after SIGKILL")
+            except (OSError, subprocess.TimeoutExpired) as cleanup:
+                exc.add_note(f"rollout process group cleanup failed: {cleanup}")
+            if not isinstance(exc, subprocess.TimeoutExpired):
+                raise
             calls = self.timeline.read_text() if self.timeline.exists() else ""
-            self.fail(f"rollout timed out after {exc.timeout}s\ncalls:\n{calls}\n"
+            notes = "".join(f"{note}\n" for note in getattr(exc, "__notes__", ()))
+            self.fail(f"rollout timed out after {exc.timeout}s\n{notes}calls:\n{calls}\n"
                       f"stdout: {exc.stdout!r}\nstderr: {exc.stderr!r}")
         finally:
             process.stdout.close()
@@ -353,6 +357,31 @@ class RolloutTest(unittest.TestCase):
 
     def install_lines(self):
         return self.installs.read_text().splitlines() if self.installs.exists() else []
+
+    def test_an_interrupted_communication_reaps_the_rollout_group(self):
+        self.write_state({"vm1": {"drained": False, "live_polls": -1}, "vm2": {"drained": False}})
+        processes = []
+
+        def cleanup(process):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=10)
+
+        def interrupt(process, *, timeout):
+            processes.append(process)
+            self.addCleanup(cleanup, process)
+            self.wait_for(self.sleep_pid)
+            raise KeyboardInterrupt
+
+        with mock.patch.object(subprocess.Popen, "communicate", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_script(wait="3600", poll="600", FAKE_SLEEP_REAL="1")
+        [process] = processes
+        self.assertIsNotNone(process.poll())
+        sleeper = int(self.sleep_pid.read_text())
+        deadline = time.monotonic() + 10
+        while alive(sleeper) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(alive(sleeper))
 
     def installed(self):
         return [line.split()[1] for line in self.install_lines()]
