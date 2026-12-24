@@ -403,7 +403,9 @@ class ReleaseTest(unittest.TestCase):
         self.site.docker.untag_image = lambda tag: self.site.clock.advance(3) or untag(tag)
 
         for _ in range(3 * (len(tags) + len(independent))):
+            started = self.site.clock.now
             self.assertEqual(self.site.call("gc")[0], 0)
+            self.assertLessEqual(self.site.clock.now - started, 3)  # one slow Docker call can run over
             if not self.site.stored(self.grant).get("images_left"):
                 break
         self.assertEqual(set(self.untagged), {tags[1], *independent})
