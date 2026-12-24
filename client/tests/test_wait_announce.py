@@ -216,7 +216,7 @@ class AppearanceTest(unittest.TestCase):
         self.assertEqual([when for when, args in pool.of("h1") if announced(args)],
                          [1010.0, 1020.0, 1030.0, 1040.0, 1050.0, 1060.0, 1070.0])
         # each status within the round's limit, the probe of h2 and its announcing status too
-        self.assertEqual([timeout for host, _, _, timeout, _ in pool.calls if host == "h2"], [20, 20])
+        self.assertEqual([timeout for host, _, _, timeout, _ in pool.calls if host == "h2"], [15, 20])
         self.assertEqual([timeout for host, _, _, timeout, _ in pool.calls if host == "h1"],
                          [60, 60, 56, 46, 36, 26, 20, 20])
 

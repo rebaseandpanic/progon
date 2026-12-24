@@ -367,6 +367,52 @@ class ChoiceTest(MemoryCase):
                 self.assertEqual(chosen, probe if probe_fits else regular)
                 self.assertEqual(transport.commands()[-2:], [("h2", "status"), (chosen.host, "acquire")])
 
+    def test_a_slow_probe_uses_only_the_remaining_wait_and_preserves_a_provisional_shortage(self):
+        class Clock:
+            elapsed = 0
+
+            def monotonic(self):
+                return self.elapsed
+
+            def sleep(self, seconds):
+                self.elapsed += seconds
+
+        clock = Clock()
+        disk = REQUEST["disk_mib"] - 1
+        transport = FakeTransport({("h1", "status"): [
+            status(8, 16384, disk), status(8, 16384, disk, room_provisional=["disk_mib"])],
+            ("h2", "status"): TIMED_OUT})
+        regular, probe = self.servers(transport)
+
+        def start_calls(servers, call):
+            ready = Future()
+            ready.set_result(call(regular, None))
+            if not clock.elapsed:
+                return [(regular, ready)], [], {}
+
+            def wait_for_probe(*args, **kwargs):
+                try:
+                    return call(probe, server.PROBE_SECONDS)
+                except ServerError as error:
+                    clock.sleep(run.call_args.kwargs["timeout"])
+                    return error
+
+            pending = mock.Mock(spec=Future)
+            pending.done.return_value = False
+            pending.result.side_effect = wait_for_probe
+            return [(regular, ready)], [(probe, pending)], {}
+
+        wait = server.QUOTA_POLL_SECONDS + 2
+        with (mock.patch.object(server, "call_all", side_effect=start_calls),
+              mock.patch.object(transport, "run", wraps=transport.run) as run,
+              self.assertRaises(Refused) as caught):
+            acquire([regular, probe], REQUEST, quota_wait_seconds=wait, clock=clock)
+        self.assertEqual(clock.elapsed, wait)
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+        vm1 = caught.exception.refusal["vm_reasons"]["vm1"]
+        self.assertEqual(vm1["resources"], ["disk_mib"])
+        self.assertEqual(vm1["room"]["disk_mib"], disk)
+
 
 if __name__ == "__main__":
     unittest.main()

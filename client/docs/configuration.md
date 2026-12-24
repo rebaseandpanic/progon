@@ -367,7 +367,9 @@ host's `<hash>.lock`, so progon processes running at once share it safely.
   (auto-update). Once its delay has passed, it is probed with a 20 s limit, in
   parallel with the others. A VM with measured room can grant the run while a probe
   is pending. A candidate that needs estimated disk room waits for the probes
-  so a VM with enough measured room can go first. When every host is backed off, all of them are
+  so a VM with enough measured room can go first. In later quota rounds the remaining
+  wait limits each probe. If the deadline prevents asking a provisional candidate for a
+  grant, the refusal includes its estimated shortage. When every host is backed off, all of them are
   probed with that limit instead of the run failing at once.
 - Any answer of the VM to `hello`, `status` or `acquire`, also a refusal, clears
   its record.

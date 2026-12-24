@@ -1155,7 +1155,9 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
     A host its memory backs off (`progon.reach`) is skipped with the reason
     `unreachable`; a host whose backoff has ended is probed with a short limit,
     and the choice does not wait for that probe when a VM with measured room
-    grants the request. Candidates that need estimated room wait for the probes.
+    grants the request. Candidates that need estimated room wait for the probes
+    within the quota deadline in later rounds. A provisional shortage is reported
+    if the deadline prevents asking that candidate for a grant.
     An acquire without a reply is retried once on the same
     VM (the request key is idempotent per VM), then the next VM is tried: the
     silent VM may have made a grant, so it goes to `choice.silent` for the
@@ -1211,7 +1213,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         live = [srv for srv in servers if srv.label not in failed]
 
         def ask_status(srv, timeout, again=again, limit=limit):
-            timeout = timeout if limit is None else min(limit, timeout or limit)
+            if limit is not None:
+                if timeout is not None:
+                    remaining = deadline - clock.monotonic()
+                    if remaining <= 0:
+                        return ServerError(srv.label, "status", CALL_TIMEOUT, "VM probe outlasted the quota wait")
+                    timeout = min(timeout, remaining)
+                else:
+                    timeout = limit
             if announcer is None:
                 return srv.status(request["owner"], timeout)
             return srv.status(request["owner"], timeout, announce=announcer, again=again)
@@ -1229,11 +1238,18 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         for probe in probed:
             (asked if probe[1].done() else pending).append(probe)
         provisional = []
+        provisional_shortages = {}
         for batch, wait_for_probes in ((asked, bool(pending)), (pending, False)):
             candidates, provisional = provisional, []  # (whether its room holds the request, its room, the VM)
             replays = []  # VMs whose acquire got no reply: asked again with its key whatever their room says
             for srv, future in batch:
-                status = future.result()
+                try:
+                    if limit is None or batch is asked:
+                        status = future.result()
+                    else:
+                        status = future.result(timeout=max(0, deadline - clock.monotonic()))
+                except TimeoutError:
+                    status = ServerError(srv.label, "status", CALL_TIMEOUT, "VM probe outlasted the quota wait")
                 if isinstance(status, AnnounceRejected):
                     # not polled in this round: the reason of the round before stays, nothing else is said of it
                     inherited = last[0]["vm_reasons"].get(srv.label) if last is not None else None
@@ -1280,13 +1296,17 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                 elif details["kind"] == TRANSIENT_SHORTAGE and (_fits(room, request)
                                                                 or _may_fit(status, room, request)):
                     fits = _fits(room, request)
+                    if not fits:
+                        provisional_shortages[srv.label] = details
                     (provisional if wait_for_probes and not fits else candidates).append((fits, room, srv))
                 else:
                     record_capacity(srv.label, details)
             candidates.sort(key=lambda item: (not item[0], -item[1]["memory_mib"], -item[1]["cpu"]))
             for srv in replays + [srv for _, _, srv in candidates]:
                 if not before_deadline():
-                    break
+                    if srv.label in provisional_shortages:
+                        record_capacity(srv.label, provisional_shortages[srv.label])
+                    continue
                 sent = choice.now()
                 try:
                     grant = _acquire_on(srv, request, before_deadline)
