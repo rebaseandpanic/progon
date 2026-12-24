@@ -486,6 +486,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Added: operators can set `docker_image_dir` to account for Docker images stored at a custom path. (progon-422)
 - Fixed: legacy grant cleanup leaves untagged build steps recorded by other server roots. (progon-425)
+- Fixed: cleanup of a grant's leftover images makes progress across GC passes when Docker is slow. (progon-428)
 - Fixed: cleanup orders the tags of a grant's loaded base images after the builds that use them. (progon-429)
 - Fixed: cache eviction leaves the ancestors of a cached image that someone has named. (progon-430)
 - Fixed: admission can reclaim the build cache for inodes before creating the grant's files. (progon-431)

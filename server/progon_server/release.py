@@ -317,7 +317,7 @@ def _remove_docker_objects(ctx, grant):
 def _remove_images(ctx, grant, label):
     """Only references of the grant are removed: every tag in the grant's namespace `pg-<12>/` (its builds, commits
     and loaded archives), by tag and unforced, so an image goes with its last tag and stays while anything else names
-    it (a tag or a digest reference); children first, and not what an image that stays was built on (_untag_order). Then
+    it (a tag or a digest reference); children first, and not what an image that stays was built on (_untag_plan). Then
     each untagged image of the grant that carries its label
     `progon.grant=<id>` is removed by id, unforced, when an inspect right before shows no tag and no digest reference
     and no other owner: the classic builder gives each build label a step of its own, in the order of their keys, so
@@ -351,10 +351,11 @@ def _remove_images(ctx, grant, label):
     cached = buildcache.read(ctx.root) if own or not known else {}
     own = [image_id for image_id in own if image_id not in cached]
     tags_left, waiting_for = [], set()
-    for tag, image_id, under in _untag_order(ctx, grant, tags, own):
+    order, _ = _untag_plan(ctx, grant, tags, own)
+    for tag, image_id, under in order:
         if image_id in waiting_for or not ctx.docker.untag_image(tag):
             tags_left.append(tag)
-            waiting_for |= under  # what a refused image was built on waits with it
+            waiting_for.update(under)  # what a refused image was built on waits with it
     for tag in tags_left:
         grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
@@ -420,21 +421,27 @@ def _remove_images(ctx, grant, label):
     images_left = [i for i in own if (i in live or i in below) and i not in done and i not in held]
     if tags_left or images_left:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left}}
+        if tags_left:
+            grant["images_left"]["tag_plan"] = [item for item in order if item[0] in tags_left]
     else:
         grant.pop("images_left", None)  # not before: a cleanup that fails above keeps what the last one left
 
 
-def _untag_order(ctx, grant, tags, own):
-    """[(tag, image id, the ids under it)] of the namespace's `tags` to take away, children first: an image goes with
+def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=()):
+    """The namespace's `tags` to remove [(tag, image id, ancestor ids)] in children-first order, plus the ids
+    kept for named images. An image goes with
     its last tag, and a daemon of the containerd image store takes one that others are built on as well. Left out are
     the tags of the images under one of the grant's (`tags`, `own`) that something outside the namespace names: that
     one stays, and what it was built on with it. A loaded base and the steps above it can have no grant label, so
-    ordering walks the parent links independently of which images are eligible for removal by id."""
+    ordering walks the parent links independently of which images are eligible for removal by id.
+    A retry can reuse a tag's ancestry when the tag still refers to the same image."""
+    inspect = ctx.docker.image_inspect if inspect is None else inspect
     inspected = {}
+    previous = {tag: (image_id, ancestors) for tag, image_id, ancestors in prior}
 
     def look(image_id):
         if image_id not in inspected:
-            inspected[image_id] = ctx.docker.image_inspect(image_id)
+            inspected[image_id] = inspect(image_id)
         return inspected[image_id]
 
     def under(image_id):
@@ -446,22 +453,26 @@ def _untag_order(ctx, grant, tags, own):
             found.add(parent)
             info = look(parent)
         return found
-    targets = []
+    targets, chains = [], {}
     for tag in tags:
-        info = ctx.docker.image_inspect(tag)
+        info = inspect(tag)
         if info is not None and isinstance(info.get("Id"), str):
-            inspected[info["Id"]] = info
-            targets.append((tag, info["Id"]))
+            image_id = info["Id"]
+            inspected[image_id] = info
+            targets.append((tag, image_id))
         else:
             targets.append((tag, None))  # gone, or not told: its untag says what it is
-    chains = {image_id: under(image_id) for _, image_id in targets if image_id is not None}
+    for tag, image_id in targets:
+        if image_id is not None and image_id not in chains:
+            old_id, ancestors = previous.get(tag, (None, ()))
+            chains[image_id] = ancestors if old_id == image_id else sorted(under(image_id))
     prefix, held = image_namespace(grant["grant_id"]) + "/", set()
     for image_id in _merged(chains, own) if chains else ():
         info = look(image_id) or {}
         if any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
             held.update(chains.get(image_id) or under(image_id))
-    ordered = [(tag, image_id, set(chains.get(image_id) or ())) for tag, image_id in targets if image_id not in held]
-    return sorted(ordered, key=lambda item: -len(item[2]))
+    ordered = [[tag, image_id, chains.get(image_id, [])] for tag, image_id in targets if image_id not in held]
+    return sorted(ordered, key=lambda item: -len(item[2])), held
 
 
 def _named_by_the_grant_alone(grant, info):
@@ -487,6 +498,10 @@ def _with_ancestors(images, parents):
     return found
 
 
+class _ImageRetryBudget(Exception):
+    """The cleanup pass has no time to start another Docker call."""
+
+
 def _take_left(ctx, gid, enough):
     """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
     untagged now, unless a build of another root runs (a last tag takes its image along) and until `enough()`; once
@@ -500,29 +515,69 @@ def _take_left(ctx, gid, enough):
         left = (grant or {}).get("images_left")
         if not isinstance(left, dict) or not grants.is_terminal(grant):
             return
-        images = left.get("images") or {}
         with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
             if not free_of_builds:
                 return
-            tags, waiting_for = [], set()
-            for tag, image_id, under in _untag_order(ctx, grant, left.get("tags") or [], list(images)):
-                if enough() or image_id in waiting_for \
-                        or not (ctx.docker.untag_image(tag) or ctx.docker.image_inspect(tag) is None):
-                    tags.append(tag)
-                    waiting_for |= under
-        if not tags:
-            named = [i for i in images if _has_names(ctx.docker.image_inspect(i))]
-            kept = _with_ancestors(named, images)
-            images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
+            updated, finished = dict(left), False
+            try:
+                finished = _retry_images(ctx, grant, updated, enough)
+            except _ImageRetryBudget:
+                pass
+            finally:
+                if finished:
+                    del grant["images_left"]
+                    store.write_grant(ctx.root, grant)
+                elif updated != left:
+                    grant["images_left"] = updated
+                    store.write_grant(ctx.root, grant)
+
+
+def _retry_images(ctx, grant, left, enough):
+    """Resume one scan and untag pass. Check results and the tag cursor go in the same record as the work left."""
+    retry = left["retry"] = dict(left.get("retry") or {})
+    checks = retry["checked"] = dict(retry.get("checked") or {})
+    images = left.get("images") or {}
+
+    def inspect(ref):
+        if ref not in checks:
+            if enough():
+                raise _ImageRetryBudget
+            info = ctx.docker.image_inspect(ref)
+            checks[ref] = (
+                {key: info[key] for key in ("Id", "Parent", "RepoTags", "RepoDigests") if key in info}
+                if info is not None else None
+            )
+        return checks[ref]
+
+    if tags := left.get("tags"):
+        order = retry.get("order")
+        if order is None:
+            order, kept = _untag_plan(ctx, grant, tags, images, inspect=inspect, prior=left.get("tag_plan") or ())
+            images = left["images"] = {image: parent for image, parent in images.items() if image not in kept}
+            tags = left["tags"] = [tag for tag, _, _ in order]
+            left["tag_plan"] = retry["order"] = order
+            checks.clear()
+        waiting_for = set(retry.get("blocked") or ())
+        for index in range(retry.get("next_tag", 0), len(order)):
+            tag, image_id, ancestors = order[index]
+            if image_id not in waiting_for:
+                if image_id is not None and enough():
+                    raise _ImageRetryBudget
+                if image_id is None or ctx.docker.untag_image(tag):
+                    tags = left["tags"] = [remaining for remaining in tags if remaining != tag]
+                else:
+                    waiting_for.update(ancestors)
+                    retry["blocked"] = sorted(waiting_for)
+            retry["next_tag"] = index + 1
+        retry.clear()
         if tags:
-            if tags == left.get("tags"):
-                return
-            grant["images_left"] = dict(left, tags=tags)
-        elif buildcache.adopt(ctx.root, images, ctx.now()):
-            del grant["images_left"]
-        else:
-            return  # no room in the cache's record: the next pass, which removed some of it, tries again
-        store.write_grant(ctx.root, grant)
+            return False  # refresh names on the next attempt after a refusal
+        left.pop("tag_plan", None)
+        retry["checked"] = checks
+    named = [image_id for image_id in images if _has_names(inspect(image_id))]
+    kept = _with_ancestors(named, images)
+    images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
+    return buildcache.adopt(ctx.root, images, ctx.now())
 
 
 def _merged(*lists):

@@ -386,6 +386,42 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.untagged, [tags[1]])
         self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
 
+    def test_slow_gc_retries_make_progress_and_keep_a_late_named_images_parent(self):
+        tags, step, accept = self.refused_tags()
+        independent = []
+        for number in range(4, 10):
+            image = "sha256:" + "%064x" % number
+            tag = "pg-%s/extra:%s" % (self.gid[:12], number)
+            self.site.docker.images[tag] = {"Id": image, "Config": {"Labels": dict(self.labels)}}
+            self.built("%024x" % number, image)
+            independent.append(tag)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        accept()
+        self.site.docker.images["team/app:1"] = self.site.docker.images[tags[1]]
+        inspect, untag = self.site.docker.image_inspect, self.site.docker.untag_image
+        self.site.docker.image_inspect = lambda ref: self.site.clock.advance(3) or inspect(ref)
+        self.site.docker.untag_image = lambda tag: self.site.clock.advance(3) or untag(tag)
+
+        for _ in range(3 * (len(tags) + len(independent))):
+            self.assertEqual(self.site.call("gc")[0], 0)
+            if not self.site.stored(self.grant).get("images_left"):
+                break
+        self.assertEqual(set(self.untagged), {tags[1], *independent})
+        self.assertIn(tags[0], self.site.docker.images)
+        self.assertIn("team/app:1", self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_gc_accepts_an_images_left_record_without_a_saved_tag_plan(self):
+        tags, _, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        grant = self.site.stored(self.grant)
+        grant["images_left"].pop("tag_plan", None)
+        store.write_grant(self.site.root, grant)
+        accept()
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+
     def test_gc_removes_the_steps_a_release_left_children_first_after_the_grants_record_is_gone(self):
         self.site.docker.parent_with_child_refused = False
         steps = [{"Id": "sha256:" + char * 64, "Parent": parent and "sha256:" + parent * 64,

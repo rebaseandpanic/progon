@@ -1812,7 +1812,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
   the root's build cache (§2 "Build cache") that were never used. The tags go in the order of a release, what someone
   named since stays with what it was built on, none goes while a build of another root runs or later than 2 s into the
-  pass, and the grant's record outlives its retention until then.
+  pass, and the grant's record outlives its retention until then. Optional `tag_plan` records each pending tag, its
+  image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
+  saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
+  child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
+  refused has its names and ancestry checked again on the next attempt.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 
