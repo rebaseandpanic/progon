@@ -184,9 +184,8 @@ Rows of one project can run in a sequence on one VM, each step on what the steps
 present, a key to build again). A row with `same_vm_as` is a step after the row it names; that row may itself follow
 another, so a sequence has any number of steps (a loop, or a link to another project's row, is refused before
 anything runs). The set runs step by step: the rows that follow none, all waited for; then every row of step 1, each
-alone (`PROGON_VM_HOSTS`) on the VM the row it follows ran on, all waited for (their grants released); then step 2,
-and so on. A row whose predecessor reached no VM (no runner and no image stage there) is a mismatch and does not start,
-and nor does any step after it.
+alone (`PROGON_VM_HOSTS`) on its predecessor's VM, all waited for; then step 2, and so on. A linked row and its
+successors are reported as mismatches when the predecessor reached no VM or its grant cleanup was unconfirmed.
 
 - `[[row.edit]]` (`file` and one of `text`, `remove`, `to`, `executable`, `target`; a row with `same_vm_as` in a
   project with a `[workspace]`): before its step starts, in order, each `file` of the project's tree (`e2e/.work/<name>`,

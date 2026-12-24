@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - The acceptance harness counts runs against `--parallel` and reserves two places for an overlapping pair, so pair rows require a limit of at least two. (progon-241)
+- Linked acceptance rows start only after their predecessor reports that its grant was released or expired. (progon-242)
 
 ### 0.33.2 - 2026-12-24
 
