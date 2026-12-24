@@ -84,8 +84,8 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
         needed = _graph_of(tar, members, manifest)
         writer = secrets.token_hex(8)
         _ensure_layout(oci)
-        missing = []
-        with _reclaim_failed_copy(bound, oci, missing, sleep), contextlib.ExitStack() as stack:
+        claimed = []
+        with _reclaim_failed_copy(bound, oci, claimed, sleep), contextlib.ExitStack() as stack:
             with bound.oci_lock(stop=stop, sleep=sleep):
                 index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
@@ -97,7 +97,8 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 # dead one
                 incoming = stack.enter_context(_writer(oci, writer))
                 store.write_json(oci / "incoming" / (writer + ".json"), {"digests": sorted(needed)})
-                missing.extend(digest for digest in sorted(needed) if not _blob_path(oci, digest).exists())
+                claimed.extend(needed)
+                missing = [digest for digest in sorted(needed) if not _blob_path(oci, digest).exists()]
             for digest in missing:
                 _write_blob(oci, incoming, tar, members, digest, needed[digest], stop)
             if check is not None:
@@ -120,15 +121,15 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
 
 
 @contextlib.contextmanager
-def _reclaim_failed_copy(bound, oci, missing, sleep):
-    """After the writer drops its claim, reclaim blobs attempted by this copy that nothing else needs."""
+def _reclaim_failed_copy(bound, oci, claimed, sleep):
+    """After the writer drops its claim, reclaim its blobs that nothing else needs."""
     try:
         yield
     except BaseException:
-        if missing:
+        if claimed:
             with contextlib.suppress(OSError, LayoutError):
                 with bound.oci_lock(sleep=sleep):
-                    _sweep(oci, _read_index(oci), candidates=missing)
+                    _sweep(oci, _read_index(oci), candidates=claimed)
         raise
 
 

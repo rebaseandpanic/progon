@@ -394,6 +394,45 @@ class RecoveryTest(LayoutCase):
         self.assertEqual(imageoci.roots(self.store), {})
         self.assertEqual(os.listdir(self.oci / "incoming"), [])
 
+    def test_the_last_aborted_writer_reclaims_blobs_it_found_under_another_claim(self):
+        image = self.image("shared")
+        first_copied, second_claimed, first_done = (threading.Event() for _ in range(3))
+        failures = []
+
+        def refuse_first():
+            first_copied.set()
+            if not second_claimed.wait(10):
+                raise TimeoutError("the second writer did not claim the shared blobs")
+            raise RuntimeError("first refused")
+
+        def refuse_second():
+            second_claimed.set()
+            if not first_done.wait(10):
+                raise TimeoutError("the first writer did not abort")
+            raise RuntimeError("second refused")
+
+        def add_first():
+            try:
+                imageoci.add(self.store, image.path, "key:first", check=refuse_first)
+            except Exception as error:
+                failures.append(error)
+            finally:
+                first_done.set()
+
+        thread = threading.Thread(target=add_first)
+        thread.start()
+        try:
+            self.assertTrue(first_copied.wait(10))
+            with self.assertRaises(RuntimeError):
+                imageoci.add(self.store, image.path, "key:second", check=refuse_second)
+        finally:
+            second_claimed.set()
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual([type(error) for error in failures], [RuntimeError])
+        self.assertEqual(imageoci.roots(self.store), {})
+        self.assertEqual(self.blob_names(), set())
+
     def test_a_living_writer_is_not_taken_for_a_dead_one(self):
         image = self.image("living")
         in_window, go_on = threading.Event(), threading.Event()

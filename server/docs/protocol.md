@@ -375,7 +375,7 @@ oci/incoming/<w>/            its temporary blob files
   `evict.lock` exclusive around it. A root a build
   reads (`uses/`) is not removed. A blob goes only when no root of the index and no living writer's claim reaches it
   through the descriptors (index, manifest, config, layers), so a layer another image shares stays.
-- An OCI copy that aborts drops its claim and reclaims the blobs it attempted that no root or live writer reaches.
+- An OCI copy that aborts drops its claim and reclaims the blobs it claimed that no root or live writer reaches.
 - Recovery: whoever takes `oci.lock` next removes what a dead writer left (its flock is free): its claim, temporary
   files and directory, and a temporary `index.json`; blobs it linked without publishing its root reach nothing and go
   with the next sweep. The index therefore never names a missing blob.
