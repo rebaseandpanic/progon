@@ -417,11 +417,14 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected):
     tags_left, waiting_for = [], set()
     order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
     for tag, image_id, under in order:
+        if image_id in protected and not _other_reference(ctx.docker.image_inspect(tag), tag, image_id):
+            tags_left.append(tag)
+            waiting_for.update(under)
+            continue
         if image_id in waiting_for or not ctx.docker.untag_image(tag):
             tags_left.append(tag)
             waiting_for.update(under)  # what a refused image was built on waits with it
-    for tag in tags_left:
-        grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
+            grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
         own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
     done, kept, refused, parents = set(), set(), {}, {}
@@ -533,7 +536,8 @@ def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=(), protected=()):
             held.update(chains.get(image_id) or under(image_id))
         elif any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
             held.update(chains.get(image_id) or under(image_id))
-    ordered = [[tag, image_id, chains.get(image_id, [])] for tag, image_id in targets if image_id not in held]
+    ordered = [[tag, image_id, chains.get(image_id, [])] for tag, image_id in targets
+               if image_id not in held or image_id in protected]
     return sorted(ordered, key=lambda item: -len(item[2])), held
 
 
@@ -548,6 +552,16 @@ def _named_by_the_grant_alone(grant, info):
 
 def _has_names(info):
     return bool(info and ((info.get("RepoTags") or []) + (info.get("RepoDigests") or [])))
+
+
+def _other_reference(info, tag, image_id):
+    """Whether removing this tag leaves the peer's image named. Docker can also drop the repository's digests
+    with its last tag, so only digests in another repository count here."""
+    if info is None or info.get("Id") != image_id:
+        return False
+    repository = tag.rsplit(":", 1)[0]
+    return any(name != tag for name in info.get("RepoTags") or ()) or any(
+        name.partition("@")[0] != repository for name in info.get("RepoDigests") or ())
 
 
 def _with_ancestors(images, parents):
@@ -634,7 +648,12 @@ def _retry_images(ctx, grant, left, enough, protected):
         waiting_for = set(retry.get("blocked") or ())
         for index in range(retry.get("next_tag", 0), len(order)):
             tag, image_id, ancestors = order[index]
-            if image_id not in held and image_id not in waiting_for:
+            can_untag = image_id not in held
+            if image_id in protected and image_id not in waiting_for:
+                if enough():
+                    raise _ImageRetryBudget
+                can_untag = _other_reference(ctx.docker.image_inspect(tag), tag, image_id)
+            if can_untag and image_id not in waiting_for:
                 if image_id is not None and enough():
                     raise _ImageRetryBudget
                 if image_id is None or ctx.docker.untag_image(tag):

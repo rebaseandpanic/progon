@@ -756,6 +756,46 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(dangling, self.site.docker.images)
         self.assertNotIn(dangling, buildcache.read(self.site.root))
 
+    def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        peer_grant = peer.grant()
+        peer_id = peer_grant["grant_id"]
+        local_tag = "pg-%s/load:%s-1" % (self.gid[:12], "a" * 24)
+        peer_tag = "pg-%s/load:%s-1" % (peer_id[:12], "b" * 24)
+        image_id = "sha256:" + "6" * 64
+        image = {"Id": image_id, "Config": {}}
+        self.site.docker.images[local_tag] = self.site.docker.images[peer_tag] = image
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+        write_job(peer.root, "b" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertNotIn(local_tag, self.site.docker.images)
+        self.assertIn(peer_tag, self.site.docker.images)
+
+        self.assertEqual(peer.call("release", *peer.cred(peer_grant))[0], 0)
+        self.assertIsNone(self.site.docker.image_inspect(image_id))
+
+    def test_gc_retries_the_last_tag_of_a_peer_image_until_another_reference_appears(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        final, step, _ = self.grant_build()
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[final])
+
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertIn(tag, self.site.docker.images)
+
+        self.site.docker.images["team/retained:1"] = self.site.docker.images[tag]
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertNotIn(tag, self.site.docker.images)
+        self.assertIn("team/retained:1", self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

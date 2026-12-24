@@ -508,6 +508,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Fixed: image cleanup deferred by a classic build rechecks peer ownership before removing tags or adopting images. (progon-485)
 - Fixed: deferred cleanup of old builds resumes when peer ownership records become readable. (progon-486)
+- Fixed: cleanup removes grant tags from peer-owned images once another reference can keep the image. (progon-487)
 
 ### 0.21.1 - 2026-12-24
 
