@@ -198,6 +198,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             "state": {"files": state_files, "dir": str(state_dir), "restored": restored,
                       "restored_from": restored_from, "dropped": dropped, "fresh": bool(run_options.get("fresh"))},
             "snapshot": snapshot_meta,
+            "launcher": {"pid": os.getpid(), "identity": store.process_identity(os.getpid())},
             "created": time.time(),
         }
         if group:
@@ -2438,7 +2439,6 @@ def start_background(config, run_dir):
     of the archive, given on its stdin (progon.pyzimage): the build that prepared the run, whatever replaced the file
     since."""
     from . import pyzimage
-    log = open(Path(run_dir) / "progress.log", "ab")
     image = pyzimage.running_image()
     if image is None:
         root = str(Path(__file__).resolve().parent.parent)
@@ -2448,12 +2448,16 @@ def start_background(config, run_dir):
     else:
         argv = [sys.executable, "-I", "-c", pyzimage.SUPERVISOR_BOOT, image[0], "_supervise", str(run_dir)]
     env = config.child_environment(os.environ)
+    process = None
     try:
-        process = subprocess.Popen(argv, stdout=log, stderr=log,
-                                   stdin=subprocess.DEVNULL if image is None else subprocess.PIPE, env=env,
-                                   start_new_session=True, cwd=str(run_dir))
-    finally:
-        log.close()
+        with open(Path(run_dir) / "progress.log", "ab") as log:
+            process = subprocess.Popen(argv, stdout=log, stderr=log,
+                                       stdin=subprocess.DEVNULL if image is None else subprocess.PIPE, env=env,
+                                       start_new_session=True, cwd=str(run_dir))
+    except OSError as exc:
+        if process is None:
+            store.fail_launch(run_dir, "cannot start the supervisor: %s" % " ".join(str(exc).split())[:REASON_MAX])
+        raise
     # The supervisor marks itself running as it starts; `starting` must not overwrite that, or `finished`.
     # Recorded before the image is sent: a supervisor that dies before taking it is then a lost run for `wait`.
     store.advance_state(run_dir, "starting", pid=process.pid, pid_identity=store.process_identity(process.pid))

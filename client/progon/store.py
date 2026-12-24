@@ -130,6 +130,8 @@ def read_live(path):
 
 # The order a run's status moves in; a status never goes back.
 STATUSES = ("prepared", "starting", "running", "finished")
+# Older plans have no launcher identity. Allow time for their supervisor to publish its state.
+START_GRACE_SECONDS = 60
 
 
 @contextlib.contextmanager
@@ -174,6 +176,32 @@ def read_state(run_dir):
         return read_json(Path(run_dir) / "state.json")
     except (FileNotFoundError, NotADirectoryError):
         return {}
+
+
+def fail_launch(run_dir, reason):
+    """Record why a supervisor was never spawned. On a full disk readers can infer this from the plan."""
+    with contextlib.suppress(OSError):
+        update_state(run_dir, launch_failure=reason)
+
+
+def abandoned_start(run_dir, state):
+    """The reason a published run that never started has ended, or None while it can still start."""
+    if state.get("status") not in (None, "prepared"):
+        return None
+    if state.get("launch_failure"):
+        return state["launch_failure"]
+    path = Path(run_dir) / "plan.json"
+    try:
+        if time.time() - path.stat().st_mtime < START_GRACE_SECONDS:
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    launcher = (read_live(path).get("launcher") or {})
+    if launcher.get("identity") and process_alive(launcher.get("pid"), launcher["identity"]):
+        return None
+    if read_state(run_dir) == state:  # starting/running may have been published while the plan was read
+        return "the supervisor never started"
+    return None
 
 
 def resolve_run(runs_dir, ref):

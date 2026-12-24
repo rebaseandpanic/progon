@@ -1341,7 +1341,10 @@ def cmd_status(config, args):
         return _group_status(config, run_dir, as_json)
     state = store.settled_state(run_dir)
     status = state.get("status", "unknown")
-    if status in ("running", "starting") and not store.run_alive(state):
+    launch_failure = store.abandoned_start(run_dir, state)
+    if launch_failure:
+        status = "lost (%s)" % launch_failure
+    elif status in ("running", "starting") and not store.run_alive(state):
         status = ("unknown: %s" % _unidentified(run_dir) if store.unidentified(state)
                   else "lost (supervisor not running; see %s)" % (run_dir / "progress.log"))
     if as_json:
@@ -1454,7 +1457,11 @@ def _ended_lines(config, kind, path):
         return group.summary_with_tail(config, info, group.parts_of(config, info))[0]
     if (path / "summary.txt").is_file():
         return _run_summary_text(config, path).splitlines()
-    return ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(store.read_state(path))
+    state = store.read_state(path)
+    launch_failure = store.abandoned_start(path, state)
+    if launch_failure:
+        return ["run %s: %s" % (path.name, launch_failure)]
+    return ["run %s: %s" % (path.name, _unidentified(path)) if store.unidentified(state)
             else "run %s: supervisor is gone without a result; see %s" % (path.name, path / "progress.log")]
 
 
@@ -1489,6 +1496,8 @@ def _ended(config, kind, path):
     state = store.settled_state(path)
     if state.get("status") == "finished":
         return int(state.get("exit", EXIT_INFRASTRUCTURE))
+    if store.abandoned_start(path, state):
+        return EXIT_INFRASTRUCTURE
     if state.get("status") in ("running", "starting") and not store.run_alive(state) \
             and not store.unidentified(state):
         return EXIT_INFRASTRUCTURE  # the supervisor is gone without a result
@@ -1533,6 +1542,9 @@ def _wait_run(config, run_dir):
                 continue  # removed while it was read: said at the top of the loop
             _emit(text)
             return int(state.get("exit", EXIT_INFRASTRUCTURE))
+        launch_failure = store.abandoned_start(run_dir, state)
+        if launch_failure:
+            raise ProgonError("collection", "run %s: %s" % (run_dir.name, launch_failure))
         if state.get("status") in ("running", "starting") and not store.run_alive(state):
             if store.unidentified(state):
                 raise ProgonError("collection", "run %s: %s" % (run_dir.name, _unidentified(run_dir)))
@@ -1924,7 +1936,9 @@ def _run_line(run_dir):
     state = store.settled_state(run_dir)
     plan = store.read_json(run_dir / "plan.json")
     status = state.get("status", "unknown")
-    if status in ("running", "starting") and not store.run_alive(state):
+    if store.abandoned_start(run_dir, state):
+        status = "lost"
+    elif status in ("running", "starting") and not store.run_alive(state):
         status = "unknown" if store.unidentified(state) else "lost"
     fields = [run_dir.name, plan.get("kind", "?")]
     report_path = run_dir / "report.json"

@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
+
 ### 0.33.0 - 2026-12-22
 
 #### Upgrade notes

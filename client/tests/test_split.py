@@ -885,6 +885,33 @@ class SplitOwnerTest(ModeCase):
         self.config.write_text("[run]\n" + run)
         os.environ.pop("PROGON_OWNER", None)
 
+    def test_wait_ends_for_the_failed_launch_and_the_part_that_never_started(self):
+        import errno
+        from progon import orchestrate
+
+        self.run_table('owner = "team"\n')
+        start = orchestrate.start_background
+
+        def fail_spawn(config, run_dir):
+            with mock.patch("progon.orchestrate.subprocess.Popen", side_effect=OSError(errno.EAGAIN, "fork")):
+                start(config, run_dir)
+
+        with mock.patch("progon.cli.auto_update", return_value=None), \
+                mock.patch("progon.server.local_transport", return_value=object()), \
+                mock.patch("progon.group.create", side_effect=CREATE), \
+                mock.patch("progon.orchestrate.start_background", side_effect=fail_spawn):
+            code, out, err = self.run_("--background", *self.SPLIT)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE, out + err)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["status", "last", "--json"]), 0)
+        status = json.loads(out.getvalue())
+        self.assertEqual(status["exit"], EXIT_INFRASTRUCTURE)
+        self.assertEqual([p["status"] for p in status["parts"]], ["lost", "lost"])
+        with mock.patch("time.sleep", side_effect=AssertionError("waited for an abandoned part")), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.cmd_wait(cli.load_config(), ["last"]), EXIT_INFRASTRUCTURE)
+
     def test_an_unusable_owner_source_stops_a_split_run_before_any_vm(self):
         # a split run stops at an unusable source before any VM; the auto-update is on, as for an installed pyz
         fake = FakeVms({self.HOST: hello("99.0.0+aaa1111")}, {self.HOST: "scp exit 1: denied"})
