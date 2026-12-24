@@ -457,7 +457,8 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
     def cache(fs, path, required_bytes, evicting, stop=stop):  # under the flock a materialization holds, or taking it now
         preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
                                         required_bytes, locked=room.preparation_held, evicting=evicting,
-                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop)
+                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop,
+                                        image_directory=ctx.config.docker_image_dir)
 
     def free(fs, path, required_bytes, evicting):
         cache(fs, path, required_bytes, evicting)
@@ -468,7 +469,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
-                          cache=cache)
+                          cache=cache, image_directory=ctx.config.docker_image_dir)
     return room
 
 
@@ -859,7 +860,7 @@ class _Executor:
         self.stop_now()
         self.logs[folder].write(("materialize %s@%s\n" % (resolved.ref, resolved.manifest_digest)).encode())
         record = imageexternal.materialize(
-            self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
+            self.store, self.ctx.root, self.daemon(), resolved.ref,
             resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
             stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
         self.note_use(resolved.manifest_digest)
@@ -898,7 +899,7 @@ class _Executor:
                 "registry_checked": checked, "evicted": evicted}
 
     def daemon(self):
-        return self.ctx.image_daemon or imageexternal.Daemon()
+        return self.ctx.image_daemon or imageexternal.Daemon(image_directory=self.ctx.config.docker_image_dir)
 
     def places(self):
         """The filesystems a build writes: the daemon's (the import) and the image store's (its inputs, its archive)."""

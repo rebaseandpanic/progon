@@ -30,6 +30,7 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
   contexts/<hex of tree>/, contexts/meta/<hex of tree>.json  a received image folder and its syntactic graph
                          (imagecontext)
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
+  roots.json             root paths registered by gc, written under ledger.lock
   builds.lock            flock of the daemon's layer cache: shared by every root's classic builds, exclusive (tried once,
                          never waited for) while a root removes steps of its build cache (preparation)
 
@@ -150,11 +151,13 @@ CONTAINERD_CONFIG = "/etc/containerd/config.toml"
 CONTAINERD_ROOT = "/var/lib/containerd"
 
 
-def image_dir(info):
+def image_dir(info, override=None):
     """The directory the daemon of `GET /info` (`info`) keeps its images in, for the filesystem it lies on; None when
     it cannot be told. The root of the system's containerd when the daemon keeps images in that one, which may be
     mounted apart from Docker's own directory; else its `DockerRootDir` (also for a containerd at another address,
-    whose root nothing here names)."""
+    whose root nothing here names). An operator can name the actual directory explicitly."""
+    if override is not None:
+        return override
     docker_root = info.get("DockerRootDir") if isinstance(info, dict) else None
     if not isinstance(docker_root, str) or not docker_root:
         return None
@@ -595,6 +598,29 @@ def _read_small(path, limit):
 def read_json(path):
     """A small JSON file of the store (at most RECORD_LIMIT bytes, a regular file), or None when it cannot be read."""
     return _read_json(path)
+
+
+def registered_roots(path):
+    """The registered root paths. A missing registry predates registration; an unreadable one is unsafe to use."""
+    registry = path / "roots.json"
+    roots = _read_json(registry)
+    if roots is None and not os.path.lexists(registry):
+        return []
+    if not isinstance(roots, list) or not all(isinstance(root, str) and os.path.isabs(root) for root in roots):
+        raise OSError(errno.EINVAL, "the image store's root registry cannot be read", str(registry))
+    return [Path(root) for root in roots]
+
+
+def register_root(path, root):
+    """Record a root once without delaying gc when another writer holds the ledger lock."""
+    root = Path(root).resolve()
+    if root in registered_roots(path):
+        return
+    with attempt(path / "ledger.lock", shared=False) as held:
+        if held:
+            roots = registered_roots(path)
+            if root not in roots:
+                store.write_json(path / "roots.json", sorted(str(item) for item in [*roots, root]))
 
 
 def _read_json(path):

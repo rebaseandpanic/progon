@@ -7,7 +7,9 @@ import shutil
 import tempfile
 import threading
 import unittest
+from concurrent.futures import Future
 from pathlib import Path
+from unittest import mock
 
 from progon import reach, server
 from progon.reach import BACKOFF_CAP, BACKOFF_FIRST, HostMemory
@@ -343,6 +345,27 @@ class ChoiceTest(MemoryCase):
         chosen, grant = acquire(self.servers(transport), REQUEST)
         self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
         self.assertIsNone(self.memory().state("h2"))
+
+    def test_a_provisional_candidate_waits_for_a_pending_probe(self):
+        for probe_fits in (True, False):
+            with self.subTest(probe_fits=probe_fits):
+                transport = FakeTransport({
+                    ("h1", "status"): status(8, 16384, REQUEST["disk_mib"] - 1, room_provisional=["disk_mib"]),
+                    ("h1", "acquire"): ok(grant_id="g1", token="t"),
+                    ("h2", "status"): status(8 if probe_fits else 1, 16384),
+                    ("h2", "acquire"): ok(grant_id="g2", token="t"),
+                })
+                regular, probe = self.servers(transport)
+                ready = Future()
+                ready.set_result(regular.status(REQUEST["owner"]))
+                pending = mock.Mock(spec=Future)
+                pending.done.return_value = False
+                pending.result.side_effect = lambda: probe.status(REQUEST["owner"])
+                with mock.patch.object(server, "call_all", return_value=(
+                        [(regular, ready)], [(probe, pending)], {})):
+                    chosen, _ = acquire([regular, probe], REQUEST)
+                self.assertEqual(chosen, probe if probe_fits else regular)
+                self.assertEqual(transport.commands()[-2:], [("h2", "status"), (chosen.host, "acquire")])
 
 
 if __name__ == "__main__":

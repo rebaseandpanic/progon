@@ -177,6 +177,30 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.untagged, [tags[1]])
         self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
 
+    def test_a_loaded_base_is_untagged_after_its_build_and_stays_with_a_named_build(self):
+        for named_build in (False, True):
+            with self.subTest(named_build=named_build):
+                sid = Site(self)
+                grant = sid.grant()
+                gid = grant["grant_id"]
+                parent, step, child = ("sha256:" + digit * 64 for digit in "123")
+                base_tag = "pg-%s/base:1" % gid[:12]
+                build_tag = "pg-%s/build:1" % gid[:12]
+                sid.docker.images[base_tag] = {"Id": parent, "Config": {}}
+                sid.docker.images[step] = {"Id": step, "Parent": parent, "Config": {}}
+                sid.docker.images[build_tag] = {"Id": child, "Parent": step,
+                                                "Config": {"Labels": {"progon.grant": gid}}}
+                if named_build:
+                    sid.docker.images["team/app:1"] = sid.docker.images[build_tag]
+                write_job(sid.root, "a" * 24, gid, state="succeeded", kind="load", images=[{"id": parent}])
+                write_job(sid.root, "b" * 24, gid, state="succeeded", kind="build", image_id=child, grant_steps=[])
+                untagged = []
+                untag = sid.docker.untag_image
+                sid.docker.untag_image = lambda tag: untagged.append(tag) or untag(tag)
+                self.assertEqual(sid.call("release", *sid.cred(grant))[0], 0)
+                self.assertEqual(untagged, [build_tag] if named_build else [build_tag, base_tag])
+                self.assertEqual(base_tag in sid.docker.images, named_build)
+
     def test_a_tagged_build_waits_with_the_refused_one_made_from_it_until_gc_takes_both(self):
         tags, _ = self.stacked_builds()
         accepting, refused = self.site.docker.untag_image, [tags[1]]
@@ -362,6 +386,44 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.untagged, [tags[1]])
         self.assertEqual({tags[0], step, "team/app:1"} - set(self.site.docker.images), set())
 
+    def test_slow_gc_retries_make_progress_and_keep_a_late_named_images_parent(self):
+        tags, step, accept = self.refused_tags()
+        independent = []
+        for number in range(4, 10):
+            image = "sha256:" + "%064x" % number
+            tag = "pg-%s/extra:%s" % (self.gid[:12], number)
+            self.site.docker.images[tag] = {"Id": image, "Config": {"Labels": dict(self.labels)}}
+            self.built("%024x" % number, image)
+            independent.append(tag)
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        accept()
+        self.site.docker.images["team/app:1"] = self.site.docker.images[tags[1]]
+        inspect, untag = self.site.docker.image_inspect, self.site.docker.untag_image
+        self.site.docker.image_inspect = lambda ref: self.site.clock.advance(3) or inspect(ref)
+        self.site.docker.untag_image = lambda tag: self.site.clock.advance(3) or untag(tag)
+
+        for _ in range(3 * (len(tags) + len(independent))):
+            started = self.site.clock.now
+            self.assertEqual(self.site.call("gc")[0], 0)
+            self.assertLessEqual(self.site.clock.now - started, 3)  # one slow Docker call can run over
+            if not self.site.stored(self.grant).get("images_left"):
+                break
+        self.assertEqual(set(self.untagged), {tags[1], *independent})
+        self.assertIn(tags[0], self.site.docker.images)
+        self.assertIn("team/app:1", self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_gc_accepts_an_images_left_record_without_a_saved_tag_plan(self):
+        tags, _, accept = self.refused_tags()
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        grant = self.site.stored(self.grant)
+        grant["images_left"].pop("tag_plan", None)
+        store.write_grant(self.site.root, grant)
+        accept()
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+
     def test_gc_removes_the_steps_a_release_left_children_first_after_the_grants_record_is_gone(self):
         self.site.docker.parent_with_child_refused = False
         steps = [{"Id": "sha256:" + char * 64, "Parent": parent and "sha256:" + parent * 64,
@@ -524,8 +586,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged, self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
-    def test_a_chain_beside_the_result_is_walked_down_from_the_head_the_listing_names(self):
-        # a listing names the head of an untagged chain only; the grant's steps under it are walked, the cache stays
+    def test_only_the_head_of_an_unrecorded_chain_is_removed(self):
+        # A step with children needs independent evidence of ownership.
         final, grant_step, run_step = self.grant_build()
         side_step = {"Id": "sha256:" + "8" * 64, "Parent": run_step,
                      "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
@@ -537,8 +599,30 @@ class ReleaseTest(unittest.TestCase):
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
         ids = {info["Id"] for info in self.site.docker.images.values()}
-        self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, set())
+        self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, {side_step["Id"]})
         self.assertIn(run_step, ids)
+
+    def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
+        final, grant_step, _ = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        with imagestore.hold(self.site.image_store / "ledger.lock", shared=False):
+            imagestore.register_root(self.site.image_store, peer.root)
+            self.assertNotIn(peer.root, imagestore.registered_roots(self.site.image_store))
+        self.assertEqual(peer.call("gc")[0], 0)
+        with tempfile.TemporaryDirectory() as removed:
+            (Path(removed) / "server.toml").write_text(self.site.toml)
+            self.assertEqual(peer.call("gc", "--root", removed)[0], 0)
+        cached, recorded, head = ("sha256:" + digit * 64 for digit in "456")
+        for image in (cached, recorded, head):
+            self.site.docker.images[image] = {"Id": image, "Config": {"Labels": dict(self.labels)}}
+        buildcache.write(peer.root, {cached: {"parent": None, "used_at": peer.clock.now}})
+        write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[recorded])
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(set(self.site.docker.removed_by_id), {grant_step, head})
+        self.assertIn(cached, self.site.docker.images)
+        self.assertIn(recorded, self.site.docker.images)
 
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it

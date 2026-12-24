@@ -8,8 +8,9 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from progon_server import broker
+from progon_server import broker, store
 from progon_server.broker.context import process_start_ticks
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import GID, make_root, remove_root, write_grant
@@ -74,6 +75,13 @@ class LifecycleTest(unittest.TestCase):
     def process(self):
         return json.loads((self.root / "proxies" / GID / "process.json").read_text())
 
+    def bind_broker_socket(self, _command, directory):
+        """Replace the broker process with a socket so the setup can also run under mutmut."""
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(directory / "docker.sock"))
+        return os.getpid()
+
     def test_start_serves_the_socket_and_is_idempotent(self):
         result = self.start()
         self.assertEqual(result, {"socket": str(self.root / "proxies" / GID / "docker.sock"),
@@ -105,9 +113,48 @@ class LifecycleTest(unittest.TestCase):
         self.assertTrue(Path(result["socket"]).is_socket())
         self.assertEqual(stat.S_IMODE(proxies.stat().st_mode), 0o700)
 
+    def test_proxy_fixture_is_usable_with_a_group_writable_umask(self):
+        previous = os.umask(0o002)
+        try:
+            root = make_root()
+        finally:
+            os.umask(previous)
+        self.addCleanup(remove_root, root)
+        record = write_grant(root)
+        self.addCleanup(broker.cleanup, root, record)
+        with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket), \
+                mock.patch.object(broker, "_signal_group"):
+            started = broker.start(root, record, SPEC, host_tools=self.host_tools)
+        self.assertTrue(Path(started["socket"]).is_socket())
+
+    def test_start_recovers_when_directory_setup_is_interrupted(self):
+        set_mode = store.set_new_directory_mode
+        previous = os.umask(0o077)
+        try:
+            with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket), \
+                    mock.patch.object(broker, "_signal_group"):
+                for name in ("tools", "docker-cli"):
+                    with self.subTest(directory=name):
+                        def interrupt(path, mode):
+                            if path.name in (name, "." + name + ".mkdir"):
+                                raise InterruptedError()
+                            return set_mode(path, mode)
+
+                        with mock.patch.object(store, "set_new_directory_mode", side_effect=interrupt):
+                            with self.assertRaises(InterruptedError):
+                                self.start()
+                started = self.start()
+        finally:
+            os.umask(previous)
+        tools = Path(started["tools_dir"])
+        self.assertTrue(Path(started["socket"]).is_socket())
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (tools, tools / "docker-cli")],
+                         [0o755, 0o755])
+
     def test_start_refuses_an_existing_tools_directory_the_runner_cannot_enter(self):
         tools = self.root / "proxies" / GID / "tools"
-        tools.mkdir(parents=True, mode=0o700)
+        tools.parent.mkdir(mode=0o711)
+        tools.mkdir(mode=0o700)
         with self.assertRaises(BrokerError) as caught:
             self.start()
         self.assertEqual(caught.exception.code, "unsafe_path")

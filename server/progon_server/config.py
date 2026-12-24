@@ -62,6 +62,7 @@ class Config:
     # Optional: the image store directory, shared by every root on the Docker daemon (protocol §2); absent: the
     # default below the server user's home (imagestore.configured_path)
     image_store: str | None = None
+    docker_image_dir: str | None = None
     context_keep_seconds: int = 7 * 24 * 3600
     build_cache_keep_seconds: int = 7 * 24 * 3600
     source_store_enabled: bool = False
@@ -126,6 +127,7 @@ def parse(document, path="server.toml"):
         buildkit_image=_string(document, "buildkit_image", path) if "buildkit_image" in document else None,
         run_network_ipv6=_boolean(document, "run_network_ipv6", path) if "run_network_ipv6" in document else False,
         image_store=_absolute_path(document, "image_store", path) if "image_store" in document else None,
+        docker_image_dir=_absolute_path(document, "docker_image_dir", path) if "docker_image_dir" in document else None,
         context_keep_seconds=_integer(document, "context_keep_seconds", path, minimum=0),
         build_cache_keep_seconds=_integer(document, "build_cache_keep_seconds", path, minimum=0),
         source_store_enabled=_boolean(document, "source_store_enabled", path),

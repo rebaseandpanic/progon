@@ -175,6 +175,19 @@ def _own_directory(path, mode, required):
     return path
 
 
+def _grant_directory(path, mode, required):
+    """Under the grant lock, publish only a directory whose mode has been set. A stopped start may leave
+    the staging directory behind. Its next start can finish setting its mode and publish it."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        staging = _own_directory(path.with_name("." + path.name + ".mkdir"), 0o700, required=0)
+        store.set_new_directory_mode(staging, mode)
+        staging.rename(path)
+        return path
+    return _own_directory(path, mode, required)
+
+
 def _install(source_bytes_or_path, target):
     temporary = target.with_name("." + target.name + ".install")
     if isinstance(source_bytes_or_path, bytes):
@@ -212,7 +225,7 @@ def _install_tools(tools, host_tools, buildkit=False):
     if buildkit and not buildx:
         raise BrokerError("broker_unavailable", "The host buildx plugin is required for buildkit", EXIT_INFRASTRUCTURE,
                           details={"buildx": False})
-    cli_dir = _own_directory(tools / "docker-cli", 0o755, required=0o711)
+    cli_dir = _grant_directory(tools / "docker-cli", 0o755, required=0o711)
     copies = [(docker_cli, cli_dir / "docker"), (compose, tools / "docker-compose")]
     if buildkit:
         copies.append((buildx, tools / "docker-buildx"))
@@ -267,12 +280,17 @@ def start(root, grant, spec, *, entry=None, docker_socket=None, host_tools=None,
     """
     root = Path(root).resolve()
     grant = Grant.from_record(grant)
+    with store.grant_lock(root, grant.gid):
+        return _start(root, grant, spec, entry, docker_socket, host_tools, ready_seconds)
+
+
+def _start(root, grant, spec, entry, docker_socket, host_tools, ready_seconds):
     gid = grant.gid
     features = _features(spec)
     result = {"socket": str(socket_path(root, gid)), "tools_dir": str(tools_dir(root, gid))}
     _own_directory(root / "proxies", 0o711, required=0o700)
-    directory = _own_directory(proxy_dir(root, gid), 0o711, required=0o700)
-    tools = _own_directory(tools_dir(root, gid), 0o755, required=0o711)
+    directory = _grant_directory(proxy_dir(root, gid), 0o711, required=0o700)
+    tools = _grant_directory(tools_dir(root, gid), 0o755, required=0o711)
     record = _read_process(root, gid)
     if record and _live(record, root, gid) and socket_path(root, gid).is_socket():
         return result
