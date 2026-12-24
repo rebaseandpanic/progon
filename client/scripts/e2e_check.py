@@ -961,14 +961,22 @@ def compare_run_image(row, report):
 
 
 def compare_image_ids(row, report, followed):
-    """`same_image_ids`: the report's image stage has the folders of the run the row follows, each with an image id,
-    the same as there."""
+    """`same_image_ids`: the same final key and image IDs as the predecessor. A final cache hit may omit ancestors."""
     if not row.get("same_image_ids"):
         return []
     mine, theirs = _chain(report), _chain(followed)
     if mine is None or theirs is None:
         return ["same_image_ids: %s has no images of an image stage"
                 % ("the run's report" if mine is None else "the report of the run it follows")]
+    build = report["meta"]["image_build"]
+    previous = followed["meta"]["image_build"]
+    final = build.get("final")
+    key = build["images"][-1].get("key")
+    if (not final or final != previous.get("final") or final != mine[-1][0] or final != theirs[-1][0]
+            or not key or key != previous["images"][-1].get("key")):
+        return ["same_image_ids: the final image key is not that of the run it follows"]
+    if len(mine) == 1 and mine[0][1] == "present":
+        theirs = theirs[-1:]
     mine = [(folder, image_id) for folder, _, image_id in mine]
     theirs = [(folder, image_id) for folder, _, image_id in theirs]
     if mine != theirs or not all(image_id for _, image_id in mine):

@@ -2797,10 +2797,14 @@ class StepsTest(unittest.TestCase):
         wanted = row(same_vm_as="demo unit", same_image_ids=True)
         same = self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "present", APP))
         self.assertEqual(check.compare_image_ids(wanted, same, followed), [])
+        cached = self.image_report("r2", "vm1", ("app", "present", APP))
+        self.assertEqual(check.compare_image_ids(wanted, cached, followed), [])
+        cached["meta"]["image_build"]["images"][0]["key"] = "another-key"
         cases = {
             "another id": self.image_report("r2", "vm1", ("base", "present", BASE), ("app", "built", BASE)),
             "no id": self.image_report("r2", "vm1", ("base", "present", None), ("app", "present", APP)),
-            "another chain": self.image_report("r2", "vm1", ("app", "present", APP)),
+            "another chain": self.image_report("r2", "vm1", ("base", "present", BASE)),
+            "another key with the same image id": cached,
             "no image stage": report(MIXED, run_id="r2"),
         }
         for case, data in cases.items():

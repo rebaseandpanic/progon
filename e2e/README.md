@@ -200,8 +200,8 @@ and nor does any step after it.
 - `images` (`{ <folder> = "built" | "present" | "waited" | "absent" }`): each named folder's result in
   `meta.image_build.images` of the run's `report.json`, once; `absent`, no result of it (a failed image stage
   reports none).
-- `same_image_ids = true` (a row with `same_vm_as`): the run's image stage has the folders of the run it follows, in
-  that order, each with an image id, the same as there.
+- `same_image_ids = true` (a row with `same_vm_as`): the final image key and the ordered folder image IDs match
+  the predecessor's. A cache hit reported with just the final folder checks only that folder's key and image ID.
 
 `pair = true` runs the row twice at once from the configured root, for one key on one VM, in a project whose
 `[workspace]` has a `nonce` the image of the row's kind sends (the folder is its `image_build` or a folder of its
