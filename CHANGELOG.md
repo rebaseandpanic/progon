@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: VM choice waits for outstanding probes before acquiring on a VM that only has provisional disk room. (progon-426)
+
 ### 0.33.2 - 2026-12-24
 
 - Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)

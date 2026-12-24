@@ -1145,8 +1145,9 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
 
     A host its memory backs off (`progon.reach`) is skipped with the reason
     `unreachable`; a host whose backoff has ended is probed with a short limit,
-    and the choice does not wait for that probe when a VM that answered as usual
-    grants the request. An acquire without a reply is retried once on the same
+    and the choice does not wait for that probe when a VM with measured room
+    grants the request. Candidates that need estimated room wait for the probes.
+    An acquire without a reply is retried once on the same
     VM (the request key is idempotent per VM), then the next VM is tried: the
     silent VM may have made a grant, so it goes to `choice.silent` for the
     caller to reclaim (`reclaim`).
@@ -1205,10 +1206,12 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
             unknown = True
             unreached.append(reach.skipped_text(srv.label, record))
         wait_futures([future for _, future in asked])
-        # Probes that already ended count in the first batch; the rest only if no VM that answered grants.
-        batches = [asked + [p for p in probed if p[1].done()], [p for p in probed if not p[1].done()]]
-        for batch in batches:
-            candidates = []  # (whether its room holds the request, its room, the VM)
+        pending = []
+        for probe in probed:
+            (asked if probe[1].done() else pending).append(probe)
+        provisional = []
+        for batch, wait_for_probes in ((asked, bool(pending)), (pending, False)):
+            candidates, provisional = provisional, []  # (whether its room holds the request, its room, the VM)
             replays = []  # VMs whose acquire got no reply: asked again with its key whatever their room says
             for srv, future in batch:
                 status = future.result()
@@ -1255,7 +1258,8 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     lines.append(draining_text(srv.label, reasons[srv.label]))
                 elif details["kind"] == TRANSIENT_SHORTAGE and (_fits(room, request)
                                                                 or _may_fit(status, room, request)):
-                    candidates.append((_fits(room, request), room, srv))
+                    fits = _fits(room, request)
+                    (provisional if wait_for_probes and not fits else candidates).append((fits, room, srv))
                 else:
                     reasons[srv.label] = _capacity_reason(details)
                     lines.append(capacity_text(srv.label, details))
