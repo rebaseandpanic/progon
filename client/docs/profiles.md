@@ -562,6 +562,8 @@ docker buildx build --output type=oci,dest=/work/results/img.tar --provenance=mo
 - `docker build` and `docker compose build` stay classic broker builds. `docker buildx` uses the VM's buildx,
   a static build that runs in Alpine images too; `BUILDX_BUILDER`, `BUILDX_CONFIG` and `PROGON_BUILDKIT_HOST`
   are set by progon-server, the profile's `env` cannot set them.
+- Include trusted CA certificates in the runner image so `docker buildx` can verify TLS when contacting a
+  registry or its authentication service. Minimal base images may need the `ca-certificates` package.
 
 ### Credentials for downloads
 

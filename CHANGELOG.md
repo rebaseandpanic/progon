@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Documented that the runner image needs trusted CA certificates for registry access with BuildKit. (progon-245)
+
 ### 0.33.3 - 2026-12-24
 
 - Fixed: image-stage VM fallback keeps current disk shortages and their measurements from status checks or acquisition, and can use a VM that recovered during the quota wait. (progon-221)

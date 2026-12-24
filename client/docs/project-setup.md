@@ -275,7 +275,8 @@ that shares files with the runner gets its group with `--group-add "$PROGON_SHAR
 (`sudo`) needs `--security-opt no-new-privileges=false` (compose: `security_opt: ["no-new-privileges=false"]`).
 `docker buildx build` with BuildKit features (`--output type=oci,dest=...`, `--provenance`, `--attest type=sbom`):
 add `buildkit = true` (with `broker = true`; room `buildkit_cpu = 1`, `buildkit_memory_mib = 1024` by default; the VM
-needs BuildKit set up, see "BuildKit" in `progon help profiles`); `--load` (and `docker load -i`) puts the image into
+needs BuildKit set up, see "BuildKit" in `progon help profiles`). Include trusted CA certificates in the runner
+image for registry access. `--load` (and `docker load -i`) puts the image into
 the request's Docker as its own, `docker run own:1` then works; `--resource` is refused (RUN steps run within the room
 above). A file written to `/work/results` comes back to `<home>/runs/<run>/results/`; a green run keeps it only with
 `--keep`.
