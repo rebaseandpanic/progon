@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from progon_server import imagedisk, imageexternal, imageoci, imagestore, preparation
-from progon_server.broker.docker_api import DaemonTransportError
+from progon_server.broker.docker_api import DaemonTransportError, DockerClient
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import UNAVAILABLE, Registry, resolve
 
@@ -614,6 +614,9 @@ class _Response:
             return data
         return self.connection.sock.recv(size if size > 0 else 65536)
 
+    def close(self):
+        pass  # the connected test response never takes the socket from its connection
+
 
 class _BlockedDaemon:
     """`open_stream` as DockerClient's: `opened(connection)` once connected; then either the head waits (`head=False`:
@@ -704,6 +707,66 @@ class BlockedDaemonStopTest(unittest.TestCase):
         target = self.dir / "image.tar"
         imageexternal.Daemon(client=client).export(REFERENCE, target, self.stop)
         self.assertEqual(target.read_bytes(), b"all of it")
+
+    def test_an_answer_with_connection_close_can_be_interrupted_during_export_and_load(self):
+        for operation in ("export", "load"):
+            with self.subTest(operation=operation):
+                self.stop_event.clear()
+                path = self.dir / ("%s.sock" % operation)
+                archive = self.dir / ("%s.tar" % operation)
+                if operation == "load":
+                    archive.write_bytes(b"archive")
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+                    listener.bind(str(path))
+                    listener.listen(1)
+                    client = DockerClient(str(path))
+                    daemon = imageexternal.Daemon(client=client)
+                    open_stream = client.open_stream
+                    errors = []
+                    ended = threading.Event()
+
+                    def observe_read(*args, **kwargs):
+                        connection, response = open_stream(*args, **kwargs)
+                        read = response.read
+
+                        def stop_after_headers(*args, **kwargs):
+                            self.stop_event.set()
+                            return read(*args, **kwargs)
+
+                        response.read = stop_after_headers
+                        return connection, response
+
+                    def run():
+                        try:
+                            if operation == "export":
+                                daemon.export(REFERENCE, archive, self.stop)
+                            else:
+                                daemon.load(archive, self.stop)
+                        except Exception as error:
+                            errors.append(error)
+                        finally:
+                            ended.set()
+
+                    with mock.patch.object(client, "open_stream", side_effect=observe_read):
+                        listener.settimeout(10)
+                        worker = threading.Thread(target=run, daemon=True)
+                        worker.start()
+                        connection, _ = listener.accept()
+                        with connection:
+                            connection.settimeout(10)
+                            request = b""
+                            boundary = b"0\r\n\r\n" if operation == "load" else b"\r\n\r\n"
+                            while boundary not in request:
+                                chunk = connection.recv(4096)
+                                self.assertTrue(chunk)
+                                request += chunk
+                            connection.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 100\r\n\r\nx")
+                            stopped_with_peer_open = ended.wait(self.BOUND)
+                        worker.join(10)
+                self.assertTrue(stopped_with_peer_open)
+                self.assertEqual(len(errors), 1)
+                self.assertIsInstance(errors[0], imagestore.Stopped)
+                self.assertEqual(errors[0].reason, "cancelled")
 
 
 def client_close_peer(client):
