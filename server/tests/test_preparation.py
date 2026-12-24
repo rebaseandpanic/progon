@@ -10,6 +10,7 @@ import sys
 import tarfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon_server import preparation
 from progon_server.broker.context import process_start_ticks
@@ -770,6 +771,46 @@ class AdmissionEvictionTest(unittest.TestCase):
         events = self.store.read_grant(self.root, GID).get("events") or []
         evicted = [event for event in events if event["kind"] == "image_evicted"]
         self.assertEqual(evicted[0]["details"]["evicted"], 1)
+
+    def test_pull_reclaims_only_on_the_configured_docker_image_filesystem(self):
+        from progon_server import buildcache
+
+        configured = self.root / "configured-images"
+        reported = self.root / "reported-images"
+        config_file = self.root / "server.toml"
+        config_file.write_text("docker_image_dir = %s\n%s" % (json.dumps(str(configured)), config_file.read_text()))
+        self.docker.info["DockerRootDir"] = str(reported)
+        root_device = os.stat(self.root).st_dev
+        devices = {configured: root_device + 1, reported: root_device + 2}
+        configured_image, reported_image, root_image = (image_id(digit) for digit in "456")
+        for image in (configured_image, reported_image, root_image):
+            self.docker.images[image] = {"Id": image, "Config": {}}
+        buildcache.write(self.root, {
+            configured_image: {"parent": None, "used_at": 1, "fs": devices[configured]},
+            reported_image: {"parent": None, "used_at": 1, "fs": devices[reported]},
+            root_image: {"parent": None, "used_at": 1, "fs": root_device},
+        })
+
+        stat = os.stat
+
+        def stat_on_device(path, *args, **kwargs):
+            if not isinstance(path, int) and Path(path) in devices:
+                return self.SimpleNamespace(st_dev=devices[Path(path)])
+            return stat(path, *args, **kwargs)
+
+        def available(path):
+            if Path(path) == configured and configured_image in self.docker.images:
+                return self.required - 1
+            return self.required
+
+        with (mock.patch.object(os, "stat", side_effect=stat_on_device),
+              mock.patch.object(self.native, "disk_free", side_effect=available)):
+            result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertTrue(result["pulled"])
+        self.assertNotIn(configured_image, self.docker.images)
+        self.assertEqual(set(buildcache.read(self.root)), {reported_image, root_image})
+        self.assertIn(reported_image, self.docker.images)
+        self.assertIn(root_image, self.docker.images)
 
     def test_the_steps_measures_and_clock_are_the_doubles_not_the_machines(self):
         from progon_server import sourceroom
