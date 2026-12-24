@@ -29,7 +29,7 @@ the row as always, and, once that run's live state shows it building a folder of
 from ROOT2 on the same VM. The two must share one build: the folder `built` by the first and `waited` for by the
 second, every folder of the chain with one image id in both reports. The first run shows no build within
 BUILDING_DEADLINE_SECONDS, or ends first: the row is a mismatch with the reason and the second root never starts.
-Nothing here removes an image: what the VM holds besides the row's images stays as it was.
+The harness does not remove images. The server may evict unprotected images under disk pressure.
 
 With `--top-root ROOT` one row runs on ROOT, a dedicated (staging) root of every VM, at least 2 of them, while the
 mode holds ROOT in drain with its own owner: the row waits for quota with `--cpu` TOP_ROOT_CPU, its announcement
@@ -3241,7 +3241,7 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
     a folder of its image, the row again from `root2` on that VM alone; the exit code. The first is compared with
     the row as in the set; the second by its identity, the row's verdict and exit, and with the first: one build
     of that folder (`built`, `waited`), one image id per folder. A first run that shows no build is a mismatch
-    with the reason, and the second root does not start. Nothing removes an image."""
+    with the reason, and the second root does not start. The harness does not remove images."""
     work = Path(work or E2E / ".work")
     (project, row, adapter, source, (target, images)), = _prepare([entry], work, resolve)
     files = _Files(work, "-also-root")

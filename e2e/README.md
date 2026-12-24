@@ -111,8 +111,8 @@ one, with progon-server installed on the VM by its release process (`RELEASING.m
    `present`, or ended on another image id is a mismatch.
 
 The first run shows no build within 1800 s, or ends before it does: its row is a mismatch with that reason and the
-second root never starts. The mode removes no image: whatever else the VM holds stays as it was. Exit codes are the
-set's (0, 1, 2); the VMs' coverage is not asked for.
+second root never starts. The harness does not remove images. The server may evict unprotected images under disk
+pressure. Exit codes are the set's (0, 1, 2); the VMs' coverage is not asked for.
 
 ## A root held in drain (`--top-root`)
 
