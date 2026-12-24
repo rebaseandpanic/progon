@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- The acceptance harness counts runs against `--parallel` and reserves two places for an overlapping pair, so pair rows require a limit of at least two. (progon-241)
+
 ### 0.33.2 - 2026-12-24
 
 - Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
