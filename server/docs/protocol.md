@@ -166,7 +166,10 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   the build started is an entry used now, unless the output reported it as a cache hit (` ---> Using cache` before its
   line and no container run between, and the build had not reported it before without one: a later stage that hits a step
   an earlier stage of the same build made keeps it the build's; of the ONBUILD triggers a stage inherits, which share
-  one line, the steps of the first as many as were hits); an older one, or a cache hit, that is an entry already is marked used now. `fs`
+  one line, the steps of the first as many as were hits). If an inherited ONBUILD trigger fails before the
+  daemon reports the first image of the stage, any images committed by earlier triggers in that stage stay
+  unrecorded. The daemon has supplied no image id from which the server can establish that they belong to the
+  build. An older image, or a cache hit that is an entry already, is marked used now. `fs`
   is null when the daemon does not answer `docker info` right after the build: the steps are recorded all the same. A step the root's builds did not
   make is never an entry: a step of another root's or another user's build stays theirs, also when a build of this
   root reused it. The output also carries what the build's commands print: what comes between ` ---> Running in <id>` and the
