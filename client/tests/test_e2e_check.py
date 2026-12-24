@@ -3065,6 +3065,23 @@ class StepsTest(unittest.TestCase):
         self.assertIn("       pair: the run never was seen building its image: %s; its waiter was not started"
                       % check.NOT_BUILDING_ENDED, lines)
 
+    def test_a_builder_that_finishes_during_the_start_gap_does_not_get_a_waiter(self):
+        self.finished("r1", self.image_report("r1", "vm2", ("app", "built", APP)), 1)
+        self.finished("r2", self.image_report("r2", "vm1", ("app", "waited", APP)), 1)
+        self.live("r1", "building image app (9s)")
+        state = self.runs / "r1" / "state.json"
+        finished = state.read_text()
+
+        def finish_during_gap(seconds):
+            if seconds == check.START_GAP_SECONDS:
+                state.write_text(finished)
+
+        code, lines = self.run_set([row(failed=1, pair=True)],
+                                   self.fake(self.started("r1", "r2"), builders=("r1",)), sleep=finish_during_gap)
+        self.assertEqual(code, 1, lines)
+        self.assertEqual(self.steps(), [("start", None), ("wait", None)])
+        self.assertTrue(any("it ended" in line for line in lines), lines)
+
     def test_a_pair_s_builder_starts_on_the_vm_with_room_for_both_its_runs(self):
         self.finished("r1", image_failed("r1", "vm1"), 2, summary=attempt_summary(ATTEMPT))
         self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(ATTEMPT))
