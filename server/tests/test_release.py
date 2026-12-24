@@ -361,6 +361,35 @@ class ReleaseTest(unittest.TestCase):
                                side_effect=ProgonError("docker_timeout", "docker did not answer")):
             self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 1, "kept": 0})
 
+    def test_a_slow_refused_untag_leaves_later_passes_for_another_grant_and_the_cache(self):
+        grants = sorted((self.grant, self.site.grant(key="other")), key=lambda grant: grant["grant_id"])
+        tags = []
+        with mock.patch.object(self.site.docker, "untag_image", return_value=False):
+            for number, grant in enumerate(grants, 4):
+                gid = grant["grant_id"]
+                tag = "pg-%s/build:%s" % (gid[:12], str(number) * 24)
+                self.site.docker.images[tag] = {"Id": "sha256:" + str(number) * 64, "Config": {}}
+                self.assertEqual(self.site.call("release", *self.site.cred(grant))[0], 0)
+                tags.append(tag)
+        busy, available = tags
+        cached = "sha256:" + "7" * 64
+        self.site.docker.images[cached] = {"Id": cached, "Config": {}}
+        buildcache.write(self.site.root, {cached: {"parent": None, "created_at": 1.0, "used_at": 1.0}})
+        untag = self.site.docker.untag_image
+
+        def sometimes_slow(tag):
+            if tag == busy:
+                self.site.clock.advance(3)
+                return False
+            return untag(tag)
+
+        with mock.patch.object(self.site.docker, "untag_image", side_effect=sometimes_slow):
+            for _ in range(3):
+                self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertIn(busy, self.site.docker.images)
+        self.assertNotIn(available, self.site.docker.images)
+        self.assertNotIn(cached, self.site.docker.images)
+
     def test_a_grants_record_outlives_its_retention_while_it_names_images_left(self):
         tags, _, accept = self.refused_tags()
         self.assertEqual(self.site.call("release", *self.cred)[0], 0)

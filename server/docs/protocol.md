@@ -53,6 +53,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
+  state/build-cache-gc.json  the last image cleanup turn GC started (a grant id or "old-cache"), under preparation.lock
   state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
                              grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
                              only when none later is there, compared under state/disk-refusal.lock (flock)
@@ -1853,7 +1854,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
   saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
   child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
-  refused has its names and ancestry checked again on the next attempt.
+  refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
+  images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
+  when that turn spent the remaining budget without removing an image.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 

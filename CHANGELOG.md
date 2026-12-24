@@ -497,6 +497,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: broker image saves tolerate a paused reader for up to the archive stream's idle limit. (progon-474)
 - Fixed: cancelling an image stage interrupts Docker archive transfers even when the response owns the socket. (progon-477)
 - Fixed: cancelling an image stage interrupts Docker image checks while pinning an input or handing out the final image. (progon-478)
+- Fixed: a slow image cleanup can no longer consume every GC pass ahead of other grants and the build cache. (progon-470)
 
 ### 0.21.0 - 2026-12-24
 

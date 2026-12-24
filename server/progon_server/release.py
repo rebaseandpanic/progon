@@ -21,7 +21,9 @@ walks keep one directory open at a time and no recursion, so no depth of a tree 
 made stops them.
 """
 
+import bisect
 import contextlib
+import json
 import os
 import re
 import stat
@@ -1049,26 +1051,59 @@ def _gc_build_cache(ctx, now, left=()):
     waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, {skipped: builds_running}
     while a build of another root on the daemon runs, or {error} when the daemon does not answer."""
     until = ctx.monotonic() + buildcache.GC_SECONDS
+    enough = lambda: ctx.monotonic() >= until
     try:
         with preparation.preparation_lock(ctx.root, None, 0):
-            for gid in left:
-                if ctx.monotonic() < until:
-                    with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
-                        _take_left(ctx, gid, lambda: ctx.monotonic() >= until)
-            if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
-                return {"removed": 0, "kept": 0}
-            with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
-                if not free_of_builds:
-                    return {"skipped": "builds_running"}
-                return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
-                                          unused_before=now - ctx.config.build_cache_keep_seconds,
-                                          enough=lambda: ctx.monotonic() >= until)
+            if left:
+                return _gc_image_turns(ctx, now, left, enough)
+            return _reclaim_old_cache(ctx, now, enough)
     except preparation.PreparationError as exc:
         return {"skipped": exc.code}
     except ProgonError as exc:
         return {"error": exc.code}
     except OSError:
         return {"error": "state_unavailable"}
+
+
+_CACHE_TURN = "old-cache"  # sorts after the hexadecimal grant ids
+
+
+def _gc_image_turns(ctx, now, left, enough):
+    """Run each pending grant and the cache at most once, starting after the last attempted turn."""
+    cursor = store.state_dir(ctx.root) / "build-cache-gc.json"
+    previous = ""
+    with contextlib.suppress(OSError, ValueError):
+        value = json.loads(cursor.read_text())
+        if isinstance(value, str) and (value == _CACHE_TURN or store.valid_grant_id(value)):
+            previous = value
+    turns = sorted([*left, _CACHE_TURN])
+    start = bisect.bisect_right(turns, previous)
+    last, report = None, None
+    try:
+        for turn in turns[start:] + turns[:start]:
+            if enough():
+                break
+            last = turn
+            if turn == _CACHE_TURN:
+                report = _reclaim_old_cache(ctx, now, enough)
+            else:
+                with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
+                    _take_left(ctx, turn, enough)
+    finally:
+        if last is not None and last != previous:
+            with contextlib.suppress(OSError):
+                store.write_json(cursor, last)
+    return report if report is not None else {"removed": 0, "kept": len(buildcache.read(ctx.root))}
+
+
+def _reclaim_old_cache(ctx, now, enough):
+    if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
+        return {"removed": 0, "kept": 0}
+    with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+        if not free_of_builds:
+            return {"skipped": "builds_running"}
+        return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
+                                  unused_before=now - ctx.config.build_cache_keep_seconds, enough=enough)
 
 
 def _gc_source_store(ctx):
