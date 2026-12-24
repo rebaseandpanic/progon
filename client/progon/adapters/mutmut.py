@@ -357,6 +357,11 @@ class MutmutAdapter(MutationAdapter):
             "fi",
         ]
 
+    def early_oom_phase(self, phase, activity, quiet):
+        line = (activity or "").partition(": ")[2]
+        match = re.fullmatch(r"(?:[⠁-⣿]\s+)?(Generating mutants|Running (?:stats|clean tests))\s*", line)
+        return match.group(1).lower() if match else None
+
     @staticmethod
     def _mutated_sources(profile, report):
         """The commands that record the files mutmut mutates (SOURCES_FILE), before it runs: mutmut_sources.py, a file

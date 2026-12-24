@@ -1,0 +1,20 @@
+# Reproduces an OOM kill of the mutmut 3.8.1 generation worker, under the runner's cgroup limit.
+schema = 1
+root = "../.."
+
+[[source]]
+repo = "e2e/projects/mutmut-generation-oom"
+
+[defaults]
+adapter = "mutmut"
+image = "python:3.12.16-bookworm"
+network = "grant"
+cpu = 1
+memory_mib = 256
+timeout_seconds = 120
+test_timeout_seconds = 60
+prepare = ["python3 generate.py"]
+
+[kind.mutation.options]
+install = "python3 -m pip install --user --quiet --disable-pip-version-check mutmut==3.8.1 pytest==8.3.5"
+workers = 1

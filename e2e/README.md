@@ -7,7 +7,8 @@ versions of the test libraries and mutation tools, never pinned ones (an externa
 resolve, checked exactly), and the table records the versions each run used.
 A break on a new version is a finding: the adapter is fixed, not the version pinned. One exception: the Stryker.NET
 rows on the .NET 8 and 9 SDKs (`stryker-net` `mutation8`, `mutation9`) install dotnet-stryker 4.16.0, the newest
-release whose tool runs on net8.0 (5.x ships for net10.0 only).
+release whose tool runs on net8.0 (5.x ships for net10.0 only). The `mutmut-generation-oom` reproducer uses mutmut
+3.8.1, the release in which the generation worker was killed while its parent kept waiting.
 
 ```sh
 PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # the whole set, once over the pool, the source store rows on
@@ -345,7 +346,9 @@ Rows on runs that die use samples of their own, never the existing ones (their r
 is compared with): `client/tests/samples/<tool sample>-death/` (or `e2e/projects/<name>-oom/` for a project), each
 with one injected fault and nothing else changed: a mutant whose test process kills itself with a signal, a mutant
 that runs the test process out of memory under a small `memory_mib` in the row's profile, or a slow mutant held up
-past `--timeout` (a `timeout` row on the same sample).
+past `--timeout` (a `timeout` row on the same sample). The `mutmut-generation-oom` row generates a small source file
+with many mutation sites. The real generation worker runs out of memory within its container and the client stops
+the run with an infrastructure failure naming the phase and the cgroup limit.
 
 The set's limits: every row is `--fresh` (no state of an earlier run is used: a row on a kept state, as the second of
 two runs, is a manual check); the rows are independent of each other but for the steps of a sequence on one VM; one

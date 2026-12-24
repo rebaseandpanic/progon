@@ -36,6 +36,26 @@ def _readings(lines):
     return rows
 
 
+def live_kill(text, stage, seen):
+    """The latest kill counter and, for a new kill during the currently open stage, its memory limit."""
+    lines = (text or "").split("\n")[:-1]  # the live tail can end in a partial write
+    if not lines or lines[0] != "cgroup\tv2":
+        return seen, None
+    rows = _readings(lines[1:])
+    if not rows:
+        return seen, None
+    active, begin = None, 0
+    for label, _, _, kills in rows:
+        if label[0] == "phase":
+            if label[2] == "begin":
+                active, begin = label[1], kills
+            elif active == label[1]:
+                active = None
+    label, _, limit, kills = rows[-1]
+    fresh = stage is not None and active == stage and label != ["final"] and kills > max(seen, begin)
+    return max(seen, kills), limit if fresh else None
+
+
 def read(results):
     """meta.runner_memory from the journal under `results`, or None when the run has none (a runner of an earlier
     progon, or one that never began its script)."""

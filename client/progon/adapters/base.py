@@ -270,6 +270,10 @@ class Adapter:
         its timeout stops in it says so in its summary (asked again with the runner's last activity line)."""
         return None
 
+    def early_oom_phase(self, phase, activity, quiet):
+        """The name of a recognized mutation startup phase before measuring mutants, else None."""
+        return None
+
     def environment(self, profile, ctx):
         """Extra environment for every runner stage."""
         return {}

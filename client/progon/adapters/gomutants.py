@@ -306,6 +306,14 @@ class GomutantsAdapter(MutationAdapter):
             return QUIET_COVERAGE
         return None
 
+    def early_oom_phase(self, phase, activity, quiet):
+        line = (activity or "").partition(": ")[2].strip()
+        if line == "Measuring baseline...":
+            return QUIET_BASELINE
+        if line == "Discovering mutants...":
+            return "discovering mutants"
+        return quiet
+
     def tool_version(self, report_dir):
         # `gomutants v0.7.4 (commit: none, built: unknown)`: the version is the word after the name
         line = recorded_version(Path(report_dir) / VERSION_FILE, prefix="gomutants ")

@@ -131,14 +131,15 @@ While a run is going, progon reads the same diagnostics after a `wait` and a
 the digest in the run's live state, under `broker`.
 
 `meta.death`, for a run that ended before its tool: `{cause, observations, tool_exit, tool_status, container_exit,
-finished_at}`. `cause` is one of `timeout`, `cancelled`, `stopped by the broker`, `runner killed for memory`,
+finished_at}`. `cause` is one of `timeout`, `cancelled`, `stopped by the broker`, `stopped after an OOM kill during
+mutation startup`, `runner killed for memory`,
 `tool killed for memory`, `tool killed by signal <N>`, `undetermined (exit <code>)`; `observations`, what went with it
 (a stop that came after the tool's own end, processes killed for memory without a proven victim). `tool_exit` is the
 tool's exit code, `tool_status` the raw status of its process (`exit <code>`, `signal <N>`), `container_exit` the
 runner container's exit code, `finished_at` when it ended; each one is `unknown` when the run could not establish it.
 
 A mutation run has `meta.death` when the client stopped it (timeout, cancel, a broker refusal with
-`broker_refusal = "fail"`), its runner died during or before the test stage (in a stage it had begun and not ended),
+`broker_refusal = "fail"`, or an early mutation OOM kill), its runner died during or before the test stage (in a stage it had begun and not ended),
 the tool's process died of a signal (the runner then still ends the stage), or the test stage ended with the tool's
 exit other than 0 while mutants of the plan were not run (`not reached` or `result lost`, or unlisted): the cause is
 then `undetermined (exit <code>)` (a launcher, `npx` or `dotnet`, passes its child's death on as an exit code). A runner that died without a memory
@@ -151,9 +152,10 @@ had ended (a timeout or cancel after the tests is still `timeout` or `cancelled`
 (a signal, a non-zero exit), the stop found nothing, or its outcome is not known (no answer to `stop`), the cause is the
 tool's end, and the stop is an observation. The tool's end is `tool killed by signal <N>` only from its process's wait
 status, never from an exit code of 128+N; else `undetermined (exit <code>)`, the tool's exit code, else the
-container's. No cause names memory without a proven victim: a kernel OOM kill in the runner's own scope (its memory
-journal counted one, or Docker marked the runner container OOM-killed) is the observation `processes killed for
-memory`; an OOM kill of another container of the grant (a fixture) stays in the infrastructure diagnostics. The verdict and the exit code do not change.
+container's. A kernel OOM kill in the runner's own scope (its memory journal counted one, or Docker marked the
+runner container OOM-killed) gives the observation `processes killed for
+memory`; an OOM kill of another container of the grant (a fixture) stays in the infrastructure diagnostics. The verdict
+and exit code come from the stages and results.
 
 `meta.runner_memory`, the runner's memory journal (below, `memory.tsv`) read back: `{state, peak, limit, oom_kills,
 oom_kills_test}`. `state` is `final` (the reading after every process of the runner was stopped), `last_known` (the
@@ -542,6 +544,13 @@ results stay in the run directory, whatever its stages wrote:
   finishing (container exit <N>; a runner that finishes exits <M>)`; one that
   never began the test stage with `... after stage <stage>, before the test stage
   began (...)`.
+
+When the live memory journal records a new cgroup OOM kill during recognized mutation startup, the client stops
+the runner and reports `INFRASTRUCTURE FAILURE`. The failed stage has `oom_killed: true`, `oom_phase` with the
+adapter's phase name, and `oom_limit` with the cgroup limit in bytes or `max`. The reason shows the phase and the
+limit. Startup includes initial tests, coverage and mutant generation when the adapter recognizes the phase. During
+measurement, kills still follow the per-mutant rules below. A run without cgroup v2 memory readings still uses
+the container exit and the existing deadlines.
 
 An OOM-killed container of the request fails the run (`oom_killed: true` on the
 stage): the runner (its `wait` reply), and every container any diagnostics read

@@ -280,6 +280,7 @@ class CosmicRayAdapter(MutationAdapter):
         ]
         if bundle:
             steps.append('mkdir "%s" || return 1' % bundle)
+        steps.append('printf \'test: generating mutants\\n\' > "$P/phase.txt"')
         steps.append('%s init %s "%s" || return 1' % (tool, config, session))
         if selection.get("since"):
             # cr-filter-git reads the `+++ b/` headers of `git diff` as they are: non-ASCII names unquoted.
@@ -367,6 +368,11 @@ class CosmicRayAdapter(MutationAdapter):
 
     def tool_version(self, report_dir):
         return recorded_version(Path(report_dir) / cosmic_ray_run.VERSION_FILE)
+
+    def early_oom_phase(self, phase, activity, quiet):
+        if phase in ("test: baseline test run", "test: generating mutants"):
+            return phase.partition(": ")[2]
+        return None
 
     def collect(self, report_dir, options, selection, export=None):
         """The tool's dump, else (the run died before it) a copy of its session, which Cosmic Ray writes after each

@@ -114,6 +114,11 @@ def _target_weights(targets, profile, files):
 
 
 class StrykerJsAdapter(MutationAdapter):
+    def early_oom_phase(self, phase, activity, quiet):
+        if "DryRunExecutor Starting initial test run" in (activity or ""):
+            return "initial test run"
+        return None
+
     name = "stryker-js"
     default_install = "npm ci --no-audit --no-fund"
     extra_options = {"command": (_command_option, list(DEFAULT_COMMAND)),

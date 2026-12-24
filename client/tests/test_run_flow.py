@@ -2617,14 +2617,15 @@ def mutmut_died_results(marker=True, project_meta=False, skipped=()):
         shutil.rmtree(tree)
 
 
-def live_reply(activity, size=10, phase="test", stages=None):
+def live_reply(activity, size=10, phase="test", stages=None, extra=None):
     """A `live` reply whose runner has the phase line `phase`, its activity line `activity`, its log `size` bytes and
     the journal `stages` (default: the phase's stage begun; "" none)."""
     def entry(text):
         return {"size": len(text), "tail_b64": base64.b64encode(text.encode()).decode()}
     journal = "%s\tstart\t\t1\n" % phase.partition(":")[0] if stages is None else stages
-    return ok(state={}, files={"progon/phase.txt": entry(phase + "\n"), "progon/activity.txt": entry(activity + "\n"),
-                               "progon/activity.size": entry("%d\n" % size), "progon/stages.tsv": entry(journal)})
+    paths = {"progon/phase.txt": phase + "\n", "progon/activity.txt": activity + "\n",
+             "progon/activity.size": "%d\n" % size, "progon/stages.tsv": journal, **(extra or {})}
+    return ok(state={}, files={path: entry(text) for path, text in paths.items()})
 
 
 class QuietRunTest(RunFlowCase):
@@ -2635,7 +2636,7 @@ class QuietRunTest(RunFlowCase):
     STOPPED_RESULTS = results_tar([("test", "start", "", "1"), ("test", "stopped", "", "9")], [],
                                   files={"progon/stop.txt": b"9\trunning\n"})
 
-    def run_quiet(self, lives, stall=0, timeout=3600, results=None, stop=None, exit_code=0, on_live=None):
+    def run_quiet(self, lives, stall=0, timeout=3600, results=None, stop=None, exit_code=0, on_live=None, adapter="go"):
         replies = default_replies()
         replies["wait"] = ok(state="running")
         replies["live"] = lives
@@ -2658,9 +2659,47 @@ class QuietRunTest(RunFlowCase):
         states = []
         fake.on_wait = lambda: states.append(store.read_json(self.run_dir / orchestrate.LIVE_STATE)
                                              if (self.run_dir / orchestrate.LIVE_STATE).exists() else None)
-        store.write_json(self.run_dir / "plan.json", dict(PLAN, timeout_seconds=timeout, stall_timeout_seconds=stall))
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, adapter=adapter, timeout_seconds=timeout,
+                                                         stall_timeout_seconds=stall))
         code, report = self.run_with(fake, dict(SPEC, runner=dict(RUNNER, timeout_seconds=timeout)))
         return code, report, fake, [s for s in states if s]
+
+    def test_a_mutation_startup_oom_stops_before_the_run_timeout(self):
+        memory = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\nperiodic\t2\t268435456\t268435456\t1\t1\n"
+        phases = (("mutmut", "test", "test: ⠋ Generating mutants", "generating mutants"),
+                  ("gomutants", "test", "test: Measuring baseline...", "baseline test run"),
+                  ("stryker-js", "test", "test: INFO DryRunExecutor Starting initial test run", "initial test run"),
+                  ("stryker-net", "test", "test: Number of tests found: 4. Initial test run started.", "initial test run"),
+                  ("cosmic-ray", "test: baseline test run", "test: cosmic-ray", "baseline test run"))
+        for adapter, phase, activity, expected in phases:
+            with self.subTest(adapter=adapter):
+                self.setUp()
+                reply = live_reply(activity, phase=phase, extra={"progon/memory.tsv": memory})
+                code, report, fake, _ = self.run_quiet([reply], timeout=120, adapter=adapter, exit_code=143,
+                                                      stop=ok(stopped=True))
+                self.assertEqual((code, verdict(report)[1]), (EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"))
+                stage = self.failed(report)
+                self.assertTrue(stage["oom_killed"])
+                self.assertEqual(stage["name"], "test")
+                self.assertIn(expected, stage["reason"])
+                self.assertIn("256 MiB", stage["reason"])
+                self.assertEqual(fake.wait_seconds(), ["15"])
+                commands = fake.commands()
+                self.assertEqual(commands[commands.index("stop") - 1], "live")
+                self.assertLess(commands.index("stop"), commands.index("results"))
+
+    def test_a_mutation_keeps_waiting_without_an_early_phase_oom(self):
+        begin = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\n"
+        killed = begin + "periodic\t2\t268435456\t268435456\t1\t1\n"
+        for activity, memory in (("test: Running clean tests", "cgroup\tnone\n"),
+                                 ("test: Running clean tests", begin + "periodic\t2\t8\t268435456\t0\t1\n"),
+                                 ("test: Mutation testing", killed)):
+            with self.subTest(activity=activity, memory=memory):
+                self.setUp()
+                reply = live_reply(activity, extra={"progon/memory.tsv": memory})
+                code, report, _, _ = self.run_quiet([reply], timeout=60, adapter="mutmut", exit_code=143,
+                                                   stop=ok(stopped=True))
+                self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
 
     def test_a_run_with_no_progress_is_stopped_at_its_stall_timeout_as_a_timeout(self):
         code, report, fake, states = self.run_quiet([live_reply("test: Running clean tests")], stall=600)

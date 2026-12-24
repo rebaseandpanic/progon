@@ -9,7 +9,7 @@ into one line, printed when they change, at most once per interval.
 import re
 import time
 
-from . import diagnostics
+from . import diagnostics, memory
 from .adapters.base import COUNTS_FILE, FAILURES_FILE, MUTANTS_FILE, SURVIVORS_FILE, TOTAL_FILE
 from .server import EXIT_CREDENTIAL, EXIT_STATE, EXIT_USAGE, ServerError
 
@@ -22,8 +22,9 @@ LIVE_MAX_BYTES = 4 * 1024 * 1024
 SUFFIXES = ("", "-baseline")
 
 
-def live_files():
-    files = [PHASE_FILE, ACTIVITY_FILE, ACTIVITY_SIZE_FILE, STAGES_FILE, MUTANTS_FILE, SURVIVORS_FILE]
+def live_files(mutation=False):
+    files = [memory.JOURNAL] if mutation else []
+    files.extend([PHASE_FILE, ACTIVITY_FILE, ACTIVITY_SIZE_FILE, STAGES_FILE, MUTANTS_FILE, SURVIVORS_FILE])
     for suffix in SUFFIXES:
         files.append(COUNTS_FILE.replace(".tsv", suffix + ".tsv"))
         files.append(FAILURES_FILE.replace(".tsv", suffix + ".tsv"))
@@ -31,10 +32,10 @@ def live_files():
     return files
 
 
-def snapshot(grant):
+def snapshot(grant, mutation=False):
     """One live read through the server's `live`. Returns ({relative path: text}, None) or (None, one-line reason)."""
     try:
-        return grant.live(live_files(), LIVE_MAX_BYTES), None
+        return grant.live(live_files(mutation), LIVE_MAX_BYTES), None
     except ServerError as exc:
         return None, exc.line()
 

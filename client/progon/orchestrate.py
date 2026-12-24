@@ -885,7 +885,7 @@ def _runner_oom_seen(outcome, results):
     during the tests when it died before its final reading), or Docker marked the runner container OOM-killed. The
     grant's other containers (fixtures) are another scope: their OOM kills stay in the infrastructure diagnostics."""
     runner_memory = memory.read(results) or {}
-    return bool(outcome["oom_killed"] or (runner_memory.get("oom_kills") or 0) > 0
+    return bool(outcome.get("early_oom") or outcome["oom_killed"] or (runner_memory.get("oom_kills") or 0) > 0
                 or (runner_memory.get("oom_kills_test") or 0) > 0)
 
 
@@ -1442,6 +1442,8 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
     stop_on_refusal = plan.get("broker_refusal") == "fail"
     stall_limit = plan.get("stall_timeout_seconds") or 0
     adapter = get_adapter(plan["adapter"])
+    mutation = adapter.kind == "mutation"
+    oom_seen = 0
     deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
     quiet = Quiet(clock.monotonic())
     # the live state from the start: `progon status` shows it, and a disk that fills later still has its blocks for
@@ -1490,7 +1492,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             outcome["oom_killed"] = bool(reply.get("oom_killed"))
             outcome["finished_at"] = reply.get("finished_at")
             break
-        files, problem = snapshot(grant)
+        files, problem = snapshot(grant, mutation=mutation)
         live = None
         if files is not None:
             printer.update(files)
@@ -1503,6 +1505,18 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 live["quiet_phase"] = outcome["quiet_phase"] = printer.quiet_phase
             else:
                 outcome.pop("quiet_phase", None)
+            if mutation:
+                stage = _open_stage(files)
+                oom_seen, limit = memory.live_kill(files.get(memory.JOURNAL), stage, oom_seen)
+                measured = stage == "test" and (live.get("mutants") or {}).get("done", 0) > 0
+                if limit is not None and stage in ("test", "baseline") and not measured and not interrupted():
+                    phase = adapter.early_oom_phase(live["phase"], live["activity"], printer.quiet_phase)
+                    if phase is not None:
+                        emit("stopping: " + _early_oom_reason(phase, limit))
+                        outcome["run_state"] = "mutation_oom"
+                        outcome["early_oom"] = {"stage": stage, "phase": phase, "limit": limit}
+                        _stop(grant, outcome)
+                        break
             if printer.remaining and "mutants" in live:
                 live["mutants"]["remaining"] = printer.remaining
         else:
@@ -2220,6 +2234,14 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
         killed[outcome.get("last_oom") or "of the request"] = None
     stages = report["stages"]
     results = Path(run_dir) / "results"
+    if early := outcome.get("early_oom"):
+        name, phase, limit = early["stage"], early["phase"], early["limit"]
+        log = _stage_log(results, name, adapter)
+        stage = model.new_stage(name, "fail", _early_oom_reason(phase, limit), log if log.is_file() else None)
+        stage.update(oom_killed=True, oom_phase=phase, oom_limit=limit)
+        index = next((i for i, existing in enumerate(stages) if existing["status"] == "fail"), len(stages))
+        stages.insert(index, stage)
+        return
     if not killed:
         if outcome.get("broker") and outcome.get("diagnostics_error") and verdict(report)[0] == EXIT_GREEN:
             # Only a green verdict needs the OOM ruled out; a red or failed run keeps its own cause and code.
@@ -2257,6 +2279,11 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
     stages.insert(index, stage)
 
 
+def _early_oom_reason(phase, limit):
+    size = "unlimited" if limit == "max" else "%g MiB" % (limit / (1024 * 1024))
+    return "runner OOM kill during %s (cgroup limit: %s); raise memory_mib" % (phase, size)
+
+
 def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     """After a run whose test stage finished with a report, keep the state files it exported for the next run.
 
@@ -2280,8 +2307,9 @@ def _keep_state(report, run_dir, plan, adapter, results_whole=False):
     collected = results_whole and not any(s["name"] == "collection" and s["status"] == "fail"
                                           for s in report["stages"])
     # The run itself timed out or was cancelled (not one test's own timeout in a run that ended).
-    stopped = next(("timed out" if s.get("timeout") else "was cancelled" for s in report["stages"]
-                    if s.get("timeout") or s.get("cancelled")), None)
+    stopped = next(("timed out" if s.get("timeout") else "was cancelled" if s.get("cancelled")
+                    else "was stopped by an OOM kill during mutation startup" for s in report["stages"]
+                    if s.get("timeout") or s.get("cancelled") or s.get("oom_phase")), None)
     unbound = bool(report["meta"].get("unbound_oom") or (report.get("mutation") or {}).get("unbound_oom"))
     # A signal kill no evidence binds to an attempt (`unbound_signal`): the result it made (a Killed of a test process
     # that passed, a Timeout of a test host's neighbour) is not known, so none is kept for the next run to reuse.

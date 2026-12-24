@@ -1,0 +1,10 @@
+project = "mutmut-generation-oom"
+
+[[row]]
+kind = "mutation"
+args = ["--full"]
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+cause = "stopped after an OOM kill during mutation startup"
+failed_stages = ["test"]
+stage_reason = "during generating mutants (cgroup limit: 256 MiB)"

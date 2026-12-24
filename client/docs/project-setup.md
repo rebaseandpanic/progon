@@ -358,6 +358,8 @@ config progon does not read it ("Stryker.NET, its JSON report" in
 `progon help profiles`). A mutant whose test runs the managed heap out (`OutOfMemoryException`) is `Killed`, as Stryker.NET
 reports it: under VSTest the run says its Killed results may be that, under MTP nothing shows it ("Stryker.NET, a
 managed heap that runs out" in `progon help profiles`).
+When a kernel OOM kill during mutation startup stops a run, the infrastructure failure names the phase and the
+runner's memory limit. Increase `memory_mib` or narrow the amount of code the tool processes in that phase.
 mutmut with `--since` selects the mutants of the changed functions and methods (`options.since_granularity =
 "file"`: of the changed files), never lines; give no targets with it. The live counter and estimate of a mutmut run with
 name patterns count only the mutants they select (without a `wrapper`; "mutmut, the live counter" in `progon help

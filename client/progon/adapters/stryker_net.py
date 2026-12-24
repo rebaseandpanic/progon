@@ -704,6 +704,11 @@ class StrykerNetAdapter(MutationAdapter):
             return current
         return None
 
+    def early_oom_phase(self, phase, activity, quiet):
+        if (activity or "").rstrip().endswith("Initial test run started."):
+            return "initial test run"
+        return quiet
+
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports, the area the whole file. Stryker.NET keys a file by
         its path in the container's repository: `file` is relative to the snapshot's root, not to workdir. A run
