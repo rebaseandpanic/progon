@@ -58,6 +58,8 @@ only to give the build cache on it back (below):
 - build cache with several roots on one Docker daemon: every root runs the same server release and has a usable
   image store, otherwise `builds.lock` cannot protect another root's build from the removal of a step it reuses
   (protocol.md §2 "Build cache"); nor can it once the server process of that build has died.
+  The first `gc` with the shared image store present records each root in `roots.json` there. Legacy cleanup
+  checks those roots' cache and job records before removing a dangling image based on the grant label.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,
 the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
@@ -493,9 +495,10 @@ snapshot is stale or a live grant is past its deadline, with `status`.
 A server before the build cache (`server/docs/protocol.md` §2 "Build cache") left on the daemon two kinds of
 untagged images from broker builds and `image_setup` builds; the new server neither records nor removes them.
 
-- **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`): only
-  progon's builds make images with a `progon.` label, so these are progon's; they free little, since such a step holds no
-  layer of its own. With every root of the daemon drained until empty (§7; a build that runs uses its last step),
+- **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`):
+  it frees little since it holds no layer of its own. A build can inherit this label, so a label match alone
+  is insufficient on a shared daemon. On a daemon dedicated to progon, with every root drained until empty
+  (§7; a build that runs uses its last step),
   remove those that nothing names, neither a tag nor a digest reference. Run it until it lists nothing (removing one
   can leave the next step of the same build); Docker refuses an image a container uses or another image is built on.
   The removal by id comes after the inspect: on a daemon shared with others, run it while nobody else tags images

@@ -328,10 +328,9 @@ def _remove_images(ctx, grant, label):
     without a listing filtered by label, which a daemon answers by reading every image it holds (one with thousands
     of images takes longer than the command's time). A build that left no complete record of its steps (a server
     before it, a quiet build, a walk the daemon did not answer) is walked down from its result before the untag, and
-    the untagged images with the grant's label are listed as well, less those the root's build cache holds: a build
-    of another grant made them, whatever its Dockerfile named them (a label through a variable); that listing is the only call whose cost is the
-    daemon's, and when it fails the failure is recorded as a diagnostics event (`image_list_failed`) instead of
-    failing the cleanup, so a grant never stays pending on the size of a daemon.
+    the dangling heads with the grant's label are listed as well, excluding images recorded by another root. That
+    listing is the only call whose cost is the daemon's; a failure is recorded as a diagnostics event
+    (`image_list_failed`) and does not leave the grant pending.
 
     Children go before their parents: an image is removed only once no other image of the grant still has it as its
     `Parent`, and the ancestors of an image of the grant that stays (named meanwhile, or another owner's) stay with
@@ -361,13 +360,11 @@ def _remove_images(ctx, grant, label):
     if not known:
         try:
             listed = ctx.docker.list_dangling_images([label])
-        except ProgonError as exc:
-            grants.record(ctx, grant, "image_list_failed", exc.message[:80], "image_list_failed")
-            listed = []
-        listed = [image_id for image_id in listed if image_id not in cached]
-        # a listing names the heads of untagged chains only: the steps under them are walked
-        walked = _walk_down(ctx, grant, [i for i in listed if i not in own])
-        own = _merged(own, listed, [image_id for image_id in walked if image_id not in cached])
+            if listed:
+                protected = _peer_images(ctx) | cached.keys()
+                own = _merged(own, [image_id for image_id in listed if image_id not in protected])
+        except (OSError, ProgonError) as exc:
+            grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
     done, kept, refused, parents = set(), set(), {}, {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
@@ -589,20 +586,35 @@ def _own_images(ctx, grant):
     only the grant's namespace tags, so its untag removes them whatever their record says."""
     ids, known = [], True
     for job in sorted(preparation.grant_jobs(ctx.root, grant["grant_id"]), key=preparation.job_order, reverse=True):
-        kind = job.get("kind")
-        found = []
-        if kind in ("build", "commit"):
-            found.append(job.get("image_id"))
-        if kind == "build":
-            steps = job.get("grant_steps")
-            if isinstance(steps, list):
-                found.extend(steps)
-            if not isinstance(steps, list) or job.get("grant_steps_complete") is False:
-                known = False
-        if kind == "load":
-            found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
-        ids.extend(image_id for image_id in found if isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id))
+        ids.extend(_job_images(job))
+        if job.get("kind") == "build" and (
+                not isinstance(job.get("grant_steps"), list) or job.get("grant_steps_complete") is False):
+            known = False
     return list(dict.fromkeys(ids)), known
+
+
+def _job_images(job):
+    kind = job.get("kind")
+    found = [job.get("image_id")] if kind in ("build", "commit") else []
+    if kind == "build" and isinstance(job.get("grant_steps"), list):
+        found.extend(job["grant_steps"])
+    if kind == "load":
+        found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
+    return (image for image in found if isinstance(image, str) and IMAGE_ID.fullmatch(image))
+
+
+def _peer_images(ctx):
+    from . import imagestore
+    path = diskledger.store_path(ctx.config)
+    images = set()
+    if path is not None:
+        own_root = Path(ctx.root).resolve()
+        for root in imagestore.registered_roots(path):
+            if root != own_root and root.is_dir():
+                images.update(buildcache.read(root))
+                for job in preparation.list_jobs(root):
+                    images.update(_job_images(job))
+    return images
 
 
 def _ours(grant, found):
@@ -789,6 +801,11 @@ def gc(ctx):
     removed) is reported in `pending` and the pass goes on, so no grant stops admission on the VM (`acquire` starts
     it detached, spawn_gc, and does not wait for it).
     """
+    from . import imagestore
+    with contextlib.suppress(OSError):
+        path = diskledger.store_path(ctx.config)
+        if path is not None and path.is_dir():
+            imagestore.register_root(path, ctx.root)
     removed = []
     pending = []
     errors = {}  # grant id -> the code of the history write that failed for it this pass

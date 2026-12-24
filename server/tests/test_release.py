@@ -524,8 +524,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged, self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
-    def test_a_chain_beside_the_result_is_walked_down_from_the_head_the_listing_names(self):
-        # a listing names the head of an untagged chain only; the grant's steps under it are walked, the cache stays
+    def test_only_the_head_of_an_unrecorded_chain_is_removed(self):
+        # A step with children needs independent evidence of ownership.
         final, grant_step, run_step = self.grant_build()
         side_step = {"Id": "sha256:" + "8" * 64, "Parent": run_step,
                      "Config": {"Env": [], "Labels": {"progon.grant": self.gid}}}
@@ -537,8 +537,27 @@ class ReleaseTest(unittest.TestCase):
         code, document, _ = self.site.call("release", *self.cred)
         self.assertEqual((code, document["state"]), (0, "released"))
         ids = {info["Id"] for info in self.site.docker.images.values()}
-        self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, set())
+        self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, {side_step["Id"]})
         self.assertIn(run_step, ids)
+
+    def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
+        final, grant_step, _ = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        with tempfile.TemporaryDirectory() as removed:
+            (Path(removed) / "server.toml").write_text(self.site.toml)
+            self.assertEqual(peer.call("gc", "--root", removed)[0], 0)
+        cached, recorded, head = ("sha256:" + digit * 64 for digit in "456")
+        for image in (cached, recorded, head):
+            self.site.docker.images[image] = {"Id": image, "Config": {"Labels": dict(self.labels)}}
+        buildcache.write(peer.root, {cached: {"parent": None, "used_at": peer.clock.now}})
+        write_job(peer.root, "b" * 24, "f" * 32, state="succeeded", kind="build", grant_steps=[recorded])
+        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        self.assertEqual(set(self.site.docker.removed_by_id), {grant_step, head})
+        self.assertIn(cached, self.site.docker.images)
+        self.assertIn(recorded, self.site.docker.images)
 
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it

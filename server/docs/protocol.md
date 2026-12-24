@@ -1786,11 +1786,12 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   listing of the namespace's tags filters by reference, which reads none of the images it does not name). When a
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
-  name (a build whose record lost its result), and the grant's untagged images are listed as well (`docker image ls
-  --filter dangling=true` with the grant's label; one the root's build cache holds is a step of another build that
-  named this grant itself, and stays there), each one walked down the same way (a listing names the head of an
-  untagged chain only); a failure of that listing is recorded as an `image_list_failed` diagnostics event and does
-  not fail the cleanup.
+  name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
+  --filter dangling=true`); a step listed this way is left alone if a root's build cache or another root's job
+  records name it. The shared image store's `roots.json` lists the absolute paths of the roots that have run
+  `gc` with the store present. `gc` adds its path under `ledger.lock` without waiting for a busy lock. Missing
+  roots are skipped, and roots that have yet to register are unknown. A failed listing or unreadable registry is
+  recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged builds of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
   names the upper one. An untagged image goes once no other image of the grant has it as its `Parent`, and what an image of the

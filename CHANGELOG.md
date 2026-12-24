@@ -481,6 +481,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Added: operators can set `docker_image_dir` to account for Docker images stored at a custom path. (progon-422)
+- Fixed: legacy grant cleanup leaves untagged build steps recorded by other server roots. (progon-425)
 
 ### 0.20.2 - 2026-12-24
 
