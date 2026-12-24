@@ -1078,7 +1078,9 @@ class BuildJob:
         self.project = executor.project
         self.log = executor.logs[item.folder].write
         self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
-        self.stop = executor.watched()  # the build and its import stop when a filesystem falls below the line
+        self.check_active = executor.stop_now
+        self.watch = executor.watched
+        self.stop = self.watch()  # the build's disk watch
         # the failure of a step the watch stopped: image_disk_full with the filesystem and its numbers
         self.disk_full = lambda: executor.room.disk_full(item.folder)
         # before the import: the line on the daemon's filesystem, evicting when short; else image_insufficient_disk

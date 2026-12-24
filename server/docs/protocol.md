@@ -1165,7 +1165,8 @@ Docker call under way and stops the step) and is measured again; still below, it
 removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
 publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the
 build, evicting when short; otherwise nothing is published (the new image goes, no record is written under the key)
-and the step fails with `image_disk_full`, `details{fs, available_bytes, required_bytes, evictable_bytes}`. A
+and the step fails with `image_disk_full`, `details{fs, available_bytes, required_bytes, evictable_bytes}`. At the
+transition from build to import, the import preflight can evict before the import starts its own disk watch. A
 build's `image_disk_full` or `image_insufficient_disk`, details included, is the failure of its attempt, which the
 stages waiting for that build get as theirs (§3). A builder bootstrap pull uses ordinary preparation admission.
 If that admission refuses for disk, the image stage reports `image_insufficient_disk` with `fs: root` and the

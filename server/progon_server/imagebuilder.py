@@ -496,16 +496,18 @@ def _check_attempt(job, attempt):
 
 
 def _import(ctx, job, archive, temporary, started, attempt):
+    job.check_active()
+    _check_attempt(job, attempt)
     root, config_digest, config = _archive_image(archive, job.folder)
     daemon = ctx.image_daemon or imageexternal.Daemon()
     reference = imagestore.image_reference(job.key)
     loaded = tagged = False
     try:
-        _check_stop(job)
-        _check_attempt(job, attempt)
         job.before_import()  # the line on the daemon's filesystem, evicting when short, before the image is loaded
+        job.check_active()
+        _check_attempt(job, attempt)
         job.log(b"importing the image\n")
-        daemon.load(str(archive), job.stop)
+        daemon.load(str(archive), job.watch())
         loaded = True
         image_id = daemon.image_id(temporary)
         if image_id != root:
@@ -513,7 +515,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
                               % (image_id, root), {"folder": job.folder, "reason": "image_mismatch",
                                                    "image_id": image_id, "manifest_digest": root})
         job.after_import()  # the line on the daemon's and the image store's filesystems, or image_disk_full: it goes
-        _check_stop(job)
+        job.check_active()
         _check_attempt(job, attempt)
         daemon.tag(image_id, reference)
         tagged = True

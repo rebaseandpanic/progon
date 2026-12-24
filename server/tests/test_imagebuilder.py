@@ -574,6 +574,24 @@ class DiskLineTest(Builder):
         self.assertFalse(earlier.exists())
         return self.poll(grant)["outcome"]
 
+    def test_import_preflight_can_evict_after_the_last_build_watch_sample(self):
+        grant, tree = self.cold_stage()
+        earlier = imagecontext.content_path(self.store(), tree)
+        execute = self.site.docker.exec_handler
+
+        def finish_below_line(*args):
+            code = execute(*args)
+            self.disk = lambda: NONE_LEFT if earlier.exists() else PLENTY
+            self.site.clock.advance(imagedisk.WATCH_SECONDS)
+            return code
+
+        self.site.docker.exec_handler = finish_below_line
+        self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertFalse(earlier.exists())
+        self.assertEqual(answer["outcome"]["images"][0]["evicted"]["count"], 1)
+
     def test_after_import_eviction_makes_room_to_publish_the_image(self):
         outcome = self.below_line_after_load(reclaims=True)
         self.assertEqual(outcome["images"][0]["evicted"]["count"], 1)
