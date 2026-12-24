@@ -521,7 +521,7 @@ def start(ctx, gid, token, text):
         grant["spec_fingerprint"] = fingerprint
         grants.refresh_activation(ctx, grant)
         snapshot = json.loads(json.dumps(grant))
-    # Phase 2 (unlocked): the broker process may write events to the grant.
+    # Phase 2: broker startup holds the grant lock only until its socket is ready. Event writes can follow.
     tools = None
     if uses_broker(spec):
         tools = _start_broker(ctx, snapshot, spec)

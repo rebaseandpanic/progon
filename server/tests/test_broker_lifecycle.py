@@ -122,7 +122,8 @@ class LifecycleTest(unittest.TestCase):
         self.addCleanup(remove_root, root)
         record = write_grant(root)
         self.addCleanup(broker.cleanup, root, record)
-        with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket):
+        with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket), \
+                mock.patch.object(broker, "_signal_group"):
             started = broker.start(root, record, SPEC, host_tools=self.host_tools)
         self.assertTrue(Path(started["socket"]).is_socket())
 
@@ -130,7 +131,8 @@ class LifecycleTest(unittest.TestCase):
         set_mode = store.set_new_directory_mode
         previous = os.umask(0o077)
         try:
-            with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket):
+            with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket), \
+                    mock.patch.object(broker, "_signal_group"):
                 for name in ("tools", "docker-cli"):
                     with self.subTest(directory=name):
                         def interrupt(path, mode):
