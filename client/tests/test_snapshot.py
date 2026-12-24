@@ -445,7 +445,8 @@ class SnapshotTest(unittest.TestCase):
                     build_snapshot([{"repo": r, "dest": d, "exclude": []} for r, d in order], self.directory / "snap",
                                    10)
                 self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", 64))
-                self.assertIn("lib", str(caught.exception))
+                for detail in ("lib", str(first), str(second)):
+                    self.assertIn(detail, str(caught.exception))
                 # nothing of the second source went into the first one's directory through the link
                 self.assertFalse(os.path.lexists(self.directory / "snap" / "src" / "vendor"))
 
@@ -630,7 +631,7 @@ class RegistryOutOfTheSnapshotTest(unittest.TestCase):
         loaded = load_profile(profile, "unit")
         self.assertEqual(loaded.registry_profile, os.path.join(os.path.realpath(repo), ".progon", "demo.toml"))
         files = snapshot_files(loaded.sources)
-        self.assertIn("./.progon/accepted/demo.json", files)  # the subdirectory's own, not the registry
+        self.assertIn(".progon/accepted/demo.json", files)  # the subdirectory's own, not the registry
         self.assertNotIn("mirror/.progon/accepted/demo.json", files)
         self.assertEqual(excluded_files(loaded.sources), {"mirror/.progon/accepted/demo.json"})
 

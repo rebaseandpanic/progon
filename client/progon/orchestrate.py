@@ -91,9 +91,11 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         snapshot_files = {} if adapter.kind == "mutation" else None
         snapshot_meta = build_snapshot(profile.sources, src, profile.max_snapshot_mib, secret, origins=snapshot_files)
         tooling = src / script.SCRIPT_DIR
-        if tooling.exists():
-            raise ProgonError("snapshot", "the snapshot already contains %s/; progon needs that path" % script.SCRIPT_DIR)
-        tooling.mkdir()
+        try:
+            tooling.mkdir()
+        except FileExistsError:
+            raise ProgonError("snapshot", "the snapshot already contains %s; the generated runner needs that path"
+                              % script.SCRIPT_DIR) from None
         baseline_patch = None
         if run_options.get("baseline_without"):
             patch = Path(run_options["baseline_without"])

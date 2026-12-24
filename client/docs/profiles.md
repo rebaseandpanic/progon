@@ -155,9 +155,10 @@ exit 64, before anything is sent, also by `progon check`; exclude it to leave it
 out. A target is read as a POSIX path, as the VM reads it: `C:\x` is a name. A
 source is read without going through a link: a file below a link that took a
 tracked directory's place is no file of the tree (git, too, takes it for deleted).
-Sources whose destinations meet at a link (a link of one on the path of another's
-`dest` or files) are refused, exit 64, and so is a snapshot whose links lead out of
-it through one another's sources' links. A place on a link's way that the tree does
+If one source's file or link blocks another source's path, progon names both
+entries and refuses the snapshot with exit 64. Where two regular files land at
+the same path, the later source's file is used. A snapshot whose links lead out
+of it through one another's sources' links is also refused. A place on a link's way that the tree does
 not have (or that is a file) is read by its text, as the run may make it a
 directory; a `..` back from it looks at the tree again, so `missing/../up` follows
 the link `up`. The archive sent holds each link with the

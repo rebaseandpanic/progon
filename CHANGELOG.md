@@ -12,6 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a failed mutation console write no longer breaks the mutation tool's output pipe, and the runner logs that the console is incomplete. (progon-273)
 - Fixed: when mutation results cannot be collected, progon can report the last saved live counter if the results archive yielded no readable counter. (progon-272)
 - Fixed: a failed group summary write leaves the notification available to another finishing process. (progon-275)
+- Fixed: snapshot paths agree with planning paths for equivalent source destinations, and conflicting source entries are named in the error. (progon-277)
 
 ### 0.33.0 - 2026-12-22
 
