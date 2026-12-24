@@ -150,11 +150,13 @@ CONTAINERD_CONFIG = "/etc/containerd/config.toml"
 CONTAINERD_ROOT = "/var/lib/containerd"
 
 
-def image_dir(info):
+def image_dir(info, override=None):
     """The directory the daemon of `GET /info` (`info`) keeps its images in, for the filesystem it lies on; None when
     it cannot be told. The root of the system's containerd when the daemon keeps images in that one, which may be
     mounted apart from Docker's own directory; else its `DockerRootDir` (also for a containerd at another address,
-    whose root nothing here names)."""
+    whose root nothing here names). An operator can name the actual directory explicitly."""
+    if override is not None:
+        return override
     docker_root = info.get("DockerRootDir") if isinstance(info, dict) else None
     if not isinstance(docker_root, str) or not docker_root:
         return None

@@ -1122,7 +1122,8 @@ class _Session:
             if free + spooled < required:  # the root's build cache goes before the refusal, as at admission
                 preparation.reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev,
                                                 lambda: native.disk_free(root) + spooled, required,
-                                                wait_seconds=preparation.RECLAIM_WAIT_SECONDS)
+                                                wait_seconds=preparation.RECLAIM_WAIT_SECONDS,
+                                                image_directory=preparation.configured_image_directory(root))
                 free = native.disk_free(root)
             if free + spooled < required:
                 raise preparation.refused_for_disk(root, grant.gid, native, preparation.short_of_disk(free, required))

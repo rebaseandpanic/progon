@@ -523,13 +523,14 @@ def _reclaim_on_docker_filesystem(root, gid, native, required, locked):
         return
     try:
         info = docker.daemon_info()
-        directory, fs = imagestore.image_dir(info), buildcache.device(info)
+        image_directory = configured_image_directory(root)
+        directory, fs = imagestore.image_dir(info, image_directory), buildcache.device(info, image_directory)
         if fs is None or fs == os.stat(root).st_dev:
             return
     except (DockerError, ProgonError, OSError):  # a daemon that does not answer: the step decides, as before
         return
     reclaim_build_cache(root, gid, docker, fs, lambda: native.disk_free(directory), required, locked=locked,
-                        wait_seconds=RECLAIM_WAIT_SECONDS)
+                        wait_seconds=RECLAIM_WAIT_SECONDS, image_directory=image_directory)
 
 
 def refused_for_disk(root, gid, native, error):
@@ -547,8 +548,9 @@ def _evict_for(root, grant, native, required, locked=False):
     store without a bound image store."""
     from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
+    image_directory = configured_image_directory(root)
     reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
-                        required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS)
+                        required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS, image_directory=image_directory)
     if native.disk_free(root) >= required:
         return 0
     source = sourceroom.free_for_preparation(root, grant.gid, native, required)
@@ -566,7 +568,7 @@ def _evict_for(root, grant, native, required, locked=False):
         fs = imagedisk.device(root)
         project = (core.read_grant(root, grant.gid) or {}).get("project")
         report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                                 project)
+                                 project, image_directory=image_directory)
         if report["freed_bytes"]:
             with bound.ledger_lock():  # the grant's claim there is settled by what was freed, as measured
                 diskledger.settle(bound.path, grant.gid, fs, report["freed_bytes"])
@@ -574,7 +576,7 @@ def _evict_for(root, grant, native, required, locked=False):
             record_event(root, grant.gid, "image_evicted", None, None,
                          "evicted %d of the image store's entries for the preparation" % report["count"],
                          details=imagedisk.event(report))
-        return source + imagedisk.evictable(bound, docker, imagedisk.device, fs)
+        return source + imagedisk.evictable(bound, docker, imagedisk.device, fs, image_directory=image_directory)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return source
 
@@ -585,9 +587,19 @@ RECLAIM_WAIT_SECONDS = 5
 RECORD_ROOM_SECONDS = 10  # no removal that makes room in the cache's record starts later than this
 
 
+def configured_image_directory(root):
+    """The operator's Docker image directory for preparation paths that have no command context."""
+    from progon_server import config
+    from progon_server.errors import ProgonError
+    try:
+        return config.load(root).docker_image_dir
+    except ProgonError:
+        return None
+
+
 def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, evicting=contextlib.nullcontext,
                         seconds=None, monotonic=time.monotonic, wait_seconds=0, short=lambda: False,
-                        stop=lambda: None):
+                        stop=lambda: None, image_directory=None):
     """Remove the root's build cache, least recently used first, until `free()` (the bytes free on the filesystem
     `fs`) reaches `required` and `short()` (another shortage there, of inodes) is over, or nothing more can go, when the daemon keeps its images on `fs`, under `evicting()`; a
     grant event `build_cache_evicted` names what went (`details{removed, kept, freed_bytes}`, freed as measured; none
@@ -608,7 +620,7 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
     def enough():
         return bool(stop()) or fits() or (until is not None and monotonic() >= until)
     try:
-        if buildcache.device(docker.daemon_info()) != fs:
+        if buildcache.device(docker.daemon_info(), image_directory) != fs:
             return
         before = free()
         with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds, stop):
@@ -1606,18 +1618,18 @@ def _record_cache(root, grant, native, tag, tap, started):
         reused.extend(step[0] for step in hits)
         if tap.truncated:
             made = []  # which of them were cache hits, maybe on another root's steps, is not known
-        buildcache.record(root, made, reused, native.now(), _docker_device(native))
+        buildcache.record(root, made, reused, native.now(), _docker_device(root, native))
     except Exception:  # noqa: BLE001 - the build's own outcome stands, whatever the record does
         pass
     return [image_id for image_id in labelled if isinstance(image_id, str) and _SHA256_ID.fullmatch(image_id)]
 
 
-def _docker_device(native):
+def _docker_device(root, native):
     """The filesystem the daemon keeps its images on (`st_dev`), or None when the daemon does not say."""
     from progon_server.errors import ProgonError
     try:
         docker = native.store_docker()
-        return buildcache.device(docker.daemon_info()) if docker is not None else None
+        return buildcache.device(docker.daemon_info(), configured_image_directory(root)) if docker is not None else None
     except (DockerError, ProgonError, OSError):
         return None
 

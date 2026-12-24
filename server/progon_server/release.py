@@ -898,7 +898,8 @@ def _gc_image_store(ctx, now):
         bound = imagestore.Store(path, daemon_id)
         removed = imagedisk.gc(bound, now, ctx.config.context_keep_seconds, sleep=ctx.sleep)
         with contextlib.suppress(OSError, ValueError, ProgonError):
-            imagedisk.snapshot(bound, ctx.docker, ctx.device, ctx.now(), info)
+            imagedisk.snapshot(bound, ctx.docker, ctx.device, ctx.now(), info,
+                               image_directory=ctx.config.docker_image_dir)
         return {"removed": removed}
     except imagestore.Unusable as exc:
         return {"error": exc.reason}

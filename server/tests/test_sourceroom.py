@@ -830,14 +830,15 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertEqual(run(False, 1, 0), (True, [("source", ctx, "g", 7, 1, 0), ("images", ctx, "g", 7, 1001, "proj")]))
 
     def test_the_image_store_is_evicted_with_the_grants_project_and_the_contexts_sleep(self):
-        ctx = SimpleNamespace(docker="docker", device="device", sleep="sleep")
+        ctx = SimpleNamespace(docker="docker", device="device", sleep="sleep",
+                              config=SimpleNamespace(docker_image_dir="/custom-images"))
         bound = object()
         with mock.patch.object(sourceroom, "_bound", return_value=bound), \
                 mock.patch.object(sourceroom, "_settle") as settle, \
                 mock.patch.object(imagedisk, "evict", return_value={"count": 1, "freed_bytes": 9}) as evict:
             self.assertTrue(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
         self.assertEqual(evict.call_args.args[:4] + evict.call_args.args[5:], (bound, "docker", "device", 7, 500, "proj"))
-        self.assertEqual(evict.call_args.kwargs, {"sleep": "sleep"})
+        self.assertEqual(evict.call_args.kwargs, {"sleep": "sleep", "image_directory": "/custom-images"})
         settle.assert_called_once_with(ctx, "g", 7, diskledger.CLAIMS, 9)
         with mock.patch.object(sourceroom, "_bound", return_value=None):
             self.assertFalse(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))

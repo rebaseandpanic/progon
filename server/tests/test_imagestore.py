@@ -352,6 +352,14 @@ class ImageDirTest(unittest.TestCase):
         self.config.write_text("root = [broken")
         self.assertEqual(imagestore.image_dir(self.info()), str(self.containerd))
 
+    def test_configured_docker_image_directory_takes_precedence(self):
+        other = self.root / "custom-containerd"
+        other.mkdir()
+        (self.root / "server.toml").write_text(
+            "docker_image_dir = %s\n%s" % (json.dumps(str(other)), SERVER_TOML))
+        site = config.load(self.root)
+        self.assertEqual(imagestore.image_dir(self.info(), site.docker_image_dir), str(other))
+
     def test_other_daemons_keep_them_in_their_own_directory(self):
         for name, info in (("the classic store", self.info(driver="overlay2")),
                            ("a containerd of dockerd's own", self.info(address="/run/docker/containerd/containerd.sock")),

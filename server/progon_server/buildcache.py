@@ -415,10 +415,10 @@ def reclaim(root, docker, *, unused_before=None, enough=None, limit=None):
                 write(root, entries)  # unwritten (a full disk): the next pass finds the removed ones gone
 
 
-def device(docker_info):
+def device(docker_info, image_directory=None):
     """The filesystem (`st_dev`) the daemon keeps its images on, as the image store counts it
     (imagestore.image_dir); None when it cannot be told."""
-    directory = imagestore.image_dir(docker_info)
+    directory = imagestore.image_dir(docker_info, image_directory)
     if directory is None:
         return None
     try:

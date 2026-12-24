@@ -123,7 +123,7 @@ def _moment(text):
         return 0.0
 
 
-def candidates(bound, docker, device, info=None):
+def candidates(bound, docker, device, info=None, *, image_directory=None):
     """Every candidate of the store and the daemon: [{kind, name, fs, estimate_bytes, used, image_id, projects}],
     in the order eviction takes them on one filesystem."""
     store_fs = device(bound.path)
@@ -151,7 +151,7 @@ def candidates(bound, docker, device, info=None):
     if records:
         daemon = info if info is not None else docker.daemon_info()
         try:
-            docker_fs = device(imagestore.image_dir(daemon))
+            docker_fs = device(imagestore.image_dir(daemon, image_directory))
         except (OSError, TypeError):
             records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
         unique = docker.unique_sizes() if records else {}
@@ -179,11 +179,11 @@ def is_protected(candidate, guard):
     return candidate["image_id"] in images or candidate["name"] in images
 
 
-def snapshot(bound, docker, device, now, info=None):
+def snapshot(bound, docker, device, now, info=None, *, image_directory=None):
     """Write `inventory.json`: per filesystem, the estimate of every candidate nothing protects."""
     guard = protected(bound.path)
     totals = {}
-    for candidate in candidates(bound, docker, device, info):
+    for candidate in candidates(bound, docker, device, info, image_directory=image_directory):
         if not is_protected(candidate, guard):
             totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
     document = {"measured_at": store.iso(now),
@@ -227,7 +227,7 @@ def _pinned_roots(bound, guard):
 
 
 def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
-          info=None):
+          info=None, *, image_directory=None):
     """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
     try. The report: {count, estimate_bytes, freed_bytes, keys, enough}; `keys` names an evicted key only when the
     grant's `project` is among the projects of its record (the others are counted, not named)."""
@@ -236,7 +236,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
     with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
         while free() < target_bytes:
             guard = protected(bound.path)  # every root's, read again under the exclusive lock before each removal
-            options = [candidate for candidate in candidates(bound, docker, device, info)
+            options = [candidate for candidate in candidates(bound, docker, device, info, image_directory=image_directory)
                        if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
                        and not is_protected(candidate, guard)]
             if not options:
@@ -255,10 +255,11 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
     return report
 
 
-def evictable(bound, docker, device, fs, info=None):
+def evictable(bound, docker, device, fs, info=None, *, image_directory=None):
     """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
     guard = protected(bound.path)
-    return sum(candidate["estimate_bytes"] for candidate in candidates(bound, docker, device, info)
+    return sum(candidate["estimate_bytes"] for candidate in candidates(
+        bound, docker, device, info, image_directory=image_directory)
                if candidate["fs"] == fs and not is_protected(candidate, guard))
 
 
@@ -282,9 +283,11 @@ class Room:
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None, cache=None):
+                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None, cache=None,
+                 image_directory=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
         self.refused, self.cache = refused, cache
+        self.image_directory = image_directory
         self.lives, self.promise = lives, promise
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
@@ -323,7 +326,7 @@ class Room:
         if evicted:
             with self.evicting():
                 report = evict(self.bound, self.docker, self.device, fs, free, required, self.project,
-                               stop=self.stop, sleep=self.sleep)
+                               stop=self.stop, sleep=self.sleep, image_directory=self.image_directory)
             for field in ("count", "estimate_bytes", "freed_bytes"):
                 self.evicted[field] += report[field]
             self.evicted["keys"] += report["keys"]
@@ -337,7 +340,8 @@ class Room:
         if have < required:
             raise self._refusal(ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
                 fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
-                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs)}))
+                                          "evictable_bytes": evictable(self.bound, self.docker, self.device, fs,
+                                                                      image_directory=self.image_directory)}))
 
     def _refusal(self, error):
         """`error` once `refused(code, details)` noted it, when given."""
@@ -349,7 +353,7 @@ class Room:
         """Write the snapshot `status` and admission read: what is evictable now; one that cannot be written is left
         to the next writer."""
         with contextlib.suppress(OSError, ValueError, ProgonError):
-            snapshot(self.bound, self.docker, self.device, self.clock())
+            snapshot(self.bound, self.docker, self.device, self.clock(), image_directory=self.image_directory)
 
     def after(self, places):
         """After a step wrote, before its result is published: each filesystem of `places` [(fs name, path)] at its

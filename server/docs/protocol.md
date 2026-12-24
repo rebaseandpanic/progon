@@ -191,7 +191,8 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   the step fits (§4 "Disk reserves"); so does an image step short of its line on the filesystem the daemon keeps its
   images on (the root of the system's containerd, `root` of `/etc/containerd/config.toml` or `/var/lib/containerd`,
   when the daemon's image store is containerd and its `Containerd.Address` that one's socket; else its
-  `DockerRootDir`), before the source store's contents, and a step that falls below its line while it
+  `DockerRootDir`; when the optional absolute path `docker_image_dir` in `server.toml` is set, it overrides
+  this detection), before the source store's contents, and a step that falls below its line while it
   writes, before the watch stops it (`image_disk_full`). An ordinary step on a VM whose daemon keeps
   its images on a filesystem other than the root's first removes them there too, until that filesystem has the
   step's threshold free (§5), never refusing for it. A grant event `build_cache_evicted` names what went:

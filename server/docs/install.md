@@ -63,7 +63,10 @@ The steps of a project image's stage (`image_build`) measure each filesystem the
 the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
 with the containerd image store and the system's containerd (the packages' default) containerd's root:
 `root` of `/etc/containerd/config.toml`, else `/var/lib/containerd`, which a mount of `/var/lib/docker`
-alone does not cover (a containerd at another address counts as `DockerRootDir`). Each must keep
+alone does not cover (a containerd at another address counts as `DockerRootDir`). If the daemon uses
+another image directory, for example because containerd was started with `--config` or `--root`,
+set `docker_image_dir` to that absolute directory on every server root that shares the daemon.
+Each filesystem must keep
 its line free, `reserve.disk_mib` plus the unused reserves and claims of the other live
 grants on it (protocol.md §4 "Disk reserves"), evicting there first; else
 `image_insufficient_disk`, or `image_disk_full` when a running step falls below it.
@@ -179,6 +182,9 @@ history_months = 6
 # Seconds (>= 0) the image store keeps a project image folder's content after its last
 # use; gc removes it afterwards. Default 604800 (7 days).
 context_keep_seconds = 604800
+
+# Override detection if Docker keeps its images in a custom directory.
+# docker_image_dir = "/var/lib/containerd"
 
 # Seconds (>= 0) the root keeps an image of its build cache (the untagged steps its broker
 # builds and image setups made, which later builds reuse) after its last use; gc removes it

@@ -286,7 +286,8 @@ def _reclaim_cache(ctx, fs, target_bytes, target_inodes):
         return info.f_bavail * info.f_frsize
     preparation.reclaim_build_cache(ctx.root, None, ctx.docker, fs, free, target_bytes,
                                     short=lambda: ctx.statvfs(ctx.root).f_favail < target_inodes,
-                                    seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic)
+                                    seconds=ADMISSION_RECLAIM_SECONDS, monotonic=ctx.monotonic,
+                                    image_directory=ctx.config.docker_image_dir)
     return True
 
 
@@ -542,7 +543,8 @@ def _measured_evictable(ctx, path, fs, now):
         anchor = imagestore.read_json(path / "anchor.json")
         if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
             return 0
-        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now)
+        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now,
+                                      image_directory=ctx.config.docker_image_dir)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return 0
     return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)
