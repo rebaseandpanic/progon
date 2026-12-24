@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.1 - 2026-12-24
 
 - Fixed: `progon top` keeps healthy VMs' weekly data when a VM sends an out-of-range exact CPU contribution. (progon-435)
 - Fixed: `progon stats` keeps healthy data when a VM sends invalid CPU-hour or GiB-hour measurements. (progon-445)
@@ -462,7 +462,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.20.1 - 2026-12-24
 
 - Fixed: source store writes are refused when the server cannot check whether a grant without a disk reserve is open. (progon-406)
 - Fixed: source operations release their pins even if their incoming files cannot be removed immediately. (progon-407)
