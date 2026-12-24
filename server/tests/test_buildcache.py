@@ -676,6 +676,15 @@ class GrantAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(buildcache.read(self.site.root), {})
 
+    def test_acquire_reclaims_from_the_configured_docker_image_directory(self):
+        self.site.docker.info["DockerRootDir"] = str(self.site.root / "other-docker")
+        (self.site.root / "server.toml").write_text(
+            "docker_image_dir = %s\n%s" % (json.dumps(str(self.site.root)), self.site.toml))
+
+        code, grant = self.site.acquire(disk="1024")
+        self.assertEqual(code, 0, grant)
+        self.assertNotIn(image_id("6"), self.site.docker.images)
+
     def test_a_cache_that_cannot_go_admits_nothing_on_its_estimate(self):
         self.site.docker.images_in_use.add(image_id("6"))
         code, document = self.site.acquire(disk="1024")
