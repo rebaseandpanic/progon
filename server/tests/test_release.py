@@ -320,6 +320,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, self.site.docker.images)
         self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
 
+    def test_release_leaves_the_remaining_images_to_gc_after_a_slow_docker_call(self):
+        tags, step = self.stacked_builds()
+        untag = self.site.docker.untag_image
+
+        def slow_untag(tag):
+            self.site.clock.advance(buildcache.GC_SECONDS + 1)
+            return untag(tag)
+
+        with mock.patch.object(self.site.docker, "untag_image", side_effect=slow_untag):
+            code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertNotIn(tags[1], self.site.docker.images)
+        self.assertIn(tags[0], self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertEqual(self.untagged, [tags[1], tags[0]])
+        self.assertNotIn(step, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
     def refused_tags(self):
         """The stacked builds, released while Docker refuses to untag either; gives their tags and the way back."""
         tags, step = self.stacked_builds()

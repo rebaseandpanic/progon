@@ -134,9 +134,11 @@ def _write_job(root, job):
     atomic_write_json(_job_path(root, job["job_id"]), job)
 
 
-def list_jobs(root, *, strict=False):
+def list_jobs(root, *, strict=False, checkpoint=None):
     directory = _jobs_dir(root)
     jobs = []
+    if checkpoint is not None:
+        checkpoint()
     try:
         paths = list(directory.iterdir())
     except FileNotFoundError:
@@ -148,6 +150,8 @@ def list_jobs(root, *, strict=False):
     for path in paths:
         if not path.name.endswith(".json"):
             continue
+        if checkpoint is not None:
+            checkpoint()
         try:
             job = json.loads(path.read_text())
         except FileNotFoundError:

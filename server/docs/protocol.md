@@ -1847,7 +1847,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. Before
   removing references or image IDs, release and expiry try the root's preparation flock and the shared image
   store's classic build fence without waiting. If either is busy, the grant still ends and its image references
-  and steps are recorded for GC. A tag or
+  and steps are recorded for GC. While holding both, release and expiry stop starting peer reads and Docker calls
+  after 2 seconds and record the candidates for GC. A call already started can finish after that limit. A tag or
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
   the cleanup: the grant's record keeps it (`images_left{tags[], images{id: parent}}`), and the `gc` passes after it
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
