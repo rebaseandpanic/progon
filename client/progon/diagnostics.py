@@ -130,6 +130,15 @@ def _one_line(text):
     return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
+def registry_line(error):
+    """The image stage's registry diagnostic, on one line for terminals."""
+    message = _one_line(_text(error.get("registry_message")) or "")
+    if not message:
+        return None
+    reference = _one_line(_text(error.get("ref")) or "")
+    return "registry%s: %s" % (" " + reference if reference else "", message)
+
+
 def _benign(event):
     if event.get("code") in ROUTINE_CODES:
         return True

@@ -456,6 +456,10 @@ def infra_lines(report):
             tail = stage.get("tail") or []
             lines.append("log %s, its last %d line(s):" % (on_disk(stage["log"]), len(tail)))
             lines += ["  " + line for line in stage_tail(stage, SHOW_TAIL_LINES, drop_reason=False)]
+    error = (meta.get("image_build") or {}).get("error") or {}
+    registry = diagnostics.registry_line(error)
+    if registry:
+        lines.append(registry)
     lines += data_lines(report)
     broker = meta.get("broker")
     if broker is None:

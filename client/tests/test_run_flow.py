@@ -992,6 +992,24 @@ class ImageStageFlowTest(ImageStageCase):
                       (self.run_dir / CALLS_LOG).read_text())
         self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"ci build log")
 
+    def test_registry_failure_keeps_the_registry_diagnostic(self):
+        from progon.summary import infra_lines
+
+        reference = "docker.io/library/busybox:musl"
+        message = "registry: too many requests"
+        failed = {"error": {"code": "image_registry_unavailable", "message": "registry unavailable",
+                            "details": {"ref": reference, "registry_message": message}}}
+        fake = self.fake([poll(state="failed", outcome=failed)], need=())
+        code, report = self.run_with(fake, self.spec)
+
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        error = report["meta"]["image_build"]["error"]
+        self.assertEqual(error["ref"], reference)
+        self.assertEqual(error["registry_message"], message)
+        diagnostic = "\n".join(infra_lines(report))
+        self.assertIn(reference, diagnostic)
+        self.assertIn(message, diagnostic)
+
     def test_the_live_state_during_the_stage_names_where_it_is(self):
         fake = self.fake(self.green_polls())
         self.run_with(fake, self.spec)

@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Documented that the runner image needs trusted CA certificates for registry access with BuildKit. (progon-245)
+- Fixed: image-stage reports and `progon show --infra` retain the registry's reason for a failed image lookup. (progon-246)
 
 ### 0.33.3 - 2026-12-24
 
