@@ -320,6 +320,28 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, self.site.docker.images)
         self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
 
+    def test_release_defers_owned_images_without_waiting_for_the_preparation_lock(self):
+        final, step, base = self.grant_build()
+        self.built("a" * 24, final, step)
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        clock = self.site.clock
+        preparation_time = mock.Mock(wraps=time, monotonic=clock, sleep=clock.advance)
+        started = clock.now
+
+        with (imagestore.hold(preparation.lock_path(self.site.root), shared=False),
+              mock.patch.object(preparation, "time", preparation_time)):
+            code, document, _ = self.site.call("release", *self.cred)
+            self.assertEqual((code, document["state"]), (0, "released"))
+            self.assertEqual(clock.now, started)
+            self.assertIn(tag, self.site.docker.images)
+            self.assertIn(step, self.site.docker.images)
+
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertNotIn(tag, self.site.docker.images)
+        self.assertNotIn(step, self.site.docker.images)
+        self.assertIn(base, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
     def test_release_leaves_the_remaining_images_to_gc_after_a_slow_docker_call(self):
         tags, step = self.stacked_builds()
         untag = self.site.docker.untag_image
