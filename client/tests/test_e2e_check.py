@@ -2371,7 +2371,8 @@ class TopRootTest(unittest.TestCase):
                 row = {"kind": "exit"}
                 prepared = [("shell", row, "shell", None, (self.root / "profile", []))]
                 cancelled = []
-                with mock.patch.object(check, "_prepare", return_value=prepared), \
+                with contextlib.redirect_stderr(io.StringIO()) as errors, \
+                        mock.patch.object(check, "_prepare", return_value=prepared), \
                         mock.patch.object(check, "expected_request", return_value=EXPECTED), \
                         mock.patch.object(check, "_seen", side_effect=failure), \
                         mock.patch.object(check, "_cancel", side_effect=lambda run_id, *_: cancelled.append(run_id)):
@@ -2383,6 +2384,8 @@ class TopRootTest(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertEqual(cancelled, ["run-1"])
                 self.assertEqual([host for host, command, _ in transport.calls if command == "undrain"], self.HOSTS)
+                for host in self.HOSTS:
+                    self.assertIn(host, errors.getvalue())
 
     def record(self):
         files = types.SimpleNamespace(drain=self.root / "drain.json", write=lambda path, text: path.write_text(text))

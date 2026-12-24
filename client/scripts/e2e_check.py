@@ -3692,13 +3692,15 @@ def _drain_all(servers, token):
         srv.call("drain", ["--owner", token, "--reason", TOP_ROOT_REASON], timeout=TOP_ROOT_CALL_SECONDS)
 
 
-def lift_drain(servers, token, record, files, err=sys.stderr):
+def lift_drain(servers, token, record, files, err=None):
     """Undrain every VM of `record` with the mode's owner, each on its own, then its `status`: `lifted` (undrain ok
     and `draining` is null) or `unknown`. SIGINT is ignored meanwhile, so a second Ctrl-C cannot cut it short. For
     each VM whose outcome is unknown, the procedure to check and lift it by hand on stderr (never --force). True
     when every VM is lifted; `record` is then marked lifted."""
     import signal
     from progon import server as servers_module
+    if err is None:
+        err = sys.stderr
     by_host = {srv.host: srv for srv in servers}
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     unknown = []
