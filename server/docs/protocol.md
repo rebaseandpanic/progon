@@ -1831,7 +1831,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
   roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
-  record leaves images in place when the grant's ownership records are incomplete. A failed listing,
+  record leaves images in place when the grant's ownership records are incomplete. The grant's record keeps the
+  tags and unverified candidates; GC resumes discovery and checks them once peer ownership is readable. A failed listing,
   unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes

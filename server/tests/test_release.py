@@ -688,6 +688,29 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual((code, document["state"]), (0, "released"))
                 self.assertIn(image_id, site.docker.images)
 
+    def test_gc_resumes_legacy_cleanup_when_peer_ownership_becomes_readable(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        self.assertEqual(peer.call("gc")[0], 0)
+        record = peer.root / "state" / "build-cache.json"
+        record.write_text("[]")
+        unclaimed, shared = ("sha256:" + digit * 64 for digit in "67")
+        for image_id in (unclaimed, shared):
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+
+        code, document, _ = self.site.call("release", *self.cred)
+        self.assertEqual((code, document["state"]), (0, "released"))
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertIn(unclaimed, self.site.docker.images)
+        self.assertIn(shared, self.site.docker.images)
+
+        buildcache.write(peer.root, {shared: {"parent": None, "used_at": peer.clock.now}})
+        self.assertEqual(self.site.call("gc")[0], 0)
+        self.assertNotIn(unclaimed, self.site.docker.images)
+        self.assertIn(shared, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
     def test_incomplete_ownership_leaves_a_peer_image_even_when_there_are_no_dangling_heads(self):
         peer = Site(self, toml=self.site.toml)
         peer.docker = self.site.docker

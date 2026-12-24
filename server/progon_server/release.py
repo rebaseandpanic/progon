@@ -363,6 +363,8 @@ def _remove_images(ctx, grant, label):
             protected = _peer_images(ctx) if not known else set()
         except (OSError, ValueError, ProgonError) as exc:
             grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+            grant["images_left"] = {"tags": tags, "images": {}, "incomplete": True,
+                                    "discovery": {"candidates": own}}
             return
         if not can_remove:
             if not known:
@@ -384,23 +386,31 @@ def _legacy_steps(ctx, grant, label, own, protected):
 
 def _defer_images(ctx, grant, tags, own, protected, known):
     """Keep enough of the grant's ownership for GC to untag and adopt its images once builders stop."""
-    parents, kept = {}, set()
-    for image_id in own:
-        state, info = _grant_image(ctx, grant, image_id)
-        if state == "gone":
-            continue
-        parents[image_id] = info.get("Parent") or None
-        if image_id in protected or state == "kept" and not _named_by_the_grant_alone(grant, info):
-            kept.add(image_id)
+    inventory = {image_id: _deferred_image(ctx, grant, image_id) for image_id in own}
     if tags and protected:
         order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
         tags = [tag for tag, _, _ in order]
-    held = _with_ancestors(kept, parents)
-    images = {image_id: parent for image_id, parent in parents.items() if image_id not in held}
+    images = _deferred_images(inventory, protected)
     if tags or images:
         grant["images_left"] = {"tags": tags, "images": images, "incomplete": not known}
     else:
         grant.pop("images_left", None)
+
+
+def _deferred_image(ctx, grant, image_id):
+    """The candidate's parent, and whether its names or labels keep it out of the grant's cleanup."""
+    state, info = _grant_image(ctx, grant, image_id)
+    if state == "gone":
+        return None
+    return [info.get("Parent") or None, state == "kept" and not _named_by_the_grant_alone(grant, info)]
+
+
+def _deferred_images(inventory, protected):
+    candidates = {image_id: entry for image_id, entry in inventory.items() if entry is not None}
+    parents = {image_id: entry[0] for image_id, entry in candidates.items()}
+    kept = protected | {image_id for image_id, entry in candidates.items() if entry[1]}
+    held = _with_ancestors(kept, parents)
+    return {image_id: parent for image_id, parent in parents.items() if image_id not in held}
 
 
 def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected):
@@ -592,6 +602,8 @@ def _take_left(ctx, gid, enough):
 
 def _retry_images(ctx, grant, left, enough, protected):
     """Resume one scan and untag pass. Check results and the tag cursor go in the same record as the work left."""
+    if "discovery" in left and not _discover_deferred_images(ctx, grant, left, enough, protected):
+        return False
     retry = left["retry"] = dict(left.get("retry") or {})
     checks = retry["checked"] = dict(retry.get("checked") or {})
     images = left.get("images") or {}
@@ -640,6 +652,31 @@ def _retry_images(ctx, grant, left, enough, protected):
     kept = held | _with_ancestors(named, images)
     images = {image_id: parent for image_id, parent in images.items() if image_id not in kept}
     return buildcache.adopt(ctx.root, images, ctx.now())
+
+
+def _discover_deferred_images(ctx, grant, left, enough, protected):
+    """Complete discovery deferred because peer ownership could not be read. Candidates are not owned images
+    until both the old-build listing and the ownership checks have run."""
+    discovery = left["discovery"] = dict(left["discovery"])
+    if not discovery.get("listed"):
+        if enough():
+            raise _ImageRetryBudget
+        try:
+            label = "%s=%s" % (grants.LABEL_GRANT, grant["grant_id"])
+            listed = ctx.docker.list_dangling_images([label])
+        except (OSError, ValueError, ProgonError):
+            return False
+        discovery["candidates"] = _merged(discovery["candidates"], listed)
+        discovery["listed"] = True
+    inventory = discovery["checked"] = dict(discovery.get("checked") or {})
+    for image_id in discovery["candidates"]:
+        if image_id not in inventory:
+            if enough():
+                raise _ImageRetryBudget
+            inventory[image_id] = _deferred_image(ctx, grant, image_id)
+    left["images"] = _deferred_images(inventory, protected | buildcache.read(ctx.root).keys())
+    del left["discovery"]
+    return True
 
 
 def _merged(*lists):
