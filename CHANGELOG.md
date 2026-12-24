@@ -489,6 +489,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: cleanup orders the tags of a grant's loaded base images after the builds that use them. (progon-429)
 - Fixed: cache eviction leaves the ancestors of a cached image that someone has named. (progon-430)
 - Fixed: admission can reclaim the build cache for inodes before creating the grant's files. (progon-431)
+- Fixed: the broker can retry an interrupted setup under a restrictive umask. (progon-434)
 
 ### 0.20.2 - 2026-12-24
 

@@ -8,8 +8,9 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from progon_server import broker
+from progon_server import broker, store
 from progon_server.broker.context import process_start_ticks
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import GID, make_root, remove_root, write_grant
@@ -104,6 +105,28 @@ class LifecycleTest(unittest.TestCase):
         result = self.start()
         self.assertTrue(Path(result["socket"]).is_socket())
         self.assertEqual(stat.S_IMODE(proxies.stat().st_mode), 0o700)
+
+    def test_start_recovers_when_directory_setup_is_interrupted(self):
+        set_mode = store.set_new_directory_mode
+        previous = os.umask(0o077)
+        try:
+            for name in ("tools", "docker-cli"):
+                with self.subTest(directory=name):
+                    def interrupt(path, mode):
+                        if path.name in (name, "." + name + ".mkdir"):
+                            raise InterruptedError()
+                        return set_mode(path, mode)
+
+                    with mock.patch.object(store, "set_new_directory_mode", side_effect=interrupt):
+                        with self.assertRaises(InterruptedError):
+                            self.start()
+            started = self.start()
+        finally:
+            os.umask(previous)
+        tools = Path(started["tools_dir"])
+        self.assertTrue(Path(started["socket"]).is_socket())
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (tools, tools / "docker-cli")],
+                         [0o755, 0o755])
 
     def test_start_refuses_an_existing_tools_directory_the_runner_cannot_enter(self):
         tools = self.root / "proxies" / GID / "tools"
