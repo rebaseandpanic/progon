@@ -2749,14 +2749,9 @@ class _Waiters:
         """Start the waiter of each builder now seen building; settle those that never will be."""
         for builder_id in list(self.pending):
             prepared, env, hosts, end = self.pending[builder_id]
-            seen = _building_seen(self.runs_dir, builder_id, hosts)
+            seen = _build_observation(self.runs_dir, builder_id, hosts, self.ended, self.clock, end, self.deadline)
             if seen is None:
-                if self.ended(self.runs_dir, builder_id):
-                    seen = (None, NOT_BUILDING_ENDED)
-                elif self.clock() >= end:
-                    seen = (None, NOT_BUILDING_IN_TIME % self.deadline)
-                else:
-                    continue
+                continue
             del self.pending[builder_id]
             folder, where = seen
             waiter = None
@@ -3167,24 +3162,30 @@ def building_folder(runs_dir, run_id):
 
 
 def await_building(runs_dir, run_id, hosts, ended=_ended, sleep=time.sleep, clock=time.monotonic,
-                   deadline=BUILDING_DEADLINE_SECONDS):
+                   deadline=BUILDING_DEADLINE_SECONDS, *, end=None):
     """(folder, host): the folder the run is seen building and the configured VM its state names, read every
     BUILDING_POLL_SECONDS; (None, why) when the run ends first, nothing is seen within `deadline` seconds, or the
     VM is not one of `hosts`."""
-    end = clock() + deadline
+    if end is None:
+        end = clock() + deadline
     while True:
-        seen = _building_seen(runs_dir, run_id, hosts)
+        seen = _build_observation(runs_dir, run_id, hosts, ended, clock, end, deadline)
         if seen is not None:
             return seen
-        if ended(runs_dir, run_id):
-            return None, NOT_BUILDING_ENDED
-        if clock() >= end:
-            return None, NOT_BUILDING_IN_TIME % deadline
         sleep(BUILDING_POLL_SECONDS)
 
 
 NOT_BUILDING_ENDED = "it ended without showing `building image <folder>` in its live state"
 NOT_BUILDING_IN_TIME = "its live state showed no `building image <folder>` within %d s"
+
+
+def _build_observation(runs_dir, run_id, hosts, ended, clock, end, deadline):
+    seen = _building_seen(runs_dir, run_id, hosts)
+    if ended(runs_dir, run_id):
+        return None, NOT_BUILDING_ENDED
+    if clock() >= end:
+        return None, NOT_BUILDING_IN_TIME % deadline
+    return seen
 
 
 def _building_seen(runs_dir, run_id, hosts):
@@ -3254,7 +3255,11 @@ def run_two_roots(entry, root2, config, env, run=subprocess.run, out=say, work=N
     def waiting(seconds):
         progress.poll()
         sleep(seconds)
-    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, waiting, clock, deadline)
+    end = clock() + deadline
+    folder, where = await_building(config.runs_dir, first_id, config.hosts, ended, waiting, clock, deadline, end=end)
+    if folder is not None:
+        folder, where = (_build_observation(config.runs_dir, first_id, config.hosts, ended, clock, end, deadline)
+                         or (None, "its live state stopped showing a build before dispatch"))
     second_id = None
     if folder is not None:
         try:

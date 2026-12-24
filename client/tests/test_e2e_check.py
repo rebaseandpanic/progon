@@ -10,6 +10,7 @@ import email.message
 import hashlib
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -26,7 +27,7 @@ CHECKOUT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHECKOUT / "scripts"))
 
 import e2e_check as check  # noqa: E402
-from progon import model, orchestrate, server  # noqa: E402
+from progon import model, orchestrate, server, store  # noqa: E402
 from progon import profile as check_profile  # noqa: E402
 from progon import images as check_images  # noqa: E402
 from progon.summary import image_failure_lines, mutation_line, partial_line  # noqa: E402
@@ -1900,6 +1901,29 @@ def chain(*images):
         for f, r, i in images]}
 
 
+def run_with_builders(run, runs, builders):
+    """Keep simulated builders running from their start until progon wait collects their step."""
+    final_states = {}
+
+    def command(argv, **kwargs):
+        if "wait" in argv:
+            for path, state in final_states.items():
+                path.write_text(state)
+            final_states.clear()
+        reply = run(argv, **kwargs)
+        if "--profile" in argv:
+            run_id = reply.stdout.split()[1]
+            if run_id in builders:
+                path = runs / run_id / "state.json"
+                final_states[path] = path.read_text()
+                pid = os.getpid()
+                state = dict(json.loads(final_states[path]), status="running", pid=pid,
+                             pid_identity=store.process_identity(pid))
+                path.write_text(json.dumps(state))
+        return reply
+    return command
+
+
 BASE, APP = "sha256:" + "a" * 64, "sha256:" + "b" * 64
 
 
@@ -1967,6 +1991,16 @@ class TwoRootsTest(unittest.TestCase):
         self.assertIsNone(folder)
         self.assertIn("ended", why)
 
+    def test_building_sample_at_the_deadline_cannot_start_the_second_root(self):
+        run = self.runs / "r1"
+        self.live("r1", "building image base (9s)")
+        (run / "state.json").write_text(json.dumps({"status": "running", "vm": "vm2"}))
+        times = iter((0, 10))
+        folder, why = check.await_building(self.runs, "r1", self.config.hosts,
+                                           ended=lambda d, r: False, clock=lambda: next(times), deadline=10)
+        self.assertIsNone(folder)
+        self.assertIn("within 10 s", why)
+
     def test_one_build_one_wait_and_one_image_id_per_folder(self):
         first = self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP))
         shared = self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP))
@@ -1984,11 +2018,12 @@ class TwoRootsTest(unittest.TestCase):
                 self.assertTrue(problems and all(p.startswith("also-root: ") for p in problems), problems)
         self.assertTrue(check.compare_two_roots("base", first, report(MIXED, run_id="r2")))  # no image stage
 
-    def two_roots(self, outputs, **kwargs):
+    def two_roots(self, outputs, builders=(), **kwargs):
         self.project("demo")
         entry = ("demo", row(failed=1), None, None, self.profiles / "demo.toml")
         lines = []
-        code = check.run_two_roots(entry, self.ROOT2, self.config, {}, self.fake(outputs), lines.append,
+        run = run_with_builders(self.fake(outputs), self.runs, builders)
+        code = check.run_two_roots(entry, self.ROOT2, self.config, {}, run, lines.append,
                                    self.root / "work", resolve=lambda reference: "sha256:" + "0" * 64,
                                    sleep=lambda seconds: None, **kwargs)
         return code, lines
@@ -1997,7 +2032,7 @@ class TwoRootsTest(unittest.TestCase):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "built", BASE), ("app", "built", APP)), 1)
         self.finished("r2", self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP)), 1)
         self.live("r1", "building image base (step 2/4, 9s)")
-        code, lines = self.two_roots(self.started("r1", "r2"))
+        code, lines = self.two_roots(self.started("r1", "r2"), builders=("r1",))
         self.assertEqual(code, 0, lines)
         steps = [(argv[2] if "--profile" not in argv else "start", env.get("PROGON_VM_ROOT"),
                   env.get("PROGON_VM_HOSTS")) for argv, env in self.calls]
@@ -2013,7 +2048,7 @@ class TwoRootsTest(unittest.TestCase):
         self.finished("r2", self.image_report("r2", "vm1", ("base", "built", "sha256:" + "d" * 64),
                                               ("app", "built", APP)), 1)
         self.live("r1", "building image base (9s)")
-        code, lines = self.two_roots(self.started("r1", "r2"))
+        code, lines = self.two_roots(self.started("r1", "r2"), builders=("r1",))
         self.assertEqual(code, 1)
         self.assertTrue(any("also-root: image base of the second run: expected waited, got built" in line
                             for line in lines), lines)
@@ -2021,6 +2056,7 @@ class TwoRootsTest(unittest.TestCase):
 
     def test_a_first_run_never_seen_building_fails_the_row_and_the_second_root_does_not_start(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)
+        self.live("r1", "building image base (9s)")  # the previous live sample outlives the finished state
         code, lines = self.two_roots(self.started("r1"))
         self.assertEqual(code, 1)
         self.assertEqual(sum(1 for argv, _ in self.calls if "--profile" in argv), 1)
@@ -2468,7 +2504,7 @@ class StepsTest(unittest.TestCase):
     finished, started, table, clocked = SetTest.finished, SetTest.started, SetTest.table, SetTest.clocked
     live, image_report = TwoRootsTest.live, TwoRootsTest.image_report
 
-    def fake(self, outputs, logs=None, at_start=None):
+    def fake(self, outputs, logs=None, at_start=None, builders=()):
         """progon replaced at the edge: a start takes the next output (and calls `at_start`), `show <run>
         --build-log` answers `logs[run]` (exit code, text)."""
         def run(argv, **kwargs):
@@ -2481,7 +2517,7 @@ class StepsTest(unittest.TestCase):
             if at_start:
                 at_start()
             return types.SimpleNamespace(returncode=0, stdout=outputs.pop(0), stderr="")
-        return run
+        return run_with_builders(run, self.runs, builders)
 
     def run_set(self, expectations, run, workspace=None, scenario=None, **kwargs):
         """run_set over rows of demo; with `workspace` the rows' project has it, its tree made beforehand (the
@@ -2782,7 +2818,7 @@ class StepsTest(unittest.TestCase):
         self.finished("r2", self.image_report("r2", "vm1", ("base", "waited", BASE), ("app", "waited", APP)), 1)
         self.live("r1", "building image base (step 2/4, 9s)")
         code, lines = self.run_set([row(failed=1, pair=True, images={"base": "built", "app": "built"})],
-                                   self.fake(self.started("r1", "r2")))
+                                   self.fake(self.started("r1", "r2"), builders=("r1",)))
         self.assertEqual(code, 0, lines)
         self.assertEqual(self.steps(), [("start", None), ("start", "u@h2"), ("wait", None)])
         self.assertEqual(next(argv for argv, _ in self.calls if "wait" in argv)[-2:], ["r1", "r2"])
@@ -2795,7 +2831,8 @@ class StepsTest(unittest.TestCase):
                                               ("app", "built", APP)), 1)
         self.live("r1", "building image base (9s)")
         log = waiting("== image base: built, key k ==\nthe run that built this image left: this run builds it\n")
-        code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1", "r2"), {"r2": (0, log)}))
+        code, lines = self.run_set([row(failed=1, pair=True)],
+                                   self.fake(self.started("r1", "r2"), {"r2": (0, log)}, builders=("r1",)))
         self.assertEqual(code, 1)
         self.assertIn("       pair: image base of the second run: expected waited, got built", lines)
         self.assertTrue(lines[-1].startswith("e2e: 0 of 1 row(s) match, 1 mismatch; "), lines)
@@ -2822,7 +2859,7 @@ class StepsTest(unittest.TestCase):
         for case, (logs, wanted_code, problems) in cases.items():
             with self.subTest(case):
                 self.calls.clear()
-                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs))
+                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs, builders=("r1",)))
                 self.assertEqual(code, wanted_code, lines)
                 self.assertEqual([line for line in lines if line.startswith("       ")
                                   and not line.startswith("       run ")], problems)
@@ -2920,7 +2957,7 @@ class StepsTest(unittest.TestCase):
                 self.finished("r2", image_failed("r2", "vm1"), 2, summary=summary)
                 self.live("r1", "building image base (step 2/2, 40s)")
                 logs = {"r1": (0, one), "r2": (0, waiting(log))}
-                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs))
+                code, lines = self.run_set([failed], self.fake(self.started("r1", "r2"), logs, builders=("r1",)))
                 self.assertEqual(code, wanted_code, lines)
                 self.assertEqual([line for line in lines if line.startswith("       ")
                                   and not line.startswith("       run ")], problems)
@@ -2964,6 +3001,7 @@ class StepsTest(unittest.TestCase):
 
     def test_a_pair_s_builder_never_seen_building_fails_the_row_and_its_waiter_does_not_start(self):
         self.finished("r1", self.image_report("r1", "vm2", ("base", "present", BASE), ("app", "present", APP)), 1)
+        self.live("r1", "building image base (9s)")
         code, lines = self.run_set([row(failed=1, pair=True)], self.fake(self.started("r1")),
                                    ended=lambda runs_dir, run_id: True)
         self.assertEqual(code, 1)
@@ -2981,7 +3019,8 @@ class StepsTest(unittest.TestCase):
             asked.append((prepared[1]["kind"], list(hosts)))
             return "u@h2"
         logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, waiting(attempt_log(ATTEMPT)))}
-        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs), room=room)
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs, builders=("r1",)),
+                                   room=room)
         self.assertEqual(code, 0, lines)
         self.assertEqual(asked, [("unit", ["u@h1", "u@h2"])])
         self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", "u@h2"), ("start", "u@h2")])
@@ -3015,9 +3054,9 @@ class StepsTest(unittest.TestCase):
         self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(ATTEMPT))
         self.live("r1", "building image base (step 2/2, 40s)")
         logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, waiting(attempt_log(ATTEMPT)))}
-        clock = iter(range(0, 10 ** 6, check.QUOTA_WAIT))  # every look at the clock is a quota wait later
-        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs),
-                                   room=lambda prepared, hosts, left: None, clock=lambda: next(clock))
+        now[0] = 0.0
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs, builders=("r1",)),
+                                   room=lambda prepared, hosts, left: None, clock=lambda: now[0], sleep=sleep)
         self.assertEqual(code, 0, lines)
         self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
 
@@ -3222,7 +3261,8 @@ class StepsTest(unittest.TestCase):
                 ["status", "--porcelain"])))
         with mock.patch.object(check, "E2E", self.root / "e2e"):
             code, lines = self.run_set([self.FAILED_PAIR],
-                                       self.fake(self.started("r1", "r2", "r3", "r4"), logs, at_start),
+                                       self.fake(self.started("r1", "r2", "r3", "r4"), logs, at_start,
+                                                 builders=("r1", "r3")),
                                        workspace={"copy": "proj", "nonce": "base"},
                                        scenario=tree / ".progon" / "demo.toml")
         self.assertEqual(code, 0, lines)
@@ -3251,7 +3291,8 @@ class StepsTest(unittest.TestCase):
         self.finished("r4", image_failed("r4", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
         logs.update({"r3": (0, attempt_log(ATTEMPT)), "r4": (0, attempt_log(OTHER_ATTEMPT))})
         with mock.patch.object(check, "E2E", self.root / "e2e"):
-            code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2", "r3", "r4"), logs),
+            code, lines = self.run_set([self.FAILED_PAIR],
+                                       self.fake(self.started("r1", "r2", "r3", "r4"), logs, builders=("r1", "r3")),
                                        workspace={"copy": "proj", "nonce": "base"})
         self.assertEqual(code, 1)
         self.assertTrue(any(line.startswith("ok   demo · unit rearranged ·") for line in self.table()), lines)
@@ -3285,7 +3326,8 @@ class StepsTest(unittest.TestCase):
         del again["pair"]
         with mock.patch.object(check, "E2E", self.root / "e2e"):
             code, lines = self.run_set([self.FAILED_PAIR, again],
-                                       self.fake(self.started("r1", "r2", "r3", "r4", "r5"), logs), room=room,
+                                       self.fake(self.started("r1", "r2", "r3", "r4", "r5"), logs,
+                                                 builders=("r1", "r3")), room=room,
                                        workspace={"copy": "proj", "nonce": "base"})
         self.assertEqual(code, 0, lines)
         self.assertEqual(asked, [["u@h1", "u@h2"]] * 2)
@@ -3300,7 +3342,7 @@ class StepsTest(unittest.TestCase):
         self.finished("r2", image_failed("r2", "vm1"), 2, summary=attempt_summary(OTHER_ATTEMPT))
         self.live("r1", "building image base (step 2/2, 40s)")
         logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(OTHER_ATTEMPT))}
-        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs))
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs, builders=("r1",)))
         self.assertEqual(code, 1)
         self.assertFalse(any("runs again" in line or check.REARRANGED in line for line in lines), lines)
         self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
@@ -3315,7 +3357,7 @@ class StepsTest(unittest.TestCase):
         self.finished("r2", cut, 2, summary=attempt_summary(ATTEMPT))
         self.live("r1", "building image base (step 2/2, 40s)")
         logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, attempt_log(ATTEMPT))}
-        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs))
+        code, lines = self.run_set([self.FAILED_PAIR], self.fake(self.started("r1", "r2"), logs, builders=("r1",)))
         self.assertEqual(code, 1)
         self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
                          ["       " + check.UNTOLD])
