@@ -72,6 +72,16 @@ class SinceTest(unittest.TestCase):
         git(self.repo, "checkout", "-q", "work")
         git(self.repo, "stash", "pop", "-q")
 
+    def test_an_equivalent_root_destination_supports_default_and_explicit_diff(self):
+        profile = Profile(self.repo)
+        profile.sources[0]["dest"] = "./"
+        profile.options = {}
+        with self.subTest("implicit base"):
+            self.assertEqual(since.default_ref(profile), "main")
+        with self.subTest("explicit base"):
+            self.assertEqual(since.compute(profile, "main")["changes"],
+                             {"a.txt": [[2, 2], [5, 5]], "new.txt": [[1, 2]]})
+
     def test_a_link_outside_on_either_side_is_refused_before_anything_is_selected(self):
         os.symlink("../outside", self.repo / "was-out")
         git(self.repo, "add", "-A")

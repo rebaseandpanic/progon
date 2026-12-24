@@ -1307,7 +1307,8 @@ Before a diff run starts it says so: `mutation: the diff since the fork point <c
 files). A diff with nothing the tool mutates (no changed line; only docs, tests or other files the tool does not
 mutate; nothing under `since_paths`) is not run: `progon <p> <kind>: NOT GREEN (nothing to mutate)`, the reason, and
 `hint: progon <p> <kind> --full mutates everything`, exit 1, no VM contacted and no run made; `progon check` prints
-the same reason and exits 0. The implicit diff needs one `[[source]]` at `dest = "."` and a fork point in the local
+the same reason and exits 0. The implicit diff needs one `[[source]]` at the root of the snapshot
+(`dest = "."` or an equivalent spelling such as `"./"`) and a fork point in the local
 history (a shallow clone without it is a usage error: `git fetch --unshallow`, `--since REF` or `--full`).
 `--full` with `--since` is a usage error; `--full`, `--since` and `--baseline` on a test kind too.
 

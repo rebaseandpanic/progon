@@ -1362,6 +1362,18 @@ class StaleTest(unittest.TestCase):
         self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
         self.assertTrue(self.stale(sources=beside))
 
+    def test_equivalent_source_destinations_do_not_hide_a_stale_entry(self):
+        for saved, current in (("app/calc", "./app/calc/"), ("./app/calc/", "app/calc"),
+                               ("./app/calc/", "./app/calc/")):
+            with self.subTest(saved=saved, current=current):
+                form = acceptance.canonical(mutant(1, file="calc/gone.py", tree="app/calc/gone.py"),
+                                            context(sources=self.sources(dest=saved)), self.GONE)
+                self.assertEqual(form["source"]["dest"], saved)
+                found = acceptance.digest_of(form)
+                self.entry = {"id": acceptance.entry_id(found), "digest": found, "fingerprint": form}
+                self.assertTrue(self.stale(sources=self.sources(dest=current)))
+                self.assertFalse(self.stale(sources=self.sources(dest=current, exclude=["gone.py"])))
+
     def test_one_condition_taken_away(self):
         cases = {
             "a diff (edge 6)": dict(mode="diff"),

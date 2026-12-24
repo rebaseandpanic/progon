@@ -26,7 +26,7 @@ import math
 import os
 import time
 from collections import Counter, namedtuple
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import group as group_module
 from . import model, snapshot, store
@@ -828,12 +828,11 @@ def history(config, project, kind, entries, skip=()):
 
 
 def _name_in(tree, dest):
-    """The name inside a source of the snapshot's path `tree`, the source's `dest` taken off; None when `tree` does
-    not lie under `dest`."""
-    dest = "" if dest in (None, "", ".") else dest.strip("/")
-    if not dest:
+    """The name inside a source after removing the normalized destination from the snapshot's path `tree`."""
+    if not dest.parts:
         return tree
-    return tree[len(dest) + 1:] if tree.startswith(dest + "/") else None
+    prefix = dest.as_posix() + "/"
+    return tree[len(prefix):] if tree.startswith(prefix) else None
 
 
 def _gone_from(form, run_context, origins):
@@ -845,14 +844,15 @@ def _gone_from(form, run_context, origins):
         return False
     if run_context.get("workdir") != form["workdir"]:
         return False
-    source = next((s for s in run_context.get("sources") or [] if isinstance(s, dict)
-                   and s.get("dest") == form["source"]["dest"] and s.get("repo") == form["source"]["repo"]), None)
+    dest = PurePosixPath(form["source"]["dest"])
+    source = next((s for s in run_context.get("sources") or [] if isinstance(s, dict) and _text(s.get("dest"))
+                   and s.get("repo") == form["source"]["repo"] and PurePosixPath(s["dest"]) == dest), None)
     if source is None:
         return False
     tree = form["place"]["tree"]
     if tree in origins:
         return False
-    name = _name_in(tree, source.get("dest"))
+    name = _name_in(tree, dest)
     return name is not None and not snapshot.excluded(name, source.get("exclude") or [])
 
 

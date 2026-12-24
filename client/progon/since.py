@@ -118,7 +118,7 @@ def _is_commit(repo, ref):
 def default_ref(profile):
     """The ref a mutation run without targets, `--since` and `--full` takes the diff to: `options.since` of the
     profile, else the first of DEFAULT_REFS that is a commit (`origin/HEAD` named as the branch it points to)."""
-    if len(profile.sources) != 1 or profile.sources[0]["dest"] != ".":
+    if len(profile.sources) != 1 or PurePosixPath(profile.sources[0]["dest"]) != PurePosixPath("."):
         raise UsageError("a mutation run without targets is the diff to the main branch, which needs a profile with "
                          "one [[source]] at dest \".\"; run with --full, or name targets")
     repo = profile.sources[0]["repo"]
@@ -147,7 +147,7 @@ def compute(profile, ref, secret=None, only=None):
     A changed or new file that is `secret` (snapshot.Secret) is refused for every adapter; what else the patch
     carries is checked by `refuse_secret_in_patch` where the patch is sent (a tool with `needs_patch`).
     """
-    if len(profile.sources) != 1 or profile.sources[0]["dest"] != ".":
+    if len(profile.sources) != 1 or PurePosixPath(profile.sources[0]["dest"]) != PurePosixPath("."):
         raise UsageError("--since needs a profile with one [[source]] at dest \".\"")
     source = profile.sources[0]
     repo = source["repo"]
