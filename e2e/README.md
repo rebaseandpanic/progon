@@ -186,6 +186,7 @@ another, so a sequence has any number of steps (a loop, or a link to another pro
 anything runs). The set runs step by step: the rows that follow none, all waited for; then every row of step 1, each
 alone (`PROGON_VM_HOSTS`) on its predecessor's VM, all waited for; then step 2, and so on. A linked row and its
 successors are reported as mismatches when the predecessor reached no VM or its grant cleanup was unconfirmed.
+For a predecessor pair, both the builder and the waiter must report confirmed cleanup.
 
 - `[[row.edit]]` (`file` and one of `text`, `remove`, `to`, `executable`, `target`; a row with `same_vm_as` in a
   project with a `[workspace]`): before its step starts, in order, each `file` of the project's tree (`e2e/.work/<name>`,
@@ -433,7 +434,8 @@ commit: git keeps only whether a file is executable, and the client takes an ima
 tree (`".progon/images/app/key.txt" = "0600"` is sent with that mode). A path that is not a file of the tree stops
 the set (exit 2).
 `same_vm_as` (a row's `project kind [args]`): the row starts on its predecessor's VM (`PROGON_VM_HOSTS`) once the
-predecessor ends and reports its grant as released or expired. It counts for no VM's coverage and may be followed
+predecessor ends and reports its grant as released or expired. Both grants must report cleanup for a pair.
+It counts for no VM's coverage and may be followed
 itself ("Steps on one VM and pairs"). A row whose `failed_stages` names `image` may end without the runner: a failed stage `image` and no
 stage of the runner is its run, and covers no VM. `[source]` (`url`, `commit`): an external
 repository, cloned into `e2e/.work/<name>` at that commit: its code is pinned, its test tools and the toolchain image

@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: linked acceptance rows after a pair wait for confirmed cleanup of both predecessor grants. (progon-466)
+
 ### 0.33.3 - 2026-12-24
 
 - Fixed: image-stage VM fallback keeps current disk shortages and their measurements from status checks or acquisition, and can use a VM that recovered during the quota wait. (progon-221)
