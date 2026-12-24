@@ -1874,7 +1874,7 @@ and kind, so that run re-tests only what changed:
 | Adapter | Kept file | Tool option | What the tool reuses |
 |---|---|---|---|
 | `gomutants` | `gomutants-cache.json` | `--cache <file>` | outcomes of mutants whose package source and covering tests are byte-identical to the cached run (`Cache: N mutant outcomes reused`) |
-| `cosmic-ray` | `cosmic-ray-session.sqlite`, `cosmic-ray-files.json` | the session file of `cosmic-ray init` / `exec` | Killed results (a timeout is stored as killed and comes back as Timeout) of the same mutation (module, operator and its arguments, occurrence, position), only when no file of the prepared tree, no file mode and no setting changed (below) |
+| `cosmic-ray` | `cosmic-ray-state/` | the session file of `cosmic-ray init` / `exec` and its file fingerprints, published as one entry | Killed results (a timeout is stored as killed and comes back as Timeout) of the same mutation (module, operator and its arguments, occurrence, position), only when no file of the prepared tree, no file mode and no setting changed (below) |
 | `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`) |
 | `stryker-net` | `stryker-net-baseline.json` | `--with-baseline` (disk provider, `<output>/baseline/progon/stryker-report.json`) | the status of a mutant with the same source text and mutator as one of the kept report, **also when a test that covers it changed** (below) |
 
@@ -1958,7 +1958,9 @@ fingerprint: the sha256 and mode of every file of the tree as `prepare` left it 
 baseline), the text of every link (a link that leads out of the tree reuses nothing: it cannot be compared), the
 run's settings (`image`, `install`, `prepare`, `env`, `workdir`, `config`, `args`, `python`, the fixtures), what
 `prepare` exported through `$PROGON_ENV`, the Cosmic Ray and Python versions; `cosmic-ray-files.json` holds it, as
-digests only (no setting or environment value is written into it). Any change at all, also of a
+digests only (no setting or environment value is written into it). The session and fingerprints are saved together.
+The first run after upgrading from a client that kept the two files separately measures the mutants again, since
+those files may have come from different runs. Any change at all, also of a
 module other than the mutated one (it may be what kills a mutant), a test or data, reuses nothing: the reuse is for
 repeating a full run over the same tree (after a timeout or cancel). Survivors
 and all other outcomes are always tested again. The stream says what was reused (`progon: N killed mutant

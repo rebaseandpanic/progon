@@ -2092,14 +2092,17 @@ class StateOnlyForBaselineTest(ModeCase):
 
     def test_cosmic_ray_restores_its_session_only_with_baseline_and_runs_its_baseline_test_run_always(self):
         import json
-        from progon import orchestrate, script
+        from progon import orchestrate, script, state
         from tests.test_cosmic_ray_adapter import FAKE_CONFIG, STUB
         fixture = Path(__file__).parent / "fixtures" / "mutation" / "cosmic-ray"
         self.sample("cosmic-ray")
         kept = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
-        kept.mkdir(parents=True)
+        pair = "cosmic-ray-state"
+        seed = self.root / "seed"
+        (seed / pair).mkdir(parents=True)
         for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
-            shutil.copyfile(fixture / name, kept / name)
+            shutil.copyfile(fixture / name, seed / pair / name)
+        state.save(seed, [pair + "/"], kept)
         tools = self.root / "tools"
         (tools / "bin").mkdir(parents=True)
         (tools / "lib" / "cosmic_ray").mkdir(parents=True)
@@ -2113,9 +2116,9 @@ class StateOnlyForBaselineTest(ModeCase):
                 options, _ = cli._parse_run_args(args)
                 run_dir = orchestrate.prepare(load_config(), profile, tool, selection, options)
                 src = run_dir / "src"
-                sent = src / ".progon-run" / "state"
+                sent = src / ".progon-run" / "state" / pair
                 for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
-                    same = (sent / name).is_file() and (sent / name).read_bytes() == (kept / name).read_bytes()
+                    same = (sent / name).is_file() and (sent / name).read_bytes() == (seed / pair / name).read_bytes()
                     self.assertEqual(same, baseline, name)
                 self.assertEqual((src / ".progon-run" / "cosmic-ray-settings.json").is_file(), baseline)
                 # The fragment as the runner runs it, with `cosmic-ray` stubbed at the process boundary.
@@ -2125,8 +2128,7 @@ class StateOnlyForBaselineTest(ModeCase):
                 state_dir = None
                 if baseline:
                     state_dir = str(work / "state")
-                    for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
-                        shutil.copyfile(sent / name, work / "state" / name)
+                    shutil.copytree(sent, work / "state" / pair)
                 paths = script.Paths(repo=str(src), results=str(work / "results"), scratch=str(work / "W"))
                 ctx = script.test_context(profile, "cosmic-ray", paths, state_dir=state_dir)
                 fragment = tool.test_fragment(profile, selection, ctx)
@@ -2145,7 +2147,7 @@ class StateOnlyForBaselineTest(ModeCase):
     def test_cosmic_ray_carries_the_kept_killed_results_into_the_new_session_only_with_baseline(self):
         import json
         import sqlite3
-        from progon import orchestrate, script
+        from progon import orchestrate, script, state
         from progon.adapters import cosmic_ray_run
         from tests.test_cosmic_ray_adapter import FAKE_CONFIG
         fixture = Path(__file__).parent / "fixtures" / "mutation" / "cosmic-ray"
@@ -2192,9 +2194,11 @@ class StateOnlyForBaselineTest(ModeCase):
             '  exec) python3 "$STUB_MEASURE" "$3" "$STUB_SEEN" "$STUB_QUERY" "$STUB_PENDING" ;;\n'
             '  dump) case "$2" in *baseline*) printf \'%s\\n\' "$STUB_BASELINE" ;; esac ;;\nesac\nexit 0\n')
         (tools / "bin" / "cosmic-ray").chmod(0o755)
+        pair = "cosmic-ray-state"
         names = ("cosmic-ray-session.sqlite", "cosmic-ray-files.json")
         kept_dir = Path(os.environ["PROGON_HOME"]) / "state" / "demo" / "mutation"
-        kept_dir.mkdir(parents=True)
+        seed = self.root / "seed"
+        (seed / pair).mkdir(parents=True)
 
         def run(case, args):
             """Prepare the run and execute its generated runner script with `cosmic-ray` stubbed; returns the work
@@ -2219,15 +2223,21 @@ class StateOnlyForBaselineTest(ModeCase):
 
         # stale: the kept state of an earlier run, its fingerprint of another version of the sources
         for name in names:
-            shutil.copyfile(fixture / name, kept_dir / name)
-        cases = [("stale", ["--full", "--baseline"]), ("none", ["--full"]), ("baseline", ["--full", "--baseline"])]
+            shutil.copyfile(fixture / name, seed / pair / name)
+        state.save(seed, [pair + "/"], kept_dir)
+        cases = [("stale", ["--full", "--baseline"]), ("none", ["--full"]), ("legacy", ["--full", "--baseline"]),
+                 ("baseline", ["--full", "--baseline"])]
         fresh_fingerprint = None
         for case, args in cases:
             with self.subTest(case=case):
-                if case == "baseline":
+                if case == "legacy":
+                    # State kept as separate files could belong to two runs, even with a matching fingerprint.
+                    shutil.copyfile(fixture / names[0], kept_dir / names[0])
+                    (kept_dir / names[1]).write_bytes(fresh_fingerprint)
+                elif case == "baseline":
                     # The kept session with the fingerprint a run of this very tree wrote (the stale run's).
-                    (kept_dir / "cosmic-ray-files.json").write_bytes(fresh_fingerprint)
-                before = {n: (kept_dir / n).read_bytes() for n in names}
+                    (seed / pair / names[1]).write_bytes(fresh_fingerprint)
+                    state.save(seed, [pair + "/"], kept_dir)
                 work = run(case, args)
                 calls = (work / "log").read_text().split()
                 self.assertLess(calls.index("baseline"), calls.index("exec"))  # the run without a mutation first
@@ -2238,19 +2248,19 @@ class StateOnlyForBaselineTest(ModeCase):
                 else:
                     self.assertEqual(carried, [])  # another tree (stale) or no opt-in: nothing carried
                 self.assertIn(tuple(survived[:2]), waiting)  # the kept survivor is measured again ...
-                self.assertEqual({n: (kept_dir / n).read_bytes() for n in names}, before)  # the kept files stay
-                state = work / "results" / "progon" / "state"
+                result_state = work / "results" / "progon" / "state"
                 if case == "none":
-                    self.assertFalse(state.exists())
+                    self.assertFalse(result_state.exists())
                     continue
-                with sqlite3.connect(state / "cosmic-ray-session.sqlite") as connection:
+                self.assertTrue((result_state / pair / names[0]).is_file())
+                with sqlite3.connect(result_state / pair / names[0]) as connection:
                     measured = connection.execute(
                         "select r.test_outcome from work_results r join mutation_specs s on s.job_id = r.job_id "
                         "where s.start_pos_row = ? and s.operator_name = ? and r.job_id like 'new-%'",
                         survived[:2]).fetchall()
                 self.assertEqual(measured, [("SURVIVED",)])  # ... under its new job id, by exec
                 if case == "stale":
-                    fresh_fingerprint = (state / "cosmic-ray-files.json").read_bytes()
+                    fresh_fingerprint = (result_state / pair / names[1]).read_bytes()
 
     def test_baseline_for_mutmut_is_refused(self):
         self.sample("mutmut")

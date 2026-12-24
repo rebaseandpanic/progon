@@ -166,12 +166,14 @@ def _keyed(connection, where):
     return [(row[0], tuple(row[1:1 + len(KEY_COLUMNS)]), row[1 + len(KEY_COLUMNS):]) for row in rows]
 
 
-def _load(path):
+def read_fingerprints(path):
+    """The file fingerprint map, or None when missing or unreadable."""
     try:
         with open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+            saved = json.load(handle)
     except (OSError, ValueError):
         return None
+    return saved if isinstance(saved, dict) else None
 
 
 def baseline_check(path):
@@ -243,7 +245,7 @@ def fingerprint(root, settings_path, env_path, out):
 
 
 def carry(kept_path, session_path, kept_files_path, files_path, note_path):
-    kept_files, files = _load(kept_files_path), _load(files_path)
+    kept_files, files = read_fingerprints(kept_files_path), read_fingerprints(files_path)
     if not os.path.isfile(kept_path) or kept_files is None or files is None:
         print("progon: no complete kept state, every mutant is tested")
         return

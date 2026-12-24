@@ -706,6 +706,14 @@ class AttemptsTest(PartialCase):
 
 
 class DropUnmeasuredStateTest(PartialCase):
+    def test_a_bundle_without_its_fingerprints_cannot_be_kept(self):
+        bundle = self.report("carry")
+        for fingerprint in (None, '{"cut off":', "[]"):
+            with self.subTest(fingerprint=fingerprint):
+                if fingerprint is not None:
+                    (bundle / "cosmic-ray-files.json").write_text(fingerprint)
+                self.assertEqual(CosmicRayAdapter().drop_unmeasured_state("cosmic-ray-state/", bundle, []), "failed")
+
     def test_only_the_pending_mutants_leave_the_kept_session(self):
         report = self.report("signal-and-timeout")
         mutation = self.collect(report)
@@ -1050,9 +1058,9 @@ class FragmentTest(unittest.TestCase):
 
     def test_kept_state_is_carried_into_a_new_session(self):
         text = self.fragment({"targets": []}, state_dir="/work/results/progon/state")
-        self.assertIn('cosmic-ray init "$W/cosmic-ray.toml" "/work/results/progon/state/cosmic-ray-session.sqlite"',
-                      text)
-        self.assertIn(' carry "$W/kept.sqlite" ', text)
+        self.assertIn('cosmic-ray init "$W/cosmic-ray.toml" '
+                      '"/work/results/progon/state/cosmic-ray-state/cosmic-ray-session.sqlite"', text)
+        self.assertIn(' carry "$W/kept-state/cosmic-ray-session.sqlite" ', text)
         self.assertIn(" fingerprint /work/repo ", text)
         self.assertNotIn("cr-filter-git", text)
 

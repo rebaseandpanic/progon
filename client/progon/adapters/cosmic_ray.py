@@ -70,6 +70,7 @@ REUSED = "reused.txt"
 ATTEMPTS = "attempts.jsonl"  # the test runs of the work items, as the helper's `attempt` wrote them
 SESSION = "cosmic-ray-session.sqlite"
 FILES = "cosmic-ray-files.json"
+STATE_TREE = "cosmic-ray-state"
 SETTINGS = "cosmic-ray-settings.json"
 HELPER = "cosmic_ray_run.py"
 FILTERED_GIT = "Filtered git"
@@ -221,7 +222,7 @@ class CosmicRayAdapter(MutationAdapter):
         return ['export PATH="$HOME/.local/bin:$PATH"; ' + c for c in super().preparation(profile, ctx)]
 
     def state_files(self, profile):
-        return [SESSION, FILES]
+        return [STATE_TREE + "/"]
 
     def snapshot_extras(self, profile, selection, src):
         """`cosmic-ray-settings.json`: the run's settings, part of the fingerprint the kept session is reused against
@@ -243,7 +244,8 @@ class CosmicRayAdapter(MutationAdapter):
         prefix = targets_module.workdir_prefix(profile)
         # The session: the kept one with --baseline, else in the report directory, so the results of a run that died
         # before its dump come back with the results (collect reads a copy of it)
-        session = ctx.state_dir + "/" + SESSION if ctx.state_dir else report + "/" + SESSION
+        bundle = ctx.state_dir + "/" + STATE_TREE if ctx.state_dir else None
+        session = (bundle or report) + "/" + SESSION
         tool = quote(["cosmic-ray"] + profile.options["args"])
         overrides = []
         for target in selection["targets"]:
@@ -257,7 +259,10 @@ class CosmicRayAdapter(MutationAdapter):
                  'progon_cr_follow=',
                  'if { read -r progon_cr_channel < "%s/%s"; } 2>/dev/null && [ "$progon_cr_channel" = enabled ]; then'
                  ' progon_cr_follow=1; fi' % (report, CHANNEL_FILE)]
-        if ctx.state_dir:
+        if bundle:
+            # Move the restored pair out of the results before the baseline can fail. The runner must never
+            # publish its starting state as an update, or pair a new session with the previous fingerprint.
+            steps.append('if [ -d "%s" ]; then mv "%s" "$W/kept-state" || return 1; fi' % (bundle, bundle))
             # Before the baseline, which may write into the tree (a test cache).
             steps.append('%s fingerprint %s "%s%s%s" "$P/prepare.env" "$W/%s" || return 1'
                          % (helper, quote([ctx.repo_dir]), ctx.repo_dir.rstrip("/") + "/", TOOLING, SETTINGS, FILES))
@@ -273,18 +278,17 @@ class CosmicRayAdapter(MutationAdapter):
             '[ "$progon_rc" -eq 0 ] || return "$progon_rc"',
             '%s baseline-check "%s/%s" || return 1' % (helper, report, BASELINE),
         ]
-        if ctx.state_dir:
-            steps.append('if [ -f "%s" ]; then mv "%s" "$W/kept.sqlite" || return 1; fi' % (session, session))
+        if bundle:
+            steps.append('mkdir "%s" || return 1' % bundle)
         steps.append('%s init %s "%s" || return 1' % (tool, config, session))
         if selection.get("since"):
             # cr-filter-git reads the `+++ b/` headers of `git diff` as they are: non-ASCII names unquoted.
             steps.append('git config core.quotePath false || return 1')
             steps.append('cr-filter-git --config %s "%s" || return 1' % (config, session))
-        if ctx.state_dir:
-            kept_files = ctx.state_dir + "/" + FILES
-            steps.append('%s carry "$W/kept.sqlite" "%s" "%s" "$W/%s" "%s/%s" || return 1'
-                         % (helper, session, kept_files, FILES, report, REUSED))
-            steps.append('cp "$W/%s" "%s" || return 1' % (FILES, kept_files))
+        if bundle:
+            steps.append('%s carry "$W/kept-state/%s" "%s" "$W/kept-state/%s" "$W/%s" "%s/%s" || return 1'
+                         % (helper, SESSION, session, FILES, FILES, report, REUSED))
+            steps.append('cp "$W/%s" "%s/%s" || return 1' % (FILES, bundle, FILES))
         steps += [
             'printf \'test: mutants\\n\' > "$P/phase.txt"',
             '%s progress "%s" "$P" %s &' % (helper, session, quote([prefix])),
@@ -314,7 +318,12 @@ class CosmicRayAdapter(MutationAdapter):
     def drop_unmeasured_state(self, name, path, mutants):
         """The kept session loses the results of the mutants this run did not measure (Pending, of any reason: a
         reclassified one still has Cosmic Ray's KILLED there), so the next run tests them again."""
-        if name != SESSION:
+        if name == STATE_TREE + "/":
+            path = Path(path)
+            if not (path / SESSION).is_file() or cosmic_ray_run.read_fingerprints(path / FILES) is None:
+                return STATE_FAILED  # never publish a session without the fingerprint of the same run
+            path /= SESSION
+        elif name != SESSION:
             return STATE_OK  # the fingerprint holds no result
         jobs = sorted({m["id"] for m in mutants if m["status"] == "Pending"})
         if not jobs:
@@ -383,7 +392,8 @@ class CosmicRayAdapter(MutationAdapter):
         checked = (installed_version(report_dir) in cosmic_ray_run.SUPPORTED_VERSIONS
                    and not changed_inputs(export, report_dir, [cosmic_ray_run.VERSION_FILE, CHANNEL_FILE]))
         if mutants is None:
-            session = next((p for p in (report_dir / SESSION, report_dir.parent / STATE_RESULTS / SESSION)
+            state_dir = report_dir.parent / STATE_RESULTS
+            session = next((p for p in (report_dir / SESSION, state_dir / STATE_TREE / SESSION, state_dir / SESSION)
                             if p.is_file()), None)
             if session is not None and not checked:
                 problems.append("the session of a Cosmic Ray version progon did not check is not read (%s)"
@@ -400,7 +410,7 @@ class CosmicRayAdapter(MutationAdapter):
         # the reused count are evidence of any result)
         used = [DUMP] if source_used == "dump" else []
         if source_used == "session":
-            name = SESSION if session.parent == report_dir else "../" + STATE_RESULTS + "/" + SESSION
+            name = posixpath.relpath(session, report_dir)
             used += [name, name + "-journal"]
         changed = changed_inputs(export, report_dir, used + [ATTEMPTS, REUSED])
         if changed:
