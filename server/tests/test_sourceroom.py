@@ -241,6 +241,30 @@ class ReserveWriteTest(SourceRoomCase):
         self.assertEqual(self.present(first, self.free), self.free)
         self.assertEqual(self.writes(), {})
 
+    def test_a_new_source_store_or_its_parent_can_appear_while_waiting_for_the_ledger(self):
+        for create_store in (False, True):
+            with self.subTest(create_store=create_store), tempfile.TemporaryDirectory() as parent:
+                configured = Path(parent) / "new-parent" / "store"
+                site = self.make_site(source_store=configured)
+                gid = site.grant(key="first-source-write", disk="1")["grant_id"]
+                ctx = self.ctx(site)
+                self.assertIsInstance(sourcestore.check(ctx.config, ctx.root), sourcestore.Absent)
+                acquire_lock = sourceroom._ledger_lock
+
+                @contextlib.contextmanager
+                def lock_after_creation(*args):
+                    with acquire_lock(*args):
+                        if create_store:
+                            self.assertEqual(sourcestore.create(ctx), configured)
+                        else:
+                            configured.parent.mkdir()
+                        yield
+
+                with mock.patch.object(sourceroom, "_ledger_lock", lock_after_creation):
+                    with sourceroom.reserve_write(ctx, gid, "first", self.NEED, 1):
+                        self.assertEqual(self.records(site, "source-writes"), {gid: (self.NEED, 1)})
+                self.assertEqual(self.records(site, "source-writes"), {})
+
     def test_an_incomplete_ledger_of_any_kind_refuses_the_write(self):
         self.leave(self.site, 1 << 40)
         ledger = self.site.image_store

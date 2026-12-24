@@ -491,6 +491,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: admission can reclaim the build cache for inodes before creating the grant's files. (progon-431)
 - Fixed: the broker can retry an interrupted setup under a restrictive umask. (progon-434)
 - Fixed: runner work and volume directories get their required permissions even when the host umask masks owner access. (progon-436)
+- Fixed: concurrent creation of the source store on its expected filesystem no longer makes a reservation fall back to archive transfer. (progon-459)
 
 ### 0.20.2 - 2026-12-24
 
