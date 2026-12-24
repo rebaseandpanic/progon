@@ -131,7 +131,8 @@ A run command also says on stderr, once per command, each agent session variable
    connections apart: `340 relay connection(s) in 3 relay_busy event(s)`),
    and `where: <vm>, grant <id>`. Under the first line, what was tested: `source: <commit>`, the commit (12 hex
    digits; `no commit` in a repository without one) of the source's repository when the run started, followed by
-   ` + uncommitted changes` when the source had changes to paths it includes; several sources are
+   ` + uncommitted changes` when the source had changes to paths it includes. An undeclared nested Git checkout
+   is outside the snapshot and does not add this mark. Several sources are
    named by their `dest` (a JSON string, in ASCII, when it has a space, a comma, a quote, a backslash or a character
    that is not printable ASCII), each with its own mark, `source: . 0123456789ab + uncommitted changes, lib
    89abcdef0123`; a group's says it once when

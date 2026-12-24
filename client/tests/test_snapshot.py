@@ -189,6 +189,20 @@ class SnapshotTest(unittest.TestCase):
         dirty = build_snapshot(sources, self.directory / "dirty", 10)
         self.assertTrue(dirty["repositories"][0]["dirty"])
 
+    def test_untracked_nested_checkout_does_not_mark_the_snapshot_dirty(self):
+        repo = self.make_repo("outer", {"a.txt": "included"})
+        self.make_repo("outer/embedded", {"inner.txt": "outside the snapshot"})
+        sources = [{"repo": repo, "dest": ".", "exclude": []}]
+
+        clean = build_snapshot(sources, self.directory / "clean", 10)
+        self.assertEqual(files_under(self.directory / "clean"), ["a.txt"])
+        self.assertFalse(clean["repositories"][0]["dirty"])
+
+        (repo / "untracked.txt").write_text("a new file")
+        dirty = build_snapshot(sources, self.directory / "dirty", 10)
+        self.assertEqual(files_under(self.directory / "dirty"), ["a.txt", "untracked.txt"])
+        self.assertTrue(dirty["repositories"][0]["dirty"])
+
     def test_directory_outside_git_is_refused(self):
         plain = self.directory / "plain"
         plain.mkdir()

@@ -51,8 +51,10 @@ def repository_state(source):
         return {"head": head, "dirty": False}
     # Porcelain names are relative to the repository root, even for a source in a subdirectory.
     prefix = _git(repo, "rev-parse", "--show-prefix").removesuffix(b"\n")
+    # Git reports an untracked nested checkout as a single directory even with --untracked-files=all.
+    # The snapshot skips that entry, so it cannot make the source dirty.
     names = (entry[3:].removeprefix(prefix).decode("utf-8", errors="surrogateescape")
-             for entry in status.split(b"\0") if entry)
+             for entry in status.split(b"\0") if entry and not (entry.startswith(b"?? ") and entry.endswith(b"/")))
     return {"head": head, "dirty": any(not source_excluded(name, source) for name in names)}
 
 
