@@ -1697,6 +1697,18 @@ class ImageRemoveByIdTest(PolicyCase):
                 for name in names:
                     self.assertEqual(self.handle("GET", f"/images/{name}/json").body["Id"], iid)
 
+    def test_a_hidden_key_tag_does_not_count_as_another_repository(self):
+        iid = self.build("own:1")
+        local = self.local(iid)
+        reserved = "docker.io/library/progon-image:" + "f" * 64
+        self.docker.images[reserved] = dict(self.docker.images[local])
+        start = len(self.docker.requests)
+        reply = self.handle("DELETE", f"/images/{iid}")
+        self.assertEqual((reply.status, reply.body), (200, [{"Untagged": "own:1"}]))
+        self.assertEqual(self.deletes_since(start), ["/images/" + urllib.parse.quote(local, safe="") + "?noprune=1"])
+        self.assertEqual(self.docker._image(reserved)["Id"], iid)
+        self.assertEqual(self.refused("GET", "/images/own:1/json").code, "not_found")
+
     def test_an_image_a_container_uses_is_dockers_conflict_and_keeps_its_name(self):
         iid = self.build("own:1")
         cid = self.create({"Image": "own:1"}, name="app").body["Id"]

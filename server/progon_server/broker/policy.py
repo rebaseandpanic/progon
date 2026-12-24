@@ -1328,7 +1328,7 @@ class _Session:
         namespace = image_namespace(self.grant.gid) + "/"
         tags = [tag for tag in image.get("RepoTags") or () if isinstance(tag, str)]
         local = [tag for tag in tags if tag.startswith(namespace)]
-        shared = [tag for tag in tags if not _GRANT_TAG.match(tag)]
+        shared = [tag for tag in tags if not _GRANT_TAG.match(tag) and not imagestore.is_reserved(tag)]
         if not local and image_id not in preparation.made_image_ids(self.root, self.grant.gid):
             raise _refuse("shared_image", "Shared cached images cannot be removed", EXIT_OWNERSHIP, http_status=409)
         if not local:

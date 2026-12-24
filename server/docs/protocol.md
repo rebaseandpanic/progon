@@ -1618,11 +1618,11 @@ tag, a name is the image the grant's latest job gave it, and once removed it doe
 job gave it. The grant's removals run one at a time. An id (in full, with or without `sha256:`, or a prefix
 of at least 4 the daemon resolves, unless the image has a tag of that name) of the grant's own image (built,
 committed or loaded by it) is answered as Docker 29 answers an unforced removal by id, counting only the names the
-run sees on it (its own and those of the VM's cache; another grant's are not seen): one name, it is untagged and the
-image goes; several names, 409 `{"message": "conflict: unable to delete <id12> (must be forced) - image is
+run sees on it (its own and those of the VM's public cache): one name, it is untagged and the image goes with its
+last reference; several names, 409 `{"message": "conflict: unable to delete <id12> (must be forced) - image is
 referenced in multiple repositories"}`. The answer of a removal is `[{"Untagged": "<name>"}]` for the name the run
 gave, followed by `{"Deleted": "<id>"}` when an inspect after the removal no longer finds the image (whatever the
-daemon's own answer said); a tag another grant has on the same image keeps it, and the answer then has no `Deleted`.
+daemon's own answer said); a hidden key tag or another grant's tag keeps the image, and the answer has no `Deleted`.
 The daemon removes the grant-local tags, never the image by id, so another grant's tag stays. An image of the grant
 with no grant-local tag left is not removed by id either: Docker has no conditional removal, and a reference another
 grant or a pull put on it between a check and the removal would go with it. It answers 409 `{"message": "conflict:

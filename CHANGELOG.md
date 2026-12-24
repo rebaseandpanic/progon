@@ -495,6 +495,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: aborted OCI copies reclaim their unreachable blobs immediately. (progon-229)
 - Fixed: garbage collection releases warm image keys before removing unrelated OCI roots. (progon-230)
 - Fixed: image save uses the stream pool while waiting for Docker, stops on grant closure and retries a failed connection. (progon-231)
+- Fixed: removing an image by id leaves its hidden server tag and removes the grant's own alias. (progon-232)
 
 ### 0.20.2 - 2026-12-24
 
