@@ -17,7 +17,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import (admission, buildcache, diskledger, grants, history, imagebuilder, imagestage, imagestore,
+from progon_server import (admission, buildcache, config, diskledger, grants, history, imagebuilder, imagedisk,
+                           imagestage, imagestore,
                            preparation, release, store)
 from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
@@ -2059,6 +2060,16 @@ class ImageStageCleanupTest(Case):
                        if info["Config"]["Labels"].get("progon.role") == "image-build"),
                 sorted(info["Name"] for info in docker.networks.values()
                        if info["Labels"].get("progon.role") == "image-build"))
+
+    def test_a_stage_path_that_cannot_be_listed_does_not_stop_gc(self):
+        bound = imagestore.bind(config.load(self.site.root), self.site.docker)
+        path = imagestage.stages_dir(self.site.root)
+        path.write_text("not a directory")
+        document = self.site.ok(self.site.call("gc"))
+        self.assertEqual(document["history"]["errors"], [])
+        self.assertIsInstance(document["image_store"]["removed"], dict)
+        self.assertEqual(imagedisk.read_inventory(bound.path)["measured_at"], store.iso(self.site.clock()))
+        self.assertEqual(path.read_text(), "not a directory")
 
     def test_release_waits_for_the_executor_even_with_a_pending_builder_pull(self):
         self.begin(self.stage_grant, CHAIN, "app", send=False)

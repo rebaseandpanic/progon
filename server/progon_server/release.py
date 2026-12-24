@@ -871,7 +871,11 @@ def _sweep_stages(ctx):
     """The image stage files of the grants whose cleanup is done, or whose record is gone (imagestage.sweep): what an
     `image-stage` started late wrote after the cleanup removed them. A live grant's stage, and one of a grant whose
     cleanup is pending, stay. What cannot be read or removed now is left to the next pass, as nothing of a run."""
-    for gid in imagestage.stage_grant_ids(ctx.root):
+    try:
+        stage_ids = imagestage.stage_grant_ids(ctx.root)
+    except OSError:
+        return
+    for gid in stage_ids:
         try:
             grant = store.read_grant(ctx.root, gid)
             if grant is None or (grants.is_terminal(grant) and not grant.get("cleanup_pending")):
