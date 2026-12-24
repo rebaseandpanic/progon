@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.4 - 2026-12-24
 
 - Documented that the runner image needs trusted CA certificates for registry access with BuildKit. (progon-245)
 - Fixed: image-stage reports and `progon show --infra` retain the registry's reason for a failed image lookup. (progon-246)
@@ -500,7 +500,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.21.1 - 2026-12-24
 
 - Fixed: the image stage rejects Dockerfile `RUN --network` and `--security` flags without `=value`. (progon-249)
 - Fixed: releasing a grant defers Docker image removal while another classic build may be using the same daemon, preventing missing-image failures during concurrent builds. (progon-482)
