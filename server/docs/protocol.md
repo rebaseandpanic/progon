@@ -1397,7 +1397,8 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 - Release and expiry do not take that flock: a pull or build of another grant may
   hold it for up to its deadline, and must not delay or fail them. Before the broker
   cleanup they close the grant to preparation (`closing` in the grant record; the
-  broker and preparation treat the grant as closed), run the recovery above only if
+  broker and preparation treat the grant as closed), wait for the image stage if present (including its builder
+  bootstrap pull), then run the recovery above only if
   the flock is free at that moment, and refuse `preparation_pending` while the grant
   has a pending job (the grant keeps `cleanup_pending`; an expiring grant becomes
   `expired`; gc retries). A `running` job whose process is gone, found so under the free flock, does not hold

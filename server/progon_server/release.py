@@ -155,13 +155,10 @@ def _released(ctx, gid, grant):
 def cleanup(ctx, gid, final_state):
     """Remove everything the grant holds; returns the grant's final state.
 
-    The grant is closed to image preparation (`closing`) before anything is removed, and
-    `preparation.cleanup_fence` then refuses while a preparation of the grant is pending:
-    no pull, build or commit of the grant can run during the Docker cleanup. The VM-wide
-    preparation flock is not taken. Then the executor of the grant's image stage is waited for
-    (imagestage.executor_stopped: it sees the closed grant and ends) and kept from running to the
-    end of the cleanup; one that does not end in time leaves the cleanup pending, cause
-    `image_stage_running`. Workdir removal follows.
+    Close the grant, wait for its image-stage executor and hold the executor fence through cleanup.
+    A stage that does not stop in time leaves cleanup pending with cause `image_stage_running`.
+    Then refuse while any ordinary preparation of the grant is pending, without waiting for the
+    preparation flock. Docker and workdir cleanup follow.
     """
     with store.cleanup_lock(ctx.root, gid):
         with store.grant_lock(ctx.root, gid):
@@ -172,14 +169,6 @@ def cleanup(ctx, gid, final_state):
             if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
                 snapshot["closing"] = final_state
                 _write(ctx, snapshot)
-        try:
-            preparation.cleanup_fence(ctx.root, gid)
-        except preparation.PreparationError as exc:
-            refusal = from_component(exc)
-            with store.grant_lock(ctx.root, gid):
-                pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
-            # An expiring grant is closed now (no new preparation is admitted); gc retries the cleanup.
-            raise pending if final_state == "expired" else refusal
         with contextlib.ExitStack() as stage:
             try:
                 # the image stage's executor ended, and none of the grant runs until the cleanup is done
@@ -187,6 +176,14 @@ def cleanup(ctx, gid, final_state):
             except Exception as exc:
                 with store.grant_lock(ctx.root, gid):
                     raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
+            try:
+                preparation.cleanup_fence(ctx.root, gid)
+            except preparation.PreparationError as exc:
+                refusal = from_component(exc)
+                with store.grant_lock(ctx.root, gid):
+                    pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
+                # An expiring grant is closed now; gc retries the cleanup.
+                raise pending if final_state == "expired" else refusal
             return _clean(ctx, gid, final_state, snapshot)
 
 

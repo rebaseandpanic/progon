@@ -2060,6 +2060,27 @@ class ImageStageCleanupTest(Case):
                 sorted(info["Name"] for info in docker.networks.values()
                        if info["Labels"].get("progon.role") == "image-build"))
 
+    def test_release_waits_for_the_executor_even_with_a_pending_builder_pull(self):
+        self.begin(self.stage_grant, CHAIN, "app", send=False)
+        job_id = "a" * 24
+        cred = self.site.cred(self.stage_grant)
+        pid = os.getpid()
+        write_job(self.site.root, job_id, self.gid, state="running", pid=pid, pid_start_ticks=process_start_ticks(pid),
+                  reference="moby/buildkit:rootless")
+        before = self.site.clock()
+        with imagestore.attempt(imagestage._run_lock_path(self.site.root, self.gid), shared=False) as held:
+            self.assertTrue(held)
+            code, document, _ = self.site.call("release", *cred)
+        self.assertEqual((code, document["error"]["code"], document["error"]["details"]["cause"]),
+                         (10, "cleanup_pending", "image_stage_running"))
+        self.assertEqual(self.site.clock() - before, imagestage.STOP_SECONDS)
+        self.assertTrue(self.site.stored(self.stage_grant)["cleanup_pending"])
+        self.assertEqual(self.site.broker.cleaned, [])
+        code, document, _ = self.site.call("release", *cred)
+        self.assertEqual((code, document["error"]["code"]), (10, "preparation_pending"))
+        write_job(self.site.root, job_id, self.gid, state="failed", pid=None)
+        self.assertEqual(self.site.ok(self.site.call("release", *cred))["state"], "released")
+
     def close_while_app_builds(self, close):
         """Run the stage of the chain base → app. While app builds, its builder's container and network up and
         labelled as the image builder labels them, `close()` runs in a thread of its own; the build goes on until the
