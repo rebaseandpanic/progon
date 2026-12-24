@@ -3129,10 +3129,11 @@ def _run_linked(linked, results, config, stepper):
     """The rows that follow another row (`same_vm_as`), step by step: a step starts once every run of the step before
     it has ended, each row alone on the VM the row it follows ran on (PROGON_VM_HOSTS), so what that run left there
     (an image, a cache) is what it finds; a row's `edit` is committed in its project's tree before its step starts. A
-    row whose predecessor did not reach a VM or has no confirmed grant cleanup is a mismatch; it and its
+    row whose predecessor did not reach a VM or has an unconfirmed cleanup of either grant of a pair is a mismatch; it and its
     successors do not start."""
     progress = stepper.progress
     by_key = {row_key(r["project"], r["row"]): r for r in results if not r.get("waiter")}
+    waiters = {row_key(r["project"], r["row"]): r for r in results if r.get("waiter")}
     keys = {row_key(p[0], p[1]): p[1] for p in linked}
     keys.update((k, r["row"]) for k, r in by_key.items())
     steps = {}
@@ -3158,6 +3159,14 @@ def _run_linked(linked, results, config, stepper):
                 why = "linked: %s has no confirmed grant cleanup (%s)" % (row["same_vm_as"], cleanup or "no state")
                 missed.append(dict(_refused(prepared, why), linked=True))
                 continue
+            if first["row"].get("pair"):
+                waiter = waiters.get(row["same_vm_as"], {})
+                waiter_cleanup = ((waiter.get("report") or {}).get("meta") or {}).get("cleanup")
+                if waiter_cleanup not in ("released", "expired"):
+                    why = "linked: %s waiter has no confirmed grant cleanup (%s)" % (
+                        row["same_vm_as"], waiter_cleanup or "no state")
+                    missed.append(dict(_refused(prepared, why), linked=True))
+                    continue
             entries.append((prepared, dict(stepper.env, PROGON_VM_HOSTS=host), [host]))
         step_found = []
         if entries:
@@ -3171,6 +3180,7 @@ def _run_linked(linked, results, config, stepper):
             progress.count([result])
         found += step_found + missed
         by_key.update((row_key(r["project"], r["row"]), r) for r in step_found + missed if not r.get("waiter"))
+        waiters.update((row_key(r["project"], r["row"]), r) for r in step_found if r.get("waiter"))
     return found
 
 
@@ -3682,13 +3692,15 @@ def _drain_all(servers, token):
         srv.call("drain", ["--owner", token, "--reason", TOP_ROOT_REASON], timeout=TOP_ROOT_CALL_SECONDS)
 
 
-def lift_drain(servers, token, record, files, err=sys.stderr):
+def lift_drain(servers, token, record, files, err=None):
     """Undrain every VM of `record` with the mode's owner, each on its own, then its `status`: `lifted` (undrain ok
     and `draining` is null) or `unknown`. SIGINT is ignored meanwhile, so a second Ctrl-C cannot cut it short. For
     each VM whose outcome is unknown, the procedure to check and lift it by hand on stderr (never --force). True
     when every VM is lifted; `record` is then marked lifted."""
     import signal
     from progon import server as servers_module
+    if err is None:
+        err = sys.stderr
     by_host = {srv.host: srv for srv in servers}
     previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     unknown = []

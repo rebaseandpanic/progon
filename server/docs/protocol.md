@@ -53,6 +53,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/preparation.lock     image preparation flock
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
+  state/build-cache-gc.json  the last image cleanup turn GC started (a grant id or "old-cache"), under preparation.lock
   state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
                              grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
                              only when none later is there, compared under state/disk-refusal.lock (flock)
@@ -336,8 +337,9 @@ ONBUILD triggers: its bytes are fetched before any key that depends on it is com
 
 Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key
 that is not ready, or for an image whose config was never read. The stage pins all resolved inputs and ready
-neighbours in the chain before any materialization can evict. The neighbour readiness checks stop when the stage
-stops. When the daemon provides a pinned index's child, the stage pins the child digest before publishing its export.
+neighbours in the chain before any materialization can evict. The readiness checks under the shared eviction lock
+stop when the stage stops, including the checks before and after protecting an image. When the daemon provides a
+pinned index's child, the stage pins the child digest before publishing its export.
 Under the root's preparation flock and then the
 image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
 daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
@@ -1413,8 +1415,8 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 - `preparation_pending` (exit 10) names the blocking job in `details`: `job_id`,
   `kind`, `image`, `grant_id`, `state`, `started_at`, and, when admission refuses,
   `same_grant` (whether it is the caller's own grant's job).
-- Release and expiry do not take that flock: a pull or build of another grant may
-  hold it for up to its deadline, and must not delay or fail them. Before the broker
+- Release and expiry never wait for that flock. If it is held by another preparation,
+  their physical image removal is deferred to GC (§6). Before the broker
   cleanup they close the grant to preparation (`closing` in the grant record; the
   broker and preparation treat the grant as closed), wait for the image stage if present (including its builder
   bootstrap pull), then run the recovery above only if
@@ -1823,11 +1825,14 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
-  --filter dangling=true`); a step listed this way is left alone if a root's build cache or another root's job
-  records name it. The shared image store's `roots.json` lists the absolute paths of the roots that have run
+  --filter dangling=true`). With incomplete records, every image named by another root's build cache or job
+  records is protected, including candidates from the grant's own records or parent walk. The shared image
+  store's `roots.json` lists the absolute paths of the roots that have run
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
-  roots are skipped, and roots that have yet to register are unknown. A failed listing or unreadable registry is
+  roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
+  record leaves images in place when the grant's ownership records are incomplete. A failed listing,
+  unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
@@ -1836,7 +1841,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   grant that stays (named meanwhile, another owner's) was built on stays with it. A pass goes on with the step a
   removal (or an image gone meanwhile) freed and is repeated while it removes something, so an image Docker refused is tried again then. The steps
   under the grant's label are the root's build cache (§2 "Build cache"), not the grant's. A reference added between that inspect and the
-  removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. A tag or
+  removal goes with it (the daemon has no conditional removal: an accepted limit). The server never prunes. Before
+  removing references or image IDs, release and expiry try the root's preparation flock and the shared image
+  store's classic build fence without waiting. If either is busy, the grant still ends and its image references
+  and steps are recorded for GC. A tag or
   an image Docker still refuses to remove is recorded as an `image_remove_failed` diagnostics event and does not fail
   the cleanup: the grant's record keeps it (`images_left{tags[], images{id: parent}}`), and the `gc` passes after it
   try again: the tags from that record while it exists; once none of them is left, the untagged images as entries of
@@ -1846,7 +1854,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
   saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
   child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
-  refused has its names and ancestry checked again on the next attempt.
+  refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
+  images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
+  when that turn spent the remaining budget without removing an image.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 
@@ -1863,7 +1873,9 @@ caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older
 
 Save takes a stream slot before it opens the daemon's connection or waits for headers. The broker retries a failed
 connection once when the request could not have been sent. Grant closure interrupts the daemon wait starting at
-connection setup, and writes to a caller that stops reading have a timeout.
+connection setup. Each socket write to the reader can stall for up to 300 s, so a save piped to a load
+can wait for disk admission. A write that times out ends the response without the final chunk and records
+`client_disconnected`.
 
 The archive is the daemon's, passed on member by member as it arrives, with its names filtered: a name of the
 repository of key images or of another grant's namespace is left out of `manifest.json` (`RepoTags`) and of

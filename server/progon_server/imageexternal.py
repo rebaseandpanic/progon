@@ -35,15 +35,13 @@ import json
 import os
 import secrets
 import signal
-import socket
 import subprocess
-import threading
 import time
 import urllib.parse
 from pathlib import Path
 
 from . import dockerfile, imageoci, imagestore, preparation, store
-from .broker.docker_api import DaemonTransportError, DockerClient, DockerError, quote
+from .broker.docker_api import DaemonTransportError, DockerClient, DockerError, SocketWatch, quote
 from .errors import ProgonError
 from .imagestore import Stopped, never
 
@@ -311,7 +309,7 @@ class Daemon:
 
     def export(self, reference, target, stop=never):
         query = urllib.parse.urlencode({"names": reference, "platform": json.dumps(PLATFORM)})
-        with _Watch(stop) as watch:
+        with _Watch(stop) as watch, contextlib.ExitStack() as response_resources:
             try:
                 connection, response = self.client.open_stream("GET", EXPORT_API + "/images/get?" + query, None,
                                                                "application/json", timeout=60, opened=watch.attach)
@@ -319,6 +317,8 @@ class Daemon:
                 watch.check()
                 raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
                                   {"command": "images/get"}) from None
+            response_resources.callback(connection.close)
+            response_resources.callback(response.close)
             try:
                 watch.check()
                 if response.status >= 400:
@@ -344,8 +344,6 @@ class Daemon:
                 watch.check()
                 raise ProgonError("docker_error", "the export of %s failed: %s" % (reference, exc),
                                   {"command": "images/get"}) from None
-            finally:
-                connection.close()
 
     def remove(self, reference):
         """Untag the image name this materialization pulled; the daemon keeps content other names still use."""
@@ -374,7 +372,7 @@ class Daemon:
                     if not chunk:
                         return
                     yield chunk
-        with _Watch(stop) as watch:
+        with _Watch(stop) as watch, contextlib.ExitStack() as response_resources:
             try:
                 connection, response = self.client.open_stream("POST", "/images/load?quiet=1", chunks(),
                                                                "application/x-tar", timeout=600, opened=watch.attach)
@@ -384,6 +382,8 @@ class Daemon:
                 watch.check()
                 raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
                                   {"command": "images/load"}) from None
+            response_resources.callback(connection.close)
+            response_resources.callback(response.close)
             try:
                 if stopped:
                     raise Stopped(stopped[0])
@@ -394,8 +394,6 @@ class Daemon:
                 watch.check()
                 raise ProgonError("docker_error", "the load of the image failed: %s" % exc,
                                   {"command": "images/load"}) from None
-            finally:
-                connection.close()
         text = body.decode("utf-8", "replace")
         if response.status >= 400:
             raise ProgonError("docker_error", "the daemon refused the image", {
@@ -443,59 +441,15 @@ class Daemon:
                               {"command": "images/tag", "status": status})
 
 
-class _Watch:
-    """While a call on the daemon may block: `stop` asked every POLL_SECONDS from a thread, and on a stop the
-    connection given to `attach` shut down, which ends a blocked send or read at once. `check()` raises
-    Stopped once the watch saw a stop."""
+class _Watch(SocketWatch):
+    """Translate a stop observed by the socket watcher into the image stage's error."""
 
     def __init__(self, stop):
-        self.stop = stop
-        self.reason = None
-        self._connection = None
-        self._lock = threading.Lock()
-        self._done = threading.Event()
-        self._thread = threading.Thread(target=self._watch, name="progon-daemon-watch", daemon=True)
-
-    def __enter__(self):
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc):
-        self._done.set()
-        self._thread.join()
-        return False
-
-    def attach(self, connection):
-        with self._lock:
-            self._connection = connection
-            if self.reason:
-                _shut(connection)
+        super().__init__(stop, POLL_SECONDS)
 
     def check(self):
-        with self._lock:
-            reason = self.reason
-        if reason:
-            raise Stopped(reason)
-
-    def _watch(self):
-        while not self._done.wait(POLL_SECONDS):
-            reason = self.stop()
-            if reason:
-                with self._lock:
-                    self.reason = reason
-                    if self._connection is not None:
-                        _shut(self._connection)
-                return
-
-
-def _shut(connection):
-    sock = getattr(connection, "sock", None)
-    if sock is None:
-        return
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass
+        if self.reason:
+            raise Stopped(self.reason)
 
 
 def _kill(process):

@@ -2371,7 +2371,8 @@ class TopRootTest(unittest.TestCase):
                 row = {"kind": "exit"}
                 prepared = [("shell", row, "shell", None, (self.root / "profile", []))]
                 cancelled = []
-                with mock.patch.object(check, "_prepare", return_value=prepared), \
+                with contextlib.redirect_stderr(io.StringIO()) as errors, \
+                        mock.patch.object(check, "_prepare", return_value=prepared), \
                         mock.patch.object(check, "expected_request", return_value=EXPECTED), \
                         mock.patch.object(check, "_seen", side_effect=failure), \
                         mock.patch.object(check, "_cancel", side_effect=lambda run_id, *_: cancelled.append(run_id)):
@@ -2383,6 +2384,8 @@ class TopRootTest(unittest.TestCase):
                 self.assertEqual(code, 2)
                 self.assertEqual(cancelled, ["run-1"])
                 self.assertEqual([host for host, command, _ in transport.calls if command == "undrain"], self.HOSTS)
+                for host in self.HOSTS:
+                    self.assertIn(host, errors.getvalue())
 
     def record(self):
         files = types.SimpleNamespace(drain=self.root / "drain.json", write=lambda path, text: path.write_text(text))
@@ -3421,6 +3424,23 @@ class StepsTest(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith("       ") and not line.startswith("       run ")],
                          ["       attempt_token: no line of the summary says 'attempt-token' with a token after it",
                           "       " + check.NOT_ARRANGED])
+        self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
+
+    def test_a_successor_waits_for_confirmed_cleanup_of_the_predecessors_waiter(self):
+        self.finished("r1", image_failed("r1", "vm2"), 2, summary=attempt_summary(ATTEMPT))
+        waiter = image_failed("r2", "vm1")
+        waiter["meta"]["cleanup"] = "release failed: ssh_failed"
+        self.finished("r2", waiter, 2, summary=attempt_summary(ATTEMPT))
+        self.finished("r3", image_failed("r3", "vm1", kind="again"), 2,
+                      summary=attempt_summary(OTHER_ATTEMPT))
+        self.live("r1", "building image base (step 2/2, 40s)")
+        logs = {"r1": (0, attempt_log(ATTEMPT)), "r2": (0, waiting(attempt_log(ATTEMPT))),
+                "r3": (0, attempt_log(OTHER_ATTEMPT))}
+        again = dict(self.FAILED_PAIR, kind="again", same_vm_as="demo unit", new_attempt=True)
+        del again["pair"]
+        code, lines = self.run_set([self.FAILED_PAIR, again],
+                                   self.fake(self.started("r1", "r2", "r3"), logs, builders=("r1",)))
+        self.assertEqual(code, 1, lines)
         self.assertEqual([step for step in self.steps() if step[0] == "start"], [("start", None), ("start", "u@h2")])
 
     def test_a_waiter_whose_report_and_build_log_cannot_tell_whether_it_waited_fails_the_row(self):

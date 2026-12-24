@@ -69,7 +69,7 @@ LARGE_BODY_WAITERS = 8
 LARGE_BODY_WAIT_SECONDS = preparation.REQUEST_WAIT_SECONDS
 SOCKET_MODE = 0o660
 REQUEST_TIMEOUT = 30
-# An image archive arrives while buildx exports it: the export may pause longer than a short request may.
+# Archive transfers can pause while the producer exports or the reader waits for disk admission.
 STREAM_BODY_IDLE_SECONDS = 300
 SHORT_IDLE_SECONDS = 300
 STREAM_CHECK_SECONDS = 5
@@ -116,7 +116,7 @@ class RequestError(Exception):
 
 class ClientGone(OSError):
     """The run's own client went away: reading its request or writing the answer to it failed (a closed socket, a
-    reset, or silence for REQUEST_TIMEOUT). Not a refusal: what the request did at the daemon is done (or not) either
+    reset, or an expired socket timeout). Not a refusal: what the request did at the daemon is done (or not) either
     way, and nobody is left to answer. An OSError, as the failed write it stands for: build output, for one, is
     written through `preparation._swallowing_output`, which lets the build finish when its caller went away."""
 
@@ -681,7 +681,7 @@ class Handler(socketserver.BaseRequestHandler):
         elif isinstance(decision, Stream):
             with decision.producer() as produce:
                 self.response_started = True
-                sock.settimeout(REQUEST_TIMEOUT if decision.chunked else None)
+                sock.settimeout(STREAM_BODY_IDLE_SECONDS if decision.chunked else None)
                 head = _status_line(200) + f"Content-Type: {decision.content_type}\r\n"
                 if not decision.chunked:
                     client.sendall((head + "Connection: close\r\n\r\n").encode())

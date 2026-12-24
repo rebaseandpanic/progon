@@ -381,6 +381,42 @@ class SaveEndTest(ServeCase):
             manifest = json.loads(tar.extractfile("manifest.json").read())
         self.assertEqual([entry["RepoTags"] for entry in manifest], [["pulled/by-grant:1"]])
 
+    def test_a_save_resumes_after_a_short_request_timeout_and_expires_at_the_stream_timeout(self):
+        blob = b"x" * (1024 * 1024)
+        with mock.patch.object(serve, "REQUEST_TIMEOUT", 0.05), \
+                mock.patch.object(serve, "STREAM_BODY_IDLE_SECONDS", 1.0):
+            sock = self.connect()
+            opened = threading.Event()
+
+            def save(_archive):
+                opened.set()
+                return FakeStreamConnection(), FakeStreamResponse(200, tar_bytes([("blob", "file", blob)]))
+
+            self.docker.save_answer = save
+            sock.sendall(self.REQUEST)
+            self.assertTrue(opened.wait(10))
+            time.sleep(0.2)  # let the full socket's short-request timeout expire before reading
+            _, _, body = receive_all(sock).partition(b"\r\n\r\n")
+            data, ended = dechunked(body)
+            self.assertTrue(ended)
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                self.assertEqual(archive.extractfile("blob").read(), blob)
+
+            disconnected = threading.Event()
+            record = serve.record_event
+
+            def event(root, gid, kind, *args, **kwargs):
+                record(root, gid, kind, *args, **kwargs)
+                if kind == store.CLIENT_GONE_KIND:
+                    disconnected.set()
+
+            with mock.patch.object(serve, "record_event", side_effect=event):
+                sock = self.connect()
+                sock.sendall(self.REQUEST)
+                self.assertTrue(disconnected.wait(10))
+                _, _, body = receive_all(sock).partition(b"\r\n\r\n")
+            self.assertFalse(dechunked(body)[1])
+
     def test_a_save_waits_for_upstream_headers_in_the_stream_pool_and_stops_on_grant_close(self):
         release_headers = threading.Event()
         daemon = FlakyDaemon(self.root / "save.sock", breaks=0, hold=release_headers)

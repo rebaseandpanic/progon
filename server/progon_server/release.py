@@ -8,8 +8,8 @@ records and the grant's lines of the disk ledger. Key images are never the grant
 cannot finish leaves `cleanup_pending` set; `release` and `gc` retry it.
 
 Release and expiry close the grant to image preparation (`closing`) before the
-broker cleanup and do not take the VM-wide preparation flock (protocol §5): an image
-preparation of another grant never delays them. A pending image preparation of the
+broker cleanup. Image removal tries the preparation and shared builder fences without
+waiting (protocol §6); if busy, GC handles the images later. A pending image preparation of the
 grant refuses release with `preparation_pending` and leaves an expiring grant
 `expired`; both keep `cleanup_pending`, so gc finishes the cleanup. One cleanup of a
 grant runs at a time (`store.cleanup_lock`).
@@ -21,7 +21,9 @@ walks keep one directory open at a time and no recursion, so no depth of a tree 
 made stops them.
 """
 
+import bisect
 import contextlib
+import json
 import os
 import re
 import stat
@@ -347,8 +349,63 @@ def _remove_images(ctx, grant, label):
     # this grant reused it
     cached = buildcache.read(ctx.root) if own or not known else {}
     own = [image_id for image_id in own if image_id not in cached]
+    with contextlib.ExitStack() as locks:
+        if not (tags or own or not known):
+            grant.pop("images_left", None)
+            return
+        try:
+            locks.enter_context(preparation.preparation_lock(ctx.root, None, 0))
+        except (preparation.PreparationError, OSError):
+            can_remove = False
+        else:
+            can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root))
+        try:
+            protected = _peer_images(ctx) if not known else set()
+        except (OSError, ValueError, ProgonError) as exc:
+            grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+            return
+        if not can_remove:
+            if not known:
+                own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
+            _defer_images(ctx, grant, tags, own, protected)
+            return
+        _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected)
+
+
+def _legacy_steps(ctx, grant, label, own, protected):
+    try:
+        listed = ctx.docker.list_dangling_images([label])
+        if listed:
+            return _merged(own, [image_id for image_id in listed if image_id not in protected])
+    except (OSError, ValueError, ProgonError) as exc:
+        grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+    return own
+
+
+def _defer_images(ctx, grant, tags, own, protected):
+    """Keep enough of the grant's ownership for GC to untag and adopt its images once builders stop."""
+    parents, kept = {}, set()
+    for image_id in own:
+        state, info = _grant_image(ctx, grant, image_id)
+        if state == "gone":
+            continue
+        parents[image_id] = info.get("Parent") or None
+        if image_id in protected or state == "kept" and not _named_by_the_grant_alone(grant, info):
+            kept.add(image_id)
+    if tags and protected:
+        order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
+        tags = [tag for tag, _, _ in order]
+    held = _with_ancestors(kept, parents)
+    images = {image_id: parent for image_id, parent in parents.items() if image_id not in held}
+    if tags or images:
+        grant["images_left"] = {"tags": tags, "images": images}
+    else:
+        grant.pop("images_left", None)
+
+
+def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected):
     tags_left, waiting_for = [], set()
-    order, _ = _untag_plan(ctx, grant, tags, own)
+    order, _ = _untag_plan(ctx, grant, tags, own, protected=protected)
     for tag, image_id, under in order:
         if image_id in waiting_for or not ctx.docker.untag_image(tag):
             tags_left.append(tag)
@@ -356,13 +413,7 @@ def _remove_images(ctx, grant, label):
     for tag in tags_left:
         grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     if not known:
-        try:
-            listed = ctx.docker.list_dangling_images([label])
-            if listed:
-                protected = _peer_images(ctx) | cached.keys()
-                own = _merged(own, [image_id for image_id in listed if image_id not in protected])
-        except (OSError, ProgonError) as exc:
-            grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+        own = _legacy_steps(ctx, grant, label, own, protected | cached.keys())
     done, kept, refused, parents = set(), set(), {}, {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
@@ -376,9 +427,9 @@ def _remove_images(ctx, grant, label):
                 done.add(image_id)
                 continue
             parents[image_id] = info.get("Parent") or None
-            if state == "kept":
+            if image_id in protected or state == "kept":
                 kept.add(image_id)
-                if tags_left and _named_by_the_grant_alone(grant, info):
+                if image_id not in protected and tags_left and _named_by_the_grant_alone(grant, info):
                     waiting.add(image_id)
             else:
                 live[image_id] = parents[image_id]
@@ -424,7 +475,7 @@ def _remove_images(ctx, grant, label):
         grant.pop("images_left", None)  # not before: a cleanup that fails above keeps what the last one left
 
 
-def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=()):
+def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=(), protected=()):
     """The namespace's `tags` to remove [(tag, image id, ancestor ids)] in children-first order, plus the ids
     kept for named images. An image goes with
     its last tag, and a daemon of the containerd image store takes one that others are built on as well. Left out are
@@ -466,7 +517,10 @@ def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=()):
     prefix, held = image_namespace(grant["grant_id"]) + "/", set()
     for image_id in _merged(chains, own) if chains else ():
         info = look(image_id) or {}
-        if any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
+        if image_id in protected:
+            held.add(image_id)
+            held.update(chains.get(image_id) or under(image_id))
+        elif any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])):
             held.update(chains.get(image_id) or under(image_id))
     ordered = [[tag, image_id, chains.get(image_id, [])] for tag, image_id in targets if image_id not in held]
     return sorted(ordered, key=lambda item: -len(item[2])), held
@@ -644,14 +698,28 @@ def _own_images(ctx, grant):
     return list(dict.fromkeys(ids)), known
 
 
-def _job_images(job):
+def _job_images(job, *, strict=False):
     kind = job.get("kind")
+    if strict and (not isinstance(kind, str) or kind not in preparation.FAILURE_CODES):
+        raise ValueError("invalid preparation kind")
     found = [job.get("image_id")] if kind in ("build", "commit") else []
-    if kind == "build" and isinstance(job.get("grant_steps"), list):
-        found.extend(job["grant_steps"])
+    if kind == "build":
+        steps = job.get("grant_steps")
+        if isinstance(steps, list):
+            found.extend(steps)
+        elif strict and steps is not None:
+            raise ValueError("invalid build image steps")
     if kind == "load":
-        found.extend(image.get("id") for image in job.get("images") or () if isinstance(image, dict))
-    return (image for image in found if isinstance(image, str) and IMAGE_ID.fullmatch(image))
+        images = job.get("images")
+        if strict and images is not None and not (
+                isinstance(images, list) and all(isinstance(image, dict) and "id" in image for image in images)):
+            raise ValueError("invalid loaded images")
+        found.extend(image.get("id") for image in images or () if isinstance(image, dict))
+    for image in found:
+        if isinstance(image, str) and IMAGE_ID.fullmatch(image):
+            yield image
+        elif strict and image is not None:
+            raise ValueError("invalid preparation image ID")
 
 
 def _peer_images(ctx):
@@ -661,10 +729,10 @@ def _peer_images(ctx):
     if path is not None:
         own_root = Path(ctx.root).resolve()
         for root in imagestore.registered_roots(path):
-            if root != own_root and root.is_dir():
-                images.update(buildcache.read(root))
-                for job in preparation.list_jobs(root):
-                    images.update(_job_images(job))
+            if root != own_root:
+                images.update(buildcache.read(root, strict=True))
+                for job in preparation.list_jobs(root, strict=True):
+                    images.update(_job_images(job, strict=True))
     return images
 
 
@@ -983,26 +1051,59 @@ def _gc_build_cache(ctx, now, left=()):
     waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, {skipped: builds_running}
     while a build of another root on the daemon runs, or {error} when the daemon does not answer."""
     until = ctx.monotonic() + buildcache.GC_SECONDS
+    enough = lambda: ctx.monotonic() >= until
     try:
         with preparation.preparation_lock(ctx.root, None, 0):
-            for gid in left:
-                if ctx.monotonic() < until:
-                    with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
-                        _take_left(ctx, gid, lambda: ctx.monotonic() >= until)
-            if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
-                return {"removed": 0, "kept": 0}
-            with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
-                if not free_of_builds:
-                    return {"skipped": "builds_running"}
-                return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
-                                          unused_before=now - ctx.config.build_cache_keep_seconds,
-                                          enough=lambda: ctx.monotonic() >= until)
+            if left:
+                return _gc_image_turns(ctx, now, left, enough)
+            return _reclaim_old_cache(ctx, now, enough)
     except preparation.PreparationError as exc:
         return {"skipped": exc.code}
     except ProgonError as exc:
         return {"error": exc.code}
     except OSError:
         return {"error": "state_unavailable"}
+
+
+_CACHE_TURN = "old-cache"  # sorts after the hexadecimal grant ids
+
+
+def _gc_image_turns(ctx, now, left, enough):
+    """Run each pending grant and the cache at most once, starting after the last attempted turn."""
+    cursor = store.state_dir(ctx.root) / "build-cache-gc.json"
+    previous = ""
+    with contextlib.suppress(OSError, ValueError):
+        value = json.loads(cursor.read_text())
+        if isinstance(value, str) and (value == _CACHE_TURN or store.valid_grant_id(value)):
+            previous = value
+    turns = sorted([*left, _CACHE_TURN])
+    start = bisect.bisect_right(turns, previous)
+    last, report = None, None
+    try:
+        for turn in turns[start:] + turns[:start]:
+            if enough():
+                break
+            last = turn
+            if turn == _CACHE_TURN:
+                report = _reclaim_old_cache(ctx, now, enough)
+            else:
+                with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
+                    _take_left(ctx, turn, enough)
+    finally:
+        if last is not None and last != previous:
+            with contextlib.suppress(OSError):
+                store.write_json(cursor, last)
+    return report if report is not None else {"removed": 0, "kept": len(buildcache.read(ctx.root))}
+
+
+def _reclaim_old_cache(ctx, now, enough):
+    if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
+        return {"removed": 0, "kept": 0}
+    with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+        if not free_of_builds:
+            return {"skipped": "builds_running"}
+        return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
+                                  unused_before=now - ctx.config.build_cache_keep_seconds, enough=enough)
 
 
 def _gc_source_store(ctx):

@@ -17,6 +17,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the last split part retries its notification after a full disk and can notify when an unstarted part becomes abandoned. (progon-461)
 - Fixed: an untracked nested Git checkout no longer marks the outer source as having uncommitted changes. (progon-462)
 - Fixed: equivalent source destinations work with diff selection and stale accepted-mutant entries. (progon-464)
+- Fixed: linked acceptance rows after a pair wait for confirmed cleanup of both predecessor grants. (progon-466)
+- Fixed: VM probes respect the remaining quota wait and refusals include provisional disk shortages even when the deadline prevents an acquire. (progon-469)
+- Fixed: VM replies can be used while another client holds their local reachability record lock. (progon-479)
 
 ### 0.33.3 - 2026-12-24
 
@@ -500,6 +503,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: the image stage rejects Dockerfile `RUN --network` and `--security` flags without `=value`. (progon-249)
+- Fixed: releasing a grant defers Docker image removal while another classic build may be using the same daemon, preventing missing-image failures during concurrent builds. (progon-482)
+- Fixed: broker image saves tolerate a paused reader for up to the archive stream's idle limit. (progon-474)
+- Fixed: cancelling an image stage interrupts Docker archive transfers even when the response owns the socket. (progon-477)
+- Fixed: cancelling an image stage interrupts Docker image checks while pinning an input or handing out the final image. (progon-478)
+- Fixed: a slow image cleanup can no longer consume every GC pass ahead of other grants and the build cache. (progon-470)
 
 ### 0.21.0 - 2026-12-24
 

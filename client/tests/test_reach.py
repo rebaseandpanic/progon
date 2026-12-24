@@ -1,6 +1,7 @@
 """The memory of unreachable VMs (docs/configuration.md "Unreachable VMs"): backoff, its reset, what counts as a
 network failure, and how `status` and `hello` skip or probe a backed-off host."""
 
+import fcntl
 import json
 import multiprocessing
 import shutil
@@ -223,13 +224,13 @@ class RecordingMemory(HostMemory):
         self.recorded = []
         self.changed = threading.Condition()
 
-    def failed(self, host, started, error):
-        result = super().failed(host, started, error)
+    def failed(self, host, started, error, **options):
+        result = super().failed(host, started, error, **options)
         self._note(host, "failed")
         return result
 
-    def answered(self, host):
-        result = super().answered(host)
+    def answered(self, host, **options):
+        result = super().answered(host, **options)
         self._note(host, "answered")
         return result
 
@@ -252,6 +253,30 @@ class ChoiceTest(MemoryCase):
     def servers(self, transport, count=2):
         self.recorder = RecordingMemory(self.home, now=self.now, rand=lambda low, high: 1.0)
         return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, memory=self.recorder) for n in range(1, count + 1)]
+
+    def test_a_status_reply_survives_a_busy_reachability_lock_and_a_later_reply_updates_it(self):
+        memory = self.memory()
+        memory.failed("h1", self.now(), "timeout")
+        transport = FakeTransport({("h1", "status"): status(8, 16384)})
+        srv = Server(transport, "h1", ROOT, "vm1", memory=memory)
+        lock, = memory.directory.glob("*.lock")
+        reply = Future()
+
+        def status_with_lock_held():
+            try:
+                reply.set_result(srv.status(REQUEST["owner"]))
+            except Exception as error:
+                reply.set_exception(error)
+
+        with lock.open("r+") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            worker = threading.Thread(target=status_with_lock_held, daemon=True)
+            worker.start()
+            self.assertEqual(reply.result(timeout=2)["room"]["cpu"], 8)
+            self.assertIsNotNone(memory.state("h1"))
+        worker.join(10)
+        self.assertEqual(srv.status(REQUEST["owner"])["room"]["cpu"], 8)
+        self.assertIsNone(memory.state("h1"))
 
     def test_a_backed_off_host_is_not_asked_and_the_choice_names_it(self):
         self.memory().failed("h2", self.now(), "timeout")
@@ -366,6 +391,52 @@ class ChoiceTest(MemoryCase):
                     chosen, _ = acquire([regular, probe], REQUEST)
                 self.assertEqual(chosen, probe if probe_fits else regular)
                 self.assertEqual(transport.commands()[-2:], [("h2", "status"), (chosen.host, "acquire")])
+
+    def test_a_slow_probe_uses_only_the_remaining_wait_and_preserves_a_provisional_shortage(self):
+        class Clock:
+            elapsed = 0
+
+            def monotonic(self):
+                return self.elapsed
+
+            def sleep(self, seconds):
+                self.elapsed += seconds
+
+        clock = Clock()
+        disk = REQUEST["disk_mib"] - 1
+        transport = FakeTransport({("h1", "status"): [
+            status(8, 16384, disk), status(8, 16384, disk, room_provisional=["disk_mib"])],
+            ("h2", "status"): TIMED_OUT})
+        regular, probe = self.servers(transport)
+
+        def start_calls(servers, call):
+            ready = Future()
+            ready.set_result(call(regular, None))
+            if not clock.elapsed:
+                return [(regular, ready)], [], {}
+
+            def wait_for_probe(*args, **kwargs):
+                try:
+                    return call(probe, server.PROBE_SECONDS)
+                except ServerError as error:
+                    clock.sleep(run.call_args.kwargs["timeout"])
+                    return error
+
+            pending = mock.Mock(spec=Future)
+            pending.done.return_value = False
+            pending.result.side_effect = wait_for_probe
+            return [(regular, ready)], [(probe, pending)], {}
+
+        wait = server.QUOTA_POLL_SECONDS + 2
+        with (mock.patch.object(server, "call_all", side_effect=start_calls),
+              mock.patch.object(transport, "run", wraps=transport.run) as run,
+              self.assertRaises(Refused) as caught):
+            acquire([regular, probe], REQUEST, quota_wait_seconds=wait, clock=clock)
+        self.assertEqual(clock.elapsed, wait)
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+        vm1 = caught.exception.refusal["vm_reasons"]["vm1"]
+        self.assertEqual(vm1["resources"], ["disk_mib"])
+        self.assertEqual(vm1["room"]["disk_mib"], disk)
 
 
 if __name__ == "__main__":

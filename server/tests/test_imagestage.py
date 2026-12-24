@@ -602,6 +602,57 @@ class InputPinTest(Case):
         with imagestore.attempt(self.store().path / "evict.lock", shared=False) as acquired:
             self.assertTrue(acquired)
 
+    def test_cancellation_interrupts_readiness_checks_during_pin_and_handoff(self):
+        self.image(ALPINE)
+        for case in ("present pin", "built pin", "before handoff", "after handoff"):
+            with self.subTest(case=case):
+                grant = self.grant()
+                base = "FROM %s\nRUN echo %s\n" % (ALPINE, case)
+                pin = case.endswith("pin")
+                chain = {"base": base, "app": "FROM progon.local/base\nRUN finish\n"} if pin else {"app": base}
+                if case != "built pin":
+                    warm = self.grant()
+                    warm_chain = {"base": base} if pin else chain
+                    result = self.run_stage(warm, warm_chain, next(iter(warm_chain)))
+                    self.assertEqual(result["state"], "succeeded", result)
+                    key = result["outcome"]["images"][0]["key"]
+                    reference = [imagestore.image_reference(key)]
+                    self.site.ok(self.site.call("release", *self.site.cred(warm)))
+                else:
+                    reference = []
+                    self.builder.during = lambda job: reference.append(imagestore.image_reference(job.key))
+
+                self.begin(grant, chain, "app")
+                inspect = self.site.docker.image_inspect
+                lock = self.store().path / "evict.lock"
+                stopped = []
+                checks = []
+
+                def inspecting(ref, stop=None):
+                    if reference and ref == reference[0]:
+                        with imagestore.attempt(lock, shared=False) as available:
+                            locked = not available
+                        mode = self.record(grant)["current"]["mode"]
+                        if locked and mode != "resolving":
+                            checks.append(ref)
+                            target = 2 if case == "after handoff" else 1
+                            if len(checks) == target:
+                                self.ok(grant, "--cancel")
+                                reason = stop() if stop is not None else None
+                                if reason:
+                                    stopped.append(reason)
+                                    raise imagestore.Stopped(reason)
+                    return inspect(ref)
+
+                with mock.patch.object(self.site.docker, "image_inspect", inspecting):
+                    self.execute(grant)
+                self.builder.during = None
+                self.assertEqual(stopped, ["cancelled"])
+                error = self.poll(grant)["outcome"]["error"]
+                self.assertEqual((error["code"], error["details"]["reason"]), ("image_grant_closed", "cancelled"))
+                with imagestore.attempt(lock, shared=False) as acquired:
+                    self.assertTrue(acquired)
+
 
 class ExternalUseTest(Case):
     """A stored external base that a stage uses again, built on (a cold key) or only resolved (a ready key), counts as
