@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.3 - 2026-12-24
 
 - Fixed: image-stage VM fallback keeps current disk shortages and their measurements from status checks or acquisition, and can use a VM that recovered during the quota wait. (progon-221)
 - The acceptance harness counts runs against `--parallel` and reserves two places for an overlapping pair, so pair rows require a limit of at least two. (progon-241)
@@ -485,7 +485,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.21.0 - 2026-12-24
 
 - Fixed: image disk estimates exclude keys under build, mismatched key records and OCI blobs held by live writers. (progon-220)
 - Fixed: a builder bootstrap pull refused for disk ends the image stage with a retryable disk refusal. (progon-221)
