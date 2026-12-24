@@ -1268,7 +1268,8 @@ reads every root's `uses/` again before each removal; a key image the daemon ref
 (`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
 measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
-evictable_bytes}]} in the image store is the estimate of what is not protected, per filesystem.
+evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
+keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers.
 
 Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
 writes nothing (not even a lock); a store not made or not bound yet is left alone (`removed: null`), and one that

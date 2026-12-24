@@ -245,18 +245,20 @@ def roots(bound):
 
 
 def unique_sizes(bound):
-    """{root name: bytes of the blobs on disk that this root alone reaches}: what removing it alone frees."""
+    """{root name: bytes reached by that root alone and by no live writer}."""
     oci = layout_path(bound)
-    reached = {name: _reachable(oci, descriptor) for name, descriptor in roots(bound).items()}
-    sizes = {}
-    for name, digests in reached.items():
-        others = set().union(*(found for other, found in reached.items() if other != name))
-        total = 0
-        for digest in digests - others:
-            with contextlib.suppress(OSError, LayoutError):
-                total += _blob_path(oci, digest).stat().st_size
-        sizes[name] = total
-    return sizes
+    with bound.oci_lock():
+        reached = {name: _reachable(oci, descriptor) for name, descriptor in roots(bound).items()}
+        claimed = _claimed(oci)
+        sizes = {}
+        for name, digests in reached.items():
+            others = claimed.union(*(found for other, found in reached.items() if other != name))
+            total = 0
+            for digest in digests - others:
+                with contextlib.suppress(OSError, LayoutError):
+                    total += _blob_path(oci, digest).stat().st_size
+            sizes[name] = total
+        return sizes
 
 
 def complete(bound, root):

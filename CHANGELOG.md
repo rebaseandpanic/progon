@@ -478,6 +478,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: image disk estimates exclude keys under build, mismatched key records and OCI blobs held by live writers. (progon-220)
+
 ### 0.20.2 - 2026-12-24
 
 - Fixed: wait-budget parsing reports the supported minimum for memory and disk. (progon-451)

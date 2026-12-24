@@ -165,6 +165,35 @@ class InventoryTest(DiskCase):
         document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
         self.assertEqual({entry["st_dev"] for entry in document["filesystems"]}, {DOCKER_FS, STORE_FS})
 
+    def test_inventory_leaves_out_a_key_under_build_and_its_export(self):
+        key, _ = self.key(1, 5000, 100)
+        self.neighbour(key, [b"builder layer"])
+        with self.bound.key_lock(key):
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+            self.assertEqual(document["filesystems"], [])
+        self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS), 5000)
+        self.assertGreater(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), 0)
+
+    def test_inventory_and_eviction_ignore_a_mismatched_key_record(self):
+        key, _ = self.key(1, 5000, 100)
+        tag = imagestore.image_reference(key)
+        replacement_id = "sha256:" + "f" * 64
+        self.docker.images["old:latest"] = self.docker.images[tag]
+        self.docker.images[tag] = dict(self.docker.images[tag], Id=replacement_id)
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        self.assertEqual(document["filesystems"], [])
+        report = self.evict(DOCKER_FS, CAPACITY)
+        self.assertEqual(report["count"], 0)
+        self.assertEqual(self.docker.image_inspect(tag)["Id"], replacement_id)
+
+    def test_inventory_excludes_blobs_claimed_by_a_live_writer(self):
+        image = self.neighbour(key_of(1), [b"shared layer"])
+
+        def while_claimed():
+            self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), 0)
+
+        imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest), check=while_claimed)
+
 
 class OrderTest(DiskCase):
     def test_external_images_go_before_contexts_and_the_least_recently_used_key_first(self):

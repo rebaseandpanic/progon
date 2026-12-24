@@ -179,13 +179,35 @@ def is_protected(candidate, guard):
     return candidate["image_id"] in images or candidate["name"] in images
 
 
+@contextlib.contextmanager
+def _eligible(bound, docker, candidate, guard):
+    """Keep the key lock held through removal, or yield False if the candidate cannot go."""
+    if is_protected(candidate, guard):
+        yield False
+        return
+    kind, name = candidate["kind"], candidate["name"]
+    if kind not in (KEY, NEIGHBOUR):
+        yield True
+        return
+    key = name if kind == KEY else name[len("key:"):]
+    with bound.try_key_lock(key) as held:
+        yield held and (kind == NEIGHBOUR or bound.ready_image(key, docker) == candidate["image_id"])
+
+
+def _estimates(bound, docker, device, guard, fs, info):
+    for candidate in candidates(bound, docker, device, info):
+        if fs is None or candidate["fs"] == fs:
+            with _eligible(bound, docker, candidate, guard) as eligible:
+                if eligible:
+                    yield candidate
+
+
 def snapshot(bound, docker, device, now, info=None):
     """Write `inventory.json`: per filesystem, the estimate of every candidate nothing protects."""
     guard = protected(bound.path)
     totals = {}
-    for candidate in candidates(bound, docker, device, info):
-        if not is_protected(candidate, guard):
-            totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
+    for candidate in _estimates(bound, docker, device, guard, None, info):
+        totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
     document = {"measured_at": store.iso(now),
                 "filesystems": [{"st_dev": fs, "evictable_bytes": total} for fs, total in sorted(totals.items())]}
     store.write_json(bound.path / INVENTORY_FILE, document)
@@ -193,25 +215,17 @@ def snapshot(bound, docker, device, now, info=None):
 
 
 def _remove(bound, docker, candidate, guard):
-    """Remove one candidate; False when it cannot go now (its build is held, the daemon uses it, it went already)."""
+    """Remove an eligible candidate under its key lock where applicable; False if removal is refused."""
     if candidate["kind"] == KEY:
         key = candidate["name"]
-        with bound.try_key_lock(key) as held:
-            if not held:
-                return False  # a build of the key runs
-            if not docker.untag_image(imagestore.image_reference(key)):
-                return False  # the daemon uses it
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(bound.record_path(key))
-            touch(bound.keymeta_path(key))  # its keymeta stays COMPACT_KEEP_SECONDS from now
+        if not docker.untag_image(imagestore.image_reference(key)):
+            return False  # the daemon uses it
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(bound.record_path(key))
+        touch(bound.keymeta_path(key))  # its keymeta stays COMPACT_KEEP_SECONDS from now
         return True
-    if candidate["kind"] == EXTERNAL:
+    if candidate["kind"] in (EXTERNAL, NEIGHBOUR):
         return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
-    if candidate["kind"] == NEIGHBOUR:
-        with bound.try_key_lock(candidate["name"][len("key:"):]) as held:
-            if not held:
-                return False  # a build of the key runs
-            return bool(imageoci.remove_roots(bound, [candidate["name"]], protected=_pinned_roots(bound, guard)))
     path = imagecontext.content_path(bound, candidate["name"])
     if not path.is_dir():
         return False
@@ -244,8 +258,9 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
             candidate = options[0]
             tried.add((candidate["kind"], candidate["name"]))
             before = free()
-            if not _remove(bound, docker, candidate, guard):
-                continue
+            with _eligible(bound, docker, candidate, guard) as eligible:
+                if not eligible or not _remove(bound, docker, candidate, guard):
+                    continue
             report["count"] += 1
             report["estimate_bytes"] += candidate["estimate_bytes"]
             report["freed_bytes"] += max(0, free() - before)
@@ -258,8 +273,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
 def evictable(bound, docker, device, fs, info=None):
     """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
     guard = protected(bound.path)
-    return sum(candidate["estimate_bytes"] for candidate in candidates(bound, docker, device, info)
-               if candidate["fs"] == fs and not is_protected(candidate, guard))
+    return sum(candidate["estimate_bytes"] for candidate in _estimates(bound, docker, device, guard, fs, info))
 
 
 class Room:
