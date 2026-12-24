@@ -75,6 +75,13 @@ class LifecycleTest(unittest.TestCase):
     def process(self):
         return json.loads((self.root / "proxies" / GID / "process.json").read_text())
 
+    def bind_broker_socket(self, _command, directory):
+        """Replace the broker process with a socket so the setup can also run under mutmut."""
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(directory / "docker.sock"))
+        return os.getpid()
+
     def test_start_serves_the_socket_and_is_idempotent(self):
         result = self.start()
         self.assertEqual(result, {"socket": str(self.root / "proxies" / GID / "docker.sock"),
@@ -115,25 +122,26 @@ class LifecycleTest(unittest.TestCase):
         self.addCleanup(remove_root, root)
         record = write_grant(root)
         self.addCleanup(broker.cleanup, root, record)
-        started = broker.start(root, record, SPEC, entry=SERVE_ENTRY, host_tools=self.host_tools,
-                               docker_socket=str(root / "no-daemon.sock"))
+        with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket):
+            started = broker.start(root, record, SPEC, host_tools=self.host_tools)
         self.assertTrue(Path(started["socket"]).is_socket())
 
     def test_start_recovers_when_directory_setup_is_interrupted(self):
         set_mode = store.set_new_directory_mode
         previous = os.umask(0o077)
         try:
-            for name in ("tools", "docker-cli"):
-                with self.subTest(directory=name):
-                    def interrupt(path, mode):
-                        if path.name in (name, "." + name + ".mkdir"):
-                            raise InterruptedError()
-                        return set_mode(path, mode)
+            with mock.patch.object(broker, "_spawn_detached", side_effect=self.bind_broker_socket):
+                for name in ("tools", "docker-cli"):
+                    with self.subTest(directory=name):
+                        def interrupt(path, mode):
+                            if path.name in (name, "." + name + ".mkdir"):
+                                raise InterruptedError()
+                            return set_mode(path, mode)
 
-                    with mock.patch.object(store, "set_new_directory_mode", side_effect=interrupt):
-                        with self.assertRaises(InterruptedError):
-                            self.start()
-            started = self.start()
+                        with mock.patch.object(store, "set_new_directory_mode", side_effect=interrupt):
+                            with self.assertRaises(InterruptedError):
+                                self.start()
+                started = self.start()
         finally:
             os.umask(previous)
         tools = Path(started["tools_dir"])
