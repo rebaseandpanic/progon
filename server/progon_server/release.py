@@ -855,11 +855,6 @@ def gc(ctx):
     removed) is reported in `pending` and the pass goes on, so no grant stops admission on the VM (`acquire` starts
     it detached, spawn_gc, and does not wait for it).
     """
-    from . import imagestore
-    with contextlib.suppress(OSError):
-        path = diskledger.store_path(ctx.config)
-        if path is not None and path.is_dir():
-            imagestore.register_root(path, ctx.root)
     removed = []
     pending = []
     errors = {}  # grant id -> the code of the history write that failed for it this pass
@@ -964,6 +959,9 @@ def _gc_image_store(ctx, now):
     try:
         info = ctx.docker.daemon_info()
         path, daemon_id, anchored, _ = imagestore.check_binding(ctx.config, ctx.docker, info)
+        if path.is_dir():
+            with contextlib.suppress(OSError):
+                imagestore.register_root(path, ctx.root)
         if not anchored:
             return {"removed": None}
         bound = imagestore.Store(path, daemon_id)
