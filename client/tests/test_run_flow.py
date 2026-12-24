@@ -4226,6 +4226,32 @@ class ClientDiskFullTest(RunFlowCase):
         code = supervise(self.config, self.run_dir, emit, transport=fake, clock=self.clock)
         return code, model.read_report(self.run_dir / "report.json")
 
+    def test_a_mutation_archive_lost_to_a_full_disk_can_keep_the_live_counter(self):
+        for with_counter in (True, False):
+            with self.subTest(with_counter=with_counter):
+                run_dir = self.home / ("run-with-counter" if with_counter else "run-without-counter")
+                (run_dir / "src").mkdir(parents=True)
+                (run_dir / "src" / "a.go").write_text("package p\n")
+                self.run_dir = run_dir
+                store.write_json(run_dir / "plan.json", dict(PLAN, run_id=run_dir.name,
+                                                            kind="mutation", adapter="gomutants"))
+                replies = self.replies()
+                if with_counter:
+                    replies["live"] = ok(state={}, files={live.PHASE_FILE: live_file("test\n"),
+                                                        live.MUTANTS_FILE: live_file("5\t12\t2\n")})
+                fake = FakeServer(self.clock, replies)
+                with mock.patch.object(archive, "unpack", side_effect=NO_SPACE), \
+                        mock.patch.object(retention, "free_bytes", return_value=0):
+                    code, report = self.run_with(fake, SPEC)
+                self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                self.assertEqual(self.failed(report)["name"], "collection")
+                mutation = report["mutation"]
+                expected = ("counter", 5, 12) if with_counter else ("none", None, None)
+                self.assertEqual((model.completeness(mutation), mutation.get("done"), mutation.get("plan_size")),
+                                 expected)
+                if with_counter:
+                    self.assertIn("last live read", mutation["incomplete_reason"])
+
     def test_a_full_disk_while_the_run_goes_on_drops_its_progress_and_live_state_and_the_run_ends_green(self):
         real, update = store.write_json, store.update_state
 

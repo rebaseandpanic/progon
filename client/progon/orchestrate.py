@@ -835,27 +835,34 @@ def _files(report, run_dir, outcome, adapter):
     files.collect(meta, run_dir / "results", adapter.name, workdir, view, incomplete, run_dir / "src")
 
 
-def _died_without_results(report, results, adapter):
-    """A mutation run that died with nothing per mutant: progon's own count of done mutants, when the progress kept
-    one (it says how many were done, never which: nothing is measured by it), else no data at all, `none`, with the
-    numbers unknown. After the stages are decided, so a run without the tool's report keeps its failed stage."""
+def _recover_mutation_counter(report, run_dir, adapter, outcome):
+    """Keep the progress counter when a mutation run died or its results could not be collected."""
     mutation = report.get("mutation")
-    if adapter.kind != "mutation" or report["meta"].get("death") is None:
+    results_lost = outcome.get("results_whole") is False
+    if adapter.kind != "mutation" or not (results_lost or report["meta"].get("death") is not None):
         return
     if mutation is not None and (mutation["mutants"] or model.completeness(mutation) != model.NONE):
         return
-    path = results / MUTANTS_FILE
+    path = run_dir / "results" / MUTANTS_FILE
     try:
-        counted = parse_mutants(path.read_text(errors="replace")) if path.is_file() else None
+        counted = parse_mutants(path.read_text(errors="replace"))
     except OSError:
         counted = None
+    previous = mutation or {}
+    reason = previous.get("incomplete_reason")
+    if counted is None and results_lost:
+        saved = outcome.get("live_mutants")
+        if isinstance(saved, dict):
+            done, total = saved.get("done"), saved.get("total")
+            if type(done) is int and done >= 0 and (total is None or type(total) is int and total >= 0):
+                counted = (done, total)
+                reason = "the results did not arrive whole; counts are from the last live read"
     if counted is not None:
         # only the data changes: what the adapter found out (an unbound signal, unreadable records, bound evidence,
         # its notes) stays
-        previous = mutation or {}
         report["mutation"] = model.new_mutation(
             adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
-            incomplete_reason=previous.get("incomplete_reason"), notes=previous.get("notes"),
+            incomplete_reason=reason, notes=previous.get("notes"),
             bound_kernel_oom=previous.get("bound_kernel_oom") or 0, unbound_signal=previous.get("unbound_signal"),
             unreadable=previous.get("unreadable") or 0)
     elif mutation is None:
@@ -1223,6 +1230,9 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
     printer.activity = "runner started; waiting for its first stage"
     try:
         _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
+        if get_adapter(plan["adapter"]).kind == "mutation":
+            # A disk-space wait can shorten the status file; the file itself is removed before finalization.
+            outcome["live_mutants"] = store.read_live(run_dir / LIVE_STATE).get("mutants")
         _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, writes)
     finally:
         # the live state is for `progon status` while the run goes on, its results' collection included
@@ -1249,6 +1259,7 @@ def _collect_results(grant, run_dir, plan, emit, interrupted, printer, outcome, 
     wait is said in the progress and in `progon status` (the live state's activity); the time it took is a warning of
     the report. Past it, they are lost as before: `results_no_space`.
     """
+    outcome["results_whole"] = False
     waited, lost = None, None  # when the first attempt found the disk full, and what it lost
     until = outcome.get("lease_end")
     last = None  # the time reserved for the last transfer starts here
@@ -1720,7 +1731,7 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
         report["meta"].setdefault("warnings", []).append(
             "the client's disk was full during the run: %d of its progress lines and live records were not written "
             "(the run went on)" % outcome["local_writes_dropped"])
-    _died_without_results(report, run_dir / "results", adapter)
+    _recover_mutation_counter(report, run_dir, adapter, outcome or {})
     # the runner's memory journal, and the OOM kills of the mutations no evidence explains: before the verdict and
     # before the state is kept (a run with such kills keeps no state)
     memory.apply(report, run_dir / "results")
