@@ -279,7 +279,8 @@ nothing is uploaded or started. A stage that fails for a resource of its VM, `im
 after the grant was made), `image_insufficient_disk` (the disk was short even after eviction) or `image_disk_full`,
 moves the run on: the grant is released, that VM is left out, and the same call acquires on the rest of the pool
 (within what is left of `--quota-wait`); the summary notes `vm1: image_insufficient_disk on docker (free 812 MiB,
-needed 5632 MiB, evictable 0 MiB); ran on vm2`. An acquire the VM refuses for disk goes to the next VM the same way.
+needed 5632 MiB, evictable 0 MiB); ran on vm2`. The fallback also leaves out VMs whose status or acquire reply
+reported a disk shortage, and includes their measurements in the summary.
 A failure of the project's description (`image_build_invalid`, `image_base_not_found`, `image_build_failed`) or a
 closed grant (`image_grant_closed`) is never tried on another VM, nor is a grant whose release failed. With no VM
 left, the run fails at stage `image` with the last failure, `tried on every VM that could take it:` each VM with its

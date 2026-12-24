@@ -672,7 +672,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
                                         {label: result for label, (_, result) in reclaims.items()}, log)
         return (outcome, printer.activity, printer.broker, delivery), chosen
 
-    # VMs that refused the acquire for disk or whose image stage lacked a host resource, in the order met.
+    # VMs short of disk during acquisition or whose image stage lacked a host resource, in the order met.
     # A fallback acquires on the rest; `last` is the outcome of the last grant whose stage failed there.
     left_out = {}
     last = None
@@ -685,6 +685,11 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             choice = server.Choice()
             result, chosen = attempt(pool, wait, choice)
             outcome = result[0]
+            failure = outcome.get("image_failure")
+            retry = (chosen is not None and server.vm_resource(failure) and not terminate["requested"]
+                     and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED))
+            if last is not None or retry:
+                left_out.update(choice.disk_refusals)
             if last is not None and chosen is None:
                 if outcome["run_state"] == "interrupted":  # cancelled before another grant: nothing more is asked
                     outcome["notes"] = list(left_out.values()) + outcome["notes"]
@@ -692,11 +697,8 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
                 other = _refusal_stage(outcome["refusal"], None)["reason"] if outcome["refusal"] else \
                     outcome["error"]["reason"]
                 return _left_out(last, left_out, other, outcome["notes"])
-            failure = outcome.get("image_failure")
-            if chosen is not None and server.vm_resource(failure) and not terminate["requested"] \
-                    and outcome["run_state"] != "interrupted" and not outcome["cleanup"].startswith(RELEASE_FAILED):
+            if retry:
                 line = server.resource_text(chosen.label, failure)
-                left_out.update(choice.disk_refusals)
                 left_out[chosen.label] = line
                 log("%s; its grant is released, the run goes to the next VM" % line)
                 emit("run %s: %s; trying the next VM" % (plan["run_id"], line))

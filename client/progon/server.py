@@ -1110,7 +1110,7 @@ def _capacity_reason(details):
     kind = details.get("kind")
     if kind not in NEVER_FITS:
         reason = {"reason": INSUFFICIENT_CAPACITY, "kind": TRANSIENT_SHORTAGE}
-        if details.get("resources") == ["disk_mib"]:
+        if "disk_mib" in (details.get("resources") or ()):
             reason["resources"] = ["disk_mib"]
             for name in ("room", "requested"):
                 values = details.get(name)
@@ -1192,6 +1192,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         first = False
         reasons = {label: dict(reason) for label, reason in failed.items()}
         lines = []
+
+        def record_capacity(label, details):
+            reasons[label] = _capacity_reason(details)
+            line = capacity_text(label, details)
+            if "disk_mib" in (details.get("resources") or ()):
+                choice.disk_refusals[label] = line
+            lines.append(line)
+
         unknown = bool(failed)
         unreached = []  # VMs the network kept from answering this round: worth asking again while the wait lasts
         silent_error = None
@@ -1265,8 +1273,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                                                                 or _may_fit(status, room, request)):
                     candidates.append((_fits(room, request), room, srv))
                 else:
-                    reasons[srv.label] = _capacity_reason(details)
-                    lines.append(capacity_text(srv.label, details))
+                    record_capacity(srv.label, details)
             candidates.sort(key=lambda item: (not item[0], -item[1]["memory_mib"], -item[1]["cpu"]))
             for srv in replays + [srv for _, _, srv in candidates]:
                 if not before_deadline():
@@ -1300,11 +1307,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         continue
                     if exc.code != INSUFFICIENT_CAPACITY:
                         raise
-                    reasons[srv.label] = _capacity_reason(exc.details)
-                    line = capacity_text(srv.label, exc.details)
-                    if exc.details.get("resources") == ["disk_mib"]:
-                        choice.disk_refusals[srv.label] = line
-                    lines.append(line)
+                    record_capacity(srv.label, exc.details)
                     continue
                 choice.silent.pop(srv.label, None)
                 choice.disk_refusals.pop(srv.label, None)

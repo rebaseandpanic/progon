@@ -1130,9 +1130,14 @@ class PoolStageServer(ImageStageServer):
         super().__init__(clock, replies, [], logs, need=(), contexts=contexts)
         self.by_host = {host: list(polls) for host, polls in by_host.items()}
         self.acquires = {host: list(answers) for host, answers in (acquires or {}).items()}
+        self.statuses = {}
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         name = host.split("@")[-1]
+        if argv[2] == "status" and name in self.statuses:
+            self.calls.append((host, "status"))
+            self.argvs.append(list(argv))
+            return self.statuses[name]
         if argv[2] == "status" and name not in ("h1", "h2"):  # FakeServer knows the room of h1 and h2 only
             self.calls.append((host, "status"))
             self.argvs.append(list(argv))
@@ -1288,6 +1293,30 @@ class NextVmTest(ImageStageCase):
         reason = self.failed(report)["reason"]
         self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", reason)
         self.assertIn("vm2: image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB", reason)
+
+    def test_a_status_disk_shortage_is_kept_when_the_next_vm_runs_out_of_image_disk(self):
+        fake = self.pool({"h1": [], "h2": self.failed_stage(SHORT_OF_DISK)})
+        fake.statuses["h1"] = ok(room={"cpu": 8, "memory_mib": 16384, "disk_mib": 1024}, active_grants=0, own=[],
+                                 image_build={"state": "ready"})
+        status, report = self.run_with(fake, self.spec)
+        self.assertEqual(status, EXIT_INFRASTRUCTURE)
+        self.assertEqual(fake.on("h1"), ["status"])
+        self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
+
+    def test_a_mixed_disk_refusal_on_the_final_fallback_keeps_its_measurements(self):
+        refused = fail("insufficient_capacity", 10, {
+            "kind": "transient_shortage", "resources": ["disk_mib", "inodes"],
+            "room": {"disk_mib": 1024, "inodes": 100}, "requested": {"disk_mib": 4096, "inodes": 400}})
+        for error in (None, {"code": "image_build_invalid", "message": "bad Dockerfile"}):
+            with self.subTest(error=error):
+                final = self.green_polls() if error is None else self.failed_stage(error)
+                fake = self.pool({"h1": self.failed_stage(SHORT_OF_DISK), "h3": final}, hosts=("h1", "h2", "h3"),
+                                 acquires={"h1": [grant_reply(1)], "h2": [refused], "h3": [grant_reply(3)]})
+                status, report = self.run_with(fake, self.spec)
+                self.assertEqual(status, EXIT_GREEN if error is None else EXIT_INFRASTRUCTURE)
+                self.assertEqual(fake.on("h2"), ["status", "status", "acquire"])
+                self.assertIn("vm2: no room now for disk_mib (requested 4096, room 1024), "
+                              "inodes (requested 400, room 100); ran on vm3", report["meta"]["vm_notes"])
 
     def test_a_final_acquire_disk_refusal_reports_its_measured_room(self):
         refused = fail("insufficient_capacity", 10, {

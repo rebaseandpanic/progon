@@ -8,7 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Fixed: image-stage VM fallback keeps prior acquire disk refusals with their measurements and avoids retrying those VMs. (progon-221)
+- Fixed: image-stage VM fallback keeps disk shortages reported by VM status or acquisition, including their measurements, and avoids retrying those VMs. (progon-221)
 
 ### 0.33.2 - 2026-12-24
 
