@@ -328,8 +328,9 @@ ONBUILD triggers: its bytes are fetched before any key that depends on it is com
 
 Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key
 that is not ready, or for an image whose config was never read. The stage pins all resolved inputs and ready
-neighbours in the chain before any materialization can evict. For a pinned index whose child is learned from the
-daemon, the child digest is pinned before its export is published. Under the root's preparation flock and then the
+neighbours in the chain before any materialization can evict. The neighbour readiness checks stop when the stage
+stops. When the daemon provides a pinned index's child, the stage pins the child digest before publishing its export.
+Under the root's preparation flock and then the
 image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
 daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
 with the grant's line free on the daemon's filesystem and the store's (§4 "Disk reserves", evicting there first when

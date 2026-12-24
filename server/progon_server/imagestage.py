@@ -984,9 +984,11 @@ class _Executor:
         neighbours = {key for item in keyed.values() for key in item.neighbours.values() if key is not None}
         with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
             for key in sorted(neighbours):
-                image_id = self.store.ready_image(key, self.ctx.docker)
+                self.stop_now()
+                image_id = self.store.ready_image(key, self.ctx.docker, stop=self.stop)
                 if image_id is not None:
                     inputs.update((image_id, imageoci.root_name("key", key)))
+            self.stop_now()
             if inputs:
                 self.protect(trees=True, inputs=sorted(inputs))
 

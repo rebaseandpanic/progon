@@ -566,6 +566,41 @@ class InputPinTest(Case):
         self.evict_elsewhere()
         self.assertEqual(self.keys_left(), [keys["app"]])  # the final image stays handed out; the neighbour went
 
+    def test_cancellation_interrupts_the_first_neighbour_inspect_and_releases_the_eviction_lock(self):
+        self.image(ALPINE)
+        chain = dict(CHAIN, final="FROM progon.local/app\nRUN finish\n")
+        warm = self.grant()
+        answer = self.run_stage(warm, chain, "final")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.site.ok(self.site.call("release", *self.site.cred(warm)))
+        neighbours = sorted(imagestore.image_reference(entry["key"]) for entry in answer["outcome"]["images"]
+                            if entry["folder"] != "final")
+        self.assertEqual(len(neighbours), 2)
+        grant = self.grant()
+        self.begin(grant, chain, "final")
+        inspect = self.site.docker.image_inspect
+        inspected, stopped = [], []
+
+        def inspecting(reference, stop=None):
+            if reference in neighbours:
+                inspected.append(reference)
+                if len(inspected) == 1:
+                    self.ok(grant, "--cancel")
+                reason = stop() if stop is not None else None
+                if reason:
+                    stopped.append(reason)
+                    raise imagestore.Stopped(reason)
+            return inspect(reference)
+
+        with mock.patch.object(self.site.docker, "image_inspect", inspecting):
+            self.execute(grant)
+        self.assertEqual(inspected, neighbours[:1])
+        self.assertEqual(stopped, ["cancelled"])
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["reason"]), ("image_grant_closed", "cancelled"))
+        with imagestore.attempt(self.store().path / "evict.lock", shared=False) as acquired:
+            self.assertTrue(acquired)
+
 
 class ExternalUseTest(Case):
     """A stored external base that a stage uses again, built on (a cold key) or only resolved (a ready key), counts as
