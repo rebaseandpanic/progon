@@ -9,6 +9,7 @@ background run is `supervise` in a detached process.
 
 import base64
 import errno
+import fcntl
 import json
 import math
 import re
@@ -2425,14 +2426,20 @@ def _notify_group(config, group_id):
     parts = groups.parts_of(config, info)
     if not all(p.done for p in parts):
         return
-    try:
-        # The last parts can end together: exactly one of them notifies.
-        os.close(os.open(group_dir / GROUP_NOTIFIED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    except FileExistsError:
-        return
-    lines, code = groups.summary_with_tail(config, info, parts)
     summary = group_dir / "summary.txt"
-    summary.write_text("\n".join(lines) + "\n")
+    marker = group_dir / GROUP_NOTIFIED
+    with (group_dir / groups.GROUP_FILE).open("rb") as descriptor:
+        # The last parts can end together. Publish the entire summary before claiming the notification.
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        if marker.exists():
+            return
+        lines, code = groups.summary_with_tail(config, info, parts)
+        with store.atomic_file(summary) as temporary:
+            temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            return
     _run_notify(config, group_id, code, summary)
 
 
