@@ -823,11 +823,12 @@ class _Executor:
             self.pause()
         self.at("resolving", item.folder, need=[])
         with contextlib.ExitStack() as held:
+            seen = self.seen_attempt(item.key)
             if not held.enter_context(self.store.try_key_lock(item.key)):
                 held.close()
                 self.at("waiting", item.folder)
                 self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
-                seen, self.waited = self.seen_attempt(item.key), (item.folder, item.key)
+                self.waited = (item.folder, item.key)
                 held.enter_context(self.store.key_lock(item.key, stop=self.stop, sleep=self.ctx.sleep))
                 self.waited = None
                 image_id = self.store.ready_image(item.key, self.ctx.docker)
@@ -844,8 +845,6 @@ class _Executor:
                 self.use_neighbour(item.folder, neighbour)
             self.at("building", item.folder)
             self.stop_now()
-            for fs, path in self.places():  # the build's room, evicting first: its watch only keeps the line
-                self.room.require(fs, path)
             image_id = self.ctx.image_builder.build(self.ctx, BuildJob(self, item, builder))
             if needed and not self.pin([image_id], lambda: self.ready(item.key, image_id)):
                 raise ProgonError("docker_error", "the image built for %s is not its key's image" % item.folder,
@@ -945,6 +944,10 @@ class _Executor:
     def watched(self):
         """The stage's stop with the watch on the filesystems a build writes, for a build whose room was required."""
         return self.room.watch(self.stop, self.places())
+
+    def before_build(self):
+        for fs, path in self.places():
+            self.room.require(fs, path)
 
     def hand_out(self, key, image_id):
         """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
@@ -1079,6 +1082,7 @@ class BuildJob:
         self.log = executor.logs[item.folder].write
         self.progress = lambda step, steps: executor.at("building", item.folder, step, steps)
         self.check_active = executor.stop_now
+        self.before_build = executor.before_build
         self.watch = executor.watched
         self.stop = self.watch()  # the build's disk watch
         # the failure of a step the watch stopped: image_disk_full with the filesystem and its numbers

@@ -12,8 +12,9 @@ import os
 import threading
 import time
 import types
+from unittest import mock
 
-from progon_server import config, imagebuilder, imagestage, imagestore, preparation, store
+from progon_server import config, imagebuilder, imagedisk, imagestage, imagestore, preparation, store
 from progon_server.errors import ProgonError
 from tests.support import Site
 from tests.test_imagebuilder import Builder
@@ -191,6 +192,40 @@ class OneBuildTest(LeadCase):
 
 
 class SharedFailureTest(LeadCase):
+    def test_a_waiter_gets_the_leads_disk_preflight_refusal_without_rebuilding(self):
+        folders = {"app": "FROM scratch\nRUN first\n"}
+        first = self.stage(self.site, folders)
+        second = self.stage(self.other, folders)
+        entering, refuse = threading.Event(), threading.Event()
+        self.addCleanup(refuse.set)
+        self.gate.set()
+        require = imagedisk.Room.require
+        measurement = {"fs": "docker", "available_bytes": 64, "required_bytes": 128, "evictable_bytes": 0}
+
+        def preflight(room, fs, path, *args, **kwargs):
+            if room.gid == first["grant_id"] and fs == "docker":
+                entering.set()
+                if not refuse.wait(10):
+                    raise AssertionError("waiter did not arrive at the build lock")
+                raise ProgonError("image_insufficient_disk", "disk preflight refused", measurement)
+            return require(room, fs, path, *args, **kwargs)
+
+        with mock.patch.object(imagedisk.Room, "require", preflight):
+            lead = self.start(first)
+            self.until(entering.is_set, "the lead reached preflight")
+            waiter = self.start(second, self.other)
+            try:
+                self.waiting(second, self.other)
+            finally:
+                refuse.set()
+            self.stops(lead)
+            self.stops(waiter)
+        for grant, site in ((first, self.site), (second, self.other)):
+            error = self.outcome(grant, site)["error"]
+            self.assertEqual(error["code"], "image_insufficient_disk")
+            self.assertEqual({name: error["details"][name] for name in measurement}, measurement)
+        self.assertEqual(self.attempts, [])
+
     def test_the_waiters_of_a_failed_build_end_with_its_error_and_its_log_and_the_next_stage_builds_again(self):
         self.image(ALPINE)
         self.exit_codes["app"] = 1

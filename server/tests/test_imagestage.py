@@ -78,6 +78,7 @@ class FakeBuilder:
         self.log_bytes = b""
 
     def build(self, ctx, job):
+        job.before_build()
         self.jobs.append(job)
         job.log(b"#1 [internal] load build definition\n")
         if self.during is not None:

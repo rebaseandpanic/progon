@@ -30,7 +30,7 @@ One attempt:
      `image_disk_full`). Only then is it tagged `progon-image:<key>` (a tag there before, without a record, is
      replaced, never adopted) and its keymeta and record written.
 
-The stage requires the build's room (imagedisk.Room) before it calls the builder; `job.stop` then also watches those
+The attempt requires the build's room (imagedisk.Room) before it starts a builder; `job.stop` then also watches those
 filesystems, and a step it stops below the line is the attempt's `image_disk_full` with the filesystem and its numbers.
 
 The container, its network and the attempt's inputs and output go when the attempt ends, however it ends; a failed
@@ -90,7 +90,9 @@ def build(ctx, job):
             own(data)
             shared.write(data)
         job.log = log
-        job.log(("attempt %s at %s: the builder starts\n" % (attempt, job.key)).encode())
+        job.log(("attempt %s at %s: checking disk\n" % (attempt, job.key)).encode())
+        job.before_build()
+        job.log(b"the builder starts\n")
         inputs = _inputs(job)
         written = imageinputs.write(job.store, job.key, attempt, inputs)
         out = directory / "out"
@@ -123,7 +125,7 @@ def _fence(ctx, job, attempt):
     executor died runs on, and two attempts at one key never run at once."""
     label = "%s=%s" % (LABEL_KEYHASH, keyhash(job.key))
     while True:
-        _check_stop(job)
+        job.check_active()
         others = []
         for cid in ctx.docker.list_containers(label):
             info = ctx.docker.inspect_container(cid) or {}

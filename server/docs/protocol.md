@@ -1167,7 +1167,8 @@ publishes its root, the image store's filesystem must be at the line, and after 
 build, evicting when short; otherwise nothing is published (the new image goes, no record is written under the key)
 and the step fails with `image_disk_full`, `details{fs, available_bytes, required_bytes, evictable_bytes}`. At the
 transition from build to import, the import preflight can evict before the import starts its own disk watch. A
-build's `image_disk_full` or `image_insufficient_disk`, details included, is the failure of its attempt, which the
+build's preflight runs within its shared attempt. An `image_disk_full` or `image_insufficient_disk` refusal, details
+included, is the failure of that attempt, which the
 stages waiting for that build get as theirs (§3). A builder bootstrap pull uses ordinary preparation admission.
 If that admission refuses for disk, the image stage reports `image_insufficient_disk` with `fs: root` and the
 preparation disk measurements, so the client can try another VM. The ordinary
