@@ -5910,6 +5910,25 @@ class MutmutTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("awk"), "awk is not installed in this environment")
 class MutationProgressTest(unittest.TestCase):
+    @unittest.skipUnless(Path("/dev/full").exists(), "/dev/full is unavailable")
+    def test_a_failed_console_write_does_not_stop_the_mutation_tool(self):
+        from types import SimpleNamespace
+        from progon.adapters.mutation import tool_pipeline
+        from progon.script import PROGON_TOOL
+
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            (directory / "source.log").write_bytes(b"tool output\n" * 100000)
+            ctx = SimpleNamespace(exit_file=str(directory / "tool.exit"))
+            command = ["sh", "-ec", "cat source.log; printf done > tool-report"]
+            runner = "\n".join(["set -u", "P=%s" % root, "W=%s" % root] + PROGON_TOOL
+                               + _progress_function(GomutantsAdapter())
+                               + [tool_pipeline(command, ctx, "/dev/full")])
+            result = subprocess.run(["sh", "-c", runner], cwd=root, capture_output=True, timeout=30)
+            self.assertEqual((directory / "tool-report").read_text(), "done")
+            self.assertEqual(Path(ctx.exit_file).read_text().strip(), "0")
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+
     def run_filter(self, adapter, data):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)

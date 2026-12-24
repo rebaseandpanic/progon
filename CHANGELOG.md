@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
+- Fixed: a failed mutation console write no longer breaks the mutation tool's output pipe, and the runner logs that the console is incomplete. (progon-273)
 
 ### 0.33.0 - 2026-12-22
 

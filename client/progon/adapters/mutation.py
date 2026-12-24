@@ -30,9 +30,13 @@ def status_file(ctx):
 def tool_pipeline(argv, ctx, stream, phase="main", filters=()):
     """The line that runs a mutation tool: `argv` through the runner's `progon_tool` (its process's raw status into
     `status_file(ctx)` under `phase`), its output (stderr too) through `filters` and `progon_progress` into `stream`,
-    and `$?` into the exit file as before."""
-    return "{ progon_tool \"%s\" %s %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; }%s | progon_progress > \"%s\"" % (
-        status_file(ctx), phase, quote(argv), ctx.exit_file, "".join(" | " + f for f in filters), stream)
+    and `$?` into the exit file. The final pipe stays open even when the console file can no longer be written."""
+    return (
+        "{ progon_tool \"%s\" %s %s 2>&1; printf '%%s\\n' \"$?\" > \"%s\"; }%s | progon_progress"
+        " | { if ! cat 2>/dev/null > \"%s\"; then"
+        " printf 'progon: could not keep the complete mutation console: %%s\\n' \"%s\" >&2;"
+        " cat >/dev/null; fi; }"
+    ) % (status_file(ctx), phase, quote(argv), ctx.exit_file, "".join(" | " + f for f in filters), stream, stream)
 
 REPO_PREFIX = "/work/repo/"
 RANGE_RE = re.compile(r":\d+-\d+$")  # a `file:first-last` target
