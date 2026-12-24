@@ -4350,6 +4350,36 @@ class ClientDiskFullTest(RunFlowCase):
         self.assertEqual(fake.commands().count("results"), 2)
         self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
 
+    def test_a_cancel_during_terminal_write_retry_leaves_the_completed_result(self):
+        fake = FakeServer(self.clock, self.replies())
+        original_handler = signal.getsignal(signal.SIGTERM)
+        outside = mock.Mock()
+        write = model.write_report
+        self.addCleanup(signal.signal, signal.SIGTERM, original_handler)
+        signal.signal(signal.SIGTERM, outside)
+        self.previous[signal.SIGTERM] = outside
+        failed_once = False
+
+        def sometimes_full(path, report):
+            nonlocal failed_once
+            if not failed_once:
+                failed_once = True
+                raise NO_SPACE
+            return write(path, report)
+
+        def cancel_on_retry(seconds):
+            os.kill(os.getpid(), signal.SIGTERM)
+            self.clock.now += seconds
+
+        with mock.patch.object(model, "write_report", side_effect=sometimes_full), \
+                mock.patch.object(self.clock, "sleep", side_effect=cancel_on_retry):
+            code, report = self.run_with(fake)
+        outside.assert_not_called()
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
+        self.assertEqual(fake.commands().count("acquire"), 1)
+        self.assertEqual(fake.commands().count("release"), 1)
+
     def test_terminal_disk_full_leaves_the_run_unfinished_with_its_raw_results(self):
         fake = FakeServer(self.clock, self.replies())
         store.write_json(self.run_dir / "plan.json", dict(PLAN, keep=False))

@@ -355,19 +355,18 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
                                                     % retention.no_space_text(run_dir)) if retention.no_space(exc)
                                     else model.new_stage("collection", "fail",
                                                          _internal_text("while finishing the run", exc)))
+        # A late cancel must not kill the process while the completed report exists only in memory.
+        lines, code = summary_lines(report)
+        # Record the space an intact result took before _cleanup so the next run can budget for it.
+        recorded = {}
+        if outcome and outcome.get("results_whole"):
+            recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
+                run_dir / files.ASIDE)
+        if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
+            return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
-    lines, code = summary_lines(report)
-    # The result is kept: the run is finished now, whatever printing it or tidying up after it meets. With what its
-    # results take on the disk while they are there (before _cleanup), when they arrived whole: the next run of the
-    # project and kind asks room for as much (retention.ensure_room).
-    recorded = {}
-    if outcome and outcome.get("results_whole"):
-        recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
-            run_dir / files.ASIDE)
-    if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
-        return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     try:
         for line in lines:
             emit(line, final=True)
