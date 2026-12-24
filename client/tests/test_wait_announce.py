@@ -134,9 +134,9 @@ class Spied:
         for name in ("answered", "failed"):
             real = getattr(self.memory, name)
 
-            def spy(host, *args, real=real, name=name):
+            def spy(host, *args, real=real, name=name, **options):
                 self.writes.append((clock.now, name, host))
-                return real(host, *args)
+                return real(host, *args, **options)
             setattr(self.memory, name, spy)
 
 

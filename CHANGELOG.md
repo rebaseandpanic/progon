@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: linked acceptance rows after a pair wait for confirmed cleanup of both predecessor grants. (progon-466)
 - Fixed: VM probes respect the remaining quota wait and refusals include provisional disk shortages even when the deadline prevents an acquire. (progon-469)
+- Fixed: VM replies can be used while another client holds their local reachability record lock. (progon-479)
 
 ### 0.33.3 - 2026-12-24
 

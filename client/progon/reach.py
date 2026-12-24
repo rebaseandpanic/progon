@@ -18,6 +18,7 @@ host's `<key>.lock` (flock), so concurrent progon processes do not lose each
 other's updates. A failure of a call that started before the last recorded
 answer or failure is not counted: concurrent runs that meet the same outage
 advance the backoff once, and a late failure does not undo a newer answer.
+A VM call skips its memory update while another process holds that host's lock.
 """
 
 import contextlib
@@ -74,11 +75,12 @@ class HostMemory:
         return self.directory / ("%s.json" % _key(host))
 
     @contextlib.contextmanager
-    def _locked(self, host):
+    def _locked(self, host, blocking):
         self.directory.mkdir(parents=True, exist_ok=True)
         handle = os.open(self.directory / ("%s.lock" % _key(host)), os.O_CREAT | os.O_RDWR, 0o600)
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            operation = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+            fcntl.flock(handle, operation)
             yield
         finally:
             os.close(handle)
@@ -106,9 +108,9 @@ class HostMemory:
         record = self.state(host)
         return record if record is not None and self.now() < record["next_probe"] else None
 
-    def failed(self, host, started, error):
+    def failed(self, host, started, error, *, blocking=True):
         """Record a network failure of a call that started at `started` (epoch seconds); returns the record."""
-        with self._locked(host):
+        with self._locked(host, blocking):
             record = self._read(host)
             if started < max(record.get("ok_at", 0), record.get("last_failure", 0)):
                 return self.state(host)  # someone saw a newer answer or already counted this outage
@@ -123,9 +125,9 @@ class HostMemory:
             self._write(host, record)
             return record
 
-    def answered(self, host):
+    def answered(self, host, *, blocking=True):
         """The VM answered: its failure record is cleared, and failures of calls that started earlier do not count."""
-        with self._locked(host):
+        with self._locked(host, blocking):
             self._write(host, {"host": host, "failures": 0, "ok_at": self.now()})
 
 

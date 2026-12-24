@@ -372,7 +372,8 @@ host's `<hash>.lock`, so progon processes running at once share it safely.
   grant, the refusal includes its estimated shortage. When every host is backed off, all of them are
   probed with that limit instead of the run failing at once.
 - Any answer of the VM to `hello`, `status` or `acquire`, also a refusal, clears
-  its record.
+  its record when the host's local lock is free. If another process holds that
+  lock, the call returns its result that time and later calls can update the record.
 
 The summary (after its first line) and `server/calls.log` name a skipped VM:
 `vm2 skipped: unreachable since 10:12, next probe 10:27 UTC`; the quota stage of a

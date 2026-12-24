@@ -468,9 +468,9 @@ class Server:
             return
         try:
             if error is None or not error.transport:
-                self.memory.answered(self.host)
+                self.memory.answered(self.host, blocking=False)
             elif reach.counts(error, command):
-                record = self.memory.failed(self.host, started, error.line())
+                record = self.memory.failed(self.host, started, error.line(), blocking=False)
                 if record is not None:
                     self._log(command, "unreachable, next probe %s UTC" % reach.clock_text(record["next_probe"]))
         except OSError:
