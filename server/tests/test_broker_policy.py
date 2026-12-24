@@ -11,7 +11,7 @@ import urllib.parse
 from pathlib import Path
 from unittest import mock
 
-from progon_server import preparation
+from progon_server import preparation, store
 from progon_server.broker import policy
 from progon_server.broker.context import process_start_ticks
 from progon_server.broker.errors import BrokerError
@@ -2043,11 +2043,24 @@ class LoadDiskTest(PolicyCase):
 
     def test_below_the_threshold_with_nothing_to_evict_nothing_is_read_or_spooled(self):
         self.native.free_bytes = self.required - 1
-        body = CountedBody(oci_archive(["docker.io/library/own:1"]))
+        body = CountedBody(oci_archive(["docker.io/library/progon-image:reserved"]))
         error = self.refused_load(body)
         self.assertEqual((error.code, error.details["available_bytes"], error.details["required_bytes"],
                           error.details["evictable_bytes"]), ("insufficient_disk", self.required - 1, self.required, 0))
         self.assertEqual((body.read_bytes, self.spooled(), self.native.loads), (0, [], []))
+
+    def test_a_reserved_load_can_evict_at_admission_but_never_loads_the_archive(self):
+        key = self.key(1, 64 * MIB)
+        self.native.free_bytes = self.required - 32 * MIB
+        read_after_eviction = []
+        archive = oci_archive(["docker.io/library/progon-image:reserved"])
+        body = CountedBody(archive, before_first=lambda: read_after_eviction.append(self.keys()))
+        error = self.refused_load(body)
+        self.assertEqual(error.code, "reserved_name")
+        self.assertEqual(read_after_eviction, [[]])
+        self.assertEqual((body.read_bytes, self.spooled(), self.native.loads), (len(archive), [], []))
+        [eviction] = [event for event in store.read_grant(self.root, GID)["events"] if event["kind"] == "image_evicted"]
+        self.assertEqual(eviction["details"]["keys"], [key])
 
     def test_below_the_threshold_eviction_finishes_before_the_body_and_both_loads_go_on_in_the_same_call(self):
         for label, target in (("docker load", "/v1.51/images/load?quiet=0"), ("buildx --load", "/v1.51/images/load")):

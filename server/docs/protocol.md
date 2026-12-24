@@ -1558,9 +1558,11 @@ Docker reads as it (`progon-image[:<t>]`, `library/progon-image:<t>`, `docker.io
 `index.docker.io/library/progon-image:<t>`, `progon-image@sha256:...`, `progon-image:<t>@sha256:...`), its registry
 host in any case (`DOCKER.IO/library/progon-image:<t>`, `INDEX.DOCKER.IO/library/progon-image:<t>`). Under such a
 name an image is absent to a read, `not_found` (404): inspect, create (so `docker run` and `docker create`), save and
-`history`; and a change is refused `reserved_name` (403, `details{name}`), before anything reaches the daemon: a pull
+`history`; and a change is refused `reserved_name` (403, `details{name}`) before the requested image operation
+reaches the daemon: a pull
 (`fromImage`), a build's tag (`t`), a commit's `repo`, a load whose archive names it (in `index.json` or
-`manifest.json`), a removal, and `tag` (the image, or `repo` as the new name) and `push`, which otherwise stay outside
+`manifest.json`, with disk admission before the archive is checked), a removal, and `tag` (the image, or `repo`
+as the new name) and `push`, which otherwise stay outside
 the allow-list (`unsupported_endpoint`). A grant whose run image its image stage made (`start` with the stage's image
 id, §3) sees that image by its id as its runner image: inspect, list, create from it and save it. No answer names the
 repository: it is left out of `RepoTags` and `RepoDigests` in list and inspect, and of a save's archive (below). A
@@ -1750,7 +1752,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
 
 - before the first byte of the body is read, the disk is admitted by the ordinary preparation threshold (§4 "Disk
   reserves": the floor plus the grant's disk budget free on the root's filesystem), evicting there when short; still
-  short, `insufficient_disk` (`details{available_bytes, required_bytes, evictable_bytes}`) and nothing is spooled;
+  short, `insufficient_disk` (`details{available_bytes, required_bytes, evictable_bytes}`) and nothing is spooled.
+  Disk admission takes precedence over checking reserved archive names. Successful admission may evict even when
+  the later archive check returns `reserved_name`; that refusal prevents the image load itself.
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
   check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
   write: below it the root's build cache goes first (§2 "Build cache", preparation flock waited for up to 5 s), and
