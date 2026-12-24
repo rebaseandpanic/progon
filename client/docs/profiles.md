@@ -1673,7 +1673,8 @@ Notes per tool:
   untested or timed-out mutant keeps that whole diff in the report (`diff`, whatever its length), since `mutants/`
   does not outlive the run. A run stopped before `mutmut results` (its timeout, a cancel) keeps the place and the diff
   of the undetected mutants measured until then: while mutmut runs the helper takes them every 60 s, and once more
-  at the stop, into `located-live.json` (its errors in `locate-live-errors.txt`), from the `.meta` of the files
+  at the stop, into `located-live.json` (periodic errors in `progon/loop-mutants.log`, stop errors in
+  `locate-live-errors.txt`), from the `.meta` of the files
   mutmut mutates, with its exit code, which keeps a survivor whose `.meta` the stop cut or the export left out; a
   lookup that failed is tried again at the next take (mutmut's own lookup of each first, then `mutmut show`, 30 s
   each); one measured after the last take, or whose lookup failed, has none, said in a note. It needs a server that

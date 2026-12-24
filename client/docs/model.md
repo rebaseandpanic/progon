@@ -290,7 +290,8 @@ mutant first, then `mutmut show`, 30 s each, for the ones it gave none of): such
 next take). The file keeps each mutant's exit code too: one whose `.meta` did not reach the client whole (the stop
 cut it while mutmut rewrote it, or the export left it out) is still listed with its status from there
 (`statusReason` says it was taken while mutmut ran), and the data is `partial`. An undetected mutant measured after
-the last of those, or whose lookup failed then (`locate-live-errors.txt`), has no `diff`, and a note of the mutation
+the last of those, or whose lookup failed then (`progon/loop-mutants.log` while running,
+`locate-live-errors.txt` at a stop), has no `diff`, and a note of the mutation
 part says how many lack one and why. `progon show <run> --survived`
 and `--timeouts` print, under a mutant whose one line
 (`source -> replacement`) does not say all of the change, the lines the diff removes and adds (each hunk's body by its

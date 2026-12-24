@@ -99,8 +99,8 @@ def _granularity_option(value, fail, key):
 STREAM = "stream.log"
 RESULTS = "results.txt"
 LOCATED = "located.json"
-# The helper's `--live` file: the places and diffs of the undetected mutants measured while mutmut ran (its calls'
-# errors in LIVE_ERRORS); read for a run without a located.json written whole.
+# The helper's `--live` file: the places and diffs of the undetected mutants measured while mutmut ran.
+# Periodic errors go to the background loop's log; LIVE_ERRORS is for the last call at a stop.
 LIVE_LOCATED = "located-live.json"
 LIVE_ERRORS = "locate-live-errors.txt"
 LIVE_SECONDS = 60  # between two `--live` calls while mutmut runs
@@ -352,7 +352,8 @@ class MutmutAdapter(MutationAdapter):
             'if [ -f "$W/mutmut_locate.py" ] && [ "$(cat "%s/%s" 2>/dev/null)" = enabled ]; then' % (report,
                                                                                                   CHANNEL_FILE),
             # the PATH of the test fragment, where the configured python or `mutmut show` may be found
-            '  (export PATH="$HOME/.local/bin:$PATH"; cd %s && %s)' % (quote([ctx.workdir]), _live_call(profile, report)),
+            '  (export PATH="$HOME/.local/bin:$PATH"; cd %s && %s 2>> "%s/%s")'
+            % (quote([ctx.workdir]), _live_call(profile, report), report, LIVE_ERRORS),
             "fi",
         ]
 
@@ -603,8 +604,8 @@ class MutmutAdapter(MutationAdapter):
 
 def _live_call(profile, report):
     """One `--live` call of the helper, in mutmut's working directory (the caller's)."""
-    return "%s \"$W/mutmut_locate.py\" --live \"%s/%s\" \"%s/%s\" 2>> \"%s/%s\"" % (
-        quote([profile.options["python"]]), report, LIVE_LOCATED, report, SOURCES_FILE, report, LIVE_ERRORS)
+    return "%s \"$W/mutmut_locate.py\" --live \"%s/%s\" \"%s/%s\"" % (
+        quote([profile.options["python"]]), report, LIVE_LOCATED, report, SOURCES_FILE)
 
 
 def read_located(report_dir, export):
@@ -694,7 +695,7 @@ DIFF_LOST = {
     "changed": "the place helper's located.json changed while it was read",
 }
 LIVE_LOST = ("measured after the last time progon took them while mutmut ran (every %d s, and once more at a stop "
-             "within its few seconds), or their lookup failed then (mutmut_locate's errors in %s), and mutants/ did "
+             "within its few seconds), or their lookup failed then (see progon/loop-mutants.log and %s), and mutants/ did "
              "not outlive the run" % (LIVE_SECONDS, LIVE_ERRORS))
 
 
