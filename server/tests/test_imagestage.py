@@ -452,6 +452,40 @@ class InputPinTest(Case):
     def keys_left(self):
         return sorted(tag.split(":", 1)[1] for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
+    def test_a_later_offline_base_stays_while_the_first_base_is_materialized(self):
+        later_ref = "docker.io/library/busybox:1"
+        earlier, later = self.image(ALPINE, layer=b"earlier base"), self.image(later_ref, layer=b"later base")
+        for ref in (ALPINE, later_ref):
+            grant = self.grant()
+            answer = self.run_stage(grant, {"app": "FROM %s\nRUN warm\n" % ref}, "app")
+            self.assertEqual(answer["state"], "succeeded")
+            self.site.ok(self.site.call("release", *self.site.cred(grant)))
+        imageoci.remove_roots(self.store(), ["ext:" + earlier.digest])
+        self.registry.answers[later_ref] = Answer(UNAVAILABLE)
+        self.site.clock.advance(config.load(self.site.root).image_check_seconds + 1)
+        self.daemon.during_pull = self.evict_elsewhere
+        folders = {"base": "FROM %s\nRUN cold\n" % ALPINE,
+                   "app": "FROM progon.local/base\nCOPY --from=%s /etc/passwd /later\n" % later_ref}
+        answer = self.run_stage(self.grant(), folders, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertIn("ext:" + later.digest, self.roots())
+        self.assertFalse(answer["outcome"]["images"][-1]["registry_checked"])
+
+    def test_a_pinned_index_child_is_protected_before_its_config_is_read(self):
+        image = Archive("docker.io/library/debian", layer=b"debian", pinned_index=True)
+        pinned = "docker.io/library/debian@" + image.pin
+        self.daemon.archives[pinned] = image
+        read = imageexternal._record_of
+
+        def evict_before_config(image_store, descriptor):
+            self.evict_elsewhere()
+            self.assertIn("ext:" + image.digest, self.roots())
+            return read(image_store, descriptor)
+
+        with mock.patch.object(imageexternal, "_record_of", evict_before_config):
+            answer = self.run_stage(self.grant(), {"app": "FROM %s\nRUN cold\n" % pinned}, "app")
+        self.assertEqual(answer["state"], "succeeded", answer)
+
     def test_an_external_base_stays_while_a_build_reads_it_and_may_go_once_the_stage_ended(self):
         tagged = self.image(ALPINE)
         index = Archive("docker.io/library/debian", layer=b"debian", pinned_index=True)  # its root: its amd64 child

@@ -64,11 +64,12 @@ def pinned(reference, digest):
 
 
 def materialize(image_store, root, daemon, reference, manifest_digest, *, config_digest=None, floor_bytes,
-                stop=never, sleep=time.sleep, statvfs=os.statvfs, room=None):
+                stop=never, sleep=time.sleep, statvfs=os.statvfs, room=None, pin=None):
     """Make the image `reference` resolved or pinned to `manifest_digest` (and `config_digest`, when the registry
     named it) a root of `oci/` and record what it is made of; returns that record {config_digest, onbuild, size,
     image_digest}. A pin of a multi-platform index stands for its linux/amd64 image: that image is the root, and the
-    record of the pin names it. Nothing is done for an image already there."""
+    record of the pin names it. `pin` protects a newly discovered child before its root is published. Nothing is
+    done for an image already there."""
     known = materialized(image_store, manifest_digest)
     if known is not None:
         return known
@@ -90,6 +91,8 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             if ours:
                 daemon.pull(target, watched)
             image = _image_of(daemon.manifests(target), reference, manifest_digest)
+            if pin is not None and image != manifest_digest:
+                pin(image)
             daemon.export(target, archive, watched)
             if ours:
                 daemon.remove(target)  # before the root is published, and long before a builder starts

@@ -488,6 +488,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: a builder bootstrap pull refused for disk ends the image stage with a retryable disk refusal. (progon-221)
 - Fixed: image-stage grant events include disk evictions from context uploads and failed stages. (progon-222)
 - Fixed: child images use the new export when a neighbour is rebuilt under the same key. (progon-224)
+- Fixed: image stages protect the whole chain's resolved inputs before materialization can evict them. (progon-225)
 
 ### 0.20.2 - 2026-12-24
 

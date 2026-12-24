@@ -775,6 +775,7 @@ class _Executor:
         while True:
             self.at("resolving", final)
             keyed = imagekey.chain_keys(graphs, self.folders, final, builder, self.resolve, self.store)
+            self.pin_chain(keyed)
             if keyed[final].key is not None:
                 break
             unknown = [(folder, name) for folder, item in keyed.items() for name in item.pending
@@ -854,12 +855,9 @@ class _Executor:
             return image_id
 
     def use_external(self, folder, name):
-        """A base the folder's build reads, whole in `oci/` and pinned until the stage ends. The digest it was
-        resolved or pinned to is pinned first, so a root published under it is protected at once; the image that
-        stands for a pinned index, known once it is materialized, is pinned with a check before and after (evicted in
-        between, it is materialized again)."""
+        """A base the folder's build reads, whole in `oci/` and pinned until the stage ends. A newly discovered
+        child of an index is protected by materialize before publication."""
         digest = self.resolved[name].manifest_digest
-        self.pin([digest])
         while True:
             self.materialize(folder, self.resolved[name])
             image = self.resolved[name].image_digest
@@ -888,20 +886,20 @@ class _Executor:
     def materialize(self, folder, resolved):
         """The base `resolved` in `oci/`: pulled by its digest and exported unless it is there whole. Without its
         registry a base that is not there whole cannot be had: image_registry_unavailable."""
-        if imageexternal.materialized(self.store, resolved.manifest_digest) is not None:
-            self.note_use(resolved.manifest_digest)  # there whole: reused
-            return
-        if not resolved.registry_checked:
-            raise ProgonError("image_registry_unavailable", "the registry of %s cannot be reached and %s is not "
-                              "stored whole on this VM" % (resolved.ref, resolved.manifest_digest),
-                              {"ref": resolved.ref, "folder": folder})
-        self.at("materializing", folder)
-        self.stop_now()
-        self.logs[folder].write(("materialize %s@%s\n" % (resolved.ref, resolved.manifest_digest)).encode())
-        record = imageexternal.materialize(
-            self.store, self.ctx.root, self.ctx.image_daemon or imageexternal.Daemon(), resolved.ref,
-            resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
-            stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room)
+        record = imageexternal.materialized(self.store, resolved.manifest_digest)
+        if record is None:
+            if not resolved.registry_checked:
+                raise ProgonError("image_registry_unavailable", "the registry of %s cannot be reached and %s is not "
+                                  "stored whole on this VM" % (resolved.ref, resolved.manifest_digest),
+                                  {"ref": resolved.ref, "folder": folder})
+            self.at("materializing", folder)
+            self.stop_now()
+            self.logs[folder].write(("materialize %s@%s\n" % (resolved.ref, resolved.manifest_digest)).encode())
+            record = imageexternal.materialize(
+                self.store, self.ctx.root, self.daemon(), resolved.ref,
+                resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
+                stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room,
+                pin=lambda digest: self.pin([digest]))
         self.note_use(resolved.manifest_digest)
         self.resolved[resolved.ref] = imageresolve.Resolved(
             resolved.ref, resolved.manifest_digest, record["config_digest"], list(record["onbuild"]),
@@ -970,6 +968,19 @@ class _Executor:
                 return False
             self.protect(trees=True, inputs=names)
             return present is None or present()
+
+    def pin_chain(self, keyed):
+        """Pin the resolved inputs and ready neighbours before any folder can evict for its materialization."""
+        inputs = {digest for item in self.resolved.values() for digest in (item.manifest_digest, item.image_digest)
+                  if digest is not None}
+        neighbours = {key for item in keyed.values() for key in item.neighbours.values() if key is not None}
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+            for key in sorted(neighbours):
+                image_id = self.store.ready_image(key, self.ctx.docker)
+                if image_id is not None:
+                    inputs.update((image_id, imageoci.root_name("key", key)))
+            if inputs:
+                self.protect(trees=True, inputs=sorted(inputs))
 
     def protect(self, trees, image_id=None, inputs=()):
         """The grant's line in `uses/`: its folders and the inputs pinned while the stage runs, its final image until
