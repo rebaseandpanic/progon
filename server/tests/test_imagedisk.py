@@ -9,6 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from progon_server import imagecontext, imagedisk, imageoci, imagestage, imagestore, store
 from progon_server.errors import ProgonError
@@ -35,7 +36,7 @@ class Daemon(FakeDocker):
         self.refuses = set()
         self.untagged = []
 
-    def untag_image(self, tag):
+    def untag_image(self, tag, stop=None):
         if tag in self.refuses:
             return False
         self.untagged.append(tag)
@@ -258,6 +259,38 @@ class OrderTest(DiskCase):
 
 
 class ProtectionTest(DiskCase):
+    def test_eviction_stops_waiting_for_a_held_oci_lock(self):
+        digest = self.external("held", 0)
+        sleeps = []
+        with self.bound.oci_lock(), self.assertRaises(imagestore.Stopped) as stopped:
+            imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, lambda: 0, 1, PROJECT,
+                           stop=lambda: "cancelled" if sleeps else None,
+                           sleep=lambda seconds: sleeps.append(seconds))
+        self.assertEqual(stopped.exception.reason, "cancelled")
+        self.assertTrue(imageoci.complete(self.bound, "ext:" + digest))
+
+    def test_cancellation_between_removals_leaves_the_next_key_and_keeps_the_first_count(self):
+        first, _ = self.key(1, 4000, 100)
+        second, _ = self.key(2, 4000, 200)
+        untag = self.docker.untag_image
+        cancelled = False
+
+        def remove(tag, **_):
+            nonlocal cancelled
+            removed = untag(tag)
+            cancelled = True
+            return removed
+
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 2 * CAPACITY,
+                              statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
+                              device=self.device, stop=lambda: "cancelled" if cancelled else None)
+        with mock.patch.object(self.docker, "untag_image", side_effect=remove), \
+                self.assertRaises(imagestore.Stopped) as stopped:
+            room.require("docker", self.docker.info["DockerRootDir"])
+        self.assertEqual(stopped.exception.reason, "cancelled")
+        self.assertEqual(self.keys_left(), [second])
+        self.assertEqual(room.take()["keys"], [first])
+
     def test_another_roots_live_run_keeps_its_image_and_the_next_candidate_goes(self):
         key_k, id_k = self.key(1, 4000, 100)  # the oldest, yet in use by root B's run
         self.key(3, 4000, 200)

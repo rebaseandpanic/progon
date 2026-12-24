@@ -1277,7 +1277,8 @@ waiting), and the root `key:<key>` of a key whose image is so protected. A recor
 nothing. A hand-out holds `evict.lock` shared (check the key's
 record and tag, write `uses/`, check again; a record changed meanwhile gives no id); eviction holds it exclusive and
 reads every root's `uses/` again before each removal; a key image the daemon refuses to remove (`image rm
---no-prune`) is in use and the next candidate is taken. What an eviction did is counted (`evicted`), estimated
+--no-prune`) is in use and the next candidate is taken. An image-stage stop interrupts its lock waits and daemon
+requests and prevents further candidates from being removed. What an eviction did is counted (`evicted`), estimated
 (`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
 measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,

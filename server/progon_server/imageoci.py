@@ -214,6 +214,7 @@ def remove_roots(bound, roots, protected=(), stop=imagestore.never, sleep=time.s
     oci = layout_path(bound)
     _ensure_layout(oci)
     with bound.oci_lock(stop=stop, sleep=sleep):
+        imagestore.check_stop(stop)
         index = _read_index(oci)  # read whole before anything is recovered
         _recover(oci)
         going = {root for root in roots if root not in set(protected)}
@@ -249,14 +250,16 @@ def roots(bound):
     return found
 
 
-def unique_sizes(bound):
+def unique_sizes(bound, stop=imagestore.never, sleep=time.sleep):
     """{root name: bytes reached by that root alone and by no live writer}."""
     oci = layout_path(bound)
-    with bound.oci_lock():
+    with bound.oci_lock(stop=stop, sleep=sleep):
+        imagestore.check_stop(stop)
         reached = {name: _reachable(oci, descriptor) for name, descriptor in roots(bound).items()}
         claimed = _claimed(oci)
         sizes = {}
         for name, digests in reached.items():
+            imagestore.check_stop(stop)
             others = claimed.union(*(found for other, found in reached.items() if other != name))
             total = 0
             for digest in digests - others:

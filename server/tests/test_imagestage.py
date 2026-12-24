@@ -657,7 +657,7 @@ class ContextTest(Case):
                 expected_keys.append(key)
             self.room = Room(0, 1, INODES, INODES)
 
-        def release_space(tag):
+        def release_space(tag, **_):
             removed = untag(tag)
             if removed:
                 self.room = PLENTY

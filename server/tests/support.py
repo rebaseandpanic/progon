@@ -119,11 +119,11 @@ class FakeDocker:
         self.info = {"ID": "daemon-" + "f" * 12, "DockerRootDir": "/var/lib/docker",
                      "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]}
 
-    def daemon_info(self):
+    def daemon_info(self, stop=None):
         return json.loads(json.dumps(self.info))
 
     # images
-    def image_inspect(self, ref):
+    def image_inspect(self, ref, stop=None):
         """The image by tag or id, with `RepoTags` as the daemon reports them: every key naming it but its id."""
         self.inspected.append(ref)
         info = self.images.get(ref)
@@ -171,11 +171,11 @@ class FakeDocker:
         import fnmatch
         return sorted(tag for tag in self.images if ":" in tag and fnmatch.fnmatchcase(tag, reference + "*"))
 
-    def unique_sizes(self):
+    def unique_sizes(self, stop=None):
         """`GET /system/df` as {id: Size − SharedSize}: an image's `Size` and `SharedSize` as a test gives them."""
         return {info["Id"]: max(0, info.get("Size", 0) - info.get("SharedSize", 0)) for info in self.images.values()}
 
-    def untag_image(self, tag):
+    def untag_image(self, tag, stop=None):
         return self.images.pop(tag, None) is not None
 
     def list_dangling_images(self, labels):

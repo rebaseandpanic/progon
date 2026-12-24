@@ -98,6 +98,12 @@ def never():
     return None
 
 
+def check_stop(stop):
+    reason = stop()
+    if reason:
+        raise Stopped(reason)
+
+
 def configured_path(config):
     """The store directory of the configuration: `image_store`, else the default below the user's home."""
     if config.image_store is not None:
@@ -417,7 +423,7 @@ class Store:
             raise ValueError("a key record needs the key and the image id")
         store.write_json(self.record_path(key), record)
 
-    def ready_image(self, key, docker):
+    def ready_image(self, key, docker, **inspect_options):
         """The id of the key's image when it is ready, else None.
 
         Ready only when the record reads and its image id is the image under `progon-image:<key>`: an unreadable,
@@ -426,7 +432,7 @@ class Store:
         record = self.read_record(key)
         if record is None:
             return None
-        info = docker.image_inspect(image_reference(key))
+        info = docker.image_inspect(image_reference(key), **inspect_options)
         if not isinstance(info, dict) or info.get("Id") != record["image_id"]:
             return None
         return record["image_id"]

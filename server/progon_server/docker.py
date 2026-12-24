@@ -18,12 +18,14 @@ import io
 import json
 import os
 import selectors
+import signal
 import subprocess
 import tarfile
 import time
 import urllib.parse
 
-from .broker.docker_api import DOCKER_SOCKET, DaemonTransportError, DockerClient
+from . import imagestore
+from .broker.docker_api import DOCKER_SOCKET, DaemonTransportError, DockerClient, DockerError, SocketWatch
 from .errors import ProgonError
 
 DEFAULT_TIMEOUT = 30
@@ -40,10 +42,13 @@ class Docker:
 
     # ---- primitive ----------------------------------------------------------
 
-    def run(self, args, timeout=DEFAULT_TIMEOUT, check=True, input_bytes=None):
+    def run(self, args, timeout=DEFAULT_TIMEOUT, check=True, input_bytes=None, stop=None):
         argv = [self.binary, *args]
         try:
-            completed = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout)
+            if stop is None:
+                completed = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout)
+            else:
+                completed = _cancellable_run(argv, input_bytes, timeout, stop)
         except subprocess.TimeoutExpired:
             raise ProgonError("docker_unavailable", "docker %s timed out after %s s" % (args[0], timeout),
                               {"command": args[0], "timeout_seconds": timeout})
@@ -57,8 +62,8 @@ class Docker:
             raise ProgonError("docker_error", "docker %s failed" % args[0], details)
         return completed
 
-    def _inspect(self, args, timeout=DEFAULT_TIMEOUT):
-        completed = self.run(args, timeout=timeout, check=False)
+    def _inspect(self, args, timeout=DEFAULT_TIMEOUT, stop=None):
+        completed = self.run(args, timeout=timeout, check=False, stop=stop)
         if completed.returncode != 0:
             stderr = completed.stderr.decode(errors="replace")
             # The daemon words an absent object differently per kind: "No such container", "network X not found",
@@ -77,9 +82,9 @@ class Docker:
 
     # ---- the daemon -----------------------------------------------------------
 
-    def daemon_info(self):
+    def daemon_info(self, stop=None):
         """The daemon's `GET /info` document (`docker info`): its `ID`, `DockerRootDir` and the rest."""
-        completed = self.run(["info", "--format", "{{json .}}"])
+        completed = self.run(["info", "--format", "{{json .}}"], stop=stop)
         try:
             document = json.loads(completed.stdout)
         except ValueError:
@@ -90,8 +95,8 @@ class Docker:
 
     # ---- images -------------------------------------------------------------
 
-    def image_inspect(self, ref):
-        return self._inspect(["image", "inspect", ref])
+    def image_inspect(self, ref, stop=None):
+        return self._inspect(["image", "inspect", ref], stop=stop)
 
     def list_images(self, label):
         return self._ids(["image", "ls", "-q", "--no-trunc", "--filter", "label=" + label])
@@ -102,10 +107,10 @@ class Docker:
                            "{{.Repository}}:{{.Tag}}"]).stdout.decode()
         return sorted({line.strip() for line in output.splitlines() if line.strip() and "<none>" not in line})
 
-    def untag_image(self, tag):
+    def untag_image(self, tag, stop=None):
         """Remove one tag (never forced, never pruning untagged parents, which may be another's): the image goes only
         with its last tag and when nothing uses it."""
-        return self.run(["image", "rm", "--no-prune", tag], timeout=120, check=False).returncode == 0
+        return self.run(["image", "rm", "--no-prune", tag], timeout=120, check=False, stop=stop).returncode == 0
 
     def pull(self, ref, platform, timeout):
         """`docker pull` with the host's registry credentials; docker_error (with stderr) or docker_unavailable."""
@@ -125,12 +130,22 @@ class Docker:
             args += ["--filter", "label=" + label]
         return sorted(set(self._ids(args)))
 
-    def unique_sizes(self):
+    def unique_sizes(self, stop=None):
         """{image id: bytes only that image holds} from the daemon's disk usage (`GET /system/df`: Size − SharedSize;
         an unknown SharedSize counts as none shared)."""
-        from .broker.docker_api import DockerError
         try:
-            usage = DockerClient().json("GET", "/system/df")
+            client = DockerClient()
+            if stop is None:
+                usage = client.json("GET", "/system/df")
+            else:
+                imagestore.check_stop(stop)
+                with SocketWatch(stop) as watch:
+                    try:
+                        usage = client.json("GET", "/system/df", opened=watch.attach)
+                    finally:
+                        if watch.reason:
+                            raise imagestore.Stopped(watch.reason)
+                        imagestore.check_stop(stop)
         except OSError as exc:  # the connection failed or timed out
             raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
                               {"command": "system/df"}) from None
@@ -422,6 +437,30 @@ class Docker:
 
 
 # ---- the Engine API request of `docker create` arguments ---------------------------------------------------------
+
+def _cancellable_run(argv, input_bytes, timeout, stop):
+    imagestore.check_stop(stop)
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL if input_bytes is None else subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as process:
+        try:
+            while True:
+                imagestore.check_stop(stop)
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                try:
+                    output, error = process.communicate(input=input_bytes, timeout=min(0.2, left))
+                    return subprocess.CompletedProcess(argv, process.returncode, output, error)
+                except subprocess.TimeoutExpired:
+                    input_bytes = None  # communicate resumes the same input after a timeout
+        finally:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
 
 def _mount(value):
     """`type=bind|volume,src=S,dst=D[,readonly]` → an API mount (a volume's `src` is its name)."""

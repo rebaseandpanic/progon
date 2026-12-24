@@ -3,9 +3,11 @@
 import http.client
 import json
 import socket
+import threading
 import urllib.parse
 
 DOCKER_SOCKET = "/var/run/docker.sock"
+WATCH_CONNECT_TIMEOUT = 1
 
 
 class DockerError(Exception):
@@ -48,15 +50,63 @@ def transport_failure(error):
 
 
 class _UnixConnection(http.client.HTTPConnection):
-    def __init__(self, path, timeout):
+    def __init__(self, path, timeout, watched=False):
         super().__init__("docker", timeout=timeout)
         self._unix_path = path
+        self._watched = watched
 
     def connect(self):
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        sock.connect(self._unix_path)
+        try:
+            sock.settimeout(WATCH_CONNECT_TIMEOUT if self._watched else self.timeout)
+            sock.connect(self._unix_path)
+            sock.settimeout(self.timeout)
+        except BaseException:
+            sock.close()
+            raise
         self.sock = sock
+
+
+class SocketWatch:
+    """Interrupt the transport on a stop, keeping the socket even if HTTPResponse takes it from the connection."""
+
+    def __init__(self, stop, interval=0.2):
+        self.stop, self.interval = stop, interval
+        self.reason = None
+        self._socket = None
+        self._lock = threading.Lock()
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="progon-daemon-watch", daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._done.set()
+        self._thread.join()
+
+    def attach(self, connection):
+        with self._lock:
+            self._socket = connection.sock
+            if self.reason:
+                self._shutdown()
+
+    def _watch(self):
+        while not self._done.wait(self.interval):
+            reason = self.stop()
+            if reason:
+                with self._lock:
+                    self.reason = reason
+                    self._shutdown()
+                return
+
+    def _shutdown(self):
+        if self._socket is not None:
+            try:
+                self._socket.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 def quote(value):
@@ -90,21 +140,21 @@ class DockerClient:
         self.socket_path = str(socket_path)
         self.timeout = timeout
 
-    def call(self, method, path, body=None, *, raw=None, content_type="application/json", timeout=None):
+    def call(self, method, path, body=None, *, raw=None, content_type="application/json", timeout=None, opened=None):
         """One request; returns (status, decoded body). JSON bodies are encoded from `body`. A failed connection is
         DaemonTransportError; an idempotent method whose connection could not be made is tried once more. A timeout
         stays the OSError it is."""
         attempts = 2 if method in IDEMPOTENT_METHODS else 1
         for attempt in range(attempts):
             try:
-                return self._call(method, path, body, raw, content_type, timeout)
+                return self._call(method, path, body, raw, content_type, timeout, opened)
             except DaemonTransportError as error:
                 if error.sent or attempt + 1 == attempts:
                     error.retried = attempt > 0
                     raise
 
-    def _call(self, method, path, body, raw, content_type, timeout):
-        connection = _UnixConnection(self.socket_path, timeout or self.timeout)
+    def _call(self, method, path, body, raw, content_type, timeout, opened):
+        connection = _UnixConnection(self.socket_path, timeout or self.timeout, watched=opened is not None)
         try:
             connection.connect()
         except OSError as error:
@@ -113,6 +163,8 @@ class DockerClient:
                 raise
             raise DaemonTransportError(method, path, error, sent=False) from error
         try:
+            if opened is not None:
+                opened(connection)
             return self._exchange(connection, method, path, body, raw, content_type)
         except (OSError, http.client.HTTPException) as error:
             if not transport_failure(error):

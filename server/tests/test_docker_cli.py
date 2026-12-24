@@ -11,6 +11,7 @@ from unittest import mock
 
 from progon_server.docker import Docker
 from progon_server.errors import ProgonError
+from progon_server.imagestore import Stopped
 
 
 def completed(returncode, stderr=b"", stdout=b""):
@@ -92,6 +93,14 @@ class CopyTest(unittest.TestCase):
             started = time.monotonic()
             self.assertIsNone(docker.read_file("c1", "/etc/passwd", timeout=1))
             self.assertLess(time.monotonic() - started, 30)
+
+    def test_an_inflight_image_untag_can_be_cancelled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            docker = self.fake_docker(directory, "exec sleep 60\n")
+            stops = iter((None, None, "cancelled"))
+            with self.assertRaises(Stopped) as stopped:
+                docker.untag_image("progon-image:key", stop=lambda: next(stops))
+            self.assertEqual(stopped.exception.reason, "cancelled")
 
     def test_files_are_written_with_their_mode_and_owner_into_the_directory(self):
         import io
