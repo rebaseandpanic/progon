@@ -486,7 +486,7 @@ class Server:
     def hello(self, timeout=None, interrupt=None):
         return self.call("hello", timeout=timeout, interrupt=interrupt)
 
-    def status(self, owner, timeout=None, announce=None, again=None):
+    def status(self, owner, timeout=None, announce=None, again=None, *, quota_limited=False):
         """The `status` reply; raises ServerError.
 
         With `announce` (a WaitAnnouncer) the outcome of the call is the VM's latest poll in the wait, which gives or
@@ -495,18 +495,23 @@ class Server:
         them as `invalid_arguments` is not announced to again in this wait; while `again()` allows a call it is asked
         the same `status` without them at once, whose outcome is the poll; else the result is AnnounceRejected, not
         raised: the VM was not polled in this round. The refused call is kept out of the host memory and `features`.
+        A probe with a deadline shortened by the quota wait leaves host memory alone if that deadline expires.
         """
+        def remember(error):
+            return error is None or not quota_limited or error.code != CALL_TIMEOUT
+
         if announce is None:
-            return self._status(owner, timeout)
+            return self._status(owner, timeout, remember)
         extra = announce.args(self) if again is not None else None
         ticket = announce.poll(self)
         if extra is None:
-            return self._polled(owner, timeout, announce, ticket)
+            return self._polled(owner, timeout, announce, ticket, remember)
         try:
             # A refusal of the announcement is not the run's: no host memory, no line in its call log; the same
             # `status` without it, asked at once, is the poll the log shows
             own = lambda error: error is None or error.code != INVALID_ARGUMENTS  # noqa: E731
-            reply = self.call("status", ["--owner", owner, *extra], timeout=timeout, remember=own, journal=own)
+            reply = self.call("status", ["--owner", owner, *extra], timeout=timeout,
+                              remember=lambda error: own(error) and remember(error), journal=own)
         except ServerError as exc:
             if exc.code != INVALID_ARGUMENTS:
                 announce.record(self, ticket, exc)
@@ -514,20 +519,20 @@ class Server:
             announce.reject(self, ticket)
             if not again():
                 return AnnounceRejected(exc)
-            return self._polled(owner, timeout, announce, announce.poll(self))
+            return self._polled(owner, timeout, announce, announce.poll(self), remember)
         self._learn(reply)
         announce.record(self, ticket, reply)
         announce.accepted(self)
         return reply
 
-    def _status(self, owner, timeout):
-        reply = self.call("status", ["--owner", owner], timeout=timeout)
+    def _status(self, owner, timeout, remember):
+        reply = self.call("status", ["--owner", owner], timeout=timeout, remember=remember)
         self._learn(reply)
         return reply
 
-    def _polled(self, owner, timeout, announce, ticket):
+    def _polled(self, owner, timeout, announce, ticket, remember):
         try:
-            reply = self._status(owner, timeout)
+            reply = self._status(owner, timeout, remember)
         except ServerError as exc:
             announce.record(self, ticket, exc)
             raise
@@ -1213,17 +1218,20 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         live = [srv for srv in servers if srv.label not in failed]
 
         def ask_status(srv, timeout, again=again, limit=limit):
+            options = {}
             if limit is not None:
                 if timeout is not None:
                     remaining = deadline - clock.monotonic()
                     if remaining <= 0:
                         return ServerError(srv.label, "status", CALL_TIMEOUT, "VM probe outlasted the quota wait")
-                    timeout = min(timeout, remaining)
+                    if remaining < timeout:
+                        timeout = remaining
+                        options["quota_limited"] = True
                 else:
                     timeout = limit
             if announcer is None:
-                return srv.status(request["owner"], timeout)
-            return srv.status(request["owner"], timeout, announce=announcer, again=again)
+                return srv.status(request["owner"], timeout, **options)
+            return srv.status(request["owner"], timeout, announce=announcer, again=again, **options)
         asked, probed, skipped = call_all(live, ask_status)
         choice.skipped = {}
         for srv, record in skipped.items():

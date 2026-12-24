@@ -5,6 +5,7 @@ import fcntl
 import json
 import multiprocessing
 import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -15,7 +16,7 @@ from unittest import mock
 from progon import reach, server
 from progon.reach import BACKOFF_CAP, BACKOFF_FIRST, HostMemory
 from progon.server import Choice, Refused, Server, ServerError, acquire
-from tests.test_server import REQUEST, ROOT, FakeTransport, ok, status
+from tests.test_server import REQUEST, ROOT, Clock, FakeTransport, ok, status
 
 TIMED_OUT = (255, b"", b"ssh: connect to host h1 port 22: Connection timed out\r\n")
 NO_ROUTE = (255, b"", b"ssh: connect to host 2001:db8::1 port 22: No route to host\r\n")
@@ -437,6 +438,52 @@ class ChoiceTest(MemoryCase):
         vm1 = caught.exception.refusal["vm_reasons"]["vm1"]
         self.assertEqual(vm1["resources"], ["disk_mib"])
         self.assertEqual(vm1["room"]["disk_mib"], disk)
+
+    def test_only_a_full_probe_timeout_extends_the_hosts_backoff(self):
+        for remaining, response_delay, failures in ((2, 3, 1), (server.PROBE_SECONDS, server.PROBE_SECONDS + 1, 2)):
+            with self.subTest(remaining=remaining):
+                self.setUp()
+                clock = Clock()
+                memory = self.memory()
+                memory.failed("h2", self.now(), "timeout")
+                earlier = memory.state("h2")
+                self.now.value = earlier["next_probe"] + 1
+                transport = FakeTransport({("h1", "status"): status(1, 16384)})
+                regular, probe = self.servers(transport)
+                run = transport.run
+
+                def delayed_run(host, argv, **kwargs):
+                    if host != "h2":
+                        return run(host, argv, **kwargs)
+                    timeout = kwargs["timeout"]
+                    clock.sleep(min(timeout, response_delay))
+                    if timeout < response_delay:
+                        raise subprocess.TimeoutExpired(argv, timeout)
+                    return status(8, 16384)
+
+                def start_calls(servers, call):
+                    ready = Future()
+                    ready.set_result(call(regular, None))
+                    if clock.now == started:
+                        return [(regular, ready)], [], {}
+                    probed = Future()
+                    try:
+                        probed.set_result(call(probe, server.PROBE_SECONDS))
+                    except ServerError as error:
+                        probed.set_result(error)
+                    return [(regular, ready)], [(probe, probed)], {}
+
+                started = clock.now
+                with (mock.patch.object(server, "call_all", side_effect=start_calls),
+                      mock.patch.object(transport, "run", side_effect=delayed_run),
+                      self.assertRaises(Refused) as caught):
+                    acquire([regular, probe], REQUEST, quota_wait_seconds=server.QUOTA_POLL_SECONDS + remaining,
+                            clock=clock)
+                self.assertEqual(caught.exception.refusal["vm_reasons"]["vm2"]["reason"], server.CALL_TIMEOUT)
+                record = memory.state("h2")
+                self.assertEqual(record["failures"], failures)
+                if remaining < server.PROBE_SECONDS:
+                    self.assertEqual(record, earlier)
 
 
 if __name__ == "__main__":

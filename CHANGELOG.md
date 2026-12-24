@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: a failed Cosmic Ray baseline leaves previously saved incremental state in place without an export warning. (progon-483)
+- Fixed: a VM probe cut short by the quota deadline no longer extends the host's backoff. (progon-489)
 
 ### 0.33.4 - 2026-12-24
 
