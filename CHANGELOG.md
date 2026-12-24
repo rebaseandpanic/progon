@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.2 - 2026-12-24
 
 - Fixed: `progon wait` reports an abandoned background launch or split part as an infrastructure failure, even if a full disk prevented recording the launch failure. (progon-274)
 - Fixed: a failed mutation console write no longer breaks the mutation tool's output pipe, and the runner logs that the console is incomplete. (progon-273)
@@ -478,7 +478,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.20.2 - 2026-12-24
 
 - Fixed: wait-budget parsing reports the supported minimum for memory and disk. (progon-451)
 
