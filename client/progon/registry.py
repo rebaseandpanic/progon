@@ -349,15 +349,21 @@ def boundary(profile_file, project, cwd=None, owned=False):
     registry = os.path.join(profile_dir, DIRECTORY, project + ".json")
     if os.path.dirname(registry) != os.path.join(profile_dir, DIRECTORY):
         raise RegistryError("the registry %s is not a file of %s" % (registry, os.path.join(profile_dir, DIRECTORY)))
-    if os.path.commonpath([profile_dir, root]) != root:
+    owner_directory = os.path.join(root, PROFILES)
+    owner_mismatch = owned and (parent != owner_directory or profile_dir != owner_directory)
+    from_repository = profile_dir
+    if owner_mismatch:
+        recorded_root = os.path.dirname(parent)
+        if parent != os.path.join(recorded_root, PROFILES) or profile_dir != parent \
+                or _tree_root(recorded_root, None) != recorded_root:
+            raise RegistryError("the recorded registry owner %s is no longer at the root of its repository; "
+                                "run the kind again from the repository and accept from that run"
+                                % profile_file, code=OUTSIDE)
+        from_repository = recorded_root
+    if owner_mismatch or os.path.commonpath([profile_dir, root]) != root:
         raise RegistryError("the profile %s is not in the repository %s of the working directory %s: its registry %s "
                             "is not written; run progon accept from the repository of %s"
-                            % (profile_file, root, cwd, registry, profile_dir), code=OUTSIDE)
-    owner_directory = os.path.join(root, PROFILES)
-    if owned and (parent != owner_directory or profile_dir != owner_directory):
-        raise RegistryError("the recorded registry owner %s is no longer at the root of the current repository; "
-                            "run the kind again from the repository and accept from that run"
-                            % profile_file, code=OUTSIDE)
+                            % (profile_file, root, cwd, registry, from_repository), code=OUTSIDE)
     return root, profile_dir, registry
 
 

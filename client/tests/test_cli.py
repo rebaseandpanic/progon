@@ -1955,6 +1955,9 @@ class TemporaryProfileTest(ShowSurvivedCase):
         nested.mkdir()
         subprocess.run(["git", "init", "-q", str(nested)], check=True)
         self.add_run("demo-n", [self.mutant(1), self.mutant(2)], **self.temporary(repo_of=nested))
+        refused = self.refused(["demo-n", literal_handle(None, 1), "--reason", "equivalent"],
+                               [("profile", "outside-repository")], cwd=self.repo)
+        self.assertIn("run progon accept from the repository of %s" % nested, why_of(refused, "profile"))
         code, _, err = self.accept("demo-n", literal_handle(None, 1), "--reason", "equivalent", cwd=nested)
         self.assertEqual((code, err), (0, ""))
         path = nested / ".progon/accepted/demo.json"
@@ -1963,7 +1966,8 @@ class TemporaryProfileTest(ShowSurvivedCase):
         (nested / ".git").rename(nested / "former-git")
         for args in ((literal_handle(None, 2), "--reason", "equivalent"), ("--drop", accepted["id"])):
             with self.subTest(args=args):
-                self.refused(["demo-n", *args], [("profile", "outside-repository")], cwd=nested)
+                refused = self.refused(["demo-n", *args], [("profile", "outside-repository")], cwd=nested)
+                self.assertIn("run the kind again", why_of(refused, "profile"))
                 self.assertEqual(path.read_bytes(), before)
 
     def test_old_temporary_profile_plans_with_two_root_sources_have_no_registry_owner(self):

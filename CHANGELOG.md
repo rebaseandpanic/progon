@@ -19,6 +19,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: periodic mutmut location diagnostics use the runner's bounded loop log. (progon-404)
 - Fixed: cancellation during a full-disk retry no longer interrupts publication of an already completed run. (progon-437)
 - Fixed: the client frees the source snapshot before writing the final report, leaving more room for the report and its summary. (progon-438)
+- Fixed: accepting from an outer workspace now points to the intact nested checkout that owns the existing run's registry. (progon-439)
 
 ### 0.33.0 - 2026-12-22
 
