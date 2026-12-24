@@ -1104,7 +1104,9 @@ admitted only on what that measure and the claims below hold, never on the estim
 little (a layer of many small files frees more blocks than its size): an `acquire` refused only for disk
 or inodes (`transient_shortage`, `resources` of `disk_mib` and `inodes` alone; no estimate counts the cache's inodes)
 while the root's build cache holds entries on its filesystem is
-decided again so, the cache given back first, and `status` names the room as provisional meanwhile
+decided again so, the cache given back first. When the measured inodes are already below the admission floor,
+the cache is tried before the workdir and markers are made, then the regular ledger check measures again.
+`status` names the room as provisional meanwhile
 (`room_provisional`, §3), so a client asks. A grant that fits only with the rest gets a claim: under the image
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
 latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as

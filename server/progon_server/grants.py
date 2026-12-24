@@ -382,6 +382,9 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
+    if secure is not None and _cache_present(ctx) and ctx.statvfs(ctx.root).f_favail < admission.MIN_FREE_INODES:
+        # A workdir and its markers need inodes before the ledger can secure the grant.
+        _reclaim_cache(ctx, ctx.device(ctx.root), 0, admission.MIN_FREE_INODES)
     try:
         return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure,
                      repository)

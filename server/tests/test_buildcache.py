@@ -3,6 +3,7 @@ marked used; they go least recently used first and children first, by gc once un
 and before an ordinary preparation step is refused for disk; never an image someone named, uses or built on."""
 
 import contextlib
+import errno
 import itertools
 import fcntl
 import json
@@ -716,6 +717,20 @@ class GrantAdmissionTest(unittest.TestCase):
         code, grant = self.site.acquire(disk="1024")
         self.assertEqual(code, 0, grant)
         self.assertEqual(list(buildcache.read(self.site.root)), [newer])
+
+    def test_a_cache_frees_inodes_before_acquire_creates_the_workdir(self):
+        self.site.sample = host_sample(inodes_free=0)
+        make_private_dir = store.make_private_dir
+
+        def needs_inode(path, *args, **kwargs):
+            if path.parent == self.site.root / "runs" and not self.site.sample.inodes_free:
+                raise OSError(errno.ENOSPC, "no free inode")
+            return make_private_dir(path, *args, **kwargs)
+
+        with mock.patch.object(store, "make_private_dir", side_effect=needs_inode):
+            code, document = self.site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(buildcache.read(self.site.root), {})
 
     def test_a_cache_whose_estimate_counts_too_little_is_still_given_back_and_admits(self):
         step = image_id("6")
