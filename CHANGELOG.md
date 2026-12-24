@@ -14,6 +14,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: progress and `progon status` name an image folder as it is being uploaded. (progon-250)
 - Fixed: gomutants baseline reruns with Go test JSON output report failed tests with their package and location. (progon-255)
 - Fixed: Cosmic Ray saves its session and fingerprints together so overlapping runs cannot mix them. Previously kept sessions are rebuilt on the first run after upgrading. (progon-276)
+- Fixed: the last split part retries its notification after a full disk and can notify when an unstarted part becomes abandoned. (progon-461)
 
 ### 0.33.3 - 2026-12-24
 

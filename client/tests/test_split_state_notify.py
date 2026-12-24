@@ -105,11 +105,41 @@ class GroupNotifyTest(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "disk full")
             return original(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "write_text", disk_full), self.assertRaises(OSError):
+        with (mock.patch.object(Path, "write_text", disk_full), mock.patch("progon.orchestrate.time.sleep"),
+              self.assertRaises(OSError)):
             self.finish(2, "Killed")
         self.assertEqual(self.notified(), [])
         self.finish(2, "Killed")
         self.assertEqual(self.notified(), ["demo-g 0"])
+
+    def test_the_only_finisher_retries_a_transient_summary_write_failure(self):
+        self.finish(1, "Killed")
+        original = Path.write_text
+        failures = [OSError(errno.ENOSPC, "disk full")]
+
+        def disk_full_once(path, *args, **kwargs):
+            if path.name.startswith(".summary.txt.") and failures:
+                raise failures.pop()
+            return original(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "write_text", disk_full_once), mock.patch("progon.orchestrate.time.sleep"):
+            self.finish(2, "Killed")
+        self.assertEqual(failures, [])
+        self.assertEqual(self.notified(), ["demo-g 0"])
+
+    def test_the_only_finisher_notifies_when_a_prepared_part_becomes_abandoned(self):
+        second = self.config.runs_dir / "demo-g-p2"
+        store.update_state(second, status="prepared", pid=None, pid_identity=None)
+        plan = second / "plan.json"
+        mtime = plan.stat().st_mtime
+
+        def expire(_):
+            expired = mtime - store.START_GRACE_SECONDS - 1
+            os.utime(plan, (expired, expired))
+
+        with mock.patch("progon.orchestrate.time.sleep", side_effect=expire):
+            self.finish(1, "Killed")
+        self.assertEqual(self.notified(), ["demo-g 2"])
 
 
 class GroupNotifyTailTest(unittest.TestCase):

@@ -2436,23 +2436,42 @@ def _notify_group(config, group_id):
     from . import group as groups
     group_dir = Path(config.groups_dir) / group_id
     info = groups.load(group_dir)
-    parts = groups.parts_of(config, info)
-    if not all(p.done for p in parts):
-        return
+    deadline = time.monotonic() + store.START_GRACE_SECONDS
+    while True:
+        parts = groups.parts_of(config, info)
+        pending = [part for part in parts if not part.done]
+        if not pending:
+            break
+        # A part with a supervisor will notify when it finishes. A prepared part may have no process
+        # left to do that, so let its launch grace elapse while the last active finisher is still here.
+        if any(part.status != "starting" or part.state.get("status") not in (None, "prepared") for part in pending):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(RESULTS_SAVE_RETRY, remaining))
     summary = group_dir / "summary.txt"
     marker = group_dir / GROUP_NOTIFIED
-    with (group_dir / groups.GROUP_FILE).open("rb") as descriptor:
-        # The last parts can end together. Publish the entire summary before claiming the notification.
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        if marker.exists():
-            return
-        lines, code = groups.summary_with_tail(config, info, parts)
-        with store.atomic_file(summary) as temporary:
-            temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for retry in (True, False):
         try:
-            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            return
+            with (group_dir / groups.GROUP_FILE).open("rb") as descriptor:
+                # The last parts can end together. Publish the entire summary before claiming the notification.
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                if marker.exists():
+                    return
+                lines, code = groups.summary_with_tail(config, info, parts)
+                with store.atomic_file(summary) as temporary:
+                    temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                try:
+                    os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                except FileExistsError:
+                    return
+        except OSError as exc:
+            if not retry or not retention.no_space(exc):
+                raise
+            time.sleep(RESULTS_SAVE_RETRY)
+        else:
+            break
     _run_notify(config, group_id, code, summary)
 
 

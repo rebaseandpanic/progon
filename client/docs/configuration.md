@@ -343,7 +343,9 @@ prints the environment.
 For a split run (`--split N|auto`) it runs once, when every part has ended, with
 the group id in `PROGON_RUN_ID`, the group's exit code and its combined summary;
 the parts always run in the background, so this holds also when the command waits
-in the foreground.
+in the foreground. The last finisher allows an unstarted part's launch grace period
+to expire before treating it as abandoned. If the disk is full while saving the
+group summary or claiming the notification, the finisher retries once.
 
 ## Unreachable VMs
 
