@@ -362,6 +362,11 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         if outcome and outcome.get("results_whole"):
             recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
                 run_dir / files.ASIDE)
+        # Collection and mutant fingerprinting are done. Free the snapshot before trying the final writes.
+        try:
+            store.remove_tree(run_dir / "src")
+        except OSError:
+            pass
         if not _publish_result(config, run_dir, report, lines, code, recorded, emit, clock):
             return errors.EXIT_INFRASTRUCTURE  # preserve any raw results at the client
     finally:
@@ -2399,10 +2404,7 @@ def _refusal_stage(refusal, log):
 
 
 def _cleanup(run_dir, plan, code, files_meta=None):
-    """Remove local temporary files; raw results stay only with --keep or when the run was not green, but for the
-    project's files the profile names (results/<adapter>/files when `files_meta` says they were put there; the run
-    directory's files/ is not under results), which stay with the run in any case."""
-    store.remove_tree(run_dir / "src")
+    """Keep the raw results with --keep or a non-green result. Files the profile asks to retain always stay."""
     if code == 0 and not plan.get("keep"):
         retention.remove_raw(run_dir, plan["adapter"], files_meta, names=("results", SERVER_DIR, "run.json"))
 

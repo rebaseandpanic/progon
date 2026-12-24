@@ -4335,7 +4335,8 @@ class ClientDiskFullTest(RunFlowCase):
             return unpack(tar, dest)
 
         def write(path, report):
-            seen.append((fake.commands().count("release"), store.read_state(self.run_dir)["status"]))
+            seen.append((fake.commands().count("release"), store.read_state(self.run_dir)["status"],
+                         (self.run_dir / "src").exists()))
             if len(seen) == 1:
                 raise NO_SPACE
             return write_report(path, report)
@@ -4345,7 +4346,7 @@ class ClientDiskFullTest(RunFlowCase):
                 mock.patch.object(model, "write_report", side_effect=write):
             code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_GREEN, report["stages"])
-        self.assertEqual(seen, [(1, "running"), (1, "running")])
+        self.assertEqual(seen, [(1, "running", False), (1, "running", False)])
         self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
         self.assertEqual(fake.commands().count("results"), 2)
         self.assertEqual(store.read_state(self.run_dir)["status"], "finished")
