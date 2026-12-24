@@ -67,7 +67,8 @@ class PolicyCase(unittest.TestCase):
         """What a save delivers to the run: the archive's members by name (a file's bytes, None for anything else)."""
         stream = self.handle("GET", target)
         chunks = []
-        stream.produce(chunks.append)
+        with stream.producer() as produce:
+            produce(chunks.append)
         with tarfile.open(fileobj=io.BytesIO(b"".join(chunks))) as archive:
             return {member.name: archive.extractfile(member).read() if member.isreg() else None for member in archive}
 

@@ -406,8 +406,12 @@ class FakeDocker(DockerClient):
             found.append((name, image))
         archive = self.saved_archive(found)
         if self.save_answer is not None:
-            return self.save_answer(archive)
-        return FakeStreamConnection(), FakeStreamResponse(200, archive)
+            connection, response = self.save_answer(archive)
+        else:
+            connection, response = FakeStreamConnection(), FakeStreamResponse(200, archive)
+        if opened is not None:
+            opened(connection)
+        return connection, response
 
     def saved_archive(self, found):
         """The tar of `docker save` of [(name, image)] as Docker 25+ writes it: blobs (each image's config and

@@ -1830,6 +1830,10 @@ caller's version is older; a daemon whose `ApiVersion` (`GET /version`) is older
 `docker_engine_too_old` (503, `details{api_version, required: "1.48"}`, "Docker Engine 28.0+ required for image save
 --platform").
 
+Save takes a stream slot before it opens the daemon's connection or waits for headers. The broker retries a failed
+connection once when the request could not have been sent. Grant closure interrupts the daemon wait starting at
+connection setup, and writes to a caller that stops reading have a timeout.
+
 The archive is the daemon's, passed on member by member as it arrives, with its names filtered: a name of the
 repository of key images or of another grant's namespace is left out of `manifest.json` (`RepoTags`) and of
 `index.json` (an image's `io.containerd.image.name` with its `org.opencontainers.image.ref.name`, which is that name's

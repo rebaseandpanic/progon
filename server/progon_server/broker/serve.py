@@ -583,13 +583,9 @@ class Handler(socketserver.BaseRequestHandler):
             token = server.broker.fence.enter(request_class(request.method, request.route),
                                               f"{request.method} {request.route}")
             decision = server.broker.handle(request)
-            try:
-                if is_stream(decision):
-                    server.enter_stream_pool()
-                self.execute(decision, request, reader, client)
-            finally:
-                if isinstance(decision, Stream) and decision.close is not None:
-                    decision.close()  # what the stream holds (a daemon's answer), also when it was never produced
+            if is_stream(decision):
+                server.enter_stream_pool()
+            self.execute(decision, request, reader, client)
         except ClientGone as gone:
             self.client_gone(request, gone)
         except RequestError as error:
@@ -683,20 +679,21 @@ class Handler(socketserver.BaseRequestHandler):
                                  % (request.method, request.route, body.get("message") or "HTTP %d" % decision.status))
                 raise
         elif isinstance(decision, Stream):
-            self.response_started = True
-            sock.settimeout(None)
-            head = _status_line(200) + f"Content-Type: {decision.content_type}\r\n"
-            if not decision.chunked:
-                client.sendall((head + "Connection: close\r\n\r\n").encode())
-                decision.produce(client.sendall)
-                return
-            client.sendall((head + "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n").encode())
+            with decision.producer() as produce:
+                self.response_started = True
+                sock.settimeout(REQUEST_TIMEOUT if decision.chunked else None)
+                head = _status_line(200) + f"Content-Type: {decision.content_type}\r\n"
+                if not decision.chunked:
+                    client.sendall((head + "Connection: close\r\n\r\n").encode())
+                    produce(client.sendall)
+                    return
+                client.sendall((head + "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n").encode())
 
-            def chunk(data):
-                if data:  # an empty chunk would end the body
-                    client.sendall(b"%x\r\n" % len(data) + bytes(data) + b"\r\n")
-            decision.produce(chunk)
-            client.sendall(b"0\r\n\r\n")  # only a body produced to its end gets its last chunk
+                def chunk(data):
+                    if data:  # an empty chunk would end the body
+                        client.sendall(b"%x\r\n" % len(data) + bytes(data) + b"\r\n")
+                produce(chunk)
+                client.sendall(b"0\r\n\r\n")  # only a body produced to its end gets its last chunk
         elif isinstance(decision, Forward):
             self.forward(decision, request, reader)
         else:

@@ -10,6 +10,7 @@ reservations) must stay within the grant.
 
 import base64
 import collections
+import contextlib
 import copy
 import http.client
 import ipaddress
@@ -20,7 +21,6 @@ import os
 import posixpath
 import re
 import secrets
-import socket
 import stat
 import subprocess
 import tarfile
@@ -51,7 +51,7 @@ from progon_server.broker.context import (
     tools_dir,
     workdir,
 )
-from progon_server.broker.docker_api import DockerError, error_message, quote, with_query
+from progon_server.broker.docker_api import DockerError, SocketWatch, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
     EXIT_INFRASTRUCTURE,
@@ -197,13 +197,16 @@ class Forward:
 @dataclass
 class Stream:
     """A 200 response written by `produce(write)`: JSON lines (pull and build progress), or a body of `content_type`
-    sent `chunked`, so that one cut short is an error to the client and not its end (an image archive). `close`, when
-    set, releases what the stream holds if it is never produced."""
+    sent `chunked`, so that one cut short is an error to the client and not its end (an image archive).
+    `prepare`, when set, opens the producer after admission to the stream pool and before sending the headers."""
 
-    produce: object
+    produce: object = None
     content_type: str = "application/json"
     chunked: bool = False
-    close: object = None
+    prepare: object = None
+
+    def producer(self):
+        return contextlib.nullcontext(self.produce) if self.prepare is None else self.prepare()
 
 
 # ---------------------------------------------------------------- host checks
@@ -1065,35 +1068,56 @@ class _Session:
             if _api_older(version, SAVE_PLATFORM_API):
                 version = "/v%d.%d" % SAVE_PLATFORM_API  # the daemon ignores or refuses the option at an older version
         path = version + "/images/get?" + urllib.parse.urlencode(query, doseq=True)
-        # No read timeout, as for any long-lived answer: a daemon may write its first byte only once it has gathered
-        # the image; the grant's end stops the read instead (`_GrantWatch`).
-        connection, response = self.docker.open_stream("GET", path, None, "application/json", None)
-        if response.status != 200:
-            try:
-                raw = response.read(imageload.MAX_JSON_BYTES)
-            finally:
-                connection.close()
-            try:
-                value = json.loads(raw)
-            except ValueError:
-                value = raw.decode("utf-8", errors="replace")
-            raise DockerError(response.status, error_message(value, response.status))
         broker, gid = self.broker, self.grant.gid
 
-        def produce(write):
-            with _GrantWatch(broker, connection) as watch:
-                try:
-                    _filtered_archive(_DaemonArchive(response), write, lambda name: _hidden_name(name, gid))
-                except (_ArchiveBroken, tarfile.TarError) as error:
-                    if watch.ended.is_set():
-                        raise _refuse("grant_closed", "The grant ended while its image archive was sent",
-                                      EXIT_STATE) from None
-                    raise _refuse("broker_error", f"The daemon's image archive could not be passed on: {error}",
-                                  EXIT_INFRASTRUCTURE, details={"side": "daemon"}) from None
-                finally:
-                    connection.close()
+        def ended():
+            try:
+                if broker.grant().active:
+                    return None
+            except BrokerError:
+                pass
+            return "grant_closed"
 
-        return Stream(produce, content_type="application/x-tar", chunked=True, close=connection.close)
+        def grant_closed():
+            return _refuse("grant_closed", "The grant ended while its image archive was sent", EXIT_STATE)
+
+        @contextlib.contextmanager
+        def prepare():
+            if ended():
+                raise grant_closed()
+            # The daemon may gather the archive before sending any bytes. The grant's end interrupts this wait
+            # as well as an interrupted body's read. Keep read timeout separate from the bounded connection setup.
+            with SocketWatch(ended, SAVE_CHECK_SECONDS) as watch, contextlib.ExitStack() as stack:
+                try:
+                    connection, response = self.docker.open_stream("GET", path, None, "application/json", None,
+                                                                   opened=watch.attach)
+                    stack.callback(connection.close)
+                    stack.callback(response.close)
+                    if watch.reason:
+                        raise grant_closed()
+                    if response.status != 200:
+                        raw = response.read(imageload.MAX_JSON_BYTES)
+                        try:
+                            value = json.loads(raw)
+                        except ValueError:
+                            value = raw.decode("utf-8", errors="replace")
+                        raise DockerError(response.status, error_message(value, response.status))
+
+                    def produce(write):
+                        _filtered_archive(_DaemonArchive(response), write, lambda name: _hidden_name(name, gid))
+                        if watch.reason:
+                            raise grant_closed()
+
+                    yield produce
+                except (OSError, http.client.HTTPException, _ArchiveBroken, tarfile.TarError) as error:
+                    if watch.reason:
+                        raise grant_closed() from None
+                    if isinstance(error, (_ArchiveBroken, tarfile.TarError)):
+                        raise _refuse("broker_error", f"The daemon's image archive could not be passed on: {error}",
+                                      EXIT_INFRASTRUCTURE, details={"side": "daemon"}) from None
+                    raise
+
+        return Stream(content_type="application/x-tar", chunked=True, prepare=prepare)
 
     def image_load(self):
         """`docker load` and `docker buildx build --load`: the archive's images become the grant's (imageload.py).
@@ -1629,43 +1653,6 @@ class _DaemonArchive:
             return self.response.read(size)
         except (OSError, http.client.HTTPException) as error:
             raise _ArchiveBroken(f"reading the daemon's answer failed ({type(error).__name__})") from error
-
-
-class _GrantWatch:
-    """While a stream is read from the daemon, every SAVE_CHECK_SECONDS: once the grant is no longer active the
-    daemon's connection is shut, so the read ends (`ended` set) instead of outliving the grant."""
-
-    def __init__(self, broker, connection):
-        self.broker = broker
-        self.connection = connection
-        self.ended = threading.Event()
-        self._done = threading.Event()
-        self._thread = threading.Thread(target=self._watch, name="progon-broker-save-watch", daemon=True)
-
-    def __enter__(self):
-        self._thread.start()
-        return self
-
-    def __exit__(self, *exc):
-        self._done.set()
-        self._thread.join()
-        return False
-
-    def _watch(self):
-        while not self._done.wait(SAVE_CHECK_SECONDS):
-            try:
-                active = self.broker.grant().active
-            except BrokerError:
-                active = False
-            if not active:
-                self.ended.set()
-                sock = getattr(self.connection, "sock", None)
-                if sock is not None:
-                    try:
-                        sock.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                return
 
 
 ARCHIVE_INDEX_FILES = ("manifest.json", "index.json", "repositories")

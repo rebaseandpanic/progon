@@ -297,6 +297,30 @@ class SaveEndTest(ServeCase):
             manifest = json.loads(tar.extractfile("manifest.json").read())
         self.assertEqual([entry["RepoTags"] for entry in manifest], [["pulled/by-grant:1"]])
 
+    def test_a_save_waits_for_upstream_headers_in_the_stream_pool_and_stops_on_grant_close(self):
+        release_headers = threading.Event()
+        daemon = FlakyDaemon(self.root / "save.sock", breaks=0, hold=release_headers)
+        self.addCleanup(daemon.close)
+        self.addCleanup(release_headers.set)
+        opening = threading.Event()
+        begin = DockerClient(daemon.path).open_stream
+
+        def open_stream(*args, **kwargs):
+            opening.set()
+            return begin(*args, **kwargs)
+
+        with mock.patch.object(self.docker, "open_stream", side_effect=open_stream), \
+                mock.patch.object(policy, "SAVE_CHECK_SECONDS", 0.05), \
+                mock.patch.object(self.server, "enter_stream_pool", wraps=self.server.enter_stream_pool) as enter:
+            sock = self.connect()
+            sock.sendall(self.REQUEST)
+            self.assertTrue(opening.wait(10))
+            self.assertEqual(enter.call_count, 1)
+            store.write_grant(self.root, dict(store.read_grant(self.root, GID), closing="released"))
+            status, _, body = receive_all(sock).partition(b"\r\n\r\n")
+        self.assertTrue(status.startswith(b"HTTP/1.1 409"))
+        self.assertEqual(json.loads(body)["code"], "grant_closed")
+
     def test_an_archive_that_does_not_end_as_a_tar_ends_gets_no_last_chunk(self):
         before_manifest = lambda archive: archive[:header_offset(archive, "manifest.json")]
         last_member = lambda archive: archive[:members_end(archive)]
@@ -991,6 +1015,26 @@ class DockerClientRetryTest(unittest.TestCase):
         with mock.patch.object(docker_api.socket, "socket", FirstConnectRefused):
             answer = DockerClient(daemon.path, timeout=10).call("GET", "/containers/x/json")
         self.assertEqual((answer, len(made), daemon.connections), ((200, {"ok": True}), 2, 1))
+
+    def test_a_get_stream_retries_a_failed_connect_only(self):
+        daemon = self.daemon(1)
+        real = socket.socket
+        attempted = []
+
+        class FirstConnectRefused(real):
+            def connect(self, address):
+                attempted.append(address)
+                if len(attempted) == 1:
+                    raise ConnectionRefusedError(111, "Connection refused")
+                return super().connect(address)
+
+        from progon_server.broker import docker_api
+        with mock.patch.object(docker_api.socket, "socket", FirstConnectRefused), \
+                self.assertRaises(docker_api.DaemonTransportError) as caught:
+            DockerClient(daemon.path).open_stream("GET", "/images/get", None, "application/json", 10)
+        self.assertEqual((caught.exception.sent, caught.exception.retried), (True, True))
+        self.assertEqual(len(attempted), 2)
+        self.assertEqual(daemon.connections, 1)
 
     def test_a_request_with_an_effect_is_not_sent_again(self):
         daemon = self.daemon(1)
