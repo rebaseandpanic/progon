@@ -518,6 +518,23 @@ class LifecycleTest(DiskCase):
         self.assertFalse(stray.exists())
         self.assertTrue(imageoci.complete(self.bound, "key:" + key_k))
 
+    def test_warm_key_is_unlocked_while_gc_removes_a_different_root(self):
+        warm, _ = self.key(1, 4000, NOW)
+        orphan = key_of(2)
+        self.neighbour(warm, [b"warm layer"])
+        self.neighbour(orphan, [b"orphan layer"])
+        remove = imageoci.remove_roots
+
+        def while_removing(*args, **kwargs):
+            with self.bound.try_key_lock(warm) as warm_held, self.bound.try_key_lock(orphan) as orphan_held:
+                self.assertTrue(warm_held)
+                self.assertFalse(orphan_held)
+            return remove(*args, **kwargs)
+
+        with mock.patch.object(imageoci, "remove_roots", side_effect=while_removing):
+            self.assertEqual(self.gc()["roots"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + warm])
+
     def test_contexts_unused_past_context_keep_seconds_go_and_their_graphs_stay(self):
         old = self.context(2, 300, NOW - KEEP - 1)
         fresh = self.context(3, 300, NOW - KEEP + 60)

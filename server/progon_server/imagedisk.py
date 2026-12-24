@@ -505,8 +505,13 @@ def _gc_roots(bound, guard, counts, stop, sleep):
                 going = []
                 for name in orphans[start:start + ROOTS_AT_ONCE]:
                     key = name[len("key:"):]
-                    if held.enter_context(bound.try_key_lock(key)) and not bound.record_path(key).exists():
-                        going.append(name)
+                    record = bound.record_path(key)
+                    if record.exists():
+                        continue
+                    with contextlib.ExitStack() as candidate:
+                        if candidate.enter_context(bound.try_key_lock(key)) and not record.exists():
+                            held.enter_context(candidate.pop_all())
+                            going.append(name)
                 if going:
                     counts["roots"] += len(imageoci.remove_roots(bound, going, protected=_pinned_roots(bound, guard),
                                                                  stop=stop, sleep=sleep))
