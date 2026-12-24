@@ -459,12 +459,14 @@ class ReclaimTest(unittest.TestCase):
 
     def test_the_ancestors_of_a_newly_named_image_survive_later_reclaims(self):
         self.docker.parent_with_child_refused = False
-        for name, (base, parent, child) in (("team/kept:1", "678"), ("team/kept@" + image_id("a"), "9ab")):
+        for name, (base, parent, child) in (("team/kept:1", "678"), ("team/kept@" + image_id("e"), "9cd")):
             with self.subTest(reference=name):
                 self.image(base)
                 self.image(parent, image_id(base))
                 self.image(child, image_id(parent))
                 self.docker.images[name] = self.docker.images[image_id(child)]
+                info = self.docker.image_inspect(image_id(child))
+                self.assertEqual(info.get("RepoTags"), [] if "@" in name else [name])
                 buildcache.write(self.root, {image_id(base): entry(None, 1.0),
                                              image_id(parent): entry(image_id(base), 2.0),
                                              image_id(child): entry(image_id(parent), 3.0)})
