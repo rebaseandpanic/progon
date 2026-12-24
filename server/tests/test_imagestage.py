@@ -89,10 +89,10 @@ class FakeBuilder:
             job.log(self.log_bytes)
         if job.folder in self.fail:
             raise ProgonError("image_build_failed", "a step failed", {"step": self.fail[job.folder]})
-        image_id = "sha256:" + hashlib.sha256(("image " + job.key).encode()).hexdigest()
         reference = imagestore.image_reference(job.key)
-        ctx.docker.images[reference] = {"Id": image_id, "Config": {"Env": []}}
         archive = Archive(reference, onbuild=self.onbuild.get(job.folder, ()), layer=job.key.encode())
+        image_id = archive.digest
+        ctx.docker.images[reference] = {"Id": image_id, "Config": {"Env": []}}
         self.case.daemon.archives[reference] = archive
         self.case.daemon.present.add(reference)
         job.store.write_keymeta(job.key, {"key": job.key, "config_digest": archive.config["digest"],

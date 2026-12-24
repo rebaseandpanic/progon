@@ -874,10 +874,11 @@ class _Executor:
         exported (the neighbour's image itself was pinned when it was settled)."""
         root = imageoci.root_name("key", key)
         self.pin([root])
-        if not imageoci.complete(self.store, root):
+        image_id = next(entry["image_id"] for entry in self.images if entry["key"] == key)
+        if not imageoci.complete(self.store, root, image_id):
             self.at("materializing", folder)
             self.stop_now()
-            imageexternal.export_neighbour(self.store, self.daemon(), key, floor_bytes=_floor_bytes(self.ctx),
+            imageexternal.export_neighbour(self.store, self.daemon(), key, image_id, floor_bytes=_floor_bytes(self.ctx),
                                            stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs,
                                            room=self.room)
 

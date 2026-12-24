@@ -325,7 +325,8 @@ class MaterializeTest(Case):
         key = "a" * 64
         self.daemon.archives[imagestore.image_reference(key)] = self.image
         self.daemon.present.add(imagestore.image_reference(key))
-        imageexternal.export_neighbour(self.store, self.daemon, key, floor_bytes=0, statvfs=lambda _path: PLENTY)
+        imageexternal.export_neighbour(self.store, self.daemon, key, self.image.digest, floor_bytes=0,
+                                       statvfs=lambda _path: PLENTY)
         self.assertEqual(self.daemon.calls, [("export", imagestore.image_reference(key))])
         self.assertEqual(self.root_names(), ["key:" + key])
 

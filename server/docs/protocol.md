@@ -367,7 +367,8 @@ oci/incoming/<w>/            its temporary blob files
   writes those outside the lock, each to a temporary file, checked against its digest and size and linked into
   `blobs/sha256/` (an existing blob is never overwritten); then under `oci.lock` again it checks every blob of the
   image and only then adds the root to `index.json` (written whole, as above). A root already in the index is kept;
-  the blobs it lacks are written again.
+  the blobs it lacks are written again. A key export is reused only when its manifest matches the key's current
+  image id. A rebuild with a different id replaces the old descriptor atomically once the new export is complete.
 - Removing roots and sweeping run under `oci.lock`; eviction and `gc` (§4 "Eviction", "Lifecycle") hold
   `evict.lock` exclusive around it. A root a build
   reads (`uses/`) is not removed. A blob goes only when no root of the index and no living writer's claim reaches it

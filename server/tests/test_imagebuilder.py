@@ -223,6 +223,29 @@ class StreamTest(unittest.TestCase):
 
 
 class AttemptTest(Builder):
+    def test_a_rebuilt_neighbour_replaces_the_export_left_by_docker_disk_eviction(self):
+        self.image(ALPINE)
+        first, initial = self.build(CHAIN)
+        old = initial["outcome"]["images"][0]
+        self.site.ok(self.site.call("release", *self.site.cred(first)))
+        next_grant = self.grant()
+        self.begin(next_grant, CHAIN, "app")
+        root = imageoci.root_name("key", old["key"])
+        self.assertEqual(imageoci.roots(self.store())[root]["digest"], old["image_id"])
+        self.site.docker.info["DockerRootDir"] = str(self.site.root)
+        imagedisk.evict(self.store(), self.site.docker,
+                       lambda path: KEYS_FS if str(path) == str(self.site.root) else ONE_FS,
+                       KEYS_FS, lambda: 0, 1, "demo")
+        self.assertIsNone(self.store().read_record(old["key"]))
+        self.assertEqual(imageoci.roots(self.store())[root]["digest"], old["image_id"])
+        self.layers["base"] = [b"a different build of the same key"]
+        self.execute(next_grant)
+        new = self.poll(next_grant)["outcome"]["images"][0]
+        self.assertEqual(new["key"], old["key"])
+        self.assertNotEqual(new["image_id"], old["image_id"])
+        self.assertEqual(imageoci.roots(self.store())[root]["digest"], new["image_id"])
+        self.assertTrue(any(new["image_id"] in value for value in self.attempts[-1]["contexts"]))
+
     def test_the_attempts_container_is_the_builder_capped_by_the_grant_that_builds_on_a_network_of_its_own(self):
         """Limits of the grant that builds (the second, after the first one's build failed), its own network,
         the grant's labels, read-only inputs, nothing of the host's credentials."""

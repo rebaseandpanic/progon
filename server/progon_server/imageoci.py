@@ -72,13 +72,15 @@ def layout_path(bound):
 def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep, check=None):
     """Add the image of the archive `archive` (a `GET /images/get` tar) as `root` (root_name) and return its manifest
     descriptor. `manifest_digest` picks the image; without it the archive must hold exactly one linux/amd64 image. A
-    root already in the index is kept as it is; the blobs it lacks are written. `stop` is asked during the waits for
+    root already in the index is kept and its missing blobs are written. A key export with an explicitly named
+    manifest replaces an export of an older image under that key. `stop` is asked during the waits for
     `oci.lock` (with `sleep`) and before each chunk a blob is copied in: a reason ends the add with Stopped, the root
     unpublished. `check()`, once the blobs are written and before the root is published, may refuse it by raising."""
     oci = layout_path(bound)
     with tarfile.open(archive, "r:*") as tar:
         members = _blob_members(tar)
         manifest = _manifest_descriptor(tar, members, manifest_digest)
+        key_export = root.startswith("key:") and manifest_digest is not None
         needed = _graph_of(tar, members, manifest)
         writer = secrets.token_hex(8)
         _ensure_layout(oci)
@@ -87,7 +89,8 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 index = _read_index(oci)  # read whole before anything is recovered
                 _recover(oci)
                 existing = _find_root(index, root)
-                if existing is not None and all(_blob_path(oci, digest).is_file() for digest in needed):
+                if existing is not None and (not key_export or existing["digest"] == manifest_digest) \
+                        and all(_blob_path(oci, digest).is_file() for digest in needed):
                     return existing  # a root whose blobs went missing is written again
                 # registered under the lock, the only place recovery runs: a starting writer is never taken for a
                 # dead one
@@ -105,9 +108,11 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 if absent:
                     raise LayoutError("blobs of the image are missing after their write: %s" % ", ".join(absent[:3]))
                 existing = _find_root(index, root)
-                if existing is not None:
+                if existing is not None and (not key_export or existing["digest"] == manifest_digest):
                     return existing
                 descriptor = dict(manifest, annotations={ROOT_ANNOTATION: root}, platform=dict(PLATFORM))
+                if existing is not None:
+                    index["manifests"].remove(existing)
                 index["manifests"].append(descriptor)
                 _write_index(oci, index)
                 return descriptor
@@ -261,11 +266,11 @@ def unique_sizes(bound):
         return sizes
 
 
-def complete(bound, root):
+def complete(bound, root, manifest_digest=None):
     """Whether `root` is in the index and every blob it reaches is on disk: a builder is given only a whole image."""
     oci = layout_path(bound)
     descriptor = roots(bound).get(root)
-    if descriptor is None:
+    if descriptor is None or (manifest_digest is not None and descriptor["digest"] != manifest_digest):
         return False
     for digest in _reachable(oci, descriptor):
         if not _blob_path(oci, digest).is_file():

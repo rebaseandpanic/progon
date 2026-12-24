@@ -487,6 +487,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image disk estimates exclude keys under build, mismatched key records and OCI blobs held by live writers. (progon-220)
 - Fixed: a builder bootstrap pull refused for disk ends the image stage with a retryable disk refusal. (progon-221)
 - Fixed: image-stage grant events include disk evictions from context uploads and failed stages. (progon-222)
+- Fixed: child images use the new export when a neighbour is rebuilt under the same key. (progon-224)
 
 ### 0.20.2 - 2026-12-24
 

@@ -157,7 +157,7 @@ def materialized(image_store, manifest_digest):
     return None
 
 
-def export_neighbour(image_store, daemon, key, *, floor_bytes, stop=never, sleep=time.sleep, statvfs=os.statvfs,
+def export_neighbour(image_store, daemon, key, image_id, *, floor_bytes, stop=never, sleep=time.sleep, statvfs=os.statvfs,
                      room=None):
     """Make the image of a neighbour's key the root `key:<key>` of `oci/`; its descriptor."""
     name = imageoci.root_name("key", key)
@@ -166,7 +166,7 @@ def export_neighbour(image_store, daemon, key, *, floor_bytes, stop=never, sleep
     archive = _archive_path(image_store)
     try:
         daemon.export(imagestore.image_reference(key), archive, watched)
-        return _add(image_store, archive, name, None, watched, sleep, room, floor_bytes, statvfs)
+        return _add(image_store, archive, name, image_id, watched, sleep, room, floor_bytes, statvfs)
     finally:
         _discard(archive)
 
