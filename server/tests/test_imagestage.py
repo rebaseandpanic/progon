@@ -604,6 +604,59 @@ class NeighbourRootTest(Case):
 
 
 class ContextTest(Case):
+    def outcome_evictions(self, failing):
+        chain = {"base": "FROM scratch\nRUN first\n", "app": "FROM progon.local/base\nRUN second\n"}
+        grant = self.grant()
+        self.begin(grant, chain, "app", send=False)
+        expected_keys = []
+        bound = self.store()
+        untag = self.site.docker.untag_image
+        self.site.docker.info["DockerRootDir"] = str(self.site.root)
+
+        def make_short(number, project):
+            key = "%064x" % number
+            ref, image_id = imagestore.image_reference(key), "sha256:" + key
+            self.site.docker.images[ref] = {"Id": image_id, "Size": 128, "SharedSize": 0}
+            bound.write_record(key, {"key": key, "image_id": image_id, "projects": [[project, "app"]]})
+            if project == "demo":
+                expected_keys.append(key)
+            self.room = Room(0, 1, INODES, INODES)
+
+        def release_space(tag):
+            removed = untag(tag)
+            if removed:
+                self.room = PLENTY
+            return removed
+
+        def during(job):
+            make_short(3 if job.folder == "base" else 4, "demo")
+            job.before_import()
+
+        self.builder.during = during
+        self.builder.fail = {"app": 2} if failing else {}
+        with mock.patch.object(self.site.docker, "untag_image", side_effect=release_space):
+            for number, name, project in [(1, "base", "demo"), (2, "app", "another")]:
+                make_short(number, project)
+                self.send(grant, name)
+            self.execute(grant)
+        stage = self.poll(grant)
+        self.assertEqual(stage["state"], "failed" if failing else "succeeded")
+        kind = "image_stage_" + stage["state"]
+        events = store.read_grant(self.site.root, grant["grant_id"])["events"]
+        [event] = [item for item in events if item["kind"] == kind]
+        self.assertEqual(event["details"]["evicted"], 4)
+        self.assertEqual(event["details"]["estimate_bytes"], 512)
+        self.assertGreater(event["details"]["freed_bytes"], 0)
+        self.assertEqual(event["details"]["keys"], expected_keys)
+        return stage["outcome"]
+
+    def test_a_successful_stage_counts_context_and_build_evictions_in_its_event(self):
+        outcome = self.outcome_evictions(failing=False)
+        self.assertEqual([entry["evicted"]["count"] for entry in outcome["images"]], [1, 1])
+
+    def test_a_failed_stage_counts_context_and_unfinished_build_evictions_in_its_event(self):
+        self.assertEqual(self.outcome_evictions(failing=True)["error"]["code"], "image_build_failed")
+
     def test_a_key_to_build_whose_folder_was_evicted_waits_for_it_in_need(self):
         self.image(ALPINE)
         grant = self.grant()

@@ -748,8 +748,14 @@ A grant acquired with `--image-build` builds the project images of its run befor
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
   `details.reason` `cancelled`, `grant_closed` (the grant's record says `closing`, or its open marker is gone) or
   `session_lost`; `image_insufficient_disk` (a step's check before it writes) and `image_disk_full` (a filesystem
-  that fell below the line while a step wrote, or after it) with `details.fs` (`docker` or `image_store`),
+  that fell below the line while a step wrote, or after it) with `details.fs` (`docker`, `image_store` or `root` for a
+  builder bootstrap pull),
   `available_bytes` and `required_bytes` (§4 "Disk reserves").
+
+When the image stage frees image-store data, its success or failure grant event includes the cumulative
+`details{evicted, estimate_bytes, freed_bytes, keys}`, including context uploads and unfinished folders. The keys
+belong to the grant's project and the list is limited by the event size. An upload that evicts after the stage
+outcome was recorded is accounted for in its own `image_evicted` event.
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation

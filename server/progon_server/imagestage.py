@@ -174,7 +174,7 @@ def context(ctx, gid, token, tree, stdin):
                    for limit, field in zip(imagecontext.LIMITS, ("sent", "unpacked", "entries")))
     counts = {}
     bound = _bind(ctx)
-    room = _room(ctx, bound, gid, record["project"], lambda: _closed_reason(ctx, gid))
+    room = _room(ctx, bound, gid, record["project"], lambda: _closed_reason(ctx, gid), track_evictions=True)
     result = imagecontext.receive(
         bound, stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
         stop=lambda: _closed_reason(ctx, gid), clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
@@ -447,7 +447,7 @@ def _bind(ctx):
         raise imageready.refusal(exc.reason, exc.details) from None
 
 
-def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
+def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track_evictions=False):
     """The grant's room for its image steps (imagedisk.Room); `evicting` is held while its eviction runs. Short of
     room, the root's build cache on that filesystem goes first (preparation.reclaim_build_cache, when the
     preparation flock is free within a few seconds), then the source store's contents no pin holds there, before the
@@ -469,8 +469,41 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext):
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
-                          cache=cache)
+                          cache=cache, on_evict=(lambda report: _record_eviction(ctx, gid, report))
+                          if track_evictions else None)
     return room
+
+
+def _eviction_details(report):
+    details = imagedisk.event(report)
+    while store.event_details(details) is None:
+        details["keys"].pop()
+    return details
+
+
+def _outcome_event(ctx, grant, record, kind, message, code=None):
+    event = store.make_event(ctx.now(), kind, code=code, message=message)
+    if report := record.get("evictions"):
+        event["details"] = _eviction_details(report)
+    store.add_event(grant, event)
+
+
+def _record_eviction(ctx, gid, report):
+    """Keep evictions before the caller can finish its stage or publish an uploaded folder."""
+    with store.grant_lock(ctx.root, gid):
+        record = read_record(ctx.root, gid)
+        if record is not None and record["state"] == RUNNING:
+            total = record.setdefault("evictions", {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []})
+            imagedisk.add_eviction(total, report)
+            total["keys"] = list(dict.fromkeys(total["keys"]))
+            total["keys"] = _eviction_details(total)["keys"]
+            store.write_json(record_path(ctx.root, gid), record)
+        elif grant := store.read_grant(ctx.root, gid):
+            # A concurrent upload can still be unwinding after the executor published the outcome.
+            event = store.make_event(ctx.now(), "image_evicted", message="image stage context")
+            event["details"] = _eviction_details(report)
+            store.add_event(grant, event)
+            store.write_grant(ctx.root, grant)
 
 
 def _floor_bytes(ctx):
@@ -506,7 +539,7 @@ def _ensure_executor(ctx, grant, record):
         record["outcome"] = {"error": {"code": "docker_error", "message": "the stage's executor stopped %d times"
                                        % record["starts"], "details": {"folder": record["current"]["folder"]}},
                              "logs": []}
-        grants.record(ctx, grant, "image_stage_failed", "executor stopped", "docker_error")
+        _outcome_event(ctx, grant, record, "image_stage_failed", "executor stopped", "docker_error")
         return
     spawn = ctx.spawn_stage or _spawn
     pid = spawn(ctx, record["grant_id"])
@@ -584,10 +617,10 @@ class _Executor:
                 return {"grant_id": self.gid, "state": state}
             record.update(state=state, outcome=outcome, need=[])
             if state == FAILED:
-                grants.record(self.ctx, grant, "image_stage_failed", outcome["error"]["message"][:200],
-                              outcome["error"]["code"])
+                _outcome_event(self.ctx, grant, record, "image_stage_failed", outcome["error"]["message"][:200],
+                               outcome["error"]["code"])
             else:
-                grants.record(self.ctx, grant, "image_stage_succeeded", outcome["image_id"])
+                _outcome_event(self.ctx, grant, record, "image_stage_succeeded", outcome["image_id"])
             store.write_json(record_path(self.ctx.root, self.gid), record)
         self.protect(trees=False)
         return {"grant_id": self.gid, "state": state}
@@ -673,7 +706,7 @@ class _Executor:
 
     def stage(self):
         self.store = _bind(self.ctx)
-        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting)
+        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting, track_evictions=True)
         self.protect(trees=True)
         graphs = self.graphs()
         builder = self.builder_id()

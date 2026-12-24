@@ -296,13 +296,15 @@ class Room:
 
     def __init__(self, bound, docker, gid, project, floor_bytes, *, statvfs=os.statvfs, device=device,
                  stop=imagestore.never, sleep=time.sleep, monotonic=time.monotonic, clock=time.time,
-                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None, cache=None):
+                 evicting=contextlib.nullcontext, source=None, lives=None, promise=None, refused=None, cache=None,
+                 on_evict=None):
         self.bound, self.docker, self.gid, self.project = bound, docker, gid, project
         self.refused, self.cache = refused, cache
         self.lives, self.promise = lives, promise
         self.floor_bytes, self.statvfs, self.device = floor_bytes, statvfs, device
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicting, self.source = evicting, source
+        self.on_evict = on_evict
         self.evicted = _empty()
         self.shortage = None
         self.preparation_held = False
@@ -338,9 +340,9 @@ class Room:
             with self.evicting():
                 report = evict(self.bound, self.docker, self.device, fs, free, required, self.project,
                                stop=self.stop, sleep=self.sleep)
-            for field in ("count", "estimate_bytes", "freed_bytes"):
-                self.evicted[field] += report[field]
-            self.evicted["keys"] += report["keys"]
+            add_eviction(self.evicted, report)
+            if report["count"] and self.on_evict is not None:
+                self.on_evict(report)
             if report["freed_bytes"]:
                 # the grant's claim there is settled by what its eviction freed, as measured (diskledger.settle)
                 with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
@@ -423,6 +425,12 @@ class Room:
 
 def _empty():
     return {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []}
+
+
+def add_eviction(total, report):
+    for field in ("count", "estimate_bytes", "freed_bytes"):
+        total[field] += report[field]
+    total["keys"].extend(report["keys"])
 
 
 def event(report):
