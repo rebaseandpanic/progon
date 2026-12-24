@@ -605,6 +605,9 @@ class ReleaseTest(unittest.TestCase):
         write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
         peer = Site(self, toml=self.site.toml)
         peer.docker = self.site.docker
+        with imagestore.hold(self.site.image_store / "ledger.lock", shared=False):
+            imagestore.register_root(self.site.image_store, peer.root)
+            self.assertNotIn(peer.root, imagestore.registered_roots(self.site.image_store))
         self.assertEqual(peer.call("gc")[0], 0)
         with tempfile.TemporaryDirectory() as removed:
             (Path(removed) / "server.toml").write_text(self.site.toml)

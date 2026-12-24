@@ -58,7 +58,7 @@ only to give the build cache on it back (below):
 - build cache with several roots on one Docker daemon: every root runs the same server release and has a usable
   image store, otherwise `builds.lock` cannot protect another root's build from the removal of a step it reuses
   (protocol.md §2 "Build cache"); nor can it once the server process of that build has died.
-  The first `gc` with the shared image store present records each root in `roots.json` there. Legacy cleanup
+  `gc` records each root in `roots.json` after validating the shared image store against its Docker daemon. Legacy cleanup
   checks those roots' cache and job records before removing a dangling image based on the grant label.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,

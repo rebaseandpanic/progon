@@ -1796,7 +1796,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
   --filter dangling=true`); a step listed this way is left alone if a root's build cache or another root's job
   records name it. The shared image store's `roots.json` lists the absolute paths of the roots that have run
-  `gc` with the store present. `gc` adds its path under `ledger.lock` without waiting for a busy lock. Missing
+  `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
+  without waiting for a busy lock. Missing
   roots are skipped, and roots that have yet to register are unknown. A failed listing or unreadable registry is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
