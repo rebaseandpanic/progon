@@ -114,7 +114,7 @@ class Poll:
 
 
 def _count(value):
-    return type(value) is int and 0 <= value <= (1 << 63) - 1
+    return type(value) is int and value >= 0
 
 
 def _number(value):
@@ -234,8 +234,12 @@ def _grant_row(row):
     if not all(row.get(key) is None or _finite_number(row[key]) for key in ("cpu", "memory_mib", "disk_mib")):
         return False
     outcome = row.get("outcome")
-    return outcome is None or (isinstance(outcome, dict) and
-                               (outcome.get("waited_seconds") is None or _count(outcome.get("waited_seconds"))))
+    if outcome is None:
+        return True
+    if not isinstance(outcome, dict):
+        return False
+    waited = outcome.get("waited_seconds")
+    return waited is None or (_count(waited) and waited <= (1 << 63) - 1)
 
 
 def _full_document(document):

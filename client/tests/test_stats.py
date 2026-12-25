@@ -517,7 +517,11 @@ class ShortOutputTest(unittest.TestCase):
         cases = ((2 * scale, "20%"), (1, "<0.1%"), (scale * scale, "-"))
         for oom, expected in cases:
             with self.subTest(expected=expected):
-                polls = [answer("vm1", ended=4 * scale, oom=oom), answer("vm2", ended=6 * scale)]
+                transport = Transport({
+                    ("u@h1", "stats"): ok(**vm_document(ended=4 * scale, oom=oom)),
+                    ("u@h2", "stats"): ok(**vm_document(ended=6 * scale)),
+                })
+                polls = stats.poll(vms(transport, 2), NOW - 7 * 86400, "team", False)
 
                 code, lines = stats.short_lines(polls, "7d", "team")
 
@@ -557,7 +561,11 @@ class ShortOutputTest(unittest.TestCase):
     def test_pooled_wait_percentiles_keep_large_exact_counts(self):
         scale = 10 ** 308
         wait = {"n": 20 * scale - 1, "max": 9, "exact": [[2, 19 * scale], [9, scale - 1]], "geometric": []}
-        polls = [answer("vm1", ended=1, wait=wait), answer("vm2", ended=1, wait=distribution([9]))]
+        transport = Transport({
+            ("u@h1", "stats"): ok(**vm_document(ended=1, wait=wait)),
+            ("u@h2", "stats"): ok(**vm_document(ended=1, wait=distribution([9]))),
+        })
+        polls = stats.poll(vms(transport, 2), NOW - 7 * 86400, "team", False)
         options = stats.parse_args(["--json"], NOW)
 
         pooled = stats.json_document(polls, options, "team")["pool"]
