@@ -343,12 +343,15 @@ class ChoiceTest(MemoryCase):
         self.memory().failed("h2", self.now(), "timeout")
         small = {"cpu": 1, "memory_mib": 8192, "disk_mib": 400000}
         transport = FakeTransport({("h1", "status"): status(1, 8192, capacity=small)})
+        lines = []
         with self.assertRaises(Refused) as caught:
-            acquire(self.servers(transport), REQUEST)
+            acquire(self.servers(transport), REQUEST, quota_wait_seconds=1, on_wait=lines.append, clock=Clock())
         refusal = caught.exception.refusal
         self.assertFalse(refusal["never_fits"])
         self.assertEqual(refusal["vm_reasons"]["vm2"]["reason"], server.UNREACHABLE)
         self.assertEqual(refusal["vm_reasons"]["vm1"]["kind"], "exceeds_static_cap")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("vm2 (h2) skipped: unreachable since 00:16, next probe 00:17 UTC", lines[0])
 
     def test_when_every_host_is_backed_off_all_are_probed_with_the_short_limit(self):
         for host in ("h1", "h2"):

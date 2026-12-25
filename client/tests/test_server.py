@@ -781,6 +781,14 @@ class DrainTest(unittest.TestCase):
         chosen, _ = acquire(servers(transport), REQUEST)
         self.assertEqual(chosen.label, "vm2")
 
+    def test_a_drain_reported_by_acquire_names_the_vm_in_the_refusal(self):
+        transport = FakeTransport({
+            ("h1", "status"): status(8, 16384),
+            ("h1", "acquire"): fail("draining", 10, {"reason": "kernel", "since": "x", "retryable": True})})
+        with self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=0)
+        self.assertEqual(caught.exception.capacity_line, "vm1 (h1): draining (kernel)")
+
     def test_all_vms_drained_without_a_wait_is_refused_with_the_reasons(self):
         transport = FakeTransport({("h1", "status"): status(8, 16384, draining=drained()),
                                    ("h2", "status"): status(8, 16384, draining={"reason": None, "since": "x"})})
