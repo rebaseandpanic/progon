@@ -1845,7 +1845,13 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     # the adapter's line of advice for a run whose processes were killed for memory (the summary has no profile), from
     # what the runner recorded after the preparation
     report_dir = run_dir / "results" / adapter.name
-    advice = adapter.memory_advice(plan.get("options") or {}, report_dir if report_dir.is_dir() else None)
+    if plan.get("baseline"):
+        stage = memory.oom_stage(run_dir / "results")
+        if stage == "baseline":
+            report_dir = report_dir.with_name(adapter.name + "-baseline")
+        elif stage != memory.TEST_STAGE:
+            report_dir = None
+    advice = adapter.memory_advice(plan.get("options") or {}, report_dir if report_dir and report_dir.is_dir() else None)
     if advice:
         report["meta"]["memory_advice"] = advice
     cleanup = report["meta"].get("cleanup") or ""

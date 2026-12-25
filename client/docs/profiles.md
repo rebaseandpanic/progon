@@ -1784,7 +1784,9 @@ Notes per tool:
   without forkserver when the run's mutmut already used `forkserver` or `spawn`). The process isolation is mutmut's
   own: the runner asks mutmut's config for it after the preparation (`prepare` may write it) and before `mutmut run`
   (not under a `wrapper`); when it is not known (a wrapper, the launcher's interpreter not found, a mutmut that could
-  not read its config) the advice is conditional: if mutmut ran with its default `fork`, set `forkserver`. The runner gives mutmut's
+  not read its config) the advice is conditional: if mutmut ran with its default `fork`, set `forkserver`.
+  With `--baseline-without`, the advice uses the isolation of the stage where the memory journal places all the kills.
+  When the journal cannot identify one stage, the advice is conditional. The runner gives mutmut's
   processes the highest `oom_score_adj`, so the kernel kills a mutant's process, not the runner: such a mutant is
   `RuntimeError` ("Mutation: a process killed for memory"). With mutmut 3.8.1's default `process_isolation = "fork"` the stats, clean-test and forced-fail
   pytest sessions run inside the `mutmut` process itself, and every mutant is an `os.fork()` of that grown process

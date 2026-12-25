@@ -366,6 +366,30 @@ class FinalizeTest(unittest.TestCase):
         report = self.finalize()  # an adapter without advice: none
         self.assertNotIn("memory_advice", report["meta"])
 
+    def test_baseline_oom_uses_the_isolation_of_the_stage_that_lost_processes(self):
+        from progon.adapters.mutmut import ISOLATION_FILE, MutmutAdapter
+
+        self.stages(("test", "ok", "0", "1"), ("baseline", "ok", "0", "1"))
+        results = self.run_dir / "results"
+        for directory, isolation in (("mutmut", "forkserver"), ("mutmut-baseline", "spawn")):
+            path = results / directory
+            path.mkdir()
+            (path / ISOLATION_FILE).write_text(isolation + "\n")
+        plan = dict(PLAN, baseline=True)
+        for test_kills, baseline_kills, mode in ((0, 1, "spawn"), (1, 0, "forkserver"), (1, 1, "fork")):
+            with self.subTest(test_kills=test_kills, baseline_kills=baseline_kills):
+                last = test_kills + baseline_kills
+                (results / "progon/memory.tsv").write_text(
+                    "cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
+                    f"phase\ttest\tend\t2\t200\t4000\t{test_kills}\t{test_kills}\n"
+                    f"phase\tbaseline\tbegin\t3\t200\t4000\t{test_kills}\t{test_kills}\n"
+                    f"phase\tbaseline\tend\t4\t300\t4000\t{last}\t{last}\n"
+                    f"final\t5\t300\t4000\t{last}\t{last}\n")
+                report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
+                                           "seconds": 1})
+                _finalize(report, self.run_dir, plan, MutmutAdapter(), self.outcome, False)
+                self.assertIn(f'process_isolation = "{mode}"', report["meta"]["memory_advice"])
+
     def test_a_run_that_died_with_nothing_per_mutant_counts_by_its_progress(self):
         # the adapter found nothing to read; progon's own count of done mutants is what is known: done K of M
         class Nothing(MutationAdapter):

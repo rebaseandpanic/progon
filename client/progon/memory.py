@@ -114,6 +114,28 @@ def kills_outside_tool(results, phase="main"):
     return final[3] - (ends[-1][3] - begins[0][3])
 
 
+def oom_stage(results):
+    """The stage of every observed kill, when the final reading accounts for them all in one stage."""
+    try:
+        lines = (Path(results) / JOURNAL).read_text(errors="replace").split("\n")[:-1]
+    except OSError:
+        return None
+    if not lines or lines[0] != "cgroup\tv2":
+        return None
+    rows = _readings(lines[1:])
+    active, previous, stages = None, 0, set()
+    for label, _, _, kills in rows:
+        if kills < previous:
+            return None
+        begin = label[0] == "phase" and label[2] == "begin"
+        if kills > previous:
+            stages.add(None if begin or label == ["final"] else active)
+        previous = kills
+        if label[0] == "phase":
+            active = label[1] if begin else None
+    return next(iter(stages)) if len(stages) == 1 and rows[-1][0] == ["final"] else None
+
+
 def unbound_oom(runner_memory, mutation):
     """Whether the kernel killed for memory during the mutations more often than the adapter's bound evidence explains
     (`bound_kernel_oom`: one kill per attempt with evidence of a kernel OOM kill). Kills outside the test stage (the

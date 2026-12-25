@@ -324,8 +324,8 @@ class Adapter:
 
     def memory_advice(self, options, report_dir=None):
         """One line of advice printed with the runner memory line when processes were killed for memory, or None.
-        Decided when the run is finalized: `options` are the profile's options of the run, `report_dir` the test stage's
-        results (`results/<adapter>`, what the runner recorded there, after the preparation), None without them."""
+        Decided at finalization: `options` are the profile's options, `report_dir` the results of the stage that saw
+        the kills, or None when a baseline run's kills cannot be attributed or the stage has no results."""
         return None
 
     def snapshot_extras(self, profile, selection, src):
