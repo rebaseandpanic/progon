@@ -322,7 +322,8 @@ A reference pinned by digest keeps that digest as the key's input whether it nam
 multi-platform index, so a build of the pin has the same key before and after its image is materialized. A pinned
 index stands for its linux/amd64 child, which the daemon names once the pin is pulled: `GET /v1.48/images/<name>@<index
 digest>/json?manifests=1` gives the image's target (`Descriptor`, which must be the pin) and the children of that index
-(`Manifests`), of which the one available linux/amd64 image is taken (none is `image_base_not_found`). The daemon is
+(`Manifests`), of which the one available baseline linux/amd64 image is taken (none is `image_base_not_found`).
+An absent variant or `v1` matches Docker's baseline export. Higher amd64 variants are excluded. The daemon is
 asked rather than the registry because it is the copy that is exported, and the export of one platform holds that
 child as its root without the index. The record of the pin names the child as `image_digest`; a later resolution of
 the pin reads that record and asks neither the registry nor the daemon.

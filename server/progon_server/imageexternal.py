@@ -139,7 +139,7 @@ def _image_of(inspected, reference, manifest_digest):
                           {"command": "images/json"})
     images = {summary.get("ID") for summary in inspected["Manifests"]
               if isinstance(summary, dict) and summary.get("Kind") == "image" and summary.get("Available") is True
-              and _platform(summary) == (PLATFORM["os"], PLATFORM["architecture"])}
+              and _matches_export_platform(summary)}
     if not images:
         raise ProgonError("image_base_not_found", "the image %s has no linux/amd64 image" % reference,
                           {"ref": reference})
@@ -149,9 +149,16 @@ def _image_of(inspected, reference, manifest_digest):
     return next(iter(images))
 
 
-def _platform(summary):
+def _matches_export_platform(summary):
+    """The strict linux/amd64 platform Docker exports, with containerd's amd64 aliases and baseline variant."""
     platform = (summary.get("ImageData") or {}).get("Platform") or {}
-    return (platform.get("os"), platform.get("architecture")) if isinstance(platform, dict) else None
+    if not isinstance(platform, dict):
+        return False
+    os_name, architecture, variant = platform.get("os"), platform.get("architecture"), platform.get("variant", "")
+    return (all(isinstance(value, str) for value in (os_name, architecture, variant))
+            and os_name.lower() == "linux"
+            and architecture.lower() in ("amd64", "x86_64", "x86-64")
+            and variant.lower() in ("", "v1"))
 
 
 def materialized(image_store, manifest_digest):

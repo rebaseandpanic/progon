@@ -397,6 +397,25 @@ class PinnedIndexTest(Case):
         self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
         self.assertIsNone(self.store.read_manifest(image.pin))
 
+    def test_a_pinned_index_selects_the_baseline_amd64_even_when_v3_is_available(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True)
+        baseline = image.inspected["Manifests"][0]
+        baseline["ImageData"]["Platform"]["variant"] = "v1"
+        v3 = image._summary(_digest(b"amd64-v3"), "amd64")
+        v3["ImageData"]["Platform"]["variant"] = "v3"
+        image.inspected["Manifests"].insert(0, v3)
+        record = self.materialize_pin(self.pin(image), image)
+        self.assertEqual(record["image_digest"], image.digest)
+        self.assertEqual(self.root_names(), ["ext:" + image.digest])
+
+    def test_a_pinned_index_with_only_a_higher_amd64_variant_is_missing(self):
+        image = Archive("docker.io/library/alpine", pinned_index=True)
+        image.inspected["Manifests"][0]["ImageData"]["Platform"]["variant"] = "v3"
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize_pin(self.pin(image), image)
+        self.assertEqual(caught.exception.code, "image_base_not_found")
+        self.assertEqual(self.root_names(), [])
+
     def test_an_export_whose_root_is_not_the_child_of_the_pin_is_refused(self):
         image = Archive("docker.io/library/alpine", pinned_index=True)
         image.data = Archive("docker.io/library/alpine", layer=b"another image").data

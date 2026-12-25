@@ -523,6 +523,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image folder writes that run out of disk or quota return a retryable refusal. (progon-183)
 - Fixed: the registry check ignores manifest lists staged locally by the server user's Docker CLI. (progon-184)
 - Fixed: registry answers distinguish a lone manifest from a one-entry or empty platform list. (progon-186)
+- Fixed: pinned indexes select the baseline amd64 image even when Docker also has higher variants available. (progon-187)
 
 ### 0.21.1 - 2026-12-24
 
