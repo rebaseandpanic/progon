@@ -597,6 +597,61 @@ def _evidence_kept(config, unit, dry_run=False, groups=None):
         return False
 
 
+def _remove_raw_units(raw, comparisons, result, dry_run, out_of_time):
+    """Remove raw files due in these units and add the work done to the pass result."""
+    for unit in raw:
+        comparison_only = unit.path in comparisons
+        if unit.kind == "group":
+            archive_dir = unit.path / images.STORE
+            if os.path.lexists(archive_dir):
+                if out_of_time():
+                    return
+                held, gone = (_usage(archive_dir), True) if dry_run else _discard(archive_dir, out_of_time)
+                result.bytes += held
+                if not result.complete:
+                    return
+                if gone:
+                    result.raw_groups += 1
+                else:
+                    result.failed += 1
+        paths = unit.paths + [unit.path] if comparison_only else unit.paths
+        for path in paths:
+            if out_of_time():
+                return
+            adapter = _adapter_of(path)
+            try:
+                if comparison_only:
+                    names = COMPARISON_RAW
+                    if path == unit.path:
+                        names = tuple(name for name in names if name != images.STORE)
+                    if not any(os.path.lexists(path / name) for name in names):
+                        continue
+                elif not raw_present(path, adapter, out_of_time):
+                    continue
+            except _BudgetExpired:
+                return
+            if comparison_only:
+                if dry_run:
+                    held, gone = sum(_usage(path / name) for name in names), True
+                else:
+                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)
+                    result.bytes += held
+            elif dry_run:
+                held, gone = _raw_dry(path, adapter)
+            else:
+                held, gone = remove_raw(path, adapter, _meta_files(path), out_of_time=out_of_time)
+                result.bytes += held
+            if not result.complete:
+                return
+            if not gone:
+                result.failed += 1
+                continue
+            if not (comparison_only and path == unit.path):
+                result.raw += 1
+            if dry_run:
+                result.bytes += held
+
+
 def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
     """Remove what is due (dry: only count it): a Result. `deadline` bounds inventory and removals.
     Only what is gone is counted; a run or group that could not be removed (all or part of it) is `failed`: the next
@@ -620,7 +675,14 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         _checkpoint(out_of_time)
         found = units(config, out_of_time, retiring)
         whole, raw = due(found, now, keep_days, keep_results_days)
+        if deadline is not None and any(unit.kind == "group" for unit in whole):
+            # Report scans may exhaust every pass's budget. Finish independent raw cleanup first.
+            _remove_raw_units(raw, set(), result, dry_run, out_of_time)
+            if not result.complete:
+                return result
+            raw.clear()
         comparisons = _comparison_groups(config, found, whole, out_of_time)
+        _checkpoint(out_of_time)
     except _BudgetExpired:
         return result
     raw.extend(unit for unit in whole if unit.path in comparisons)
@@ -669,57 +731,7 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             result.groups += 1
         else:
             result.runs += 1
-    for unit in raw:
-        comparison_only = unit.path in comparisons
-        if unit.kind == "group":
-            archive_dir = unit.path / images.STORE
-            if os.path.lexists(archive_dir):
-                if out_of_time():
-                    return result
-                held, gone = (_usage(archive_dir), True) if dry_run else _discard(archive_dir, out_of_time)
-                result.bytes += held
-                if not result.complete:
-                    return result
-                if gone:
-                    result.raw_groups += 1
-                else:
-                    result.failed += 1
-        paths = unit.paths + [unit.path] if comparison_only else unit.paths
-        for path in paths:
-            if out_of_time():
-                return result
-            adapter = _adapter_of(path)
-            try:
-                if comparison_only:
-                    names = COMPARISON_RAW
-                    if path == unit.path:
-                        names = tuple(name for name in names if name != images.STORE)
-                    if not any(os.path.lexists(path / name) for name in names):
-                        continue
-                elif not raw_present(path, adapter, out_of_time):
-                    continue
-            except _BudgetExpired:
-                return result
-            if comparison_only:
-                if dry_run:
-                    held, gone = sum(_usage(path / name) for name in names), True
-                else:
-                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)
-                    result.bytes += held
-            elif dry_run:
-                held, gone = _raw_dry(path, adapter)
-            else:
-                held, gone = remove_raw(path, adapter, _meta_files(path), out_of_time=out_of_time)
-                result.bytes += held
-            if not result.complete:
-                return result
-            if not gone:
-                result.failed += 1
-                continue
-            if not (comparison_only and path == unit.path):
-                result.raw += 1
-            if dry_run:
-                result.bytes += held
+    _remove_raw_units(raw, comparisons, result, dry_run, out_of_time)
     return result
 
 

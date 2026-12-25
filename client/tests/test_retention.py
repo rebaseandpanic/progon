@@ -736,6 +736,44 @@ class AutomaticTest(RetentionCase):
         self.assertEqual(cut.runs, 0)
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
+    def test_slow_comparison_reports_do_not_prevent_raw_cleanup(self):
+        from progon import group
+
+        old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
+        previous = self.cache.group("old", [old_part.name])
+        report_path = old_part / "report.json"
+        report = model.read_report(report_path)
+        report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Survived", 1)],
+                                                model.COMPLETE, "final")
+        model.write_report(report_path, report)
+        for number in range(5):
+            self.cache.run("new-%d" % number, 0.1, kind="mutation")
+
+        elapsed = 0
+        read_report = model.read_report
+
+        def slow_report(path):
+            nonlocal elapsed
+            if Path(path) == report_path:
+                elapsed = 100
+            return read_report(path)
+
+        for name in ("unit-0", "newly-due"):
+            with self.subTest(run=name):
+                if name == "newly-due":
+                    self.cache.run(name, 3, project="other")
+                elapsed = 0
+                with mock.patch.object(model, "read_report", side_effect=slow_report):
+                    cut = retention.automatic(self.config, now=NOW, clock=lambda: elapsed)
+                self.assertFalse(cut.complete)
+                self.assertFalse((self.config.runs_dir / name / "results").exists())
+                self.assertTrue(report_path.is_file())
+                self.assertFalse((self.config.home / retention.STAMP).exists())
+
+        self.assertTrue(retention.automatic(self.config, now=NOW).complete)
+        upcoming = dict(group.load(previous), group_id="upcoming", created=NOW)
+        self.assertEqual(group.previous_group(self.config, upcoming)[0], "old")
+
     def test_no_second_pass_when_another_went_through_while_this_one_waited_for_the_lock(self):
         @contextlib.contextmanager
         def turn_after_another(home, wait, **_):
