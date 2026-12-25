@@ -1840,7 +1840,7 @@ class ImageStageSessionTest(ImageStageCase):
 
     def test_a_lost_reply_to_a_long_upload_checks_what_the_live_stage_still_needs(self):
         reset = (255, b"", b"ssh: connection reset")
-        fake = self.fake([poll(need=[BASE_TREE]), poll(need=[BASE_TREE]),
+        fake = self.fake([poll(need=[BASE_TREE]), ("reset", 0), poll(need=[BASE_TREE]),
                           poll(state="succeeded", outcome=SUCCEEDED)], need=(), poll_seconds=1,
                          context_steps=[(55, reset), (0, ok(tree=BASE_TREE, stored=True))])
         code, report = self.run_with(fake, self.spec)
@@ -1849,17 +1849,25 @@ class ImageStageSessionTest(ImageStageCase):
         self.assertEqual([data for action, _, _, data in fake.stage if action == "--context"],
                          [b"archive of " + BASE_TREE.encode()] * 2)
 
-    def test_a_failed_probe_after_a_long_upload_does_not_extend_the_session(self):
+    def test_context_recovery_stops_at_its_own_or_the_stage_deadline(self):
         reset = (255, b"", b"ssh: connection reset")
-        fake = self.fake([poll(need=[BASE_TREE]), ("hang",)], need=(), poll_seconds=1,
-                         context_steps=[(55, reset)])
-        code, report = self.run_with(fake, self.spec)
-        self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertEqual(self.failed(report)["name"], "image")
-        self.assertEqual(len(fake.poll_calls), 2)
-        self.assertLessEqual(fake.poll_calls[-1][1], orchestrate.IMAGE_CALL_SECONDS)
-        self.assertEqual(fake.actions().count("image-build --context"), 1)
-        self.assertEqual(fake.actions()[-1], "release")
+        for stage_limit, upload_time, polls, recovery_time in (
+            (1800, 55, [("hang",), ("hang",)], 50),
+            (60, 46, [("hang",)], 14),
+        ):
+            with self.subTest(stage_limit=stage_limit):
+                plan = store.read_json(self.run_dir / "plan.json")
+                plan["images"]["timeout_seconds"] = stage_limit
+                store.write_json(self.run_dir / "plan.json", plan)
+                fake = self.fake(polls, need=(BASE_TREE,), context_steps=[(upload_time, reset)])
+                code, report = self.run_with(fake, self.spec)
+                self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                self.assertEqual(self.failed(report)["name"], "image")
+                first, _ = fake.poll_calls[0]
+                self.assertEqual(self.clock.now - first, recovery_time)
+                self.assertTrue(all(at + limit <= first + recovery_time for at, limit in fake.poll_calls))
+                self.assertEqual(fake.actions().count("image-build --context"), 1)
+                self.assertEqual(fake.actions()[-1], "release")
 
     def test_a_lost_begin_and_context_reply_are_retried_with_the_same_grant_and_bytes(self):
         reset = (255, b"", b"ssh: connection reset")

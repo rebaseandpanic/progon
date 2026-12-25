@@ -292,8 +292,11 @@ another run's build of the image (...; that build goes on)` with what that build
 then releases the grant
 (`CANCELLED`, the line `image <folder>: image_grant_closed (the run was cancelled)`). A poll of the stage that gets no
 answer is tried again every 5 s; with no answer for 50 s (the VM stops the stage 60 s after its last heartbeat, protocol §3) the run
-fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. While the client uploads an
-image folder, progress and `progon status` show its name. The summary has a line per folder of the chain: `image <folder>: built <key12> in
+fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. A long folder upload may
+keep the stage live even if the client loses its reply. The client then polls to recover the stage for up to 50 s,
+bounded by the build deadline, and resends only folders still requested. If recovery gets no answer, the failure
+identifies the lost upload reply. While the client uploads an image folder, progress and `progon status` show its name.
+The summary has a line per folder of the chain: `image <folder>: built <key12> in
 <N>s`, `image <folder>: present <key12>` or `image <folder>: waited <key12> <N>s` (`, registry not checked` when the
 VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
 part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an
