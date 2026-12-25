@@ -311,8 +311,11 @@ file changed afterwards waits for the next command. The folder's identity (`tree
 (directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
 
 A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
-written as a literal, without a tag or digest; that folder is built first and goes with this one. A chain reaches no
-folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
+written as a literal, without a tag or digest; a folder the build reaches is built first and goes with this one.
+The client follows references from the final stage, including triggers inherited from stages of the same Dockerfile.
+If a reachable stage inherits from another image or folder, that base's ONBUILD triggers can reach more stages.
+The client then still collects the Dockerfile's local references from all stages, and the VM resolves which are used.
+A chain reaches no folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
 sent and counted once. `progon check` and the start of every run refuse before any VM is asked, exit 64, with the
 code `image_build_invalid`, the rule, the place and a hint: a missing folder or `Dockerfile`, a folder outside git, a
 `progon.local` reference to a missing folder, with a tag or through a variable, a cycle or a chain too deep, a
