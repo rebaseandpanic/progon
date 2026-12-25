@@ -269,20 +269,28 @@ class ProtectionTest(DiskCase):
         diskledger.claim(self.bound.path, other, gid, fs, size)
 
     def test_a_cancelled_image_step_stops_waiting_for_the_ledger(self):
-        with contextlib.ExitStack() as held:
-            held.enter_context(self.bound.ledger_lock())
+        for operation in ("preflight", "eviction"):
+            with self.subTest(operation=operation), contextlib.ExitStack() as held:
+                held.enter_context(self.bound.ledger_lock())
 
-            def cancel():
-                held.close()
-                return "cancelled"
+                def cancel():
+                    held.close()
+                    return "cancelled"
 
-            room = imagedisk.Room(
-                self.bound, self.docker, "a" * 32, PROJECT, 0,
-                statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
-                device=self.device, stop=cancel, sleep=lambda _: held.close())
-            with self.assertRaises(imagestore.Stopped) as stopped:
-                room.require("docker", self.docker.info["DockerRootDir"])
-            self.assertEqual(stopped.exception.reason, "cancelled")
+                def release_lock(_):
+                    held.close()
+
+                with self.assertRaises(imagestore.Stopped) as stopped:
+                    if operation == "preflight":
+                        room = imagedisk.Room(
+                            self.bound, self.docker, "a" * 32, PROJECT, 0,
+                            statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
+                            device=self.device, stop=cancel, sleep=release_lock)
+                        room.require("docker", self.docker.info["DockerRootDir"])
+                    else:
+                        imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS),
+                                        CAPACITY + 1, PROJECT, stop=cancel, sleep=release_lock)
+                self.assertEqual(stopped.exception.reason, "cancelled")
 
     def test_an_image_step_refuses_to_evict_the_last_candidate_backing_another_claim(self):
         key, _ = self.key(1, 4000, 100)
