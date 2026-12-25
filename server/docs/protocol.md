@@ -924,7 +924,9 @@ added. Every part is present in every `ok` answer, an empty window included:
   is not held with it.
 
 Stats reads the host totals needed for capacity without sampling dynamic admission usage. History reuses a grant's
-preparation totals once cleanup has fenced preparation and the totals are in its history mark.
+preparation totals once cleanup has fenced preparation and the totals are in its history mark. Garbage collection
+uses a shared snapshot of preparation jobs for grants known clean before the snapshot. Its history sync reads
+fresh jobs for a grant that finishes cleanup during the pass.
 
 The short document carries no grant, owner or project but the caller's: its filter is about noise and courtesy, not
 protection (anyone who can run `stats` can run `--full`). Of ASCII names it stays within 64 KiB. `--full` adds

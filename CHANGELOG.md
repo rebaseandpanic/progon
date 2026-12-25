@@ -549,6 +549,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: garbage collection records complete preparation times for grants that finish cleanup during its pass. (progon-532)
 - Fixed: admission returns a retryable capacity refusal when it cannot take the disk ledger lock within two seconds. (progon-529)
 - Fixed: image preflight leaves other grants' image claims backed by evictable data and requires free space for their remaining reserves. (progon-528)
 - Fixed: a failed Docker binding check makes admission retryable and defers cleanup that needs peer image ownership. (progon-527)
