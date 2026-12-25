@@ -377,6 +377,23 @@ class CommandTest(Case):
         self.assertEqual(self.execute(grant), {"grant_id": grant["grant_id"], "skipped": "stage_ended"})
         self.assertEqual(len(self.builder.jobs), 2)
 
+    def test_an_executor_can_read_the_stage_as_soon_as_it_is_spawned(self):
+        grant = self.grant()
+        early = []
+        spawn = self.spawn
+
+        def spawn_immediately(ctx, gid):
+            early.append(imagestage.execute(ctx, gid))
+            return spawn(ctx, gid)
+
+        def observe_start(executor):
+            return {"grant_id": executor.gid, "state": "running"}
+
+        with mock.patch.object(self, "spawn", spawn_immediately), \
+                mock.patch.object(imagestage._Executor, "run", observe_start):
+            self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        self.assertEqual(early, [{"grant_id": grant["grant_id"], "state": "running"}])
+
     def test_another_request_of_the_grant_is_an_idempotency_conflict(self):
         grant = self.grant()
         self.begin(grant, CHAIN, "app", send=False)

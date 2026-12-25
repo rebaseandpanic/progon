@@ -571,8 +571,11 @@ def _ensure_executor(ctx, grant, record):
         _outcome_event(ctx, grant, record, "image_stage_failed", "executor stopped", "docker_error")
         return
     spawn = ctx.spawn_stage or _spawn
-    pid = spawn(ctx, record["grant_id"])
     record["starts"] += 1
+    record["pid"] = record["pid_start_ticks"] = None
+    # The child reads the stage before taking the grant lock for its first update.
+    store.write_json(record_path(ctx.root, record["grant_id"]), record)
+    pid = spawn(ctx, record["grant_id"])
     record["pid"] = pid
     record["pid_start_ticks"] = None if pid is None else (ctx.stage_ticks or _process_start_ticks)(pid)
 
