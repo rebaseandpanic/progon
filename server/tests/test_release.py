@@ -1661,10 +1661,11 @@ class HistoryLinesTest(unittest.TestCase):
         for reported_after_release, legacy in ((False, False), (True, False), (False, True)):
             with self.subTest(reported_after_release=reported_after_release, legacy=legacy):
                 site = Site(self)
-                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                site.clock.now = store.epoch("2026-11-30T23:59:50Z")
                 grant = self.unit_grant(site)
                 gid = grant["grant_id"]
                 report = ["report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "3", "--base", "alice"]
+                site.clock.advance(5)
                 with held_history_lock(site.root):
                     if not reported_after_release:
                         site.ok(site.call(*report))
@@ -1688,6 +1689,30 @@ class HistoryLinesTest(unittest.TestCase):
                 self.assertIn("base_cut", outcome)
                 self.assertNotIn("base", outcome)
                 self.assertNotIn("after_end", outcome)
+
+    def test_a_legacy_terminal_record_uses_its_finish_time_then_its_creation_time(self):
+        created = "2026-10-31T23:59:55Z"
+        finished = "2026-11-01T00:00:05Z"
+        for recorded_finish in (None, finished):
+            with self.subTest(finished_at=recorded_finish):
+                site = Site(self)
+                site.clock.now = store.epoch(created)
+                grant = self.unit_grant(site)
+                site.clock.advance(20)
+                with held_history_lock(site.root):
+                    site.ok(site.call("release", *site.cred(grant)))
+                record = site.stored(grant)
+                record.pop("released_at")
+                record["finished_at"] = recorded_finish
+                store.write_grant(site.root, record)
+
+                site.ok(site.call("gc"))
+
+                expected_time = recorded_finish or created
+                gid = grant["grant_id"]
+                rows, _ = history.read_file(history.month_path(site.root, expected_time[:7]))
+                [line] = [row for row in rows if row["grant_id"] == gid]
+                self.assertEqual((line["kind"], line["at"]), ("grant", expected_time))
 
     def keep_once(self, site, cid, times=1):
         """`docker rm` of `cid` does nothing `times` times (None: always): its cleanup cannot finish."""
@@ -2093,6 +2118,28 @@ class GcHistoryTest(unittest.TestCase):
 
     def gc(self, site):
         return site.ok(site.call("gc"))
+
+    def test_gc_reads_preparation_jobs_once_for_multiple_missing_history_lines(self):
+        site = Site(self)
+        first = self.unit_grant(site, "request-1")
+        second = self.unit_grant(site, "request-2")
+        begun = "2026-11-16T08:57:57+00:00"
+        write_job(site.root, "a" * 24, first["grant_id"], state="succeeded", kind="pull", started_at=begun,
+                  finished_at="2026-11-16T08:58:00+00:00")
+        write_job(site.root, "b" * 24, second["grant_id"], state="succeeded", kind="pull", started_at=begun,
+                  finished_at="2026-11-16T08:58:08+00:00")
+        with held_history_lock(site.root):
+            for grant in (first, second):
+                site.ok(site.call("release", *site.cred(grant)))
+
+        with mock.patch.object(preparation, "list_jobs", wraps=preparation.list_jobs) as list_jobs:
+            result = self.gc(site)
+
+        list_jobs.assert_called_once_with(site.root)
+        self.assertEqual(result["history"]["errors"], [])
+        for grant, seconds in ((first, 3), (second, 11)):
+            [line] = history_lines(site.root, grant["grant_id"], "grant")
+            self.assertEqual(line["preparation_seconds"], {"pull": seconds})
 
     # ---- a record stays while its facts are not in the history for good --------
 
