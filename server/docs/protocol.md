@@ -1837,7 +1837,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   --filter dangling=true`). With incomplete records, every image named by another root's build cache or job
   records is protected, including candidates from the grant's own records or parent walk. Release or GC removes a
   grant tag on a peer-owned image only while another reference will keep the image. Otherwise GC retries the tag
-  after a later change in references or ownership. The shared image
+  after a later change in references or ownership. A lower tag or step held by a peer-owned descendant also stays
+  queued while the peer holds it. If an external name still holds the descendant after the peer gives up ownership,
+  its ancestors stay with it. The shared image
   store's `roots.json` lists the absolute paths of the roots that have run
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
