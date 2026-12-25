@@ -131,6 +131,19 @@ class FolderRulesTest(Case):
                 self.assertEqual(self.refused(data).details["rule"], "malformed_archive")
                 self.assertEqual(self.contexts(), ([], []))
 
+    def test_incomplete_gzip_framing_keeps_no_folder(self):
+        data = folder()
+        self.assertEqual(self.refused(data[:-4]).details["rule"], "malformed_archive")
+        self.assertEqual(self.contexts(), ([], []))
+
+    def test_the_transfer_limit_includes_bytes_after_the_tar_members(self):
+        data = folder()
+        limit = len(data) + 32 * 1024
+        data += b"\x00" * (64 * 1024)
+        self.assertEqual(self.refused(data, limits=(limit, 512 * 1024 * 1024, 10000)).details["rule"],
+                         "transfer_limit")
+        self.assertEqual(self.contexts(), ([], []))
+
     def test_each_limit_takes_its_bound_and_refuses_one_more(self):
         data = folder()
         files_bytes = len(DOCKERFILE) + len(b"alpha")
@@ -260,13 +273,16 @@ class SlowStream:
     """Gives `data` in blocks of `size` bytes; each block takes `seconds[i]` of the clock (the last value repeats)."""
 
     def __init__(self, data, clock, size, seconds):
-        self.data, self.clock, self.size, self.seconds, self.blocks = data, clock, size, list(seconds), 0
+        self.data, self.clock, self.size, self.seconds, self.offset = data, clock, size, list(seconds), 0
 
-    def read(self, _size=-1):
-        block = self.data[self.blocks * self.size:(self.blocks + 1) * self.size]
-        if block:
-            self.clock.now += self.seconds[min(self.blocks, len(self.seconds) - 1)]
-            self.blocks += 1
+    def read(self, size=-1):
+        index, consumed = divmod(self.offset, self.size)
+        available = self.size - consumed
+        size = available if size < 0 else min(size, available)
+        block = self.data[self.offset:self.offset + size]
+        if block and consumed == 0:
+            self.clock.now += self.seconds[min(index, len(self.seconds) - 1)]
+        self.offset += len(block)
         return block
 
 

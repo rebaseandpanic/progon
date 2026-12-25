@@ -1452,7 +1452,9 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 
 A project image's folder (`.progon/images/<name>/`) reaches the image store as a gzip-compressed tar, one folder per
 `image-build --context`. The server checks it member by member while it streams, before it writes any of a member's
-bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing of the folder is kept:
+bytes. Before publishing, the server verifies the tar end marker, up to one tar record of zero padding, and the gzip
+trailer, and applies the transfer limit through EOF. A breach is `image_build_invalid` with `details{rule, path}` and
+nothing of the folder is kept:
 
 | Rule | Breach |
 |---|---|

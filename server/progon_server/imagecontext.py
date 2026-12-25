@@ -29,6 +29,7 @@ while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) fre
 image store's snapshot of what is evictable is written once for the folder, not for each file.
 """
 
+import gzip
 import hashlib
 import os
 import posixpath
@@ -37,6 +38,7 @@ import shutil
 import stat
 import tarfile
 import time
+import zlib
 from pathlib import Path
 
 from . import dockerfile, imagestore, store
@@ -174,13 +176,14 @@ class _Pulse:
 
 
 class _Reader:
-    """The compressed stream as tarfile reads it: counted against TRANSFER_LIMIT, a heartbeat between blocks."""
+    """The compressed stream, counted through EOF against the transfer limit, with a heartbeat between reads."""
 
     def __init__(self, stream, pulse, limit=TRANSFER_LIMIT):
         self.stream, self.pulse, self.count, self.limit = stream, pulse, 0, limit
 
     def read(self, size=-1):
-        data = self.stream.read(CHUNK if size is None or size < 0 else min(size, CHUNK))
+        size = CHUNK if size is None or size < 0 else min(size, CHUNK)
+        data = self.stream.read(min(size, self.limit - self.count + 1))
         self.count += len(data)
         if self.count > self.limit:
             raise invalid("transfer_limit", message="the folders are larger than %d bytes sent" % self.limit)
@@ -194,7 +197,8 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None)
     _, unpacked_limit, entry_limit = limits or _limits()
     files, directories, seen, unpacked = {}, {}, set(), 0
     try:
-        with tarfile.open(fileobj=reader, mode="r|gz") as archive:
+        with gzip.GzipFile(fileobj=reader, mode="rb") as decoded, \
+                tarfile.open(fileobj=decoded, mode="r|", bufsize=tarfile.BLOCKSIZE) as archive:
             for member in archive:
                 path = _member_path(member)
                 if path is None:
@@ -221,9 +225,14 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None)
                 _require_room(contexts, floor_bytes, member.size, statvfs, room)
                 digest = _write_file(top, path, member.mode & 0o777, archive.extractfile(member), reader.pulse)
                 files[path] = (member.mode & 0o777, digest)
+            # Tar iteration consumes the first zero block. Read the second and the rest of the final record.
+            # Reading through gzip EOF also checks its trailer and counts bytes tar iteration did not need.
+            ending = decoded.read(tarfile.RECORDSIZE + 1)
+            if not tarfile.BLOCKSIZE <= len(ending) <= tarfile.RECORDSIZE or any(ending):
+                raise invalid("malformed_archive", message="the folder has no complete tar end marker")
     except (ProgonError, Stopped):
         raise
-    except (tarfile.TarError, EOFError, OSError, ValueError, UnicodeError) as exc:
+    except (tarfile.TarError, EOFError, OSError, ValueError, UnicodeError, zlib.error) as exc:
         raise invalid("malformed_archive", message="the folder is no gzip tar: %s" % str(exc)[:200]) from None
     if DOCKERFILE not in files:
         raise invalid("dockerfile_missing", DOCKERFILE, "the folder has no Dockerfile at its top")
