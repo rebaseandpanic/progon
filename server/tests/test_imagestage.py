@@ -300,6 +300,22 @@ CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\
 
 
 class CommandTest(Case):
+    def test_image_commands_use_one_credential_refusal(self):
+        grant = self.grant()
+        data, tree, entries = folder_archive("FROM scratch\n")
+        request = {"final": "app", "timeout_seconds": 600, "folders": [
+            {"name": "app", "tree": tree, "bytes": len(data), "entries": entries}]}
+        operations = ((["--begin"], json.dumps(request).encode()), (["--context", "--tree", tree], data),
+                      (["--poll"], b""), (["--log", "--folder", "app", "--max-bytes", "1"], b""), (["--cancel"], b""))
+        denied = []
+        for gid in (grant["grant_id"], "0" * 32):
+            for arguments, stdin in operations:
+                code, answer, _ = self.command({"grant_id": gid, "token": "invalid"}, *arguments, stdin=stdin)
+                self.assertEqual((code, answer.get("error", {}).get("code")), (3, "invalid_credential"), arguments)
+                denied.append(answer["error"])
+        self.assertTrue(all(error == denied[0] for error in denied))
+        self.assertIsNone(self.record(grant))
+
     def test_start_requires_the_image_stage_to_finish(self):
         grant = self.grant()
         self.begin(grant, {"app": "FROM scratch\n"}, "app")

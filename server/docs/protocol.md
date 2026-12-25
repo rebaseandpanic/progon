@@ -742,6 +742,8 @@ The server persists the stage and counts the executor start before spawning it, 
 `start` and the image stage share the grant's resources. Under the grant lock, `start` refuses a running image stage
 with `image_stage_running` (exit 10). A new `--begin` refuses a grant whose start request was already recorded with
 `grant_started` (exit 4).
+The credentialed image-stage commands use one `invalid_credential` response (exit 3) for an absent grant or invalid
+credentials.
 
 - `--begin`, stdin `{final, folders:[{name, tree, bytes, entries}], timeout_seconds}` (≤ 64 KiB; 1..64 folders,
   names as folders of `.progon/images/`, trees `sha256:<64 hex>`, `timeout_seconds` 60..86400; `bytes` and

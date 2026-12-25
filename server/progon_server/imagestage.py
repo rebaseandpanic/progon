@@ -127,11 +127,20 @@ def read_record(root, gid):
 
 # ---- the command --------------------------------------------------------------------------------------------------
 
+def _open_stage_grant(ctx, gid, token):
+    try:
+        grants.open_grant(ctx, gid, token)
+    except ProgonError as exc:
+        if exc.code in ("unknown_grant", "invalid_credential"):
+            raise ProgonError("invalid_credential", "invalid image stage credentials") from None
+        raise
+
+
 def begin(ctx, gid, token, stdin):
     """`--begin`: the stage of the request on stdin, started once; a replay of the same request joins it."""
     request = _request(stdin.read(REQUEST_LIMIT + 1))
     fingerprint = hashlib.sha256(_canonical(request)).hexdigest()
-    grants.open_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token)
     bound = _bind(ctx)
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
@@ -166,7 +175,7 @@ def begin(ctx, gid, token, stdin):
 
 def context(ctx, gid, token, tree, stdin):
     """`--context --tree T`: one folder of the stage (gzip tar on stdin), counted against the limits of its chain."""
-    grants.open_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token)
     with imagestore.hold(_context_lock_path(ctx.root, gid), shared=False, stop=lambda: _closed_reason(ctx, gid),
                          sleep=ctx.sleep):
         return _receive_context(ctx, gid, tree, stdin)
@@ -219,7 +228,7 @@ def poll(ctx, gid, token, seconds, log_offset):
         raise ProgonError("invalid_arguments", "--seconds must be 0..%d" % POLL_LIMIT, {"field": "seconds"})
     if log_offset < 0:
         raise ProgonError("invalid_arguments", "--log-offset must not be negative", {"field": "log_offset"})
-    grants.open_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token)
     record = _touch(ctx, gid)
     bound = _bind(ctx)
     log = Log(logs_dir(ctx.root, gid), None)
@@ -249,7 +258,7 @@ def log(ctx, gid, token, folder, offset, max_bytes):
         raise ProgonError("invalid_arguments", "--max-bytes must be 1..%d" % LOG_READ_LIMIT, {"field": "max_bytes"})
     if offset < 0:
         raise ProgonError("invalid_arguments", "--offset must not be negative", {"field": "offset"})
-    grants.open_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token)
     record = _require_record(ctx, gid)
     if folder not in [item["name"] for item in record["request"]["folders"]]:
         raise ProgonError("invalid_arguments", "the folder is none of the stage's", {"field": "folder"})
@@ -261,7 +270,7 @@ def log(ctx, gid, token, folder, offset, max_bytes):
 
 def cancel(ctx, gid, token):
     """`--cancel`: the executor stops within a second; the outcome says `image_grant_closed`, reason `cancelled`."""
-    grants.open_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token)
     with grants.locked_grant(ctx, gid):
         record = _require_record(ctx, gid)
         if record["state"] == RUNNING:
