@@ -2519,6 +2519,31 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
                 self.assertIsNone(store.read_grant(site.root, gid))
 
+    def test_gc_recovers_an_unlisted_month_from_a_settled_legacy_mark(self):
+        site = Site(self)
+        site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+        grant = self.unit_grant(site, "request-1")
+        gid = grant["grant_id"]
+        site.ok(site.call("release", *site.cred(grant)))
+        site.clock.advance(10)
+        site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                          "--base", "alice"))
+        record = site.stored(grant)
+        # An older writer could persist the recovered outcome sequence without its month.
+        record["history_mark"]["files"] = ["2026-11"]
+        store.write_grant(site.root, record)
+        site.clock.advance(8 * DAY)
+
+        with fsync_failing(history.month_path(site.root, "2026-12")):
+            result = self.gc(site)
+        self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+        self.assertIsNotNone(site.stored(grant))
+
+        result = self.gc(site)
+        self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+        self.assertEqual([(line["kind"], line.get("oseq")) for line in history_lines(site.root, gid)],
+                         [("grant", None), ("outcome", 1)])
+
     def test_gc_recovers_an_outcome_month_after_its_history_mark_write_failed(self):
         site = Site(self)
         site.clock.now = store.epoch("2026-11-30T23:59:55Z")
