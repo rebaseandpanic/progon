@@ -117,13 +117,14 @@ def store_path(config):
 
 def verified_store(config, docker):
     """(ledger path, bound image store) for authoritative reads and writes. An unbound store can hold reserves,
-    but only a verified bound store can supply image eviction. Neither is used after a binding conflict."""
+    but only a verified bound store can supply image eviction. Neither is used after a binding conflict.
+    Docker errors propagate because the binding is unknown."""
     try:
         if docker is None:
             path = store_path(config)
             return (path, None) if path is not None and not os.path.lexists(path / "anchor.json") else (None, None)
         path, daemon_id, anchored, _ = imagestore.check_binding(config, docker)
-    except (imagestore.Unusable, ProgonError):
+    except imagestore.Unusable:
         return None, None
     return path, imagestore.Store(path, daemon_id) if anchored else None
 

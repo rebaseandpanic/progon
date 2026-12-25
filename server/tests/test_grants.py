@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import grants, history, store
+from progon_server.errors import ProgonError
 from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, held_history_lock, host_sample,
                            make_tar)
 
@@ -1051,6 +1052,24 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 code, grant = site.acquire(disk="512")
                 self.assertEqual(code, 0, grant)
                 self.assertEqual("source_store" in grant["features"], matches)
+
+    def test_a_store_binding_query_failure_refuses_admission_until_it_can_reserve(self):
+        from progon_server import diskledger
+        for operation in ("daemon_info", "inspect_volume"):
+            with self.subTest(operation=operation):
+                site = self.make_site(6144)
+                self.bind(site)
+                with mock.patch.object(site.docker, operation,
+                                       side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+                    result = site.acquire(key="retry-binding", disk="512")
+                self.assertEqual(result[0], 10)
+                self.refusal(result, [])
+                self.assertEqual(result[1]["error"]["details"]["cause"], "docker_unavailable")
+                code, grant = site.acquire(key="retry-binding", disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
+                entries = diskledger.strict_entries(site.image_store, site.root)
+                self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
 
 
 class DeadlineTest(unittest.TestCase):

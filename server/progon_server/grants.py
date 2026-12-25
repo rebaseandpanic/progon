@@ -190,7 +190,13 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
         imageready.require(ctx)
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
-    ledger_path, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    try:
+        ledger_path, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    except ProgonError as exc:
+        failure = _disk_admission_refusal(ctx, sample, grants, requested, exc.code,
+                                          "could not verify the Docker image store binding")
+        _note_refusal(ctx, failure, owner, project, requested)
+        raise failure from None
     while True:
         try:
             with store.global_lock(ctx.root):
@@ -325,6 +331,16 @@ def _note_refusal(ctx, exc, owner, project, requested):
             writer.append(line, moment)
     except (history.HistoryUnavailable, OSError, ValueError):
         pass
+
+
+def _disk_admission_refusal(ctx, sample, grants, requested, cause, message):
+    """Admission could not check the disk commitments. It can be retried without a new request key."""
+    reserve = ctx.config.reserve
+    failure = admission.refusal(admission.TRANSIENT_SHORTAGE, message, [],
+                                admission.room(sample, grants, reserve, ctx.now(), ctx.config.cpu_floor),
+                                admission.static_capacity(sample, reserve), requested, grants)
+    failure.details["cause"] = cause
+    return failure
 
 
 def _note_disk_short(ctx, exc, grants, requested):

@@ -88,7 +88,10 @@ def _ticks(ctx, pid):
 
 def _ledger(ctx):
     """The ledger's directory (the image store's), or None when there is none to read."""
-    path, _ = diskledger.verified_store(ctx.config, ctx.docker)
+    try:
+        path, _ = diskledger.verified_store(ctx.config, ctx.docker)
+    except ProgonError:
+        return None
     return path if path is not None and path.is_dir() else None
 
 

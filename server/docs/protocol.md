@@ -289,6 +289,11 @@ The store cannot serve, and the root does not build project images, when:
 
 Nothing is changed in a store that cannot serve.
 
+A failed Docker query leaves the binding unknown. A new acquire that cannot verify its disk ledger returns
+`insufficient_capacity` (`transient_shortage`, empty `resources`, the Docker error code in `details.cause`)
+before recording a grant. Classic builds still take the configured store's shared `builds.lock` if its files allow
+it. Cache removal and cleanup that would need to infer image ownership from peer roots wait for a later attempt.
+
 Writes. Every file is written whole to a temporary file next to it and fsynced, then published, then its directory
 is fsynced. A file written once (`format`, `anchor.json`, a blob of `oci/`) is published by a link, so an existing one
 wins and is never replaced; every other file (records, `keymeta/`, `daemon.json`, `health.json`, `inventory.json`,

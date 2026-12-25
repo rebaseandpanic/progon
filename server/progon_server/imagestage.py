@@ -383,7 +383,7 @@ def sweep(ctx, gid):
 def forget(ctx, gid):
     """At release: the grant's protection of its images in `uses/`, and its stage's record and logs."""
     path = None
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ProgonError):
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     if path is not None:
         with contextlib.suppress(FileNotFoundError):

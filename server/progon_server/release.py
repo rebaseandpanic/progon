@@ -283,7 +283,7 @@ def _remove_files(ctx, grant):
     _remove_workdir(ctx, grant, workdir)
     imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record
     path = None
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ProgonError):
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     diskledger.withdraw(path, ctx.root, grant["grant_id"])  # its disk reserve and claim (protocol §4)
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)

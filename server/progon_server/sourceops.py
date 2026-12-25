@@ -70,7 +70,7 @@ def available(ctx):
     try:
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
         diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))
-    except diskledger.Unavailable:
+    except (diskledger.Unavailable, ProgonError):
         return False, None
     return True, None
 

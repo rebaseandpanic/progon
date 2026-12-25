@@ -754,6 +754,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(shared, self.site.docker.images)
         self.assertNotIn("images_left", self.site.stored(self.grant))
 
+    def test_release_defers_label_only_cleanup_when_the_daemon_binding_query_fails(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        peer.ok(peer.call("gc"))
+        unclaimed, shared = ("sha256:" + digit * 64 for digit in "67")
+        for image_id in (unclaimed, shared):
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+        buildcache.write(peer.root, {shared: {"parent": None, "used_at": peer.clock.now}})
+
+        with mock.patch.object(self.site.docker, "inspect_volume",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            self.site.ok(self.site.call("release", *self.cred))
+        self.assertIn(unclaimed, self.site.docker.images)
+        self.assertIn(shared, self.site.docker.images)
+        self.site.ok(self.site.call("gc"))
+        self.assertNotIn(unclaimed, self.site.docker.images)
+        self.assertIn(shared, self.site.docker.images)
+
     def test_incomplete_ownership_leaves_a_peer_image_even_when_there_are_no_dangling_heads(self):
         peer = Site(self, toml=self.site.toml)
         peer.docker = self.site.docker
