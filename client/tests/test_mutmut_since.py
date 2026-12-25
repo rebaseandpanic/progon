@@ -215,6 +215,35 @@ class ApplySinceTest(unittest.TestCase):
 
 
 class CollectTest(unittest.TestCase):
+    def test_only_a_confirmed_source_set_can_train_the_estimate(self):
+        from types import SimpleNamespace
+        from progon import estimate, model, store
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "core.py"
+            source.write_text("def f():\n    return True\n")
+            selection = {"targets": ["core.*"], "since": None}
+            adapter = MutmutAdapter()
+            units, unknown, covers = estimate.known(
+                adapter.split_units(selection, SimpleNamespace(workdir="."), True, None, {"src/core.py": source}))
+            work = estimate.work_of(units, "function-lines", unknown, covers)
+            cases = [(["src/core.py"], (12, 1)), (["src/other.py"], (None, 0)), (None, (None, 0))]
+            for index, (recorded, expected) in enumerate(cases):
+                with self.subTest(recorded=recorded):
+                    run = root / str(index) / "run"
+                    results = run / "results" / "mutmut"
+                    results.mkdir(parents=True)
+                    (results / "results.txt").write_text("core.x_f__mutmut_1: killed\n")
+                    if recorded is not None:
+                        (results / "mutmut-sources.json").write_text(json.dumps(recorded))
+                    _, _, mutation = adapter.collect(results, {}, selection)
+                    store.write_json(run / "plan.json", {"project": "demo", "kind": "mutation", "work": work})
+                    report = model.new_report({"seconds": 24})
+                    report["mutation"] = mutation
+                    model.write_report(run / "report.json", report)
+                    self.assertEqual(estimate.speed(run.parent, "demo", "mutation", "function-lines"), expected)
+
     def test_only_the_changed_function_is_reported(self):
         selection = {"targets": ["calc.core.x_sign__mutmut_*"],
                      "since": {"ref": "HEAD~1", "granularity": "function", "notes": []}}

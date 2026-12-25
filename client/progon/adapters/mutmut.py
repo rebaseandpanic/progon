@@ -253,6 +253,7 @@ class MutmutAdapter(MutationAdapter):
             mutated = mutated_files(local, profile.workdir)
             if mutated is None:
                 return [(pattern, None) for pattern in dict.fromkeys(selection["targets"])]
+            selection["weight_sources"] = sorted(mutated)
             functions, unread = function_lines({name: path for name, path in local.items() if name in mutated})
             units = []
             for pattern in dict.fromkeys(selection["targets"]):
@@ -509,6 +510,15 @@ class MutmutAdapter(MutationAdapter):
         return read_meta(report_dir, meta_export, selection)
 
     def collect(self, report_dir, options, selection, export=None):
+        tests, stages, mutation = self._collect(report_dir, selection, export)
+        expected = (selection or {}).get("weight_sources")
+        if expected is not None and mutation is not None:
+            actual, _ = mutated_sources(report_dir, export)
+            if actual != set(expected):
+                mutation["work_comparable"] = False
+        return tests, stages, mutation
+
+    def _collect(self, report_dir, selection, export):
         report_dir = Path(report_dir)
         results = report_dir / RESULTS
         tests = initial_failures(read_stream(report_dir / STREAM))

@@ -112,7 +112,8 @@ def speed(runs_dir, project, kind, basis):
         if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
                 or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants) \
                 or model.completeness(mutation) != model.COMPLETE \
-                or mutation.get("unbound_oom") or mutation.get("unbound_signal"):
+                or mutation.get("unbound_oom") or mutation.get("unbound_signal") \
+                or mutation.get("work_comparable") is False:
             continue  # a run that did not measure anything says nothing about the speed
         rows.append((ended, seconds / work["weight"]))
     recent = sorted(rows, reverse=True)[:HISTORY]
