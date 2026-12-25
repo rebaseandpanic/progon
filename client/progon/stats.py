@@ -351,6 +351,7 @@ def pool(polls):
     def field_total(part, key):
         return sum(document[part][key] for document in documents)
 
+    mine_hours = finite_sum(document["mine"]["cpu_hours"] for document in documents)
     return {
         "vms": [result.label for result in valid],
         "ended_by_vm": {result.label: result.document["ended"] for result in valid},
@@ -358,7 +359,7 @@ def pool(polls):
         "verdicts": {name: field_total("verdicts", name) for name in BUCKETS},
         "expired": {name: field_total("expired", name) for name in ("activation", "lease")},
         "mine": {"confirmed": field_total("mine", "confirmed"), "inferred": field_total("mine", "inferred"),
-                 "cpu_hours": round(sum(document["mine"]["cpu_hours"] for document in documents), 6)},
+                 "cpu_hours": round(mine_hours, 6) if mine_hours is not None else None},
         "projects": {"counts": projects, "rest": sum(document["projects"]["rest"] for document in documents),
                      "truncated": any(document["projects"]["truncated"] for document in documents)},
         "repositories": {"counts": repositories,
@@ -401,6 +402,8 @@ def duration(seconds):
 
 
 def hours(value):
+    if value is None:
+        return NO_VALUE
     return "%d" % round(value) if value >= 10 else ("%.1f" % value).rstrip("0").rstrip(".")
 
 

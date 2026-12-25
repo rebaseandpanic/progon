@@ -21,6 +21,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: Dockerfile `COPY` and `ADD` honor the end-of-flags marker, reject non-string JSON arguments and count inherited heredoc arguments from the header. (progon-185)
 - Fixed: `progon stats` and `progon top` keep the exact percentile rank when pooling very large sample counts. (progon-454)
 - Fixed: `progon top` keeps the week visible when its pooled CPU-hours or capacity are out of range. (progon-455)
+- Fixed: `progon stats` shows unavailable pooled caller CPU-hours while keeping the caller's counts and per-VM usage. (progon-456)
 
 ### 0.33.5 - 2026-12-25
 

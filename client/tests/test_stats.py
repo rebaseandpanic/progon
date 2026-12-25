@@ -798,6 +798,23 @@ class FullAndJsonTest(unittest.TestCase):
     POLLS = [stats.Poll("vm1", stats.VALID, document=VM1_FULL), stats.Poll("vm2", stats.VALID, document=VM2_FULL),
              stats.Poll("vm3", stats.UNREACHABLE)]
 
+    def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
+        polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
+                 answer("vm2", ended=3, mine=mine(inferred=1, cpu_hours=1e308))]
+
+        for args in ([], ["--full"], ["--json"]):
+            with self.subTest(args=args):
+                code, out, err = stats.output(polls, stats.parse_args(args, NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                if args == ["--json"]:
+                    document = json.loads(out[0])
+                    mine_total = document["pool"]["mine"]
+                    self.assertEqual((mine_total["confirmed"], mine_total["inferred"]), (2, 1))
+                    self.assertIsNone(mine_total["cpu_hours"])
+                    self.assertEqual([vm["mine"]["cpu_hours"] for vm in document["by_vm"]], [1e308, 1e308])
+                else:
+                    self.assertTrue(any(line.startswith("you (team): 3 runs 43%, - cpu·h") for line in out))
+
     def test_json_is_one_object_of_format_1_with_every_part_of_us_2(self):
         for argv in (["--json", "--since", "30d"], ["--full", "--json", "--since", "30d"]):
             with self.subTest(argv=argv):
