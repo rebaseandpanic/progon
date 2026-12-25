@@ -2,6 +2,7 @@
 its canonical tree, the files as the builder sees them, the session kept alive while bytes come."""
 
 import collections
+import errno
 import hashlib
 import io
 import os
@@ -15,7 +16,7 @@ from unittest import mock
 
 from progon_server import imagecontext, imagedisk, imagestore, store
 from progon_server.errors import ProgonError
-from tests.support import FakeClock, FakeDocker
+from tests.support import FakeClock, FakeDocker, failing_open
 from tests.test_imageready import CountingDocker
 
 DOCKERFILE = b"FROM alpine:3.20\nCOPY src /src\n"
@@ -191,6 +192,27 @@ class FolderRulesTest(Case):
         self.assertEqual((error.code, error.details["fs"], error.details["available_bytes"]),
                          ("image_insufficient_disk", "image_store", 40960))
         self.assertEqual(self.contexts(), ([], []))
+
+
+class DiskWriteTest(Case):
+    def test_exhaustion_after_the_preflight_is_retryable(self):
+        for error_number in (errno.ENOSPC, errno.EDQUOT):
+            with self.subTest(error_number=error_number):
+                with failing_open(lambda path: path.endswith("/src/a"), error_number):
+                    error = self.refused(folder())
+                self.assertEqual((error.code, error.details.get("fs")), ("image_disk_full", "image_store"))
+                self.assertEqual(self.contexts(), ([], []))
+
+    def test_a_failed_graph_write_leaves_the_folder_ready_to_retry(self):
+        tree = expected_tree()
+        metadata = str(imagecontext.meta_path(self.store, tree))
+        with failing_open(lambda path: path.startswith(metadata + ".tmp-")):
+            error = self.refused(folder())
+        self.assertEqual((error.code, error.details.get("fs")), ("image_disk_full", "image_store"))
+        self.assertEqual(self.contexts(), ([], []))
+        self.assertIsNone(imagecontext.read_meta(self.store, tree))
+        self.assertTrue(self.receive(folder(), tree)["stored"])
+        self.assertIsNotNone(imagecontext.read_meta(self.store, tree))
 
 
 class GrantRoomTest(Case):

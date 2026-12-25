@@ -375,13 +375,13 @@ class Room:
             self.publish()
         have = free()
         if have < required:
-            raise self._refusal(ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
+            raise self.refusal(ProgonError(code, "the %s filesystem has %d bytes free and the step needs %d" % (
                 fs_name, have, required), {"fs": fs_name, "available_bytes": have, "required_bytes": required,
                                           "evictable_bytes": evictable(
                                               self.bound, self.docker, self.device, fs, stop=self.stop,
                                               sleep=self.sleep, image_directory=self.image_directory)}))
 
-    def _refusal(self, error):
+    def refusal(self, error):
         """`error` once `refused(code, details)` noted it, when given."""
         if self.refused is not None:
             self.refused(error.code, error.details)
@@ -437,9 +437,9 @@ class Room:
         """The failure of a step the watch stopped: image_disk_full with the filesystem and its numbers."""
         details = dict(self.shortage or {}, folder=folder)
         if self.shortage is None:
-            return self._refusal(ProgonError("image_disk_full",
+            return self.refusal(ProgonError("image_disk_full",
                                              "a filesystem the image stage writes fell below its line", details))
-        return self._refusal(ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, "
+        return self.refusal(ProgonError("image_disk_full", "the %s filesystem fell below its line: %d bytes free, "
                                          "%d needed" % (self.shortage["fs"], self.shortage["available_bytes"],
                                                         self.shortage["required_bytes"]), details))
 

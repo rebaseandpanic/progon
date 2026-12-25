@@ -520,6 +520,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: external images with a mismatched config or invalid build triggers are rejected before publishing the OCI root. (progon-180)
 - Fixed: a registry outage for one build input no longer hides a missing image among other reachable inputs. (progon-181)
 - Fixed: image folder uploads validate the entire gzip stream and count all transferred bytes before publication. (progon-182)
+- Fixed: image folder writes that run out of disk or quota return a retryable refusal. (progon-183)
 
 ### 0.21.1 - 2026-12-24
 

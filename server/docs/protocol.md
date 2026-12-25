@@ -1473,6 +1473,9 @@ A `Dockerfile` the server's parser refuses is `image_build_invalid` with that re
 is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
 evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
 available_bytes, required_bytes, evictable_bytes}`).
+Disk or quota exhaustion during extraction or publication returns `image_disk_full` with `details.fs: image_store`
+and the available bytes when measured. The graph is published before the folder content so a retry can reuse a
+published graph, and a failed graph write leaves the new folder unpublished.
 
 The canonical `tree` of a folder is `sha256:` and the hex sha256 of its records, sorted by path as UTF-8 bytes, each
 ending with a NUL byte:

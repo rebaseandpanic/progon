@@ -29,6 +29,8 @@ while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) fre
 image store's snapshot of what is evictable is written once for the folder, not for each file.
 """
 
+import contextlib
+import errno
 import gzip
 import hashlib
 import os
@@ -54,6 +56,7 @@ HEARTBEAT_SECONDS = 5  # the session's heartbeat while a folder streams: at most
 CHUNK = 64 * 1024
 TREE_PREFIX = "sha256:"
 DOCKERFILE = "Dockerfile"
+NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
 
 
 def invalid(rule, path=None, message=None):
@@ -121,9 +124,9 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         raise invalid("tree_mismatch", message="the declared tree is not sha256: and 64 hex digits")
     contexts = Path(image_store.path) / "contexts"
     incoming = contexts / "incoming" / secrets.token_hex(8)
-    store.make_private_dirs(incoming, exist_ok=False)
     pulse = _Pulse(heartbeat, stop, clock)
     try:
+        store.make_private_dirs(incoming, exist_ok=False)
         pulse.beat()
         limits = limits or _limits()
         reader = _Reader(stream, pulse, limits[0])
@@ -136,15 +139,27 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         pulse.check()
         _finish(incoming, directories)
         target = content_path(image_store, tree)
+        # A graph can outlive its context after eviction. Publish it first so a failed metadata write never
+        # leaves new content without a graph, and a retried upload can reuse a graph already published.
+        if read_meta(image_store, tree) is None:
+            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document()})
         try:
             os.rename(incoming, target)
             stored = True
-        except OSError:
-            if not target.is_dir():
+        except OSError as exc:
+            if exc.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not target.is_dir():
                 raise
             stored = False  # another receiver stored the same folder first
-        if read_meta(image_store, tree) is None:
-            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document()})
+    except OSError as exc:
+        if exc.errno not in NO_ROOM:
+            raise
+        details = {"fs": "image_store"}
+        with contextlib.suppress(OSError):
+            info = statvfs(image_store.path)
+            details["available_bytes"] = info.f_bavail * info.f_frsize
+        error = ProgonError("image_disk_full", "the image store could not write the received folder: %s"
+                            % exc.strerror, details)
+        raise (error if room is None else room.refusal(error)) from None
     finally:
         if incoming.exists():
             _remove(incoming)
@@ -233,6 +248,8 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None)
     except (ProgonError, Stopped):
         raise
     except (tarfile.TarError, EOFError, OSError, ValueError, UnicodeError, zlib.error) as exc:
+        if isinstance(exc, OSError) and exc.errno in NO_ROOM:
+            raise
         raise invalid("malformed_archive", message="the folder is no gzip tar: %s" % str(exc)[:200]) from None
     if DOCKERFILE not in files:
         raise invalid("dockerfile_missing", DOCKERFILE, "the folder has no Dockerfile at its top")
