@@ -493,6 +493,16 @@ class ShortOutputTest(unittest.TestCase):
         self.assertEqual([stats.duration(value) for value in (0, 252, 100, 7500, None)],
                          ["0s", "4m12s", "1m40s", "2h05m", "-"])
 
+    def test_pooled_wait_percentiles_keep_large_exact_counts(self):
+        scale = 10 ** 308
+        wait = {"n": 20 * scale - 1, "max": 9, "exact": [[2, 19 * scale], [9, scale - 1]], "geometric": []}
+        polls = [answer("vm1", ended=1, wait=wait), answer("vm2", ended=1, wait=distribution([9]))]
+        options = stats.parse_args(["--json"], NOW)
+
+        pooled = stats.json_document(polls, options, "team")["pool"]
+
+        self.assertEqual(pooled["wait"], {"n": 20 * scale, "max": 9, "p50": 2, "p95": 2})
+
     def test_your_projects_are_summed_over_the_vms_before_the_top_two(self):
         polls = [answer("vm1", ended=12, mine=mine(12), projects=projects([("beta", 5), ("gamma", 4), ("alpha", 3)])),
                  answer("vm2", ended=12, mine=mine(12), projects=projects([("delta", 5), ("eps", 4), ("alpha", 3)]))]

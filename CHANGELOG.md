@@ -19,6 +19,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: quoted shell text containing `<<` is read as literal text by the Dockerfile parser, and real heredocs keep their full delimiters. (progon-193)
 - Fixed: `progon check` accepts image references split by Dockerfile line continuations. Building these Dockerfiles also requires server support. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` honor the end-of-flags marker, reject non-string JSON arguments and count inherited heredoc arguments from the header. (progon-185)
+- Fixed: `progon stats` and `progon top` keep the exact percentile rank when pooling very large sample counts. (progon-454)
 
 ### 0.33.5 - 2026-12-25
 

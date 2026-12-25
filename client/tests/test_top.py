@@ -803,6 +803,17 @@ class WeekViewTest(unittest.TestCase):
         self.assertEqual((week["days"][7]["p95"], week["days"][7]["wait"]["n"], week["days"][7]["cpu_hours"]),
                          (12, 21, 3))
 
+    def test_week_p95_keeps_large_exact_counts_and_healthy_vm_data(self):
+        scale = 10 ** 308
+        vms = [Vm("vm1", week=week_reply(days={7: day(TODAY, 1, wait=distribution(
+            [[2, 19 * scale], [9, scale - 1]]))})),
+            Vm("vm2", week=week_reply(days={7: day(TODAY, 3, wait=distribution([[9, 1]]))}))]
+
+        frame = top.cycle(vms, top.WeekCache(), Clock())
+        entry = top.document(frame, "/r")["week"]["days"][7]
+
+        self.assertEqual((entry["p95"], entry["wait"]["n"], entry["cpu_hours"]), (2, 20 * scale, 4))
+
     def test_the_capacity_and_the_sums_count_only_the_vms_shown(self):
         cache = top.WeekCache()
         for label, capacity, hours, date in (("vm1", 8, 2.5, TODAY), ("vm2", 16, 4, TODAY),

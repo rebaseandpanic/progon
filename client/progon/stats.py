@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from fractions import Fraction
 
 from . import server
 from .errors import UsageError
@@ -304,7 +305,7 @@ def percentile(distribution, fraction):
     total = distribution["n"]
     if not total:
         return None
-    rank = max(1, math.ceil(fraction * total))
+    rank = max(1, math.ceil(Fraction(str(fraction)) * total))
     seen = 0
     for second, count in distribution["exact"]:
         seen += count
