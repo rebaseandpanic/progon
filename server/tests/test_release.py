@@ -798,6 +798,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(dangling, self.site.docker.images)
         self.assertNotIn(dangling, buildcache.read(self.site.root))
 
+    def test_gc_rechecks_peer_ownership_for_a_deferred_record_from_before_the_incomplete_marker(self):
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        peer.ok(peer.call("gc"))
+        peer_grant = peer.grant()
+        final, step, base = self.grant_build()
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        self.built("a" * 24, final, step)
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        record = self.site.stored(self.grant)
+        record["images_left"] = {"tags": [tag], "images": {step: base}}
+        store.write_grant(self.site.root, record)
+        write_job(peer.root, "b" * 24, peer_grant["grant_id"], state="succeeded", kind="build", grant_steps=[final])
+
+        self.site.ok(self.site.call("gc"))
+
+        self.assertIn(tag, self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+
     def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
         for peer_first, hold in ((False, None), (True, None), (True, "cleanup"), (True, "images"), (True, "cache")):
             with self.subTest(peer_first=peer_first, hold=hold):
