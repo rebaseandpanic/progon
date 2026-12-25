@@ -242,6 +242,15 @@ class StoredFilesTest(Case):
         graph = imagecontext.read_meta(self.store, expected_tree())
         self.assertEqual([ref.name for ref in graph.refs], ["docker.io/library/alpine:3.20"])
 
+    def test_graph_metadata_with_a_split_reference_round_trips_its_physical_spans(self):
+        source = b"FROM alp\\\nine\n"
+        tree = imagecontext.tree_of({"Dockerfile": (0o644, hashlib.sha256(source).hexdigest())}, {})
+        self.receive(archive(member("Dockerfile", source)), tree)
+        document = imagestore.read_json(imagecontext.meta_path(self.store, tree))
+        self.assertNotIn("graph", document)  # an older server must treat this graph as a cache miss
+        graph = imagecontext.read_meta(self.store, tree)
+        self.assertEqual(graph.refs[0].spans, [[1, 5, 8], [2, 0, 3]])
+
     def test_a_folder_already_there_is_kept(self):
         self.receive(folder(), expected_tree())
         self.assertEqual(self.receive(folder(mtime=5), expected_tree()), {"tree": expected_tree(), "stored": False})

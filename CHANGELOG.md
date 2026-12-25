@@ -6,6 +6,20 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: project image preparation skips folders referenced only by Dockerfile stages that cannot be reached. (progon-200)
+- Fixed: build logs that could only be partly saved to the local disk are marked incomplete. (progon-202)
+- Fixed: the client observes the image-stage deadline during folder uploads and reports the VM's stage outcome when a transfer outlasts it. (progon-203)
+- Fixed: `progon status` shows the image stage before the first request and while collecting logs, including when a cached image is ready on the first poll. (progon-204)
+- Fixed: the summary labels missing or unrecognized image build results as `unknown`. (progon-207)
+- Fixed: long image folder uploads keep the client session alive, and lost begin and context replies are retried within the session. (progon-209)
+- Fixed: the client rejects late SSH replies and keeps image-stage polls after cancellation within their shared deadline. (progon-211)
+- Fixed: cancellation preserves completed and partial build logs when the client resumes log collection. (progon-212)
+- Fixed: quoted shell text containing `<<` is read as literal text by the Dockerfile parser, and real heredocs keep their full delimiters. (progon-193)
+- Fixed: `progon check` accepts image references split by Dockerfile line continuations. Building these Dockerfiles also requires server support. (progon-179)
+- Fixed: Dockerfile `COPY` and `ADD` honor the end-of-flags marker, reject non-string JSON arguments and count inherited heredoc arguments from the header. (progon-185)
+
 ### 0.33.5 - 2026-12-25
 
 - Fixed: a failed Cosmic Ray baseline leaves previously saved incremental state in place without an export warning. (progon-483)
@@ -505,6 +519,12 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
+- Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
+- Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)
 
 ### 0.21.2 - 2026-12-25
 

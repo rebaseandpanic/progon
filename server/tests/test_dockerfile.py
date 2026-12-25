@@ -135,10 +135,10 @@ class ClassificationTest(unittest.TestCase):
         self.assertEqual(self.kinds(text), [("from", "external", "docker.io/library/alpine:latest"),
                                             ("from", "stage", 0)])
 
-    def test_a_reference_split_across_lines_is_refused(self):
-        with self.assertRaises(ProgonError) as caught:
-            dockerfile.parse("FROM alpine\nCOPY --from=ngi\\\nnx /a /a\n")
-        self.assertEqual((caught.exception.details["rule"], caught.exception.details["line"]), ("dockerfile_syntax", 2))
+    def test_a_reference_split_across_lines_is_classified_as_one_reference(self):
+        graph = dockerfile.parse("FROM alpine\nCOPY --from=ngi\\\nnx /a /a\n")
+        self.assertEqual([(ref.instruction, ref.name) for ref in graph.refs],
+                         [("from", "docker.io/library/alpine:latest"), ("copy", "docker.io/library/nginx:latest")])
 
     def test_the_graph_survives_its_document(self):
         graph = parse("stages.Dockerfile")

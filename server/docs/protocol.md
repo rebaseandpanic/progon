@@ -740,6 +740,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
 - `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
   stored`. The limits of §5 hold for the stage's folders together: a folder sent again replaces its own count.
+  A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
+  `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
@@ -777,7 +779,9 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 `--begin` is refused and an executor that has yet to start work leaves the store unpinned.
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
-are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
+are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
+lost reply. An answered context refreshes the client's session window, including after a long transfer.
+While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
 for a lock or a folder (it asks every second). An executor that died is started again by the next call (`--begin`,
@@ -1462,8 +1466,10 @@ bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing 
 | `dockerfile_missing`, `dockerfile_too_large` | no regular `Dockerfile` at the top, or one over 1 MiB |
 | `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
 
-A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
-is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
+A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`.
+Non-string JSON arguments to `COPY` or `ADD` are refused with rule `copy_arguments`. Their standalone `--`
+ends flag parsing. The arguments of an ONBUILD trigger come from its header, with heredoc bodies kept as content.
+The server writes a file only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
 evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
 available_bytes, required_bytes, evictable_bytes}`).
 
@@ -1481,7 +1487,9 @@ times nor owners are: two folders with the same files, names and modes have one 
 
 A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
 mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
-`contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
+`contexts/meta/<hex of tree>.json` `{tree, graph}`, or `{tree, graph_with_spans}` when an image reference is split
+by continuations. Older servers treat the latter as a cache miss. A folder already there is kept as it is
+(`stored: false`). While
 the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
 What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base
@@ -1519,9 +1527,10 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   while that file names `<a>`, so a late output of an earlier attempt is never published. The attempt's log is also
   `attempts/<key>/<a>/build.*`, which its waiters read.
 
-- Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
+- Inputs. The Dockerfile, rewritten in place so that each image it names is a synthetic name
   `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
-  is not changed. Each image the build reaches is a named context of the image store's layout,
+  is not changed. A continued reference is rewritten across its physical spans with its continuations kept.
+  Each image the build reaches is a named context of the image store's layout,
   `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
   root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's
   ONBUILD trigger is named as the trigger writes it, unless a stage has that name. The source policy

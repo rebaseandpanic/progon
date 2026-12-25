@@ -202,10 +202,50 @@ class Description:
                             for f in self.folders.values()]}
 
 
+def _local_refs(graph):
+    """Local references reachable from the final stage. Keep all written references when a base's triggers
+    are unknown: a trigger can reach any stage, and the begin request has to declare its folders up front."""
+    by_stage = [[] for _ in graph.stages]
+    for ref in graph.refs:
+        if ref.stage is not None:
+            by_stage[ref.stage].append(ref)
+
+    pending = [len(graph.stages) - 1]
+    reached = set()
+    unknown_triggers = False
+    trigger_refs = []
+    while pending:
+        index = pending.pop()
+        if index in reached:
+            continue
+        reached.add(index)
+        pending.extend(ref.target for ref in by_stage[index] if ref.kind == dockerfile.STAGE)
+        stage = graph.stages[index]
+        if stage.base is None:
+            continue
+        base = graph.refs[stage.base]
+        if base.kind != dockerfile.STAGE:
+            unknown_triggers = True
+            continue
+        for trigger in graph.stages[base.target].onbuild:
+            try:
+                refs = dockerfile.parse_trigger(trigger, graph, index)
+            except dockerfile.DockerfileError:
+                # The VM reports invalid triggers in its image-stage outcome.
+                unknown_triggers = True
+                continue
+            pending.extend(ref.target for ref in refs if ref.kind == dockerfile.STAGE)
+            trigger_refs.extend(ref for ref in refs if ref.kind == dockerfile.LOCAL)
+
+    direct = [ref for ref in graph.refs if ref.kind == dockerfile.LOCAL
+              and (unknown_triggers or ref.stage in reached)]
+    return direct + trigger_refs
+
+
 def describe(profile_file, final, timeout_seconds, secret=None):
     """The Description of the image of `image_build = final`: its folder and every neighbour its chain names, each
     collected once, every Dockerfile parsed; refused before any VM is asked."""
-    folders, graphs = {}, {}
+    folders, graphs, neighbours = {}, {}, {}
 
     def visit(name, path, origin):
         if name in path:
@@ -222,10 +262,11 @@ def describe(profile_file, final, timeout_seconds, secret=None):
             if len(folders) >= FOLDERS_LIMIT:
                 raise refused(path[0], "folder_count_limit", name, "an image has at most %d folders" % FOLDERS_LIMIT)
             folders[name] = collect(profile_file, name, secret)
-            graphs[name] = _graph(folders[name])
-        for ref in graphs[name].refs:
-            if ref.kind == dockerfile.LOCAL:
-                visit(ref.name, path + [name], (name, ref.line))
+            graph = graphs[name] = _graph(folders[name])
+            neighbours[name] = _local_refs(graph)
+        for ref in neighbours[name]:
+            line = ref.line if ref.line is not None else graphs[name].stages[ref.stage].line
+            visit(ref.name, path + [name], (name, line))
 
     visit(final, [], None)
     check_total(folders.values())

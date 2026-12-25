@@ -48,7 +48,7 @@ class RewriteTest(unittest.TestCase):
                     if before.kind == dockerfile.STAGE:
                         self.assertEqual((after.kind, after.target), (dockerfile.STAGE, before.target))
                         continue
-                    changed.add(before.line)
+                    changed.update(line for line, _, _ in before.spans or [(before.line, before.start, before.end)])
                     self.assertEqual(after.kind, dockerfile.EXTERNAL)
                     self.assertRegex(after.text, r"^progon\.invalid/x\d+$")
                     self.assertNotIn(after.text, stages)

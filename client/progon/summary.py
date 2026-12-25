@@ -1232,7 +1232,7 @@ def live_survivor_line(row):
 
 def image_build_lines(image_build):
     """One line per folder of the image stage's chain: `image <folder>: built <key12> in <N>s`, `present <key12>`,
-    `waited <key12> <N>s`, with `, registry not checked` when the VM could not ask a base's registry."""
+    `waited <key12> <N>s` or `unknown <key12>`, with `, registry not checked` when the VM could not ask a base's registry."""
     lines = []
     for image in (image_build or {}).get("images") or []:
         key = (image.get("key") or "?")[:12]
@@ -1243,7 +1243,7 @@ def image_build_lines(image_build):
         elif result == "waited":
             text = "image %s: waited %s %ds" % (image["folder"], key, seconds)
         else:
-            text = "image %s: present %s" % (image["folder"], key)
+            text = "image %s: %s %s" % (image["folder"], "present" if result == "present" else "unknown", key)
         if image.get("registry_checked") is False:
             text += ", registry not checked"
         lines.append(text)

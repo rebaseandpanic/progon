@@ -7,3 +7,7 @@ if [ "$got" != 600 ]; then
   echo "/opt/e2e/key.txt has mode '$got', not 600"
   exit 1
 fi
+if [ "$(cat /opt/e2e/extra)" != "extra source" ] || [ "$(cat /opt/e2e/literal)" != "<<literal" ]; then
+  echo "unexpected contents in the files from the Dockerfile syntax checks"
+  exit 1
+fi

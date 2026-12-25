@@ -268,8 +268,9 @@ each VM's reason; a passing reason keeps a quota wait going (`--quota-wait`), th
 On that VM the image is a stage of the run, `image`, before the sources go up: the VM is told the image's folders and
 sent only those it lacks (also one whose stored copy it dropped meanwhile); it uses an image it already has for the
 same key, waits for one another run on the VM is building, or builds the chain, neighbours first. The run starts from
-the final image by its id, never a tag, and the tests' `timeout_seconds` is theirs whatever the stage took. While it
-goes on, `progon status` says where it is: `building image <folder> (step <i>/<n>, <elapsed>)` (`/<n>` once the
+the final image by its id, never a tag, and the tests' `timeout_seconds` is theirs whatever the stage took.
+`progon status` shows image activity from before the first request through log collection:
+`building image <folder> (step <i>/<n>, <elapsed>)` (`/<n>` once the
 number of steps is known), `waiting for image <folder>: built by another run on this VM (<elapsed>)`, `freeing disk
 for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whole build log is read before the grant
 is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
@@ -287,7 +288,8 @@ left, the run fails at stage `image` with the last failure, `tried on every VM t
 numbers, and why the rest of the pool took no grant. Past `image_build_timeout_seconds` the line says which limit ran out: `image
 <folder>: image_build_timeout (the build took longer than image_build_timeout_seconds)`, or `... while it waited for
 another run's build of the image (...; that build goes on)` with what that build had logged so far. Ctrl-C or
-`progon cancel` during the stage cancels it on the VM, reads the logs it has to its end, then releases the grant
+`progon cancel` during the stage cancels it on the VM, reads any remaining build log bytes from the last saved offset,
+then releases the grant
 (`CANCELLED`, the line `image <folder>: image_grant_closed (the run was cancelled)`). A poll of the stage that gets no
 answer is tried again every 5 s; with no answer for 50 s (the VM stops the stage 60 s after its last heartbeat, protocol §3) the run
 fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. While the client uploads an
@@ -311,8 +313,13 @@ file changed afterwards waits for the next command. The folder's identity (`tree
 (directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
 
 A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
-written as a literal, without a tag or digest; that folder is built first and goes with this one. A chain reaches no
-folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
+written as a literal, without a tag or digest; a folder the build reaches is built first and goes with this one.
+Image references split by Dockerfile line continuations need a VM whose server supports them.
+`COPY` and `ADD` accept `--` before a source name that looks like a flag. Their JSON argument arrays contain strings.
+The client follows references from the final stage, including triggers inherited from stages of the same Dockerfile.
+If a reachable stage inherits from another image or folder, that base's ONBUILD triggers can reach more stages.
+The client then still collects the Dockerfile's local references from all stages, and the VM resolves which are used.
+A chain reaches no folder twice and is at most 8 folders deep, an image has at most 64 folders, and a folder named by several others is
 sent and counted once. `progon check` and the start of every run refuse before any VM is asked, exit 64, with the
 code `image_build_invalid`, the rule, the place and a hint: a missing folder or `Dockerfile`, a folder outside git, a
 `progon.local` reference to a missing folder, with a tag or through a variable, a cycle or a chain too deep, a
