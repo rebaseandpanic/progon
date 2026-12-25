@@ -179,16 +179,41 @@ class TiersTest(RetentionCase):
         archive = self.config.home / "estimates.json"
         for n in range(5):
             self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
-        old = self.timed_run("old", 30, "lines", 10, raw=True)
+        timed = [self.timed_run("old-%d" % age, age, "lines", 10, raw=True) for age in (31, 30)]
+        untimed = self.cache.run("untimed", 29, kind="mutation")
         archive.mkdir()
 
         dry = self.clean(dry_run=True)
-        self.assertEqual((dry.runs, dry.raw, dry.failed), (0, 1, 1))
-        self.assertTrue((old / "results").is_dir())
+        self.assertEqual((dry.runs, dry.raw, dry.failed), (1, 2, 2))
+        self.assertTrue(all((old / "results").is_dir() for old in timed))
+        self.assertTrue(untimed.is_dir())
         applied = self.clean()
-        self.assertEqual((applied.runs, applied.raw, applied.failed), (0, 1, 1))
-        self.assertTrue(old.is_dir())
+        self.assertEqual((applied.runs, applied.raw, applied.failed), (1, 2, 2))
+        self.assertTrue(all(old.is_dir() for old in timed))
+        self.assertFalse(untimed.exists())
         self.assertTrue(archive.is_dir())
+
+    def test_a_slow_timing_report_cannot_cause_a_write_after_the_cleanup_deadline(self):
+        archive = self.config.home / "estimates.json"
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("old", 30, "lines", 10)
+        elapsed = 0
+        read_report = model.read_report
+
+        def slow_report(path):
+            nonlocal elapsed
+            if Path(path) == old / "report.json":
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=slow_report):
+            cut = self.clean(deadline=1, clock=lambda: elapsed)
+        self.assertFalse(cut.complete)
+        self.assertTrue(old.is_dir())
+        self.assertFalse(archive.exists())
+        self.assertEqual(self.clean().runs, 1)
+        self.assertTrue(archive.is_file())
 
     def test_dry_run_checks_whether_the_timing_archive_can_be_written(self):
         from progon import estimate
@@ -1076,6 +1101,23 @@ class CleanCommandTest(RetentionCase):
                      ["last"]):
             with self.subTest(args=args), self.assertRaises(UsageError):
                 self.command(args)
+
+    def test_dry_run_counts_after_an_active_cleanup_releases_the_lock(self):
+        expired = self.cache.run("expired", 3)
+        flock = fcntl.flock
+        with (self.config.home / retention.LOCK).open("wb") as held:
+            flock(held, fcntl.LOCK_EX)
+
+            def finish_cleanup_on_blocking_request(fd, operation):
+                if operation in (fcntl.LOCK_SH, fcntl.LOCK_EX):
+                    expired.rename(self.root / "already-cleaned")
+                    flock(held, fcntl.LOCK_UN)
+                return flock(fd, operation)
+
+            with mock.patch.object(fcntl, "flock", side_effect=finish_cleanup_on_blocking_request):
+                result = retention.clean(self.config, dry_run=True)
+        self.assertEqual((result.runs, result.raw), (0, 0))
+        self.assertTrue((self.root / "already-cleaned").is_dir())
 
 
 class SettingsTest(unittest.TestCase):
