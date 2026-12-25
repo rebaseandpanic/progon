@@ -47,6 +47,16 @@ class HostSample:
 
 # ---- sampling (reads /proc and the filesystem; no lock) -------------------------
 
+HostCapacity = namedtuple("HostCapacity", "cpu_total memory_total_mib disk_total_mib")
+
+
+def sample_capacity(ctx):
+    """Host totals, without inspecting grants, walking workdirs or sampling usage over time."""
+    disk = ctx.statvfs(ctx.root)
+    return HostCapacity(float(os.cpu_count() or 1), _meminfo().get("MemTotal", 0) / 1024,
+                        disk.f_blocks * disk.f_frsize / MIB)
+
+
 def sample_host(ctx, grants, seconds=1.0):
     now = ctx.now()
     measured = {}

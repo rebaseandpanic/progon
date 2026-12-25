@@ -83,6 +83,17 @@ class SourcesTest(unittest.TestCase):
     """Records first, the sampler, then the history: a grant gc moves and deletes in between is counted once, with the
     history's latest facts and outcome (SC-023, SC-017)."""
 
+    def test_stats_reads_capacity_without_sampling_dynamic_admission(self):
+        site = StatsSite(self)
+        ctx = site.ctx()
+
+        def dynamic_sample(*args):
+            self.fail("stats sampled dynamic admission")
+
+        ctx.sampler = dynamic_sample
+        document = stats.build(ctx, site.clock() - DAY, None, False)
+        self.assertEqual(document["capacity"], admission.static_capacity(site.sample, ctx.config.reserve))
+
     def test_a_grant_moved_and_deleted_between_the_records_and_the_history_is_counted_once_and_latest(self):
         site = StatsSite(self)
         site.spawned = []
@@ -111,8 +122,8 @@ class SourcesTest(unittest.TestCase):
         since = site.clock() - DAY
         seen = []
 
-        def sampler(ctx, records):  # after the records are read, before the history is
-            seen.append([r["grant_id"] for r in records])
+        def sampler(ctx):  # after the records are read, before the history is
+            seen.append([r["grant_id"] for r in store.list_grants(ctx.root)])
             site.docker.containers[fixture]["State"]["OOMKilled"] = True
             site.clock.advance(8 * DAY)  # past retention_days: gc deletes the record
             site.ok(site.call("report", *site.cred(grant), "--verdict", "FAILED", "--waited-seconds", "3",
@@ -126,7 +137,7 @@ class SourcesTest(unittest.TestCase):
 
         ctx = site.ctx()
         now = ctx.now()
-        ctx.sampler = sampler
+        ctx.capacity_sampler = sampler
         result = stats.collect(ctx, since, "alice")
         self.assertEqual(seen, [[gid]])
         self.assertEqual(result["now"], now)
@@ -318,11 +329,11 @@ class CoverageTest(unittest.TestCase):
         self.site.write_month("2027-01", [])
         ctx = self.site.ctx()
 
-        def sampler(ctx, records):
+        def sampler(ctx):
             os.unlink(history.month_path(self.site.root, "2026-12"))
             return self.site.sample
 
-        ctx.sampler = sampler
+        ctx.capacity_sampler = sampler
         result = stats.collect(ctx, at("2026-12-01T00:00:00Z"), None)
         self.assertEqual(result["grants"], [])
         self.assertEqual(result["coverage"]["incomplete"],
@@ -844,7 +855,7 @@ class CommandTest(unittest.TestCase):
             fcntl.flock(fd, fcntl.LOCK_UN)
         ctx = site.ctx()
 
-        def sampler(ctx, records):  # stats is between its records and its history: an acquire beside it
+        def sampler(ctx):  # stats is between its records and its history: an acquire beside it
             neighbour = threading.Thread(target=lambda: results.update(acquire=site.acquire(key="beside")),
                                          daemon=True)
             neighbour.start()
@@ -852,7 +863,7 @@ class CommandTest(unittest.TestCase):
             self.assertFalse(neighbour.is_alive(), "acquire waits for stats")
             return site.sample
 
-        ctx.sampler = sampler
+        ctx.capacity_sampler = sampler
         stats.build(ctx, ctx.now() - DAY, None, False)
         code, document = results["acquire"]
         self.assertEqual(code, 0, document)

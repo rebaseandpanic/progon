@@ -896,13 +896,15 @@ class Site:
 
     def context(self, root, site_config):
         ctx = Context(root=root, config=site_config, docker=self.docker, clock=self.clock,
-                      monotonic=lambda: self.elapsed(), sampler=lambda ctx, grants: self.sample, broker=self.broker,
+                      monotonic=lambda: self.elapsed(), sampler=lambda ctx, grants: self.sample,
+                      capacity_sampler=lambda ctx: self.sample, broker=self.broker,
                       preparation=self.preparation, spawn_gc=self.spawn_gc, ipv6_route=lambda: self.ipv6_route,
                       loadavg=lambda: self.loadavg(), process_ticks=self.process_ticks)
         filesystem = self.filesystem
         if filesystem is not None:
             ctx.statvfs = filesystem.statvfs
             ctx.sampler = lambda ctx, grants: filesystem.sample(self.sample)
+            ctx.capacity_sampler = lambda ctx: filesystem.sample(self.sample)
         else:
             ctx.statvfs = self.sampled_statvfs  # the same free space as the sampler's, wherever it is asked
         if self.devices is not None:

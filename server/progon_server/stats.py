@@ -1,7 +1,7 @@
 """`stats`: what a root did in a window, from its run history, its grant records and its live grants (protocol §3).
 
-Sources are read in one order: the grant records first (an unreadable one is `state_corrupt`), then the host is
-sampled, then the history lines from the month the window starts in. gc writes a record's facts into the history and
+Sources are read in one order: the grant records first (an unreadable one is `state_corrupt`), then host capacity,
+then the history lines from the month the window starts in. gc writes a record's facts into the history and
 makes them durable before it deletes the record (release.gc), so a grant whose record goes while `stats` reads is in
 the lines read after it: each grant is counted once, merged by its id.
 
@@ -105,13 +105,6 @@ def is_mine(kind, base, caller_base):
 
 # ---- merging --------------------------------------------------------------------
 
-def _jobs_by_grant(root):
-    jobs = {}
-    for job in preparation.list_jobs(root):
-        jobs.setdefault(job.get("grant_id"), []).append(job)
-    return jobs
-
-
 def _outcome(fields, owner):
     """A client outcome in one form, whatever carried it: its keys, the base whole."""
     if not isinstance(fields, dict) or not isinstance(fields.get("oseq"), int) or moment_of(
@@ -175,7 +168,7 @@ def merge(root, records, lines):
             parts.setdefault(line["grant_id"], {"lines": [], "record": None})["lines"].append(line)
     for record in records:
         parts.setdefault(record["grant_id"], {"lines": [], "record": None})["record"] = record
-    jobs = _jobs_by_grant(root) if records else {}
+    jobs = preparation.JobIndex(root)
     merged = []
     for gid, part in parts.items():
         best = {}  # fact -> (rank, line wins a tie, value)
@@ -261,7 +254,7 @@ def collect(ctx, since, caller_base, now=None):
     if now is None:
         now = ctx.now()
     records = store.list_grants(ctx.root)
-    sample = ctx.sampler(ctx, records)
+    sample = ctx.capacity_sampler(ctx)
     try:
         meta = history.read_meta(ctx.root)
     except (OSError, ValueError):

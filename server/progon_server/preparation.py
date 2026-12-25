@@ -178,6 +178,23 @@ def grant_jobs(root, gid):
     return [job for job in list_jobs(root) if job.get("grant_id") == gid]
 
 
+class JobIndex:
+    """Lazily group a pass's view of preparation jobs by grant."""
+
+    def __init__(self, root):
+        self.root = root
+        self.jobs = None
+
+    def get(self, gid, default):
+        if self.jobs is None:
+            self.jobs = {}
+            for job in list_jobs(self.root):
+                grant_id = job.get("grant_id")
+                if isinstance(grant_id, str):
+                    self.jobs.setdefault(grant_id, []).append(job)
+        return self.jobs.get(gid, default)
+
+
 def _job_tags(job):
     """(requested name, grant-local tag) pairs of a succeeded build, commit or load."""
     if job.get("state") != "succeeded":

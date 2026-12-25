@@ -904,6 +904,9 @@ added. Every part is present in every `ok` answer, an empty window included:
   over `[acquired, end)` (a live one to now), cut by the window, so a grant ended at the moment another is acquired
   is not held with it.
 
+Stats reads the host totals needed for capacity without sampling dynamic admission usage. History reuses a grant's
+preparation totals once cleanup has fenced preparation and the totals are in its history mark.
+
 The short document carries no grant, owner or project but the caller's: its filter is about noise and courtesy, not
 protection (anyone who can run `stats` can run `--full`). Of ASCII names it stays within 64 KiB. `--full` adds
 `days[{day, grants}]`; `verdicts_by_project[{project, started, not_started}]`, `verdicts_by_repository[{repository,

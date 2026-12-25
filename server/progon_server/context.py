@@ -34,6 +34,7 @@ class Context:
     docker: Any = field(default_factory=Docker)
     clock: Callable[[], float] = time.time
     sampler: Callable[..., "admission.HostSample"] = admission.sample_host
+    capacity_sampler: Callable[..., "admission.HostCapacity"] = admission.sample_capacity
     broker: Any = field(default_factory=lambda: LazyModule("progon_server.broker"))
     preparation: Any = field(default_factory=lambda: LazyModule("progon_server.preparation"))
     spawn_gc: Any = None  # starts the detached gc pass of `acquire`; None: release.spawn_gc

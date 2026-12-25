@@ -1648,6 +1648,15 @@ class HistoryLinesTest(unittest.TestCase):
     def run_container(self, site, grant):
         return site.stored(grant)["run_container"]
 
+    def test_reporting_a_cleaned_grant_reuses_its_preparation_totals(self):
+        site = Site(self)
+        grant = self.unit_grant(site)
+        site.ok(site.call("release", *site.cred(grant)))
+        with mock.patch("progon_server.preparation.grant_jobs", side_effect=AssertionError("rescanned jobs")):
+            site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                              "--base", "alice"))
+        self.assertEqual(len(history_lines(site.root, grant["grant_id"], "outcome")), 1)
+
     def test_a_deferred_grant_line_keeps_its_terminal_month_and_post_end_outcome_stays_separate(self):
         for reported_after_release in (False, True):
             with self.subTest(reported_after_release=reported_after_release):

@@ -455,6 +455,12 @@ def facts(root, grant, jobs=None):
     events, paths or output. `jobs`: as for `preparation_seconds`. `repository` only for a grant whose record has
     one: a grant of an older server or client is not given a fact it never had (no `update` line for it)."""
     oom_total = store.oom_counters(grant)[1]
+    marked = (grant.get("history_mark") or {}).get("facts") or {}
+    preparation_totals = marked.get("preparation_seconds")
+    # Successful cleanup has fenced preparation. A mark from before that point can still miss a job's end.
+    if (grant.get("state") not in store.TERMINAL_STATES or grant.get("cleanup_pending")
+            or marked.get("cleanup_pending") is not False or not isinstance(preparation_totals, dict)):
+        preparation_totals = preparation_seconds(root, grant["grant_id"], jobs)
     result = {
         "owner": grant.get("owner"),
         "project": grant.get("project"),
@@ -474,7 +480,7 @@ def facts(root, grant, jobs=None):
         "cleanup_pending": bool(grant.get("cleanup_pending")),
         "broker_refusals": sum(1 for event in grant.get("events") or [] if store.counted_refusal(event)),
         "broker_refusals_incomplete": bool(grant.get("events_dropped")),
-        "preparation_seconds": preparation_seconds(root, grant["grant_id"], jobs),
+        "preparation_seconds": preparation_totals,
     }
     if isinstance(grant.get("repository"), str):
         result["repository"] = grant["repository"]
@@ -521,7 +527,7 @@ def _outcome_after_end(outcome, ended):
 
 # ---- sync of a grant's lines ------------------------------------------------
 
-def sync(ctx, gid, wait):
+def sync(ctx, gid, wait, jobs=None):
     """Write what the history lacks of the terminal grant `gid`, under its grant lock, from the record read again:
     the `grant` line when there is none, else an `update` line with every changed fact, and an `outcome` line when
     the record's client outcome is not written yet. The mark moves with each line written; the record is stored with
@@ -536,7 +542,7 @@ def sync(ctx, gid, wait):
         mark = grant.get("history_mark") or {}
         mark = {"fseq": mark.get("fseq") or 0, "facts": mark.get("facts"), "outcome_oseq": mark.get("outcome_oseq"),
                 "files": list(mark.get("files") or [])}
-        current = facts(ctx.root, grant)
+        current = facts(ctx.root, grant, jobs)
         outcome = grant.get("client_outcome")
         need_facts = mark["facts"] != current
         need_outcome = isinstance(outcome, dict) and outcome.get("oseq") != mark["outcome_oseq"]
@@ -662,11 +668,11 @@ def require_enabled(root):
         raise HistoryUnavailable("history_disabled")
 
 
-def settled(root, grant):
+def settled(root, grant, jobs=None):
     """Whether the history holds every fact and the client outcome of the terminal record `grant`: its mark matches
     what the record says now."""
     mark = grant.get("history_mark") or {}
-    if mark.get("facts") != facts(root, grant):
+    if mark.get("facts") != facts(root, grant, jobs):
         return False
     outcome = grant.get("client_outcome")
     return not isinstance(outcome, dict) or outcome.get("oseq") == mark.get("outcome_oseq")
