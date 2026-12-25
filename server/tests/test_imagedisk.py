@@ -261,6 +261,13 @@ class OrderTest(DiskCase):
 
 
 class ProtectionTest(DiskCase):
+    def claim(self, fs, size):
+        other = self.roots[1]
+        gid = "b" * 32
+        store.open_path(other, gid).touch()
+        diskledger.ensure_directories(self.bound.path)
+        diskledger.claim(self.bound.path, other, gid, fs, size)
+
     def test_a_cancelled_image_step_stops_waiting_for_the_ledger(self):
         with contextlib.ExitStack() as held:
             held.enter_context(self.bound.ledger_lock())
@@ -279,11 +286,7 @@ class ProtectionTest(DiskCase):
 
     def test_an_image_step_refuses_to_evict_the_last_candidate_backing_another_claim(self):
         key, _ = self.key(1, 4000, 100)
-        other = self.roots[1]
-        gid = "b" * 32
-        store.open_path(other, gid).touch()
-        diskledger.ensure_directories(self.bound.path)
-        diskledger.claim(self.bound.path, other, gid, DOCKER_FS, 3000)
+        self.claim(DOCKER_FS, 3000)
         room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 0,
                               statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
                               device=self.device)
@@ -292,6 +295,36 @@ class ProtectionTest(DiskCase):
             room.require("docker", path, CAPACITY - 6999)
         self.assertEqual(raised.exception.code, "image_insufficient_disk")
         self.assertEqual(self.keys_left(), [key])
+
+    def test_idle_eligible_images_can_be_evicted_up_to_the_claim_boundary(self):
+        busy, _ = self.key(1, 4000, 100)
+        spare, _ = self.key(2, 1000, 200)
+        promised, _ = self.key(3, 4000, 300)
+        with self.bound.key_lock(busy):
+            target = self.free(DOCKER_FS)() + 1
+            self.claim(DOCKER_FS, 4001)
+            self.assertFalse(self.evict(DOCKER_FS, target)["enough"])
+            self.assertEqual(self.keys_left(), [busy, spare, promised])
+            self.claim(DOCKER_FS, 4000)
+            self.assertTrue(self.evict(DOCKER_FS, target)["enough"])
+        self.assertEqual(self.keys_left(), [busy, promised])
+
+    def test_two_tags_of_one_image_supply_its_capacity_once(self):
+        old, _ = self.key(1, 2000, 100)
+        tag, _ = self.key(2, 4000, 200)
+        alias, _ = self.key(2, 4000, 300, key=key_of(3))
+        self.claim(DOCKER_FS, 6000)
+        self.assertFalse(self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)["enough"])
+        self.assertEqual(self.keys_left(), [old, tag, alias])
+
+    def test_contexts_can_back_claims_when_no_daemon_images_are_on_the_filesystem(self):
+        spare = self.context(1, 512, 100)
+        promised = self.context(2, 8192, 200)
+        protected = imagecontext.content_path(self.bound, promised)
+        self.claim(STORE_FS, directory_bytes(protected))
+        self.assertTrue(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["enough"])
+        self.assertFalse(imagecontext.content_path(self.bound, spare).exists())
+        self.assertTrue(protected.is_dir())
 
     def test_an_image_step_counts_a_reserve_published_while_it_waits_to_evict(self):
         self.key(1, 4000, 100)
