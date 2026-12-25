@@ -679,9 +679,13 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 site = self.make_site(6144)
                 self.bind(site)
                 start = site.clock()
+                previous = start
 
-                def prevent_an_unbounded_wait(_):
-                    if site.clock() - start > 120:
+                def prevent_an_unbounded_wait(now):
+                    nonlocal previous
+                    self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
+                    previous = now
+                    if now - start > 120:
                         self.fail("acquire waited longer than the client's timeout")
 
                 site.on_sleep = prevent_an_unbounded_wait
