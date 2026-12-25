@@ -536,9 +536,10 @@ The facts, a closed list (metadata only: never the run's environment, secret, to
 
 `fseq` numbers a grant's `grant` and `update` lines from 1. Its record keeps `history_mark` {fseq, facts,
 outcome_oseq, files}: the last `fseq` written with the facts it carried, the `oseq` of the last `outcome` line, and the
-month files its lines went to. The mark moves with each line written and is stored with the record after them, so it
-never claims a line the history does not hold; a later write compares the record with the mark and writes only what
-is missing. A fact's value is the one of highest rank: a line ranks with its `fseq`; the record ranks with `fseq` of
+month files its lines went to. The mark moves with each line written and is stored with the record after them.
+A later write compares the record with the mark and writes only what is missing. Before deleting a grant record,
+gc checks for its marked rows in retained month files and syncs those files and the history directory. Missing
+retained history keeps the grant record and is reported as `history_fsync_failed`. A fact's value is the one of highest rank: a line ranks with its `fseq`; the record ranks with `fseq` of
 its mark when its facts equal the mark's, else that `fseq` + ½. A client outcome's order is `(at, oseq)`.
 
 A `refusal` line is written for every `acquire` refused for a new grant, each call its own: `insufficient_capacity`

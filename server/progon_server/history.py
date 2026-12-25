@@ -329,14 +329,10 @@ def _write_all(fd, data):
 
 def make_durable(root, months):
     """fsync the files of `months` and the history directory: the lines written to them survive a crash from now
-    on. Raises HistoryUnavailable(`history_fsync_failed`) when any of it fails. A month file that is gone (pruned) has
-    nothing left to keep."""
+    on. Raises HistoryUnavailable(`history_fsync_failed`) when any of it fails, including a missing file."""
     try:
         for month in sorted(set(months)):
-            try:
-                fd = os.open(month_path(root, month), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            except FileNotFoundError:
-                continue
+            fd = os.open(month_path(root, month), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
             try:
                 os.fsync(fd)
             finally:
@@ -344,6 +340,57 @@ def make_durable(root, months):
         store.sync_directory(history_dir(root))
     except OSError as exc:
         raise HistoryUnavailable("history_fsync_failed", exc) from None
+
+
+class DurabilityCheck:
+    """Verify grant rows in retained months before making them durable. Reuse an unchanged month's scan within gc."""
+
+    def __init__(self, root, now, retention_months):
+        self.root, self.now, self.retention_months = root, now, retention_months
+        self.indexes = {}
+
+    def _index(self, month):
+        path = month_path(self.root, month)
+        try:
+            info = os.stat(path, follow_symlinks=False)
+            version = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            cached = self.indexes.get(month)
+            if cached is not None and cached[0] == version:
+                return cached[1]
+            rows, _ = read_file(path)
+        except OSError as exc:
+            raise HistoryUnavailable("history_fsync_failed", exc) from None
+        by_grant = {}
+        for row in rows:
+            gid = row.get("grant_id")
+            if isinstance(gid, str) and row.get("kind") in ("grant", "update", "outcome"):
+                by_grant.setdefault(gid, []).append(row)
+        self.indexes[month] = version, by_grant
+        return by_grant
+
+    def verify(self, grant):
+        gid = grant["grant_id"]
+        mark = grant["history_mark"]
+        months = mark["files"]
+        retained = [month for month in months if not month_expired(month, self.now, self.retention_months)]
+        rows = []
+        for month in retained:
+            found = self._index(month).get(gid)
+            if not found:
+                raise HistoryUnavailable("history_fsync_failed", "no history row for %s in %s" % (gid, month))
+            rows.extend(found)
+        if len(retained) == len(months):
+            sequences = {row["fseq"] for row in rows
+                         if row.get("kind") in ("grant", "update") and _whole(row.get("fseq"))}
+            outcomes = [row.get("outcome") if row["kind"] == "grant" else row
+                        for row in rows if row["kind"] in ("grant", "outcome")]
+            if (not any(row["kind"] == "grant" for row in rows)
+                    or len([seq for seq in sequences if 1 <= seq <= mark["fseq"]]) != mark["fseq"]
+                    or (mark["outcome_oseq"] is not None and not any(
+                        isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"]
+                        for outcome in outcomes))):
+                raise HistoryUnavailable("history_fsync_failed", "incomplete marked history for %s" % gid)
+        make_durable(self.root, retained)
 
 
 # ---- facts of a grant -------------------------------------------------------

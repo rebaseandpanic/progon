@@ -528,6 +528,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: garbage collection keeps the grant record if retained history has lost its marked rows. (progon-145)
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 - Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)

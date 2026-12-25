@@ -996,6 +996,7 @@ def gc(ctx):
     errors = {}  # grant id -> the code of the history write that failed for it this pass
     now = ctx.now()
     retention = ctx.config.retention_days * SECONDS_PER_DAY
+    durability = history.DurabilityCheck(ctx.root, now, ctx.config.history_months)
     left = []  # finished grants whose release left images it could not remove
     leftovers = None  # grant ids that Docker objects carry, read once when a finished grant is there to check
     for gid in store.list_grant_ids(ctx.root):
@@ -1042,7 +1043,7 @@ def gc(ctx):
                     removed.append({"grant_id": gid, "action": "cleaned"})
                     continue
                 ended = store.epoch(grant.get("released_at") or grant["created_at"])
-                if now - ended > retention and _delete_after_history(ctx, gid, now, retention, errors):
+                if now - ended > retention and _delete_after_history(ctx, gid, now, retention, errors, durability):
                     removed.append({"grant_id": gid, "action": "deleted"})
                 continue
             # a grant this pass ended or cleaned: its lines, should the cleanup not have written them
@@ -1201,7 +1202,7 @@ def _sync_history(ctx, gid, errors):
         errors.setdefault(gid, "history_write_failed")
 
 
-def _delete_after_history(ctx, gid, now, retention, errors):
+def _delete_after_history(ctx, gid, now, retention, errors, durability):
     """Delete the finished grant's record past its retention once the history holds its facts for good: under its
     grant lock, on the record read again (a fact may have changed since the pass began), the missing lines are
     written, then the month files of its lines and the history directory are fsynced; only then the record goes.
@@ -1218,7 +1219,7 @@ def _delete_after_history(ctx, gid, now, retention, errors):
                 grant = store.read_grant(ctx.root, gid)
                 if not history.settled(ctx.root, grant):
                     raise history.HistoryUnavailable("history_write_failed")
-            history.make_durable(ctx.root, (grant.get("history_mark") or {}).get("files") or [])
+            durability.verify(grant)
         except history.HistoryUnavailable as exc:
             if exc.code != history.BUSY:
                 errors[gid] = exc.code

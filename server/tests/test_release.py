@@ -2294,6 +2294,27 @@ class GcHistoryTest(unittest.TestCase):
 
     # ---- the durability point spans every month of the grant's lines -------------
 
+    def test_gc_keeps_a_grant_when_its_marked_history_row_is_missing(self):
+        for missing_month in (True, False):
+            with self.subTest(missing_month=missing_month):
+                site = Site(self)
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("release", *site.cred(grant)))
+                month = history.month_path(site.root, history.month_of(site.clock()))
+                saved = month.read_bytes()
+                if missing_month:
+                    month.unlink()
+                else:
+                    month.write_bytes(b"")
+                site.clock.advance(8 * DAY)
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                self.assertIsNotNone(store.read_grant(site.root, gid))
+                month.write_bytes(saved)
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+
     def test_the_durability_point_covers_each_month_file_of_the_lines_and_the_directory(self):
         november, december = "2026-11", "2026-12"
         for failing in ("november", "directory", "december"):
