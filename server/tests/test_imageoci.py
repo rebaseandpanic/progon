@@ -174,6 +174,25 @@ class AddTest(LayoutCase):
         self.assertEqual(self.add(image), first)
         self.assertEqual(len(imageoci.roots(self.store)), 1)
 
+    def test_a_root_is_not_published_if_its_existing_blob_directories_cannot_be_synced(self):
+        image = self.image("alpha", SHARED_LAYER)
+        self.add(image)
+        alias = "key:" + "a" * 64
+        sync_directory = imageoci.store.sync_directory
+
+        for directory in (self.oci / "blobs" / "sha256", self.oci / "blobs", self.oci.parent):
+            with self.subTest(directory=directory):
+                def sync(path):
+                    if path == directory:
+                        raise OSError("sync failed")
+                    sync_directory(path)
+
+                with mock.patch.object(imageoci.store, "sync_directory", side_effect=sync):
+                    with self.assertRaises(OSError):
+                        self.add(image, alias)
+                self.assertNotIn(alias, imageoci.roots(self.store))
+                self.assert_resolves()
+
     def test_a_blob_that_is_not_its_digest_is_refused_and_never_published(self):
         image = self.image("alpha")
         layer = image.layers[0]["digest"]

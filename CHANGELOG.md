@@ -513,6 +513,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: cleanup removes grant tags from peer-owned images once another reference can keep the image. (progon-487)
 - Fixed: release limits image cleanup under the preparation and classic build locks and leaves remaining work for GC. (progon-488)
 - Fixed: concurrent first binds leave a Docker daemon that loses the image store directory free to bind a different one. (progon-174)
+- Fixed: the OCI index is persisted only after the directory entries for its image blobs are durable. (progon-175)
 
 ### 0.21.1 - 2026-12-24
 

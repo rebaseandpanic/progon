@@ -109,6 +109,10 @@ def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep
                 absent = [digest for digest in needed if not _blob_path(oci, digest).exists()]
                 if absent:
                     raise LayoutError("blobs of the image are missing after their write: %s" % ", ".join(absent[:3]))
+                # Another writer can have linked a needed blob without syncing its directory yet.
+                store.sync_directory(oci / "blobs" / "sha256")
+                store.sync_directory(oci / "blobs")
+                store.sync_directory(oci.parent)
                 existing = _find_root(index, root)
                 if existing is not None and (not key_export or existing["digest"] == manifest_digest):
                     return existing
@@ -217,7 +221,6 @@ def _write_blob(oci, incoming, tar, members, digest, size, stop=imagestore.never
     except FileExistsError:
         pass
     os.unlink(temporary)
-    store.sync_directory(target.parent)
 
 
 # ---- removal and the sweep ----------------------------------------------------------------------------------------------
