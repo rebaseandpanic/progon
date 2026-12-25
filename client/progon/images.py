@@ -172,11 +172,19 @@ def _changed(name, path):
     return ProgonError("snapshot", "image folder %s: %s changed while it was read; run again" % (name, path))
 
 
+def _distinct_content(folders):
+    seen = set()
+    for folder in folders:
+        if folder.tree not in seen:
+            seen.add(folder.tree)
+            yield folder
+
+
 def check_total(folders):
     """Refuse the folders of one image when together they pass a limit of the content: the rule and the
     folder at which the sum passes it."""
     sent = unpacked = entries = 0
-    for folder in folders:
+    for folder in _distinct_content(folders):
         sent += folder.bytes
         unpacked += folder.unpacked
         entries += folder.entries
@@ -248,7 +256,7 @@ def write(description, directory):
     if (target / STORE_FILE).is_file():
         return target
     target.mkdir(mode=0o700, exist_ok=True)
-    for folder in description.folders.values():
+    for folder in _distinct_content(description.folders.values()):
         (target / (folder.tree[len(TREE_PREFIX):] + ".tar.gz")).write_bytes(folder.archive)
     temporary = target / (STORE_FILE + ".tmp")
     temporary.write_text(json.dumps(description.document(), sort_keys=True), encoding="utf-8")

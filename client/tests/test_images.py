@@ -273,7 +273,7 @@ class ContentRuleTest(Case):
             images.collect(self.profile, "ci")
 
     def test_the_limits_of_the_folders_of_an_image_together(self):
-        self.write("Dockerfile", "FROM scratch\n", root=self.folder.parent / "base")
+        self.write("Dockerfile", "FROM\tscratch\n", root=self.folder.parent / "base")
         folders = [images.collect(self.profile, "ci"), images.collect(self.profile, "base")]
         images.check_total(folders)
         for limit, rule, value in (("ENTRY_LIMIT", "member_count_limit", 1),
@@ -499,7 +499,7 @@ class ChainTotalTest(Resolved):
         self.assertIn("auth", caught.exception.reason)
 
     def test_at_the_limit_it_passes_and_one_more_is_refused_by_check_and_run_alike(self):
-        with mock.patch.object(images, "ENTRY_LIMIT", 4):
+        with mock.patch.object(images, "ENTRY_LIMIT", 3):
             self.describe()
             self.resolve()
             self.write("more.txt", "m", root=self.folder.parent / "base")
@@ -510,14 +510,16 @@ class ChainTotalTest(Resolved):
                 self.assertIn("rule member_count_limit", caught.exception.reason)
 
     def test_each_folder_below_the_limit_the_sum_above_it_is_refused(self):
-        sizes = {name: folder.unpacked for name, folder in self.describe().folders.items()}
-        with mock.patch.object(images, "UNPACKED_LIMIT", sum(sizes.values())):
+        folders = self.describe().folders
+        distinct = [folders[name] for name in ("ci", "a", "base")]
+        size = sum(folder.unpacked for folder in distinct)
+        with mock.patch.object(images, "UNPACKED_LIMIT", size):
             self.describe()
-        with mock.patch.object(images, "UNPACKED_LIMIT", sum(sizes.values()) - 1):
+        with mock.patch.object(images, "UNPACKED_LIMIT", size - 1):
             with self.assertRaises(ProgonError) as caught:
                 self.describe()
             self.assertIn("rule unpacked_limit", caught.exception.reason)
-        sent = sum(folder.bytes for folder in self.describe().folders.values())
+        sent = sum(folder.bytes for folder in distinct)
         with mock.patch.object(images, "TRANSFER_LIMIT", sent - 1):
             with self.assertRaises(ProgonError) as caught:
                 self.describe()

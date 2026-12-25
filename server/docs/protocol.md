@@ -741,12 +741,14 @@ A grant acquired with `--image-build` builds the project images of its run befor
 
 - `--begin`, stdin `{final, folders:[{name, tree, bytes, entries}], timeout_seconds}` (≤ 64 KiB; 1..64 folders,
   names as folders of `.progon/images/`, trees `sha256:<64 hex>`, `timeout_seconds` 60..86400; `bytes` and
-  `entries` of all folders together within the limits of one folder in §5, else `image_build_invalid` with
+  `entries` counted for the first folder of each distinct tree, together within the limits of one folder in §5,
+  else `image_build_invalid` with
   `transfer_limit` or `member_count_limit`) → `stage_id, state, need[tree], replayed`. A malformed request is
   `invalid_arguments`. The same request again joins the stage and answers the same fields with `replayed: true` (the
   outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
 - `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
-  stored`. The limits of §5 hold for the stage's folders together: a folder sent again replaces its own count.
+  stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
+  a tree sent again replaces its own count.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.

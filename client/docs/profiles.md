@@ -306,7 +306,8 @@ it: tracked files (ignored ones too) and untracked files that are not ignored; n
 `.netrc`, nor the configured netrc under any name. An empty directory is not sent; a directory that holds a file is,
 with its mode. Only regular files and directories: a symlink, a device or fifo, a setuid or setgid file, a folder
 without a `Dockerfile` at its top, or the folders of one image together past 128 MiB compressed, 512 MiB of files or
-10000 entries are refused with the rule and the path, exit 64. Each file is read once, before any VM is asked: a
+10000 entries are refused with the rule and the path, exit 64. Folders with the same tree share one upload and count
+once toward the content limits. Each file is read once, before any VM is asked: a
 file changed afterwards waits for the next command. The folder's identity (`tree`) is its paths, file contents and modes
 (directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
 

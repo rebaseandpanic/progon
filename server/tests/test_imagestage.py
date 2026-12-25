@@ -1244,6 +1244,17 @@ class SumLimitTest(Case):
         return [{"name": "f%d" % index, "tree": "sha256:%064x" % (index + 1), "bytes": 1, "entries": 1,
                  field: size} for index, size in enumerate(sizes)]
 
+    def test_two_folder_names_with_one_tree_offer_one_upload_at_the_limit(self):
+        data, tree, entries = folder_archive("FROM scratch\n", {})
+        folders = [{"name": name, "tree": tree, "bytes": len(data), "entries": entries} for name in ("a", "b")]
+        grant = self.grant()
+        with mock.patch.object(imagecontext, "TRANSFER_LIMIT", len(data)), \
+                mock.patch.object(imagecontext, "ENTRY_LIMIT", entries):
+            begun = self.ok(grant, "--begin", stdin=self.request(folders))
+        self.assertEqual(begun["need"], [tree])
+        self.ok(grant, "--context", "--tree", tree, stdin=data)
+        self.assertEqual(self.poll(grant)["need"], [])
+
     def test_the_declared_sum_of_the_chain_is_limited_and_nothing_is_received(self):
         for field, limit, rule in (("bytes", imagecontext.TRANSFER_LIMIT, "transfer_limit"),
                                    ("entries", imagecontext.ENTRY_LIMIT, "member_count_limit")):

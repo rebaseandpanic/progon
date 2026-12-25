@@ -374,7 +374,7 @@ def _require_record(ctx, gid):
 
 def _need(bound, record):
     """The trees the client sends: a folder without its graph, and the folders the executor waits for."""
-    trees = [item["tree"] for item in record["request"]["folders"]]
+    trees = list(dict.fromkeys(item["tree"] for item in record["request"]["folders"]))
     missing = [tree for tree in trees if imagecontext.read_meta(bound, tree) is None]
     return list(dict.fromkeys(missing + [tree for tree in record["need"] if tree in trees]))
 
@@ -410,14 +410,16 @@ def _request(data):
         if not isinstance(name, str) or len(name) > dockerfile.FOLDER_LIMIT \
                 or dockerfile.FOLDER_PATTERN.fullmatch(name) is None or name in names:
             raise ProgonError("invalid_arguments", "a folder's name is invalid or repeated", {"field": "name"})
-        if not imagecontext.valid_tree(item["tree"]) or item["tree"] in trees:
-            raise ProgonError("invalid_arguments", "a folder's tree is invalid or repeated", {"field": "tree"})
+        tree = item["tree"]
+        if not imagecontext.valid_tree(tree):
+            raise ProgonError("invalid_arguments", "a folder's tree is invalid", {"field": "tree"})
         if not _whole(item["bytes"]) or not _whole(item["entries"]) or item["bytes"] < 0 or item["entries"] < 0:
             raise ProgonError("invalid_arguments", "bytes and entries are counts", {"field": "folders"})
         names.add(name)
-        trees.add(item["tree"])
-        sent += item["bytes"]
-        entries += item["entries"]
+        if tree not in trees:
+            trees.add(tree)
+            sent += item["bytes"]
+            entries += item["entries"]
     if document["final"] not in names:
         raise ProgonError("invalid_arguments", "final names none of the folders", {"field": "final"})
     if sent > imagecontext.TRANSFER_LIMIT:
