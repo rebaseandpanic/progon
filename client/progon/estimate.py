@@ -153,8 +153,13 @@ class Archive:
                 candidates.append(sample)
         if not candidates:
             return
+        try:
+            archived = self.read()
+        except (ValueError, RecursionError):
+            # Rebuild invalid cache data from readable reports. An I/O error can be transient and must propagate.
+            archived = []
         by_key = {}
-        for row in self.read() + candidates:
+        for row in archived + candidates:
             by_key.setdefault(tuple(row["key"]), {})[row["run"]] = row
         kept = [row for key, runs in sorted(by_key.items()) for row in _recent(runs.values())]
         if kept != self.samples:

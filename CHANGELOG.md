@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: cache cleanup rebuilds invalid split timing history so eligible runs can be retired. (progon-531)
 - Fixed: automatic cache cleanup reclaims expired raw results before reading comparison reports that could exhaust its time budget. (progon-530)
 - Fixed: `progon.pyz` exits with retry advice when an update replaces it with an incompatible archive during startup. (progon-173)
 - Fixed: cache cleanup resumes interrupted group retirements without ranking pending parts as standalone runs. (progon-169)

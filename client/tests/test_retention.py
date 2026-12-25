@@ -1,6 +1,7 @@
 """The run cache's retention: what of <home>/runs and <home>/groups goes, what stays, and when a pass runs."""
 
 import contextlib
+import errno
 import fcntl
 import io
 import os
@@ -94,27 +95,28 @@ class RetentionCase(unittest.TestCase):
 
 
 class TiersTest(RetentionCase):
+    def timed_run(self, name, age, basis, seconds, weight=1, raw=False):
+        run = self.cache.run(name, age, kind="mutation", raw=raw)
+        plan = store.read_json(run / "plan.json")
+        store.write_json(run / "plan.json", dict(plan, work={"basis": basis, "weight": weight}))
+        os.utime(run / "plan.json", (NOW - age * DAY, NOW - age * DAY))
+        report = model.read_report(run / "report.json")
+        report["meta"]["seconds"] = seconds
+        report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Killed", 1)],
+                                                model.COMPLETE, "final")
+        model.write_report(run / "report.json", report)
+        return run
+
     def test_whole_cleanup_keeps_five_recent_timings_per_basis_without_invalid_samples(self):
         from progon import estimate
-
-        def timed(name, age, basis, seconds, weight=1):
-            run = self.cache.run(name, age, kind="mutation", raw=False)
-            plan = store.read_json(run / "plan.json")
-            store.write_json(run / "plan.json", dict(plan, work={"basis": basis, "weight": weight}))
-            os.utime(run / "plan.json", (NOW - age * DAY, NOW - age * DAY))
-            report = model.read_report(run / "report.json")
-            report["meta"]["seconds"] = seconds
-            report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Killed", 1)],
-                                                    model.COMPLETE, "final")
-            model.write_report(run / "report.json", report)
 
         for n in range(5):
             self.cache.run("new-%d" % n, 0.1, kind="mutation", raw=False)
         for rate in range(1, 7):
-            timed("lines-%d" % rate, 30 + rate, "lines", rate)
-        timed("other-basis", 30, "file-lines", 50)
-        timed("negative", 22, "lines", -10)
-        timed("zero-rate", 24, "lines", 1, weight=float("inf"))
+            self.timed_run("lines-%d" % rate, 30 + rate, "lines", rate)
+        self.timed_run("other-basis", 30, "file-lines", 50)
+        self.timed_run("negative", 22, "lines", -10)
+        self.timed_run("zero-rate", 24, "lines", 1, weight=float("inf"))
 
         self.assertEqual(self.clean().runs, 9)
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (5, 5))
@@ -134,6 +136,44 @@ class TiersTest(RetentionCase):
                 row = dict(sample, **invalid) if isinstance(invalid, dict) else invalid
                 store.write_json(archive, [sample, row])
                 self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (None, 0))
+
+    def test_whole_cleanup_rebuilds_an_invalid_estimate_archive(self):
+        from progon import estimate
+
+        archive = self.config.home / "estimates.json"
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        for broken in (b"[", b"{}", b"\xff"):
+            with self.subTest(broken=broken):
+                old = self.timed_run("old", 30, "lines", 10)
+                archive.write_bytes(broken)
+                self.assertEqual(self.clean().runs, 1)
+                self.assertFalse(old.exists())
+                self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
+
+    def test_whole_cleanup_keeps_the_run_when_the_estimate_archive_has_an_io_error(self):
+        from progon import estimate
+
+        archive = self.config.home / "estimates.json"
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("old", 30, "lines", 10, raw=True)
+        store.write_json(archive, [{"run": "earlier", "key": ["demo", "mutation", "lines"], "at": NOW, "rate": 20}])
+        before = archive.read_bytes()
+        read_json = store.read_json
+
+        def temporarily_unreadable(path):
+            if Path(path) == archive:
+                raise OSError(errno.EIO, "injected I/O error")
+            return read_json(path)
+
+        with mock.patch.object(store, "read_json", side_effect=temporarily_unreadable):
+            result = self.clean()
+        self.assertEqual((result.runs, result.raw, result.failed), (0, 1, 1))
+        self.assertTrue((old / "report.json").is_file())
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertEqual(self.clean().runs, 1)
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (20, 2))
 
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
