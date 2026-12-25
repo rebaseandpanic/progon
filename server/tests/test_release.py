@@ -1658,8 +1658,8 @@ class HistoryLinesTest(unittest.TestCase):
         self.assertEqual(len(history_lines(site.root, grant["grant_id"], "outcome")), 1)
 
     def test_a_deferred_grant_line_keeps_its_terminal_month_and_post_end_outcome_stays_separate(self):
-        for reported_after_release in (False, True):
-            with self.subTest(reported_after_release=reported_after_release):
+        for reported_after_release, legacy in ((False, False), (True, False), (False, True)):
+            with self.subTest(reported_after_release=reported_after_release, legacy=legacy):
                 site = Site(self)
                 site.clock.now = store.epoch("2026-11-30T23:59:55Z")
                 grant = self.unit_grant(site)
@@ -1671,6 +1671,10 @@ class HistoryLinesTest(unittest.TestCase):
                     site.ok(site.call("release", *site.cred(grant)))
                     if reported_after_release:
                         site.ok(site.call(*report))
+                if legacy:
+                    old_record = site.stored(grant)
+                    del old_record["client_outcome"]["after_end"]
+                    store.write_grant(site.root, old_record)
                 site.clock.advance(10)
                 site.ok(site.call("gc"))
                 rows, _ = history.read_file(history.month_path(site.root, "2026-11"))
@@ -1679,8 +1683,11 @@ class HistoryLinesTest(unittest.TestCase):
                 self.assertEqual("outcome" in line, not reported_after_release)
                 separate = history_lines(site.root, gid, "outcome")
                 self.assertEqual(len(separate), int(reported_after_release))
-                if reported_after_release:
-                    self.assertEqual(separate[0]["oseq"], 1)
+                outcome = separate[0] if reported_after_release else line["outcome"]
+                self.assertEqual(outcome["oseq"], 1)
+                self.assertIn("base_cut", outcome)
+                self.assertNotIn("base", outcome)
+                self.assertNotIn("after_end", outcome)
 
     def keep_once(self, site, cid, times=1):
         """`docker rm` of `cid` does nothing `times` times (None: always): its cleanup cannot finish."""
@@ -2348,6 +2355,35 @@ class GcHistoryTest(unittest.TestCase):
                 month.write_bytes(saved)
                 result = self.gc(site)
                 self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+
+    def test_gc_keeps_a_grant_if_its_latest_marked_outcome_is_missing(self):
+        for after_end in (False, True):
+            with self.subTest(after_end=after_end):
+                site = Site(self)
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                                  "--base", "alice"))
+                site.ok(site.call("release", *site.cred(grant)))
+                if after_end:
+                    site.ok(site.call("report", *site.cred(grant), "--verdict", "FAILED", "--waited-seconds", "1",
+                                      "--base", "alice"))
+                month = history.month_path(site.root, history.month_of(site.clock()))
+                saved = month.read_bytes()
+                [grant_line] = history_lines(site.root, gid, "grant")
+                if not after_end:
+                    del grant_line["outcome"]
+                month.write_bytes(history.encode(grant_line))
+                site.clock.advance(8 * DAY)
+
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                self.assertIsNotNone(store.read_grant(site.root, gid))
+
+                month.write_bytes(saved)
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+                self.assertIsNone(store.read_grant(site.root, gid))
 
     def test_the_durability_point_covers_each_month_file_of_the_lines_and_the_directory(self):
         november, december = "2026-11", "2026-12"
