@@ -43,6 +43,94 @@
       },
       "reason": "The status fallback passes a falsey value to _source_estimate. Both False and None select the same empty source estimate while measuring the same filesystem.",
       "run": "server-mutation-20261225-102909-ac06"
+    },
+    {
+      "date": "2026-12-25T11:12:06Z",
+      "digest": "sha256:007a8790f9ed18e873980e507865ef3b4088341d88ae6a37af6dd7bd93673e5e",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0ef79cf9843f26673b4e89b6d13a8c539408c5a184ec035e38c3fcce02cfee87",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        diskledger.strict_entries(path, ctx.root, )",
+          "scope": "progon_server.sourceops.x_available",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r007a8790f9ed18e873980e507865ef3b4088341d88ae6a37af6dd7bd93673e5e",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 72,
+        "mutator": "mutmut",
+        "replacement": "        diskledger.strict_entries(path, ctx.root, )",
+        "source": "        diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))"
+      },
+      "reason": "Source-store availability uses strict_entries only to validate the ledger. It discards the returned entries. The liveness callback filters the returned writes after the files and markers have been validated, so removing that filter at this call does not change availability.",
+      "run": "server-mutation-20261225-095022-f0de-p2"
+    },
+    {
+      "date": "2026-12-25T11:12:06Z",
+      "digest": "sha256:cc1b7446082ce13c3c18885846a6cc6a849bb03258486b2020833eaae671d986",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0ef79cf9843f26673b4e89b6d13a8c539408c5a184ec035e38c3fcce02cfee87",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        diskledger.strict_entries(path, ctx.root, None)",
+          "scope": "progon_server.sourceops.x_available",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcc1b7446082ce13c3c18885846a6cc6a849bb03258486b2020833eaae671d986",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 72,
+        "mutator": "mutmut",
+        "replacement": "        diskledger.strict_entries(path, ctx.root, None)",
+        "source": "        diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))"
+      },
+      "reason": "Source-store availability uses strict_entries only to validate the ledger. It discards the returned entries. The liveness callback filters the returned writes after the files and markers have been validated, so removing that filter at this call does not change availability.",
+      "run": "server-mutation-20261225-095022-f0de-p2"
     }
   ],
   "format": 1
