@@ -261,6 +261,22 @@ class OrderTest(DiskCase):
 
 
 class ProtectionTest(DiskCase):
+    def test_a_cancelled_image_step_stops_waiting_for_the_ledger(self):
+        with contextlib.ExitStack() as held:
+            held.enter_context(self.bound.ledger_lock())
+
+            def cancel():
+                held.close()
+                return "cancelled"
+
+            room = imagedisk.Room(
+                self.bound, self.docker, "a" * 32, PROJECT, 0,
+                statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
+                device=self.device, stop=cancel, sleep=lambda _: held.close())
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                room.require("docker", self.docker.info["DockerRootDir"])
+            self.assertEqual(stopped.exception.reason, "cancelled")
+
     def test_an_image_step_refuses_to_evict_the_last_candidate_backing_another_claim(self):
         key, _ = self.key(1, 4000, 100)
         other = self.roots[1]
