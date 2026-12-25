@@ -1466,8 +1466,10 @@ bytes; a breach is `image_build_invalid` with `details{rule, path}` and nothing 
 | `dockerfile_missing`, `dockerfile_too_large` | no regular `Dockerfile` at the top, or one over 1 MiB |
 | `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
 
-A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
-is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
+A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`.
+Non-string JSON arguments to `COPY` or `ADD` are refused with rule `copy_arguments`. Their standalone `--`
+ends flag parsing. The arguments of an ONBUILD trigger come from its header, with heredoc bodies kept as content.
+The server writes a file only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
 evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
 available_bytes, required_bytes, evictable_bytes}`).
 

@@ -1,6 +1,7 @@
 # A file of an image folder whose mode is changed in the working tree: .progon/images/mode/key.txt is 0644 in git
 # and 0600 in the row's scenario tree before its commit; the folder gets a new file each set, so the image is built,
-# and checks/mode.sh reads 0600 in it.
+# and checks/mode.sh reads 0600 in it. The Dockerfile also exercises a continued image reference, a COPY
+# source after the end-of-flags marker and quoted heredoc text in a shell command.
 project = "image-build-mode"
 
 [workspace]

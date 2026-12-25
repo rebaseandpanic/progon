@@ -184,7 +184,7 @@ def parse_trigger(text, graph, stage):
     `from` in a Dockerfile."""
     parser = _Parser("\\", names=graph.stage_names(), stages=graph.stages, current=stage, trigger=text)
     logical = _Logical("\\")
-    logical.add(None, text.strip(), 0)
+    logical.add(None, text.lstrip().partition("\n")[0].rstrip(), 0)
     parser.trigger_instruction(logical)
     return parser.refs
 
@@ -394,20 +394,20 @@ def _after_flags(text):
     while rest.startswith("--"):
         parts = rest.split(None, 1)
         rest = parts[1].lstrip() if len(parts) > 1 else ""
+        if parts[0] == "--":
+            break
     return rest
 
 
 def _exec_form(text):
-    """The strings of an exec-form argument list (a JSON array of strings), else None."""
+    """The JSON array of an exec-form argument list, else None."""
     if not text.startswith("["):
         return None
     try:
         value = json.loads(text)
     except ValueError:
         return None
-    if isinstance(value, list) and all(isinstance(item, str) for item in value):
-        return value
-    return None
+    return value if isinstance(value, list) else None
 
 
 def _skip_heredoc(lines, index, terminator, strip_tabs, line):
@@ -535,12 +535,16 @@ class _Parser:
         while position < len(tokens) and tokens[position][0].startswith("--"):
             flag, offset = tokens[position]
             position += 1
+            if flag == "--":
+                break
             name, _, value = flag[2:].partition("=")
             if keyword == "COPY" and name.lower() == "from":
                 start = offset + len("--from=")
                 self.refs.append(self.flag_ref("copy", value, logical, start, numeric=True))
         rest = logical.text[tokens[position][1]:] if position < len(tokens) else ""
         arguments = _exec_form(rest)
+        if arguments is not None and not all(isinstance(item, str) for item in arguments):
+            raise self.refusal("copy_arguments", logical.line, "%s JSON arguments must be strings" % keyword)
         if (len(arguments) if arguments is not None else len(tokens) - position) < 2:
             raise self.refusal("copy_arguments", logical.line, "%s needs a source and a destination" % keyword)
 
