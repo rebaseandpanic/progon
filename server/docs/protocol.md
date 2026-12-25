@@ -779,7 +779,9 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 `--begin` is refused and an executor that has yet to start work leaves the store unpinned.
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
-are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
+are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
+lost reply. An answered context refreshes the client's session window, including after a long transfer.
+While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
 for a lock or a folder (it asks every second). An executor that died is started again by the next call (`--begin`,

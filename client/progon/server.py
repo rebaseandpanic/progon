@@ -667,10 +667,10 @@ class Grant:
             raise ServerError(self.server.label, "image", BAD_REPLY, "the reply of a build names no image_tag")
         return reply
 
-    def image_build_begin(self, document, interrupt=None):
+    def image_build_begin(self, document, interrupt=None, timeout=None):
         """`image-build --begin` (protocol §3 "Image stage"): `stage_id, state, need, replayed`."""
         return self._call("image-build", ["--begin"], stdin=json.dumps(document, sort_keys=True).encode(),
-                          interrupt=interrupt)
+                          interrupt=interrupt, timeout=timeout)
 
     def image_build_context(self, tree, archive, interrupt=None, timeout=None):
         """`image-build --context --tree T`: `archive`, a binary file, is the gzip tar of the folder of `tree`."""

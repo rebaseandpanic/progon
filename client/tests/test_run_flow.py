@@ -750,10 +750,11 @@ class ImageStageServer(FakeServer):
     `contexts` {host name: answer of `--context` there}."""
 
     def __init__(self, clock, replies, polls, logs, need=(BASE_TREE,), poll_seconds=500, lost=(), chunk=None,
-                 cancel=None, contexts=None, context_steps=()):
+                 cancel=None, contexts=None, context_steps=(), begin_replies=()):
         super().__init__(clock, replies)
         self.cancel, self.contexts = cancel, dict(contexts or {})
         self.context_steps = list(context_steps)  # (elapsed seconds, protocol reply), per successive context call
+        self.begin_replies = list(begin_replies)
         self.cancelled_at = None  # the clock at the `--cancel`
         self.polls, self.logs, self.need, self.poll_seconds = list(polls), logs, need, poll_seconds
         # {folder: answers of `--log` before the connection breaks}; a folder alone breaks at once
@@ -799,6 +800,8 @@ class ImageStageServer(FakeServer):
                 raise Interrupted()
         if action == "--begin":
             self.begin_state = store.read_live(self.run_dir / "live-state.json")
+            if self.begin_replies:
+                return self.begin_replies.pop(0)
             return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
         if action == "--context":
             path = self.run_dir / "live-state.json"
@@ -1774,6 +1777,27 @@ class ImageStageTimeoutTest(ImageStageCase):
 class ImageStageSessionTest(ImageStageCase):
     """Polls that get no answer: tried again every 5 s within 50 s of the last answer (the server's boundary is 60 s),
     no call going past it; then the stage is given up and the grant released."""
+
+    def test_a_long_upload_requested_by_a_poll_refreshes_the_session(self):
+        fake = self.fake([poll(need=[BASE_TREE]), poll(state="succeeded", outcome=SUCCEEDED)],
+                         need=(), poll_seconds=1, context_steps=[(55, ok(tree=BASE_TREE, stored=True))])
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+
+    def test_a_lost_begin_and_context_reply_are_retried_with_the_same_grant_and_bytes(self):
+        reset = (255, b"", b"ssh: connection reset")
+        fake = self.fake([poll(state="succeeded", outcome=SUCCEEDED)], poll_seconds=1,
+                         begin_replies=[reset, ok(stage_id="s-1", state="running", need=[BASE_TREE], replayed=True)],
+                         context_steps=[(0, reset), (0, ok(tree=BASE_TREE, stored=False))])
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+        begin = [(argv, data) for action, argv, _, data in fake.stage if action == "--begin"]
+        contexts = [(argv, data) for action, argv, _, data in fake.stage if action == "--context"]
+        self.assertEqual(begin, [begin[0], begin[0]])
+        self.assertEqual(contexts, [contexts[0], contexts[0]])
+        self.assertEqual(contexts[0][1], b"archive of " + BASE_TREE.encode())
 
     def test_polls_without_an_answer_are_tried_every_5_seconds_and_the_same_stage_is_followed_to_its_outcome(self):
         polls = [poll(current={"folder": "base", "mode": "building", "step": 1, "steps": 3, "elapsed": 1},
