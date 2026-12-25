@@ -45,6 +45,50 @@
       "run": "server-mutation-20261225-102909-ac06"
     },
     {
+      "date": "2026-12-25T11:14:11Z",
+      "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0aaae03736425076625fdd2591326277c5edf42bbd74e57077aa3fca63d782d1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "                    found = candidates(bound, docker, device, None, stop, sleep, image_directory=image_directory)",
+          "scope": "progon_server.imagedisk.x_evict",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 275,
+        "mutator": "mutmut",
+        "replacement": "                    found = candidates(bound, docker, device, None, stop, sleep, image_directory=image_directory)",
+        "source": "                    found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)"
+      },
+      "reason": "All production eviction paths omit the optional daemon info argument. candidates receives None with or without this mutant and obtains daemon info when it needs it.",
+      "run": "server-mutation-20261225-095022-f0de-p4"
+    },
+    {
       "date": "2026-12-25T11:12:06Z",
       "digest": "sha256:007a8790f9ed18e873980e507865ef3b4088341d88ae6a37af6dd7bd93673e5e",
       "fingerprint": {
