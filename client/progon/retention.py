@@ -38,6 +38,7 @@ RAW = ("results", "server", "run.json", "src")  # what the raw tier removes of a
 COMPARISON_RAW = RAW + ("images", "image", "progress.log", "snapshot-files.json", "live-state.json", files.ASIDE)
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
 TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)
+RETIREMENT = "group-retirement.json"
 STAMP = "clean.stamp"  # its change time: when the last automatic pass went through everything
 LOCK = "clean.lock"
 LIVE_FILES = ("state.json", "progress.log", "live-state.json")  # what a run's supervisor writes while it runs
@@ -171,14 +172,14 @@ def _key(info):
     return (project, kind) if isinstance(project, str) and isinstance(kind, str) else None
 
 
-def units(config, out_of_time=_no_deadline):
+def units(config, out_of_time=_no_deadline, retiring=()):
     """Every run and group of the cache as a Unit; a run that is a part of a group present is in the group's only.
 
     A group's parts are those its group.json names and every run whose plan names the group (a group still being
     made has parts and no group.json yet)."""
     from .group import GROUP_FILE
     runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
-    runs = _directories(runs_dir, out_of_time)
+    runs = [path for path in _directories(runs_dir, out_of_time) if path.name not in retiring]
     plans = {}
     for path in runs:
         _checkpoint(out_of_time)
@@ -268,14 +269,18 @@ def _discard(path, out_of_time, parent=None):
         return freed, False
 
 
+def _trash_holder(home):
+    trash = Path(home) / TRASH
+    trash.mkdir(exist_ok=True)
+    return Path(tempfile.mkdtemp(dir=trash))
+
+
 def _retire(home, path, out_of_time):
     """Remove a run or group directory whole: first moved out of the cache in one step (<home>/trash, the same file
     system), so a reader sees all of it or nothing, never a directory half deleted; then deleted. One that cannot be
     moved stays as it is. Returns (gone from the cache, bytes removed). An interrupted deletion resumes in trash."""
-    trash = Path(home) / TRASH
     try:
-        trash.mkdir(exist_ok=True)
-        holder = Path(tempfile.mkdtemp(dir=trash))
+        holder = _trash_holder(home)
     except OSError:
         return False, 0
     if out_of_time():
@@ -299,19 +304,78 @@ def _retire(home, path, out_of_time):
     return True, removed
 
 
-def _empty_trash(home, out_of_time):
-    """Delete what an earlier pass left in the trash (cut off between moving a run or group out of the cache and
-    deleting it, or a deletion that failed): the bytes this freed. Stops, before an entry, once `out_of_time()`."""
-    trash = Path(home) / TRASH
-    freed = 0
+def _read_retirement(holder):
+    def safe_name(name):
+        return isinstance(name, str) and name not in ("", ".", "..") and Path(name).name == name
+
+    record = _json_object(holder / RETIREMENT)
+    if (record and safe_name(record.get("group")) and isinstance(record.get("parts"), list)
+            and all(safe_name(name) for name in record["parts"])):
+        return record
+    return None
+
+
+def _retiring(config, holder, record):
+    return (holder / "group").is_dir() or not os.path.lexists(Path(config.groups_dir) / record["group"])
+
+
+def _finish_retirement(config, holder, record, out_of_time):
+    """Move the last parts out before removing the group's trash and its retirement record."""
+    freed, pending = 0, set()
+    if _retiring(config, holder, record):
+        for index, name in enumerate(record["parts"]):
+            if out_of_time():
+                pending.update(record["parts"][index:])
+                return freed, pending
+            path = Path(config.runs_dir) / name
+            if os.path.lexists(path):
+                gone, removed = _retire(config.home, path, out_of_time)
+                freed += removed
+                if not gone:
+                    pending.add(name)
+    if not pending:
+        freed += _discard(holder, out_of_time)[0]
+    return freed, pending
+
+
+def _retire_group(config, unit, out_of_time):
+    """Record members before the group rename makes them invisible to the next inventory."""
+    record = {"group": unit.path.name, "parts": [part.name for part in unit.paths]}
+    try:
+        holder = _trash_holder(config.home)
+        store.write_json(holder / RETIREMENT, record)
+        if out_of_time():
+            return False, 0, set()
+        os.rename(unit.path, holder / "group")
+    except OSError:
+        return False, 0, set()
+    freed, pending = _finish_retirement(config, holder, record, out_of_time)
+    return True, freed, pending
+
+
+def _empty_trash(config, out_of_time, dry_run):
+    """Resume group retirements and deletions. Pending members never take run-retention slots."""
+    trash = Path(config.home) / TRASH
+    freed, pending = 0, set()
     try:
         for entry in _entries(trash, out_of_time):
             if out_of_time():
                 break
-            freed += _discard(trash / entry, out_of_time)[0]
+            holder = trash / entry
+            record = _read_retirement(holder) if holder.is_dir() and not holder.is_symlink() else None
+            if record:
+                if dry_run:
+                    if _retiring(config, holder, record):
+                        pending.update(record["parts"])
+                else:
+                    removed, left = _finish_retirement(config, holder, record, out_of_time)
+                    freed += removed
+                    pending.update(left)
+            elif not dry_run and not ((holder / RETIREMENT).exists() and (holder / "group").is_dir()):
+                freed += _discard(holder, out_of_time)[0]
     except _BudgetExpired:
         pass
-    return freed
+    return freed, pending
 
 
 def _entries(directory, out_of_time=_no_deadline):
@@ -529,12 +593,13 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             return True
         return False
 
-    if not dry_run:
-        result.trash = _empty_trash(config.home, out_of_time)
-        result.bytes += result.trash
+    result.trash, retiring = _empty_trash(config, out_of_time, dry_run)
+    result.bytes += result.trash
+    if not dry_run and result.complete:
+        result.failed += len(retiring)
     try:
         _checkpoint(out_of_time)
-        found = units(config, out_of_time)
+        found = units(config, out_of_time, retiring)
         whole, raw = due(found, now, keep_days, keep_results_days)
         comparisons = _comparison_groups(config, found, whole, out_of_time)
     except _BudgetExpired:
@@ -570,16 +635,10 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             if unit.kind == "group":
                 result.bytes += sum(_usage(path) for path in unit.paths)
         elif unit.kind == "group":
-            # the group first: parts it leaves behind are runs of their own, removed by their own age (a part that
-            # stays counts apart); a group that stays keeps its parts
-            gone, removed = _retire(config.home, unit.path, out_of_time)
+            gone, removed, pending = _retire_group(config, unit, out_of_time)
             result.bytes += removed
-            for path in unit.paths if gone else ():
-                if out_of_time():
-                    break
-                part_gone, removed = _retire(config.home, path, out_of_time)
-                result.bytes += removed
-                result.failed += 0 if part_gone or not result.complete else 1
+            if result.complete:
+                result.failed += len(pending)
         else:
             gone, removed = _retire(config.home, unit.path, out_of_time)
             result.bytes += removed

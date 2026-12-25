@@ -454,7 +454,7 @@ class TrashTest(RetentionCase):
         self.assertRegex(second.text(), r"^what an earlier cleanup left in its trash: \d+ KiB$")
         self.assertEqual(self.names(self.config.home / retention.TRASH), [])
 
-    def test_a_group_whose_part_cannot_be_moved_out_is_removed_and_the_part_stays_a_run_of_its_own(self):
+    def test_a_group_whose_part_cannot_be_moved_out_resumes_on_the_next_pass(self):
         for n in range(5):
             self.cache.group("new-%d" % n, [])
             os.utime(self.config.groups_dir / ("new-%d" % n), (NOW - 0.1 * DAY, NOW - 0.1 * DAY))
@@ -473,6 +473,26 @@ class TrashTest(RetentionCase):
         self.assertEqual((result.groups, result.failed), (1, 1))
         self.assertFalse((self.config.groups_dir / "g1").exists())
         self.assertEqual(self.names(self.config.runs_dir), ["g1-p2"])
+        self.clean()
+        self.assertFalse(stuck.exists())
+
+    def test_a_group_retirement_cut_after_rename_does_not_promote_its_parts(self):
+        for n in range(5):
+            newer = self.cache.group("new-%d" % n, [])
+            os.utime(newer, (NOW - DAY, NOW - DAY))
+        child = self.cache.run("old-p1", 30, kind="mutation", group="old")
+        old = self.cache.group("old", [child.name])
+
+        first = retention.automatic(self.config, now=NOW, clock=lambda: 0 if old.exists() else 100)
+        self.assertFalse(first.complete)
+        self.assertFalse(old.exists())
+        self.assertTrue(child.exists())
+
+        for n in range(5):
+            newer = self.config.groups_dir / ("new-%d" % n)
+            newer.rename(self.root / newer.name)
+        self.clean()
+        self.assertFalse(child.exists())
 
     def test_what_a_pass_cut_off_left_in_the_trash_is_deleted_by_the_next(self):
         left = self.config.home / retention.TRASH / "tmp1" / "old"

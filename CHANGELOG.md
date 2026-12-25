@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: cache cleanup resumes interrupted group retirements without ranking pending parts as standalone runs. (progon-169)
 - Fixed: raw cache cleanup keeps project files copied before a collection was interrupted. (progon-163)
 - Fixed: `progon clean --dry-run` keeps runs whose evidence destination has a detectable permission or path problem. (progon-162)
 - Fixed: run progress, quota messages, summaries, show and status display the configured VM host beside its label. (progon-160)

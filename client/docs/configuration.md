@@ -575,7 +575,8 @@ in one container, for example), and progon removes what is old there itself, in 
   keeps up to five comparable timings per project, kind and weight basis in `estimates.json` for `--split auto`
   after their run directories go.
 
-A group and its parts are one: it ended when its last part did. Before a run or group is removed whole,
+A group and its parts are one: it ended when its last part did. An interrupted group retirement resumes from the
+trash, and its remaining parts do not count as standalone runs. Before a run or group is removed whole,
 what the history marks of accepted mutants (`killed <run>`, `history unverifiable`: [model.md](model.md)) read of
 it is kept in `<home>/evidence/<project>/<kind>.json`, so a mark stays when its run goes; one whose evidence
 cannot be kept (that file cannot be read: it is never written over) stays too, but for its raw results. That file keeps
