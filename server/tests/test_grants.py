@@ -674,26 +674,28 @@ class SourceStoreAdmissionTest(unittest.TestCase):
 
     def test_acquire_returns_retryable_capacity_while_eviction_holds_the_ledger(self):
         from progon_server import diskledger, imagestore
-        site = self.make_site(6144)
-        self.bind(site)
-        start = site.clock()
+        for shared in (False, True):
+            with self.subTest(shared=shared):
+                site = self.make_site(6144)
+                self.bind(site)
+                start = site.clock()
 
-        def prevent_an_unbounded_wait(_):
-            if site.clock() - start > 120:
-                self.fail("acquire waited longer than the client's timeout")
+                def prevent_an_unbounded_wait(_):
+                    if site.clock() - start > 120:
+                        self.fail("acquire waited longer than the client's timeout")
 
-        site.on_sleep = prevent_an_unbounded_wait
-        with imagestore.hold(site.image_store / "ledger.lock", shared=False):
-            result = site.acquire(key="retry-ledger", disk="512")
-        self.assertEqual(result[0], 10)
-        self.refusal(result, [])
-        self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
-        self.assertLessEqual(site.clock() - start, 2 + imagestore.WAIT_INTERVAL)
-        self.assertEqual(diskledger.reserves(site.image_store), [])
+                site.on_sleep = prevent_an_unbounded_wait
+                with imagestore.hold(site.image_store / "ledger.lock", shared=shared):
+                    result = site.acquire(key="retry-ledger", disk="512")
+                self.assertEqual(result[0], 10)
+                self.refusal(result, [])
+                self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
+                self.assertLessEqual(site.clock() - start, 2 + imagestore.WAIT_INTERVAL)
+                self.assertEqual(diskledger.reserves(site.image_store), [])
 
-        code, grant = site.acquire(key="retry-ledger", disk="512")
-        self.assertEqual(code, 0, grant)
-        self.assertFalse(grant["replayed"])
+                code, grant = site.acquire(key="retry-ledger", disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
 
     def diverge(self, site, mib, inodes):
         """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
