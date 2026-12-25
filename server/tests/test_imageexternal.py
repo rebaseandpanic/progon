@@ -21,7 +21,7 @@ from unittest import mock
 from progon_server import imagedisk, imageexternal, imageoci, imagestore, preparation
 from progon_server.broker.docker_api import DaemonTransportError, DockerClient
 from progon_server.errors import ProgonError
-from progon_server.imageresolve import UNAVAILABLE, Registry, resolve
+from progon_server.imageresolve import FOUND, UNAVAILABLE, Registry, resolve
 
 REFERENCE = "docker.io/library/alpine:3.20"
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -539,10 +539,15 @@ class DockerCommandTest(unittest.TestCase):
         self.script = self.dir / "docker"
         self.script.write_text(
             "#!/bin/sh\n"
-            "if [ ! -f \"$DOCKER_CONFIG/config.json\" ]; then\n"
+            "config=$DOCKER_CONFIG\n"
+            "if [ \"$1\" = --config ]; then config=$2; shift 2; fi\n"
+            "if [ ! -f \"$config/config.json\" ]; then\n"
             "  echo 'errors:' >&2; echo 'unauthorized: authentication required' >&2; exit 1\n"
             "fi\n"
             "echo \"$DOCKER_CONFIG $*\" >> '%s'\n"
+            "if [ \"$1\" = manifest ] && [ -f \"$config/manifests/staged.json\" ]; then\n"
+            "  cat \"$config/manifests/staged.json\"; exit 0\n"
+            "fi\n"
             "if [ \"$1\" = manifest ]; then cat '%s'; fi\n"
             "if [ \"$1\" = pull ] && [ -f '%s' ]; then sleep 30; fi\n"
             "if [ \"$1\" = pull ] && [ -f '%s' ]; then\n"
@@ -580,6 +585,17 @@ class DockerCommandTest(unittest.TestCase):
         self.assertEqual(self.log.read_text().splitlines(), [
             "%s manifest inspect --verbose %s" % (self.config, REFERENCE),
             "%s pull --quiet --platform linux/amd64 docker.io/library/alpine@sha256:%s" % (self.config, "a" * 64)])
+
+    def test_a_locally_staged_manifest_cannot_override_a_registry_answer(self):
+        local = self.config / "manifests" / "staged.json"
+        local.parent.mkdir()
+        staged = json.loads(self.answer.read_text())
+        staged["Descriptor"]["digest"] = "sha256:" + "b" * 64
+        local.write_text(json.dumps(staged))
+        with self.environment(credentials=True):
+            result = Registry(binary=str(self.script)).inspect(REFERENCE)
+        self.assertEqual((result.state, result.manifest_digest), (FOUND, "sha256:" + "a" * 64))
+        self.assertEqual(json.loads(local.read_text()), staged)
 
     def test_a_pull_without_credentials_is_registry_unavailable(self):
         with self.environment(credentials=False), self.assertRaises(ProgonError) as caught:

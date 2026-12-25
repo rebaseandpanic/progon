@@ -333,7 +333,8 @@ it names a platform.
 
 An image of the daemon is never an external image. Of the references known to be reachable, the worst outcome stands,
 `image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
-when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
+when the stage stops. It uses the server user's Docker configuration and credentials in a private CLI config directory
+that excludes locally staged manifest lists. An image whose `externals/manifests` record is missing, or names another config, has unknown
 ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
 
 Materialization. An external image's bytes are fetched only when a build needs them and `oci/` lacks them: for a key

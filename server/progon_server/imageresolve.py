@@ -25,7 +25,9 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 from . import store
 from .errors import ProgonError
@@ -145,7 +147,25 @@ class Registry:
         self.binary, self.seconds, self.clock = binary, seconds, clock
 
     def inspect(self, reference, stop=never):
-        argv = [self.binary, "manifest", "inspect", "--verbose", reference]
+        # Docker checks its local manifest lists before calling a registry. Give it a new config directory
+        # with the server user's settings and credential helpers, leaving the local manifest store out.
+        try:
+            source = Path(os.environ.get("DOCKER_CONFIG") or (Path.home() / ".docker")).absolute()
+            try:
+                settings = list(source.iterdir())
+            except FileNotFoundError:
+                settings = []
+            with tempfile.TemporaryDirectory(prefix="progon-registry-") as directory:
+                for path in settings:
+                    if path.name != "manifests":
+                        (Path(directory) / path.name).symlink_to(path)
+                return self._inspect(reference, stop, directory)
+        except OSError as exc:
+            return Answer(UNAVAILABLE, message="a private Docker configuration could not be opened: %s"
+                          % exc.strerror)
+
+    def _inspect(self, reference, stop, config_dir):
+        argv = [self.binary, "--config", config_dir, "manifest", "inspect", "--verbose", reference]
         try:
             process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                        stderr=subprocess.PIPE, start_new_session=True)
