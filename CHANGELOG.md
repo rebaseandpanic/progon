@@ -18,6 +18,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: the summary labels missing or unrecognized image build results as `unknown`. (progon-207)
 - Fixed: long image folder uploads keep the client session alive, and lost begin and context replies are retried within the session. (progon-209)
 - Fixed: the client rejects late SSH replies and keeps image-stage polls after cancellation within their shared deadline. (progon-211)
+- Fixed: cancellation preserves completed and partial build logs when the client resumes log collection. (progon-212)
 
 ### 0.33.4 - 2026-12-24
 

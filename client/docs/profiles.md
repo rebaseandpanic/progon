@@ -288,7 +288,8 @@ left, the run fails at stage `image` with the last failure, `tried on every VM t
 numbers, and why the rest of the pool took no grant. Past `image_build_timeout_seconds` the line says which limit ran out: `image
 <folder>: image_build_timeout (the build took longer than image_build_timeout_seconds)`, or `... while it waited for
 another run's build of the image (...; that build goes on)` with what that build had logged so far. Ctrl-C or
-`progon cancel` during the stage cancels it on the VM, reads the logs it has to its end, then releases the grant
+`progon cancel` during the stage cancels it on the VM, reads any remaining build log bytes from the last saved offset,
+then releases the grant
 (`CANCELLED`, the line `image <folder>: image_grant_closed (the run was cancelled)`). A poll of the stage that gets no
 answer is tried again every 5 s; with no answer for 50 s (the VM stops the stage 60 s after its last heartbeat, protocol §3) the run
 fails at stage `image`, `no answer of the image stage for 50 s`, and the grant is released. While the client uploads an

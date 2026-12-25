@@ -1027,10 +1027,8 @@ def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
     if "image_stage" not in outcome:
         log("image stage: no outcome within %d s of its cancel" % IMAGE_STOP_SECONDS)
         return
-    if outcome.get("image_logs") is not None and not any(entry["error"] for entry in outcome["image_logs"]):
-        return  # every log was read whole before the interrupt was seen
-    outcome["image_logs"] = _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), None, log,
-                                        timeout=IMAGE_CALL_SECONDS)
+    _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), outcome.setdefault("image_logs", []), None, log,
+                timeout=IMAGE_CALL_SECONDS)
 
 
 def _append_stage_log(run_dir, reply, offset):
@@ -1162,8 +1160,8 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         printer.heartbeat(int(clock.monotonic() - started))
         send(reply.get("need"))
     result = reply["outcome"]
-    outcome["image_stage"] = dict(result, state=reply.get("state"))  # an interrupt from here reads the logs again
-    outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)
+    outcome["image_stage"] = dict(result, state=reply.get("state"))
+    _image_logs(grant, run_dir, result.get("logs"), outcome.setdefault("image_logs", []), interrupted, log)
     if reply.get("state") == "succeeded" and _IMAGE_ID.fullmatch(str(result.get("image_id") or "")):
         log("image stage: %s" % result["image_id"])
         return result["image_id"]
@@ -1188,20 +1186,27 @@ def _cancel_stage(grant, log, timeout=None):
         log("image stage cancel: %s" % exc.line())
 
 
-def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
+def _image_logs(grant, run_dir, sizes, records, interrupted, log, timeout=None):
     """Each folder's full build log, read with `--log` up to the size the outcome names, into image/<folder>.log:
-    [{folder, size, kept, complete, error}]. A call that fails leaves what was read and says so; an interrupt is
-    raised (the stage's interrupt reads the logs again, uninterrupted)."""
-    kept = []
+    records [{folder, size, kept, complete, error}] are updated as bytes are saved. A second call for the same
+    stage keeps finished logs and resumes incomplete ones from their saved offsets."""
+    previous = {record["folder"]: record for record in records}
     for entry in sizes if isinstance(sizes, list) else ():
         if not isinstance(entry, dict) or not isinstance(entry.get("folder"), str):
             continue
         folder, size = entry["folder"], int(entry.get("size") or 0)
         path = run_dir / IMAGE_LOG_DIR / (folder + ".log")
-        record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+        record = previous.get(folder)
+        if record is None:
+            record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+            records.append(record)
+        elif record["kept"] == size:
+            continue
+        record["error"] = None
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"")
+            if record["kept"] == 0:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
             while record["kept"] < size:
                 part = grant.image_build_log(folder, record["kept"], interrupt=interrupted, timeout=timeout)
                 data = base64.b64decode(part.get("data_b64") or "")
@@ -1220,8 +1225,6 @@ def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
             record["error"] = "cannot write %s: %s" % (path, exc)
         if record["kept"] < size and record["error"] is None:
             record["error"] = "the server gave %d of %d bytes" % (record["kept"], size)
-        kept.append(record)
-    return kept
 
 
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None,

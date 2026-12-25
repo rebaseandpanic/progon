@@ -1713,6 +1713,23 @@ class ImageStageInterruptTest(ImageStageCase):
         self.assertEqual(meta["state"], "succeeded")
 
 
+    def test_a_failed_log_read_after_cancelling_preserves_complete_logs_and_partial_bytes(self):
+        terminal = dict(SUCCEEDED, logs=[{"folder": "base", "size": 4, "complete": True},
+                                         {"folder": "ci", "size": 8, "complete": True}])
+        fake = self.fake([poll(state="succeeded", outcome=terminal)], logs={"base": b"base", "ci": b"12345678"},
+                         lost={"base": 1, "ci": 1}, chunk=4, poll_seconds=1)
+        fake.interrupt_on = ("--log", 3)
+        _, report = self.run_with(fake, self.spec)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), b"base")
+        self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), b"1234")
+        image_build = report["meta"]["image_build"]
+        self.assertEqual(image_build["log_incomplete"], ["ci"])
+        self.assertEqual([entry["kept"] for entry in image_build["logs"]], [4, 4])
+        offsets = [argv[argv.index("--offset") + 1] for action, argv, _, _ in fake.stage if action == "--log"]
+        self.assertEqual(offsets, ["0", "0", "4", "4"])
+
+
 class ImageStageTimeoutTest(ImageStageCase):
     """A stage past its limit: the build's own and a wait for another run's build say so differently; nothing runs."""
 
