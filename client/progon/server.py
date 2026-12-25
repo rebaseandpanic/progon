@@ -672,9 +672,11 @@ class Grant:
         return self._call("image-build", ["--begin"], stdin=json.dumps(document, sort_keys=True).encode(),
                           interrupt=interrupt)
 
-    def image_build_context(self, tree, archive, interrupt=None):
+    def image_build_context(self, tree, archive, interrupt=None, timeout=None):
         """`image-build --context --tree T`: `archive`, a binary file, is the gzip tar of the folder of `tree`."""
-        return self._call("image-build", ["--context", "--tree", tree], stdin=archive, interrupt=interrupt)
+        limit = TIMEOUTS["image-build"]
+        return self._call("image-build", ["--context", "--tree", tree], stdin=archive, interrupt=interrupt,
+                          timeout=limit if timeout is None else min(limit, timeout))
 
     def image_build_poll(self, seconds, log_offset, interrupt=None, timeout=None):
         """`image-build --poll`: the stage's state, the folders it needs, where it is, its log from `log_offset`, and
