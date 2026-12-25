@@ -892,6 +892,20 @@ class TopViewTest(unittest.TestCase):
                 self.assertTrue(ranking["incomplete"])
                 self.assertEqual([vm["vm"] for vm in ranking["vms"]], ["vm1", "vm2"])
 
+    def test_exact_contributions_at_the_display_limit_keep_the_project_ranked(self):
+        half_limit_seconds = int(sys.float_info.max) * 1800
+        weeks = [week_reply(projects=[("boundary", 1), ("normal", 10)]),
+                 week_reply(projects=[("boundary", 1)])]
+        for answer in weeks:
+            answer["week"]["top"]["projects"][0]["cpu_seconds"] = str(half_limit_seconds)
+        frame = top.cycle([Vm("vm1", week=weeks[0]), Vm("vm2", week=weeks[1])], top.WeekCache(), Clock())
+
+        ranking = top.document(frame, "/r")["top"]
+
+        self.assertEqual(ranking["projects"], [{"project": "boundary", "cpu_hours": sys.float_info.max},
+                                               {"project": "normal", "cpu_hours": 10}])
+        self.assertFalse(ranking["incomplete"])
+
     def test_exact_contributions_preserve_ties_and_tiny_projects(self):
         first = week_reply(projects=[("zeta", 1.000556), ("alpha", 2.001111), ("tiny", 0.0)])
         second = week_reply(projects=[("zeta", 1.000556)])
