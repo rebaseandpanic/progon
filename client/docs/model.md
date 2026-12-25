@@ -548,7 +548,8 @@ results stay in the run directory, whatever its stages wrote:
 When the live memory journal records a new cgroup OOM kill during recognized mutation startup, the client stops
 the runner and reports `INFRASTRUCTURE FAILURE`. The failed stage has `oom_killed: true`, `oom_phase` with the
 adapter's phase name, and `oom_limit` with the cgroup limit in bytes or `max`. The reason shows the phase and the
-limit. Startup includes initial tests, coverage and mutant generation when the adapter recognizes the phase. During
+limit. The client allows one activity update before classifying a kill, since the memory journal can report it first.
+Memory samples leave the stall timer alone. Startup includes initial tests, coverage and mutant generation when the adapter recognizes the phase. During
 measurement, kills still follow the per-mutant rules below. A run without cgroup v2 memory readings still uses
 the container exit and the existing deadlines.
 

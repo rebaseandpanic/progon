@@ -1444,6 +1444,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
     adapter = get_adapter(plan["adapter"])
     mutation = adapter.kind == "mutation"
     oom_seen = 0
+    oom_candidate = None
     deadline = clock.monotonic() + spec["runner"]["timeout_seconds"]
     quiet = Quiet(clock.monotonic())
     # the live state from the start: `progon status` shows it, and a disk that fills later still has its blocks for
@@ -1470,7 +1471,12 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             break
         problems = []
         try:
-            reply = grant.wait(max(1, min(interval, remaining)), interrupt=interrupted)
+            wait = min(interval, remaining)
+            if oom_candidate is not None and oom_candidate["check_at"] is not None:
+                until_check = oom_candidate["check_at"] - clock.monotonic()
+                if until_check > 0:
+                    wait = min(wait, until_check)
+            reply = grant.wait(max(1, wait), interrupt=interrupted)
             failures = 0
         except server.Interrupted:
             continue
@@ -1495,6 +1501,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
         files, problem = snapshot(grant, mutation=mutation)
         live = None
         if files is not None:
+            journal = files.pop(memory.JOURNAL, None)  # memory samples do not move the stall clock
             printer.update(files)
             printer.quiet = outcome["quiet_seconds"] = int(quiet.see(files, clock.monotonic()))
             live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
@@ -1507,23 +1514,30 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 outcome.pop("quiet_phase", None)
             if mutation:
                 stage = _open_stage(files)
-                oom_seen, limit = memory.live_kill(files.get(memory.JOURNAL), stage, oom_seen)
-                measured = stage == "test" and (live.get("mutants") or {}).get("done", 0) > 0
-                if limit is not None and stage in ("test", "baseline") and not measured and not interrupted():
-                    phase = adapter.early_oom_phase(live["phase"], live["activity"], printer.quiet_phase)
-                    if phase is not None:
-                        emit("stopping: " + _early_oom_reason(phase, limit))
-                        outcome["run_state"] = "mutation_oom"
-                        outcome["early_oom"] = {"stage": stage, "phase": phase, "limit": limit}
-                        _stop(grant, outcome)
-                        break
+                oom_seen, limit = memory.live_kill(journal, stage, oom_seen)
+                now = clock.monotonic()
+                oom_candidate = _startup_oom_candidate(oom_candidate, stage, limit, live, now)
+                if oom_candidate is not None and not interrupted():
+                    check_at = oom_candidate["check_at"]
+                    if check_at is None or now >= check_at:
+                        oom_candidate["check_at"] = None  # normal polling resumes if the activity is still unclassified
+                        phase = adapter.early_oom_phase(live["phase"], live["activity"], printer.quiet_phase)
+                        if phase is not None:
+                            limit = oom_candidate["limit"]
+                            emit("stopping: " + _early_oom_reason(phase, limit))
+                            outcome["run_state"] = "mutation_oom"
+                            outcome["early_oom"] = {"stage": stage, "phase": phase, "limit": limit}
+                            _stop(grant, outcome)
+                            break
             if printer.remaining and "mutants" in live:
                 live["mutants"]["remaining"] = printer.remaining
         else:
             problems.append(problem)
         # the live read that qualifies a stall stops the run before anything else is asked: a diagnostics call may take
         # a minute, in which the runner may move on
-        stalled_now = files is not None and stall_limit and quiet.seconds >= stall_limit and not printer.quiet_phase
+        checking_oom = oom_candidate is not None and oom_candidate["check_at"] is not None
+        stalled_now = (files is not None and stall_limit and quiet.seconds >= stall_limit
+                       and not printer.quiet_phase and not checking_oom)
         if ask_diagnostics and not stalled_now and clock.monotonic() >= next_diagnostics:
             info, problem, ask_diagnostics = broker_snapshot(grant)
             if info is not None:
@@ -1557,6 +1571,17 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
                 outcome["run_state"] = "exited"
             break
         printer.heartbeat(int(clock.monotonic() - started))
+
+
+def _startup_oom_candidate(candidate, stage, limit, live, now):
+    """Keep a new kill across one activity-watcher period: its log can lag behind the memory sample."""
+    if stage not in ("test", "baseline") or stage == "test" and (live.get("mutants") or {}).get("done", 0) > 0:
+        return None
+    if candidate is not None and candidate["stage"] == stage:
+        return candidate
+    if limit is None:
+        return None
+    return {"stage": stage, "limit": limit, "check_at": now + script.ACTIVITY_SECONDS}
 
 
 def _final_diagnostics(grant, run_dir, outcome, log):
@@ -2239,8 +2264,7 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
         log = _stage_log(results, name, adapter)
         stage = model.new_stage(name, "fail", _early_oom_reason(phase, limit), log if log.is_file() else None)
         stage.update(oom_killed=True, oom_phase=phase, oom_limit=limit)
-        index = next((i for i, existing in enumerate(stages) if existing["status"] == "fail"), len(stages))
-        stages.insert(index, stage)
+        _insert_oom_stage(stages, stage)
         return
     if not killed:
         if outcome.get("broker") and outcome.get("diagnostics_error") and verdict(report)[0] == EXIT_GREEN:
@@ -2272,6 +2296,10 @@ def _container_oom_failure(report, run_dir, adapter, broker, outcome):
                             Path(run_dir) / CALLS_LOG) if p.is_file()), None)
     stage = model.new_stage(name, "fail", reason[:REASON_MAX], log)
     stage["oom_killed"] = True
+    _insert_oom_stage(stages, stage)
+
+
+def _insert_oom_stage(stages, stage):
     if any(s.get("cancelled") for s in stages):
         stages.append(stage)
         return

@@ -2683,7 +2683,7 @@ class QuietRunTest(RunFlowCase):
                 self.assertEqual(stage["name"], "test")
                 self.assertIn(expected, stage["reason"])
                 self.assertIn("256 MiB", stage["reason"])
-                self.assertEqual(fake.wait_seconds(), ["15"])
+                self.assertEqual(fake.wait_seconds(), ["15", "5"])
                 commands = fake.commands()
                 self.assertEqual(commands[commands.index("stop") - 1], "live")
                 self.assertLess(commands.index("stop"), commands.index("results"))
@@ -2700,6 +2700,34 @@ class QuietRunTest(RunFlowCase):
                 code, report, _, _ = self.run_quiet([reply], timeout=60, adapter="mutmut", exit_code=143,
                                                    stop=ok(stopped=True))
                 self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))
+
+    def test_an_oom_kill_waits_for_the_activity_watcher_to_report_the_phase(self):
+        memory = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\nperiodic\t2\t8\t268435456\t1\t1\n"
+        journal = {"progon/memory.tsv": memory}
+        early = "test: ⠋ Generating mutants"
+        for before, after, expected in (("test: no output yet", early, EXIT_INFRASTRUCTURE),
+                                        (early, "test: Mutation testing", EXIT_TIMEOUT)):
+            with self.subTest(before=before, after=after):
+                self.setUp()
+                replies = [live_reply(activity, extra=journal) for activity in (before, after)]
+                code, report, _, _ = self.run_quiet(replies, timeout=120, adapter="mutmut", exit_code=143,
+                                                   stop=ok(stopped=True))
+                self.assertEqual(code, expected)
+                self.assertEqual(self.failed(report).get("oom_phase"),
+                                 "generating mutants" if expected == EXIT_INFRASTRUCTURE else None)
+
+    def test_memory_telemetry_does_not_reset_a_mutation_stall_timeout(self):
+        activity = "test: running mutant tests"
+        begin = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\n"
+        journal = begin
+        replies = []
+        for tick in range(2, 12):
+            journal += "periodic\t%d\t%d\t268435456\t0\t%d\n" % (tick, tick * 1000, tick)
+            replies.append(live_reply(activity, extra={"progon/memory.tsv": journal}))
+        code, report, _, _ = self.run_quiet(replies, stall=30, timeout=120, adapter="mutmut", exit_code=143,
+                                           stop=ok(stopped=True))
+        self.assertEqual(code, EXIT_TIMEOUT)
+        self.assertTrue(self.failed(report)["stalled"])
 
     def test_a_run_with_no_progress_is_stopped_at_its_stall_timeout_as_a_timeout(self):
         code, report, fake, states = self.run_quiet([live_reply("test: Running clean tests")], stall=600)
