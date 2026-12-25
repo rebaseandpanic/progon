@@ -2020,6 +2020,9 @@ failed stage, measured at least one mutant and has complete
 mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
 The weight of one run counts each function its mutmut patterns take once, each package its gomutants targets take once,
 and each covered line of a Stryker.NET or StrykerJS file once, including overlaps between ranges and whole-file targets.
+StrykerJS applies patterns in order. A later include can select a file again after a `!` exclusion, and each
+split part preserves that order. A Stryker.NET glob with a character span weighs the span in every matching
+product file.
 `--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
 (`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that

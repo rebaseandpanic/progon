@@ -31,7 +31,7 @@ mutants are then without an event, `Pending`, `result lost`, like any untested o
 `file:first-last` entries of `--since`, weighted by their line count. The
 config's own `mutate` set is not listed (a config can be JavaScript), so a
 split without targets or `--since` is refused. Exclusion patterns (`!...`)
-go to every part.
+go to every part in their original positions relative to the includes.
 """
 
 import fnmatch
@@ -89,30 +89,39 @@ def _range_lines(entry):
 
 def _target_weights(targets, profile, files):
     """The `--split` units of named targets (workdir-relative, as check_targets gives them): a pattern weighs the lines
-    of the source files under workdir it takes less those a `!` pattern without a range excludes, each file once in a
-    run; `file:first-last`, its lines. None (not known) for a pattern that takes no source file under workdir (one
-    read from a directory above it). `!` targets are no unit: every part keeps them."""
+    of the source files under workdir it takes less those a later `!` pattern excludes; `file:first-last`, its lines.
+    None (not known) for a pattern that takes no source file under workdir (one read from a directory above it).
+    Patterns that take only files a later exclusion clears do not become units."""
     local = targets_module.under_workdir(files, profile)
     names = sorted(n for n in local if n.endswith(SOURCE_EXTENSIONS))
-    exclusions = [t[1:] for t in targets if t.startswith("!") and not targets_module.split_span(t[1:])[1]]
-    units = []
-    for target in dict.fromkeys(t for t in targets if not t.startswith("!")):
-        core, span = targets_module.split_span(target)
+    units, excluded, seen = [], set(), set()
+    for target in reversed(targets):
+        negative = target.startswith("!")
+        core, span = targets_module.split_span(target[1:] if negative else target)
+        matched = [name for name in names if targets_module.glob_match(core, name)]
+        if negative:
+            excluded.update(matched)
+            continue
+        if target in seen:
+            continue
+        seen.add(target)
+        active = [name for name in matched if name not in excluded]
+        if matched and not active:
+            continue
         line_range = targets_module.LINE_RANGE_RE.fullmatch(span)
         if line_range:
             first, last = map(int, line_range.groups())
             units.append((target, last - first + 1, {core: [(first, last)]}))
             continue
         covers = {}
-        for name in names:
-            if targets_module.glob_match(core, name) and not any(targets_module.glob_match(x, name) for x in exclusions):
-                try:
-                    covers[name] = len(targets_module.text_lines(Path(local[name]).read_bytes()))
-                except OSError:
-                    covers = None
-                    break
+        for name in active:
+            try:
+                covers[name] = len(targets_module.text_lines(Path(local[name]).read_bytes()))
+            except OSError:
+                covers = None
+                break
         units.append((target, sum(covers.values()), covers) if covers else (target, None))
-    return units
+    return units[::-1]
 
 
 class StrykerJsAdapter(MutationAdapter):
@@ -141,7 +150,7 @@ class StrykerJsAdapter(MutationAdapter):
 
     def check_targets(self, selection, profile, files, hidden):
         targets, notes = targets_module.check_file_globs(selection["targets"], profile, files, hidden,
-                                                         SOURCE_EXTENSIONS, self.name)
+                                                         SOURCE_EXTENSIONS, self.name, ordered_exclusions=True)
         return dict(selection, targets=targets), notes
 
     def apply_since(self, selection, since, profile):
@@ -171,6 +180,9 @@ class StrykerJsAdapter(MutationAdapter):
 
     def shared_target(self, target):
         return target.startswith("!")
+
+    def part_selection(self, selection, targets):
+        return dict(selection, targets=[t for t in selection["targets"] if t in targets or self.shared_target(t)])
 
     def environment(self, profile, ctx):
         return {"npm_config_cache": ctx.scratch_dir + "/npm", "CI": "true", "NO_COLOR": "1", "FORCE_COLOR": "0"}

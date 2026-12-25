@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split runs preserve ordered exclusions, and Stryker.NET estimates apply native glob spans to each matching source file. (progon-142)
 - Fixed: Stryker.NET and StrykerJS estimates count overlapping target lines once per run or part. (progon-141)
 - Fixed: `--split` starts with fresh estimate history for named gomutants packages with `--since` and named mutmut patterns with configured source paths or file filters. (progon-140)
 - Fixed: image folder limits count identical content only once, even when it is used under multiple names. (progon-189)

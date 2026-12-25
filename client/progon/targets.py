@@ -224,7 +224,8 @@ def _range_span(target, core, span, path, files, line_span, problems):
         return None
 
 
-def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="workdir", line_span=None):
+def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="workdir", line_span=None,
+                     ordered_exclusions=False):
     """Check `--mutate` patterns (Stryker): returns (targets, notes), one target back for each target given.
 
     `files`: snapshot files; `hidden`: files of the repositories that the profile's source
@@ -237,6 +238,7 @@ def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="
     first..last (1-based, inclusive) of that file; it raises ValueError with the reason when they are not
     lines of the file. A `file:first-last` target (an exclusion too) must then name exactly one file, and
     comes back with that span. Without it, `:first-last` goes to the tool as written.
+    With `ordered_exclusions`, exclusions clear a file and later includes can select it again.
     """
     if anchor not in ("workdir", "repository"):
         raise ValueError("anchor must be \"workdir\" or \"repository\"")
@@ -246,16 +248,17 @@ def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="
     hidden_local = under_workdir({name: True for name in hidden}, profile)
     names = sorted(local)
     exclusions = []
-    for target in targets:
+    for index, target in enumerate(targets):
         if target.startswith("!"):
             core, span = split_span(target[1:])
-            if not span:  # an exclusion with a span takes out part of a file, never the whole of it
-                exclusions += forms(core, profile)
+            if not span or ordered_exclusions:
+                exclusions.extend((index, pattern) for pattern in forms(core, profile))
     problems = []
     range_problems = []
     notes = []
     result = []
-    for target in targets:
+    surviving, included = False, False
+    for index, target in enumerate(targets):
         if target.startswith("!"):
             core, span = split_span(target[1:])
             readings = forms(core, profile)
@@ -297,15 +300,19 @@ def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="
             continue
         reading, matched, base = chosen
         outside = base is not None
-        left = [n for n in matched if not any(glob_match(x, n) for x in exclusions)]
-        if not left:
+        included = True
+        left = [n for n in matched if not any(glob_match(x, n) for position, x in exclusions
+                                              if not ordered_exclusions or position > index)]
+        if not left and not ordered_exclusions:
             problems.append("%s: matches %d file(s), all excluded by the ! patterns of the targets"
                             % (target, len(matched)))
             continue
-        if not any(n.endswith(extensions) for n in left):
+        candidates = matched if ordered_exclusions else left
+        if not any(n.endswith(extensions) for n in candidates):
             problems.append("%s: matches only files %s does not mutate (%s), e.g. %s"
-                            % (target, tool, ", ".join(extensions), left[0]))
+                            % (target, tool, ", ".join(extensions), candidates[0]))
             continue
+        surviving |= any(n.endswith(extensions) for n in left)
         if outside:
             notes.append("target %s is read as %s (relative to a directory above workdir %s: the project under test)"
                          % (target, reading + span, profile.workdir))
@@ -322,6 +329,8 @@ def check_file_globs(targets, profile, files, hidden, extensions, tool, anchor="
             result.append((prefix if base is None else base) + reading + span)
         else:
             result.append(reading + span)
+    if ordered_exclusions and included and not surviving and not problems and not range_problems:
+        problems.append("all source files matched are excluded by the ! patterns of the targets")
     if problems or range_problems:
         raise UsageError(_message(problems, range_problems, tool, profile))
     return result, notes

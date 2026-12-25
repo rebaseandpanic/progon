@@ -1529,32 +1529,30 @@ def _compile_links(files):
 def _target_weights(targets, profile, files):
     """The `--split` units of named targets (repository-relative, as check_targets gives them): a glob weighs the lines
     of the product's source files it takes (`_product_candidates`) less those a `!` glob without spans excludes, each
-    file once in a run; a target with `{a..b}` spans, the lines of its file the spans overlap. None (not known) for a
+    file once in a run; a target with `{a..b}` spans, the lines of each matched file the spans overlap. None for a
     target that takes no such file, or whose file is not text Stryker.NET reads the same way. `!` targets are no unit:
     every part keeps them."""
-    names = sorted(files)
-    candidates = _product_candidates(names, profile, files)
+    candidates = sorted(_product_candidates(files, profile, files))
     exclusions = [t for t in targets if t.startswith("!") and not CHARACTER_SPAN_RE.search(t)]
     units = []
     for target in dict.fromkeys(t for t in targets if not t.startswith("!")):
-        if CHARACTER_SPAN_RE.search(target):
-            path = _target_path(target)
-            try:
-                lines = span_lines(Path(files[path]).read_bytes(), _pattern_spans(target)) if path in files else []
-            except (OSError, ValueError):
-                lines = []
-            weight = sum(last - first + 1 for first, last in lines)
-            units.append((target, weight, {path: lines}) if lines else (target, None))
-            continue
+        spans = _pattern_spans(target)
         covers = {}
-        for name in names:
-            if name in candidates and glob_matches(target, name) and not any(glob_matches(x, name) for x in exclusions):
-                try:
-                    covers[name] = len(targets_module.text_lines(Path(files[name]).read_bytes()))
-                except OSError:
-                    covers = None
-                    break
-        units.append((target, sum(covers.values()), covers) if covers else (target, None))
+        weight = 0
+        try:
+            for name in candidates:
+                if not glob_matches(target, name) or any(glob_matches(x, name) for x in exclusions):
+                    continue
+                data = Path(files[name]).read_bytes()
+                if spans:
+                    covers[name] = span_lines(data, spans)
+                    weight += sum(last - first + 1 for first, last in covers[name])
+                else:
+                    covers[name] = len(targets_module.text_lines(data))
+                    weight += covers[name]
+        except (OSError, ValueError):
+            weight = 0
+        units.append((target, weight, covers) if weight else (target, None))
     return units
 
 

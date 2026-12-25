@@ -161,7 +161,31 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
             units = estimate.known(adapter.split_units(selection, Profile(), True, None, {}))[0]
             self.assertEqual([t for t, _ in units], ["src/a/**", "src/b/**"])
             parts = [adapter.part_selection(selection, targets)["targets"] for targets in group.partition(units, 2)]
-            self.assertEqual(parts, [["src/a/**", "!src/**/gen.ts"], ["src/b/**", "!src/**/gen.ts"]])
+            expected_second = (["!src/**/gen.ts", "src/b/**"] if adapter.name == "stryker-js"
+                               else ["src/b/**", "!src/**/gen.ts"])
+            self.assertEqual(parts, [["src/a/**", "!src/**/gen.ts"], expected_second])
+
+    def test_stryker_js_include_after_exclusion_can_select_the_file_again(self):
+        files = write_files(temp_dir(self), {"src/app.ts": "a\n" * 4, "src/gen.ts": "g\n" * 5})
+        adapter = StrykerJsAdapter()
+        profile = Profile()
+        selection, _ = adapter.check_targets(
+            {"targets": ["src/gen.ts", "!src/gen.ts", "src/**"], "since": None}, profile, files, {})
+        units, unknown, covers = estimate.known(adapter.split_units(selection, profile, True, None, files))
+        self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 9)
+        self.assertFalse(unknown)
+        self.assertEqual(adapter.part_selection(selection, ["src/**"])["targets"], ["!src/gen.ts", "src/**"])
+
+    def test_stryker_net_character_span_on_a_glob_is_applied_to_each_product_file(self):
+        files = write_files(temp_dir(self), {"src/App/App.csproj": "<Project/>", "src/App/A.cs": "x;\n" * 5,
+                                           "src/App/B.cs": "x;\n" * 4, "src/App/obj/C.cs": "x;\n" * 5})
+        adapter = StrykerNetAdapter()
+        profile = Profile()
+        selection, _ = adapter.check_targets(
+            {"targets": ["src/**/*.cs{3..8}"], "since": None}, profile, files, {})
+        units, unknown, covers = estimate.known(adapter.split_units(selection, profile, True, None, files))
+        self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 4)
+        self.assertFalse(unknown)
 
     def test_stryker_js_since_ranges_are_weighted_by_lines(self):
         selection = {"targets": ["src/a.ts:3-7", "src/b.ts:20-20"], "since": {"ref": "main", "base": "abc"}}
