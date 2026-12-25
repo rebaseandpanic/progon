@@ -549,6 +549,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image preflight leaves other grants' image claims backed by evictable data and requires free space for their remaining reserves. (progon-528)
 - Fixed: a failed Docker binding check makes admission retryable and defers cleanup that needs peer image ownership. (progon-527)
 - Fixed: an image folder upload reports a stop that occurs after receiving the folder and before accepting its transfer counts. (progon-525)
 - Fixed: an image folder upload interrupted by grant cleanup reports that its grant closed, even after cleanup removed the stage record. (progon-524)

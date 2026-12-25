@@ -26,10 +26,10 @@ reads (admission, the image steps); the strict read of a write into the source s
 A server of the previous version reads `reserves/` and `claims/` only.
 
 `line(fs, except_gid)` is what the image steps of a grant must leave free on `fs`: the preparation floor, plus the
-unused part (`budget_bytes - used_bytes`, never below 0) of every other live reserve on `fs`, plus every other live
-claim on `fs` of either pool (`claims/`, `source-claims/` in bytes), plus every other live write into the source store
-on `fs` (`source-writes/` in bytes, its writer living). The grant's own records are not in it, and records of other
-filesystems never are. The
+unused part of every other live reserve on `fs` that is not backed by its image claim, plus every other live source
+claim on `fs` (`source-claims/` in bytes) and every other live write into the source store there (`source-writes/`
+in bytes, its writer living). Image eviction leaves the image claims backed by eligible cached data. The grant's
+own records are not in the line, and records of other filesystems never are. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
 `line_strict` adds live source write reservations to the greater of the line from reserves and claims and the
 largest ordinary preparation threshold of any live grant.
@@ -222,15 +222,15 @@ def other_image_claims(store_dir, fs, gid):
                if record["fs"] == fs and record["grant_id"] != gid)
 
 
-def _unclaimed_reserves(reserve_records, claim_records, root):
-    """The other roots' unused bytes that are not already charged to an eviction pool."""
-    own = str(Path(root).resolve())
+def _unclaimed_reserves(reserve_records, claim_records, root=None):
+    """Unused reserve bytes not already charged to the supplied claims, excluding `root` when given."""
+    own = str(Path(root).resolve()) if root is not None else None
     claimed = defaultdict(int)
     for record in claim_records:
         claimed[record["marker_path"], record["grant_id"]] += _count(record, "bytes")
     return sum(max(0, _count(record, "budget_bytes") - _count(record, "used_bytes")
                    - claimed.get((record["marker_path"], record["grant_id"]), 0))
-               for record in reserve_records if record.get("root") != own)
+               for record in reserve_records if own is None or record.get("root") != own)
 
 
 def held(store_dir, fs, root):
@@ -284,13 +284,11 @@ def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
 def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES, lives=None):
     """The free space an image step of grant `except_gid` must leave on filesystem `fs` (the module's docstring);
     `lives(pid, start_ticks)` says whether the writer of a write into the source store still lives."""
-    total = floor_bytes
-    for document in reserves(store_dir):
-        if document["fs"] == fs and document["grant_id"] != except_gid:
-            total += max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-    for document in claims(store_dir):
-        if document["fs"] == fs and document["grant_id"] != except_gid:
-            total += _count(document, "bytes")
+    reserved = (document for document in reserves(store_dir)
+                if document["fs"] == fs and document["grant_id"] != except_gid)
+    image = (document for document in claims(store_dir)
+             if document["fs"] == fs and document["grant_id"] != except_gid)
+    total = floor_bytes + _unclaimed_reserves(reserved, image)
     # the source store's records, each with its fields (one without them holds nothing)
     source = [(document, SOURCE_CLAIMS) for document in source_claims(store_dir)] \
         + [(document, SOURCE_WRITES) for document in source_writes(store_dir, lives)]

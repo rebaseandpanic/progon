@@ -300,9 +300,32 @@ class ProtectionTest(DiskCase):
                               device=self.device)
         path = self.docker.info["DockerRootDir"]
         with self.assertRaises(ProgonError) as raised:
-            room.require("docker", path, CAPACITY - 6999)
+            room.require("docker", path, self.free(DOCKER_FS)() + 1)
         self.assertEqual(raised.exception.code, "image_insufficient_disk")
         self.assertEqual(self.keys_left(), [key])
+
+    def test_preflight_leaves_the_claimed_part_of_a_reserve_in_the_eviction_pool(self):
+        gib = 1024 ** 3
+        keys = [self.key(index, gib, 100 + index)[0] for index in range(1, 9)]
+        self.claim(DOCKER_FS, 3 * gib)
+        diskledger.publish(self.bound.path, self.roots[1], "b" * 32, 4 * gib, fs=DOCKER_FS)
+        starting_used = self.docker.used()
+
+        def statvfs(_):
+            return SimpleNamespace(f_bavail=6 * gib + starting_used - self.docker.used(), f_frsize=1)
+
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 5 * gib,
+                              statvfs=statvfs, device=self.device)
+        path = self.docker.info["DockerRootDir"]
+        room.require("docker", path, 5 * gib)
+        self.assertEqual(self.keys_left(), keys[-3:])
+
+        with self.assertRaises(ProgonError) as raised:
+            room.require("docker", path, 6 * gib)
+        self.assertEqual(raised.exception.code, "image_insufficient_disk")
+        self.assertEqual(raised.exception.details["available_bytes"], 11 * gib)
+        self.assertEqual(raised.exception.details["required_bytes"], 12 * gib)
+        self.assertEqual(self.keys_left(), keys[-3:])
 
     def test_idle_eligible_images_can_be_evicted_up_to_the_claim_boundary(self):
         busy, _ = self.key(1, 4000, 100)
