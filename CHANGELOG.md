@@ -549,6 +549,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: an image folder upload reports a stop that occurs after receiving the folder and before accepting its transfer counts. (progon-525)
 - Fixed: an image folder upload interrupted by grant cleanup reports that its grant closed, even after cleanup removed the stage record. (progon-524)
 - Fixed: history reuses finalized preparation totals and stats reads static capacity without sampling active containers or workdirs. (progon-150)
 - Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)

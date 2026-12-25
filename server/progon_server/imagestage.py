@@ -215,9 +215,11 @@ def _receive_context(ctx, gid, tree, stdin, stop):
         stop=stop, clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
         counts=counts, room=room)
     with grants.locked_grant(ctx, gid) as grant:
+        if reason := stop():
+            raise imagestore.Stopped(reason)
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
-        if record["state"] == RUNNING and not stop():
+        if record["state"] == RUNNING:
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
     return result

@@ -1090,6 +1090,30 @@ class SessionTest(Case):
                          (4, "image_grant_closed", "grant_closed"))
         self.assertIsNone(imagecontext.read_meta(self.store(), tree))
 
+    def test_a_stop_after_the_final_receive_heartbeat_prevents_upload_success(self):
+        receive = imagecontext.receive
+        for reason in ("session_lost", "cancelled", "grant_closed"):
+            with self.subTest(reason=reason):
+                grant = self.grant()
+                self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+                data, tree, _ = self.sent["app"]
+
+                def stop_after_receive(*args, **kwargs):
+                    result = receive(*args, **kwargs)
+                    if reason == "session_lost":
+                        self.site.clock.advance(60)
+                    elif reason == "cancelled":
+                        self.ok(grant, "--cancel")
+                    else:
+                        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+                    return result
+
+                with mock.patch.object(imagecontext, "receive", side_effect=stop_after_receive):
+                    code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=data)
+                error = answer.get("error", {})
+                self.assertEqual((code, error.get("code"), error.get("details", {}).get("reason")),
+                                 (4, "image_grant_closed", reason))
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
