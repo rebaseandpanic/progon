@@ -2520,29 +2520,53 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertIsNone(store.read_grant(site.root, gid))
 
     def test_gc_recovers_an_unlisted_month_from_a_settled_legacy_mark(self):
+        cases = (
+            ("2026-12-09T00:00:00Z", [("grant", None), ("outcome", 1)]),
+            ("2027-06-01T00:00:00Z", [("outcome", 1)]),
+        )
+        for collected_at, retained in cases:
+            with self.subTest(collected_at=collected_at):
+                site = Site(self)
+                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("release", *site.cred(grant)))
+                site.clock.advance(10)
+                site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                                  "--base", "alice"))
+                record = site.stored(grant)
+                # An older writer could persist the recovered outcome sequence without its month.
+                record["history_mark"]["files"] = ["2026-11"]
+                store.write_grant(site.root, record)
+                site.clock.now = store.epoch(collected_at)
+
+                with fsync_failing(history.month_path(site.root, "2026-12")):
+                    result = self.gc(site)
+                self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                self.assertIsNotNone(site.stored(grant))
+
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+                self.assertEqual([(line["kind"], line.get("oseq")) for line in history_lines(site.root, gid)], retained)
+
+    def test_gc_does_not_count_a_non_integer_history_sequence_as_a_marked_row(self):
         site = Site(self)
         site.clock.now = store.epoch("2026-11-30T23:59:55Z")
         grant = self.unit_grant(site, "request-1")
         gid = grant["grant_id"]
         site.ok(site.call("release", *site.cred(grant)))
         site.clock.advance(10)
-        site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
-                          "--base", "alice"))
         record = site.stored(grant)
-        # An older writer could persist the recovered outcome sequence without its month.
-        record["history_mark"]["files"] = ["2026-11"]
+        record["history_mark"]["fseq"] = 2
         store.write_grant(site.root, record)
+        invalid = {"v": 1, "kind": "update", "grant_id": gid, "at": store.iso(site.clock()), "fseq": 2.0}
+        history.month_path(site.root, "2026-12").write_bytes(history.encode(invalid))
         site.clock.advance(8 * DAY)
 
-        with fsync_failing(history.month_path(site.root, "2026-12")):
-            result = self.gc(site)
+        result = self.gc(site)
+
         self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
         self.assertIsNotNone(site.stored(grant))
-
-        result = self.gc(site)
-        self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
-        self.assertEqual([(line["kind"], line.get("oseq")) for line in history_lines(site.root, gid)],
-                         [("grant", None), ("outcome", 1)])
 
     def test_gc_recovers_an_outcome_month_after_its_history_mark_write_failed(self):
         site = Site(self)
