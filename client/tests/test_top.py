@@ -824,6 +824,27 @@ class WeekViewTest(unittest.TestCase):
         self.assertEqual((week["capacity_cpu"], week["days"][7]["cpu_hours"], week["of"],
                           [entry["vm"] for entry in week["vms"]]), (24, 6.5, 3, ["vm1", "vm2"]))
 
+    def test_week_overflow_leaves_other_measurements_available(self):
+        for capacity, hours, total_capacity, total_hours in (
+                (8, 1e308, 16, None),
+                (1e308, 2, None, 4)):
+            with self.subTest(capacity=capacity, hours=hours):
+                reply = week_reply(capacity=capacity, days={
+                    6: day(DATES[6], 3),
+                    7: day(TODAY, hours, wait=distribution([[7, 1]])),
+                })
+                frame = top.cycle([Vm("vm1", week=reply), Vm("vm2", week=reply)], top.WeekCache(), Clock())
+                week = top.document(frame, "/r")["week"]
+
+                self.assertEqual(week["capacity_cpu"], total_capacity)
+                self.assertEqual(week["days"][6]["cpu_hours"], 6)
+                self.assertEqual(week["days"][7]["cpu_hours"], total_hours)
+                self.assertEqual(week["days"][7]["p95"], 7)
+                self.assertEqual([vm["vm"] for vm in week["vms"]], ["vm1", "vm2"])
+
+                today = topview.week_lines(frame)[8].split()
+                self.assertEqual(today, ["15.12", "?" if total_hours is None else "4", "7", "s"])
+
     def test_no_vm_shown_is_unknown_not_zero(self):
         self.assertEqual(top.week_view([], TODAY, 3), (None, None))
         document = top.document(shot(reply(features=["stats"])), "/r")

@@ -118,6 +118,15 @@ def _finite_number(value):
     return _number(value) and value <= sys.float_info.max
 
 
+def finite_sum(values):
+    """Sum finite numbers, or return None for an unrepresentable total."""
+    try:
+        total = sum(values)
+    except OverflowError:
+        return None
+    return total if -sys.float_info.max <= total <= sys.float_info.max else None
+
+
 def _keys(document, keys, check):
     return isinstance(document, dict) and all(key in document and check(document[key]) for key in keys)
 
