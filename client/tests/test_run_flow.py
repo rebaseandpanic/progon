@@ -762,6 +762,8 @@ class ImageStageServer(FakeServer):
         self.stage = []  # (action, argv, timeout) of every image-build call, in order
         self.live_states = []  # live-state.json as each poll found it
         self.context_states = []  # live-state.json when each upload began
+        self.begin_state = None
+        self.log_states = []
         self.run_dir = None
         self.interrupt_on = None
         self.seen = {}  # action: its calls so far
@@ -796,6 +798,7 @@ class ImageStageServer(FakeServer):
             if not answered and interrupt is not None and interrupt():
                 raise Interrupted()
         if action == "--begin":
+            self.begin_state = store.read_live(self.run_dir / "live-state.json")
             return ok(stage_id="s-1", state="running", need=list(self.need), replayed=False)
         if action == "--context":
             path = self.run_dir / "live-state.json"
@@ -821,6 +824,7 @@ class ImageStageServer(FakeServer):
             self.clock.now += self.poll_seconds
             return ok(**item)
         if action == "--log":
+            self.log_states.append(store.read_live(self.run_dir / "live-state.json"))
             folder = argv[argv.index("--folder") + 1]
             if folder in self.lost:
                 if self.lost[folder] <= 0:
@@ -1053,6 +1057,17 @@ class ImageStageFlowTest(ImageStageCase):
         self.assertEqual(len(states), 3)
         for state in states:
             self.assertRegex(state["updated"], r"\A\d\d:\d\d:\d\d\Z")  # `progon status`: `as of 13:24:54 UTC`
+        self.assertFalse((self.run_dir / "live-state.json").exists())
+
+    def test_a_warm_stage_is_visible_before_begin_and_during_its_first_poll_outcomes_logs(self):
+        terminal = poll(state="succeeded", outcome=SUCCEEDED, current={"folder": "ci", "mode": "present"})
+        fake = self.fake([terminal], need=(), poll_seconds=0)
+        code, _ = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(fake.begin_state.get("phase"), "image")
+        self.assertEqual(fake.begin_state.get("activity"), "preparing the project image")
+        self.assertTrue(fake.log_states)
+        self.assertEqual({state.get("activity") for state in fake.log_states}, {"image ci: present"})
         self.assertFalse((self.run_dir / "live-state.json").exists())
 
 

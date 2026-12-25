@@ -995,6 +995,8 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
         outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
         raise
+    finally:
+        (run_dir / LIVE_STATE).unlink(missing_ok=True)
 
 
 def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
@@ -1076,6 +1078,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                     return
 
     timeout = int(wanted["timeout_seconds"])
+    publish("preparing the project image")
     build_end = clock.monotonic() + timeout
     deadline = build_end + IMAGE_STAGE_SLACK
     begun = grant.image_build_begin(document, interrupt=interrupted)
@@ -1103,36 +1106,33 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 left = min(deadline, session_end) - clock.monotonic()
                 if left > 0:
                     server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
-    reply = {}
-    try:
-        send(begun.get("need"))
+    send(begun.get("need"))
+    answered = clock.monotonic()
+    while True:
+        if interrupted():
+            raise server.Interrupted()
+        try:
+            reply = poll()
+        except _SessionLost:
+            outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
+                                               "was lost; the stage stops on the VM and the grant is released"
+                                               % IMAGE_SESSION_SECONDS)
+            return None
+        if reply is None:
+            _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
+            outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
+                                               "(image_build_timeout_seconds=%d); it was cancelled"
+                                      % (IMAGE_STAGE_SLACK, timeout))
+            return None
         answered = clock.monotonic()
-        while True:
-            if interrupted():
-                raise server.Interrupted()
-            try:
-                reply = poll()
-            except _SessionLost:
-                outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
-                                                   "was lost; the stage stops on the VM and the grant is released"
-                                          % IMAGE_SESSION_SECONDS)
-                return None
-            if reply is None:
-                _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
-                outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
-                                                   "(image_build_timeout_seconds=%d); it was cancelled"
-                                          % (IMAGE_STAGE_SLACK, timeout))
-                return None
-            answered = clock.monotonic()
-            follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
-            if isinstance(reply.get("outcome"), dict):
-                break
-            publish(image_activity(reply.get("current")))
-            printer.heartbeat(int(clock.monotonic() - started))
-            send(reply.get("need"))
-    finally:
-        # the stage's live state is for `progon status` while it goes on only
-        state_path.unlink(missing_ok=True)
+        follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
+        current = reply.get("current")
+        if isinstance(reply.get("outcome"), dict):
+            publish(image_activity(current) if current else "collecting image build logs")
+            break
+        publish(image_activity(current))
+        printer.heartbeat(int(clock.monotonic() - started))
+        send(reply.get("need"))
     result = reply["outcome"]
     outcome["image_stage"] = dict(result, state=reply.get("state"))  # an interrupt from here reads the logs again
     outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)

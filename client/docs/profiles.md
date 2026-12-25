@@ -268,8 +268,9 @@ each VM's reason; a passing reason keeps a quota wait going (`--quota-wait`), th
 On that VM the image is a stage of the run, `image`, before the sources go up: the VM is told the image's folders and
 sent only those it lacks (also one whose stored copy it dropped meanwhile); it uses an image it already has for the
 same key, waits for one another run on the VM is building, or builds the chain, neighbours first. The run starts from
-the final image by its id, never a tag, and the tests' `timeout_seconds` is theirs whatever the stage took. While it
-goes on, `progon status` says where it is: `building image <folder> (step <i>/<n>, <elapsed>)` (`/<n>` once the
+the final image by its id, never a tag, and the tests' `timeout_seconds` is theirs whatever the stage took.
+`progon status` shows image activity from before the first request through log collection:
+`building image <folder> (step <i>/<n>, <elapsed>)` (`/<n>` once the
 number of steps is known), `waiting for image <folder>: built by another run on this VM (<elapsed>)`, `freeing disk
 for image <folder> (<elapsed>)` or `image <folder>: present`. Each folder's whole build log is read before the grant
 is released, into `image/<folder>.log` of the run directory (the stage's own log in `server/image-stage.log`); a log
