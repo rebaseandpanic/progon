@@ -525,6 +525,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: interrupted image folder uploads report whether the session expired, the stage was cancelled or the grant closed. (progon-507)
 - Fixed: stale attempt pointers no longer hide a later image build from waiting stages. (progon-506)
 - Fixed: a stage waiting on an image build uses the ready image if a retry published it before the wait ended. (progon-505)
 - Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
