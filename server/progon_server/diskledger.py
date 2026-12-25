@@ -28,8 +28,8 @@ A server of the previous version reads `reserves/` and `claims/` only.
 `line(fs, except_gid)` is what the image steps of a grant must leave free on `fs`: the preparation floor, plus the
 unused part of every other live reserve on `fs` that is not backed by its image claim, plus every other live source
 claim on `fs` (`source-claims/` in bytes) and every other live write into the source store there (`source-writes/`
-in bytes, its writer living). Image eviction leaves the image claims backed by eligible cached data. The grant's
-own records are not in the line, and records of other filesystems never are. The
+in bytes, its writer living). Image eviction checks that eligible cached data can still back those claims before
+removing a candidate. The line excludes this grant's records and those of other filesystems. The
 ordinary preparation steps keep their own threshold (the floor plus the grant's budget, on the root's filesystem).
 `line_strict` adds live source write reservations to the greater of the line from reserves and claims and the
 largest ordinary preparation threshold of any live grant.

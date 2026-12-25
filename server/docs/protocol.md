@@ -1218,8 +1218,8 @@ for `ledger.lock` before returning `insufficient_capacity` (`transient_shortage`
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
-The part covered by an image claim stays backed by eligible data in the image eviction pool. The line also includes
-every other grant's live claim on the source store there
+Preflight accounts for the claimed part in the image eviction pool. The line also includes every other grant's
+live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem
 never are. The check before a step and the watch during it use that one line. The
