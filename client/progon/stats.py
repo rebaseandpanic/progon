@@ -592,6 +592,9 @@ def aggregates(valid):
             for row in _usage_rows(usage.get(breakdown), key, allow_missing=optional):
                 name = tuple(row.get(part) for part in key)
                 held = table.setdefault(name if len(name) > 1 else name[0], {"cpu_hours": 0, "gib_hours": 0})
+                # All contributions are nonnegative, so an overflowed row stays out of range.
+                if not all(_finite_number(value) for value in held.values()):
+                    continue
                 held["cpu_hours"] = round(held["cpu_hours"] + row.get("cpu_hours", 0), 6)
                 held["gib_hours"] = round(held["gib_hours"] + row.get("gib_hours", 0), 6)
         refused = document.get("broker_refusals") or {}

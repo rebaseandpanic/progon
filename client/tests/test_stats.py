@@ -1172,19 +1172,24 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual(code, 0)
 
     def test_out_of_range_pooled_repository_usage_keeps_other_rows_and_vm_totals(self):
-        for metric in ("cpu_hours", "gib_hours"):
-            with self.subTest(metric=metric):
-                huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: 1e308}
+        cases = (("cpu_hours", 1e308), ("gib_hours", 1e308),
+                 ("cpu_hours", 10 ** 308), ("gib_hours", 10 ** 308))
+        for metric, hours in cases:
+            with self.subTest(metric=metric, numeric_type=type(hours).__name__):
+                huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: hours}
+                later = {**huge, metric: 0.5}
                 healthy = {"repository": "healthy", "cpu_hours": 2, "gib_hours": 3}
                 polls = [stats.Poll("vm1", stats.VALID, document=full_document(usage={"by_repository": [huge]})),
                          stats.Poll("vm2", stats.VALID,
-                                    document=full_document(usage={"by_repository": [huge, healthy]}))]
+                                    document=full_document(usage={"by_repository": [huge, healthy]})),
+                         stats.Poll("vm3", stats.VALID, document=full_document(usage={"by_repository": [later]}))]
 
                 code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
                 self.assertEqual(code, 0)
                 reply = json.loads(out[0], parse_constant=self.fail)
                 self.assertEqual(reply["pool"]["usage"]["by_repository"], [healthy])
-                self.assertEqual(reply["by_vm"][0]["usage"]["by_repository"], [huge])
+                self.assertEqual([vm["usage"]["by_repository"] for vm in reply["by_vm"]],
+                                 [[huge], [healthy, huge], [later]])
                 code, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
                 self.assertEqual(code, 0)
                 self.assertNotIn("out-of-range", "\n".join(out))

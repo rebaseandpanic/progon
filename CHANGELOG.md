@@ -23,6 +23,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon top` keeps the week visible when its pooled CPU-hours or capacity are out of range. (progon-455)
 - Fixed: `progon stats` shows unavailable pooled caller CPU-hours while keeping the caller's counts and per-VM usage. (progon-456)
 - Fixed: `progon stats` displays shares for very large counters and marks an out-of-range percentage as unavailable. (progon-457)
+- Fixed: `progon stats` preserves healthy usage rows when a pooled row with mixed integer and decimal contributions overflows. (progon-458)
 
 ### 0.33.5 - 2026-12-25
 
