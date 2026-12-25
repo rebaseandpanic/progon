@@ -1,0 +1,49 @@
+{
+  "entries": [
+    {
+      "date": "2026-12-25T10:55:59Z",
+      "digest": "sha256:ef253e462d35f0bffdc01bd65b596f38009c33e4b9271e26fad11caa5fc1f8cc",
+      "fingerprint": {
+        "file": "progon_server/grants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f7a3435e802b4f54a59d8a4f671cbbc0e7e91daea2192479459d21459f685fc9",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        fs, source = _source_estimate(ctx, enabled=False)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 31,
+            "whole_lines": true
+          },
+          "replacement": "        fs, source = _source_estimate(ctx, enabled=None)",
+          "scope": "progon_server.grants.x_status",
+          "tree": "progon_server/grants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/grants.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ref253e462d35f0bffdc01bd65b596f38009c33e4b9271e26fad11caa5fc1f8cc",
+      "readable": {
+        "file": "progon_server/grants.py",
+        "line": 718,
+        "mutator": "mutmut",
+        "replacement": "        fs, source = _source_estimate(ctx, enabled=None)",
+        "source": "        fs, source = _source_estimate(ctx, enabled=False)"
+      },
+      "reason": "The status fallback passes a falsey value to _source_estimate. Both False and None select the same empty source estimate while measuring the same filesystem.",
+      "run": "server-mutation-20261225-102909-ac06"
+    }
+  ],
+  "format": 1
+}

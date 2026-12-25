@@ -529,6 +529,23 @@ class OrdinaryStepTest(unittest.TestCase):
         self.assertGreaterEqual(reserve["used_bytes"], 4096)
         self.assertEqual(reserve["budget_bytes"], 1024 * 1024 * 1024)
 
+    def test_a_step_only_refreshes_a_bound_reserve_after_verifying_its_daemon(self):
+        from progon_server import imagestore
+        from tests.support import FakeClock, FakeDocker
+        dock = FakeDocker(FakeClock())
+        bound = imagestore.bind(self.config, dock)
+        path = diskledger.reserve_path(bound.path, self.root, broker_fakes.GID)
+        before = path.read_bytes()
+        (self.root / "runs" / broker_fakes.GID / "repo" / "data.bin").write_bytes(b"x" * 4096)
+        native = broker_fakes.FakeNative()
+        with preparation.preparation_lock(self.root, self.grant, native=native):
+            pass
+        self.assertEqual(path.read_bytes(), before)
+        native.eviction_docker = dock
+        with preparation.preparation_lock(self.root, self.grant, native=native):
+            pass
+        self.assertGreaterEqual(json.loads(path.read_bytes())["used_bytes"], 4096)
+
 
 if __name__ == "__main__":
     unittest.main()
