@@ -288,6 +288,15 @@ class EvictableAdmissionTest(unittest.TestCase):
         return {json.loads(path.read_text())["grant_id"]: json.loads(path.read_text())["bytes"] // MIB
                 for path in sorted(directory.glob("*.json"))} if directory.is_dir() else {}
 
+    def test_another_roots_claim_is_counted_once(self):
+        self.key(1, 8192)
+        code, first = self.acquire(self.a, 4096)
+        self.assertEqual(code, 0, first)
+        self.assertEqual(self.claims(), {first["grant_id"]: 3072})
+        self.assertEqual(self.status(self.b)["room"]["disk_mib"], 5120)
+        code, second = self.acquire(self.b, 3072)
+        self.assertEqual(code, 0, second)
+
     def test_one_claim_from_acquire_through_its_step_to_its_release(self):
         self.key(1, 8192)
         self.key(2, 8192)
@@ -321,7 +330,7 @@ class EvictableAdmissionTest(unittest.TestCase):
         # (c) the claim is smaller by what was freed as measured, not by the estimate: the other root sees that rest
         self.assertEqual(self.claims(), {first["grant_id"]: 2048 - 1024})
         room_b = self.status(self.b)["room"]["disk_mib"]
-        self.assertEqual(room_b, (2048) + (8192 - 1024 - 3072))  # free beyond the reserve + evictable − claim − a's
+        self.assertEqual(room_b, 2048 + 8192 - 3072)  # a's claim is part of its unused reserve
         code, refused = self.acquire(self.b, 10240)
         self.assertEqual((code, refused["error"]["code"]), (10, "insufficient_capacity"))
         # (d) the grant is released before any other step: its claim and reserve go, the other root gets that volume
@@ -939,22 +948,22 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         from progon_server import admission
         floor = admission.MIN_FREE_INODES
         cases = [
-            # (label, free inodes, disk MiB of each, the first's promise, the second's refusal)
-            ("bytes", floor + 100, 3, (2 * MIB, 0), ["disk_mib"]),
-            ("inodes", floor - 5, 1, (0, 5), ["inodes"]),
+            # (label, free inodes, first and second disk MiB, the first's promise, the second's refusal)
+            ("bytes", floor + 100, 3, 5, (2 * MIB, 0), ["disk_mib"]),
+            ("inodes", floor - 5, 1, 1, (0, 5), ["inodes"]),
         ]
-        for label, inodes, disk, promise, resources in cases:
+        for label, inodes, first_disk, second_disk, promise, resources in cases:
             with self.subTest(label):
                 first = self.make_site(5120 + 1)
                 self.make_store(first)
                 self.unpinned(first, 6)
                 second = self.make_site(5120 + 1, other=first)
                 self.inodes(inodes, first, second)
-                code, document = first.acquire(key="first", disk=str(disk))
+                code, document = first.acquire(key="first", disk=str(first_disk))
                 self.assertEqual(code, 0, document)
                 self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
-                # the second: 6 contents less the first's promise (and, in bytes, the first's unused reserve)
-                self.refusal(second.acquire(key="second", disk=str(disk)), resources)
+                # In the bytes case 1 MiB free + 6 MiB evictable − 3 MiB committed leaves 4 MiB.
+                self.refusal(second.acquire(key="second", disk=str(second_disk)), resources)
                 self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
 
     def test_the_image_stores_records_stay_as_they_are_and_the_room_does_not_read_the_snapshot(self):

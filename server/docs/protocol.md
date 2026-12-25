@@ -1137,8 +1137,8 @@ root only, and measures the filesystem of the root only. No server queue: the cl
 
 Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
 filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
-entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
-reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
+entry or no snapshot adds nothing), less every live image claim on that filesystem and the unclaimed unused part of
+every live reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
 entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
 that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
 the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
@@ -1155,7 +1155,7 @@ the cache is tried before the workdir and markers are made, then the regular led
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
 latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
 its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
-roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
+roots' unclaimed unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
 writes no claim; its reserve is still written under `ledger.lock`, after the root's free space is measured again
 there (below, "Source store room"). Each eviction for the grant's own steps makes its claim on that
@@ -1235,7 +1235,9 @@ filesystem `fs`, with `free` and `ifree` the free bytes and inodes, `src_ev` and
 after an idle time sees what a `gc` pass would; 0 when the lock is not free within 2 s, on another filesystem or
 without a usable store), `img_ev` the image store's evictable space (its snapshot, as above), `img_cl` the live
 `claims/`, `src_cl` and `src_cl_i` the live `source-claims/` (bytes, inodes), `writes` the live `source-writes/`
-there and `others_unused` the unused part of the other roots' live reserves there:
+there and `others_unused` the unused part of the other roots' live reserves there, less the bytes of each
+reserve's own live claims from the pools counted here (at least zero per reserve). A claim is matched by its
+grant ID and open marker on the same filesystem. Its bytes are still charged to its own eviction pool:
 `img_net = max(0, img_ev − img_cl − others_unused)` and `src_net = max(0, src_ev − src_cl − writes − max(0,
 others_unused − max(0, img_ev − img_cl)))`, `src_net_i = max(0, src_ev_i − src_cl_i − writes_i)` with `writes_i` the
 inodes of those writes. What of the live writes that net does not cover, `writes_left = max(0, writes − max(0,

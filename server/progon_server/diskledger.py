@@ -41,7 +41,7 @@ import json
 import os
 import re
 import time
-from collections import namedtuple
+from collections import defaultdict, namedtuple
 from pathlib import Path
 
 from . import imagestore, store
@@ -209,16 +209,22 @@ def claims(store_dir):
     return _live(Path(store_dir) / CLAIMS)
 
 
-def held(store_dir, fs, root):
-    """What admission of a grant of `root` may not take of the evictable space on `fs`: every live claim there (of
-    any root) plus the unused part of every live reserve there of another root (the root's own grants are counted
-    by its admission already)."""
+def _unclaimed_reserves(reserve_records, claim_records, root):
+    """The other roots' unused bytes that are not already charged to an eviction pool."""
     own = str(Path(root).resolve())
-    total = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
-    for document in reserves(store_dir):
-        if document["fs"] == fs and document.get("root") != own:
-            total += max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-    return total
+    claimed = defaultdict(int)
+    for record in claim_records:
+        claimed[record["marker_path"], record["grant_id"]] += _count(record, "bytes")
+    return sum(max(0, _count(record, "budget_bytes") - _count(record, "used_bytes")
+                   - claimed.get((record["marker_path"], record["grant_id"]), 0))
+               for record in reserve_records if record.get("root") != own)
+
+
+def held(store_dir, fs, root):
+    """What image-only admission may not take on `fs`: image claims and other roots' unclaimed unused reserves."""
+    image = [record for record in claims(store_dir) if record["fs"] == fs]
+    reserved = (record for record in reserves(store_dir) if record["fs"] == fs)
+    return sum(_count(record, "bytes") for record in image) + _unclaimed_reserves(reserved, image, root)
 
 
 def claim(store_dir, root, gid, fs, claimed_bytes):
@@ -325,7 +331,7 @@ def source_writes(store_dir, lives=None):
 
 def pools(store_dir, fs, root, lives=None, unreadable=None):
     """What of the evictable space on `fs` is taken already, for admission (silent reads): the live claims on the
-    image store's data (of any root), the unused part of the live reserves of the other roots' grants, the live
+    image store's data (of any root), the unclaimed unused part of the reserves of the other roots' grants, the live
     claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes). If `unreadable` is a
     set, add the names of directories that could not be read and return the totals from the readable ones."""
     def on_fs(directory, read, *args):
@@ -337,13 +343,12 @@ def pools(store_dir, fs, root, lives=None, unreadable=None):
             unreadable.add(directory)
             return []
 
-    own = str(Path(root).resolve())
-    image_claims = sum(_count(document, "bytes") for document in on_fs(CLAIMS, claims))
-    others = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-                 for document in on_fs(RESERVES, reserves) if document.get("root") != own)
+    image = on_fs(CLAIMS, claims)
     source = on_fs(SOURCE_CLAIMS, source_claims)
+    others = _unclaimed_reserves(on_fs(RESERVES, reserves), image + source, root)
     writes = on_fs(SOURCE_WRITES, source_writes, lives)
-    return Pools(image_claims, others, sum(_count(document, "bytes") for document in source),
+    return Pools(sum(_count(document, "bytes") for document in image), others,
+                 sum(_count(document, "bytes") for document in source),
                  sum(_count(document, "inodes") for document in source),
                  sum(_count(document, "bytes") for document in writes),
                  sum(_count(document, "inodes") for document in writes))
