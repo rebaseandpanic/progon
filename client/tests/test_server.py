@@ -360,7 +360,7 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g1", {}))
         self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")] * 3)
         self.assertEqual(len(lines), 1)
-        self.assertIn("vm1 (h1) did not answer its acquire (ssh_failed)", lines[0])
+        self.assertEqual(lines[0].partition("; ")[2], "vm1 (h1) did not answer its acquire (ssh_failed)")
 
     def keys(self, transport):
         argv = [a for _, a, _ in transport.calls if a[2] == "acquire"]
