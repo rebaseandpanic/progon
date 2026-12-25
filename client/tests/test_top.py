@@ -844,6 +844,11 @@ class WeekViewTest(unittest.TestCase):
                 self.assertEqual(top.document(frame, "/r")["week"]["capacity_cpu"], 1e308)
                 self.assertEqual(topview.week_lines(frame)[8].split()[1], "█" + "░" * 19)
 
+    def test_week_keeps_a_whole_capacity_beyond_float_precision(self):
+        vms = [Vm("vm1", week=week_reply(capacity=2 ** 53)), Vm("vm2", week=week_reply(capacity=1))]
+        frame = top.cycle(vms, top.WeekCache(), Clock())
+        self.assertEqual(top.document(frame, "/r")["week"]["capacity_cpu"], 2 ** 53 + 1)
+
     def test_week_overflow_leaves_other_measurements_available(self):
         for capacity, hours, total_capacity, total_hours in (
                 (8, 1e308, 16, None),
