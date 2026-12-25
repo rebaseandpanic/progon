@@ -3783,6 +3783,17 @@ class MutmutMetaTest(MutmutMetaCase):
         self.assertEqual(mutation["completeness"], "partial")
         self.assertIn("results.txt", mutation["incomplete_reason"])
 
+    def test_a_source_list_that_changed_during_collection_cannot_supply_a_timing_sample(self):
+        source_marker = "results/mutmut/mutmut-sources.json"
+        selection = {"targets": [], "weight_sources": MUTMUT_META_SOURCES}
+        for changed in ([], [source_marker]):
+            with self.subTest(changed=changed):
+                report, export = self.run_dir(sources=MUTMUT_META_SOURCES, marker={"changed": changed})
+                (report / "results.txt").write_text("calc.core.x_f__mutmut_1: killed\n")
+                _, _, mutation = MutmutAdapter().collect(report, {}, selection, export)
+                self.assertEqual(model.completeness(mutation), model.COMPLETE)
+                self.assertEqual(mutation.get("work_comparable", True), not changed)
+
     def test_an_empty_or_cut_results_txt_gives_way_to_meta(self):
         text = (MUTMUT_META / "acts-3.9.0" / "results.txt").read_text()
         for cut in ("", text[:len(text) // 2]):

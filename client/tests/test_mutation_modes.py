@@ -521,6 +521,8 @@ class RunThroughTheCommandLineTest(ModeCase):
         _, named, _ = self.run_plan("--since", "main", "./calc")
         self.assertEqual(estimate.speed(old.parent, "demo", "mutation", implicit["work"]["basis"]), (7200, 1))
         self.assertEqual(estimate.speed(old.parent, "demo", "mutation", named["work"]["basis"]), (None, 0))
+        _, changed_lines, _ = self.run_plan("--since", "main", "calc/calc.go:1-10")
+        self.assertEqual(estimate.speed(old.parent, "demo", "mutation", changed_lines["work"]["basis"]), (7200, 1))
 
     def test_named_mutmut_patterns_use_a_distinct_basis_with_file_filters(self):
         self.sample("mutmut")

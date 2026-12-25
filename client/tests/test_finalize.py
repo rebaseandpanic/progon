@@ -376,19 +376,24 @@ class FinalizeTest(unittest.TestCase):
             path.mkdir()
             (path / ISOLATION_FILE).write_text(isolation + "\n")
         plan = dict(PLAN, baseline=True)
-        for test_kills, baseline_kills, mode in ((0, 1, "spawn"), (1, 0, "forkserver"), (1, 1, "fork")):
-            with self.subTest(test_kills=test_kills, baseline_kills=baseline_kills):
+        adapter = MutmutAdapter()
+        cases = ((0, 1, 0, "mutmut-baseline"), (1, 0, 0, "mutmut"), (1, 1, 0, None), (0, 0, 1, None))
+        for test_kills, baseline_kills, later_kills, measured in cases:
+            with self.subTest(test_kills=test_kills, baseline_kills=baseline_kills, later_kills=later_kills):
                 last = test_kills + baseline_kills
+                total = last + later_kills
                 (results / "progon/memory.tsv").write_text(
                     "cgroup\tv2\nphase\ttest\tbegin\t1\t100\t4000\t0\t0\n"
                     f"phase\ttest\tend\t2\t200\t4000\t{test_kills}\t{test_kills}\n"
                     f"phase\tbaseline\tbegin\t3\t200\t4000\t{test_kills}\t{test_kills}\n"
                     f"phase\tbaseline\tend\t4\t300\t4000\t{last}\t{last}\n"
-                    f"final\t5\t300\t4000\t{last}\t{last}\n")
+                    f"periodic\t5\t300\t4000\t{total}\t{total}\n"
+                    f"final\t6\t300\t4000\t{total}\t{total}\n")
                 report = model.new_report({"run_id": "demo-mutation-1", "project": "demo", "kind": "mutation",
                                            "seconds": 1})
-                _finalize(report, self.run_dir, plan, MutmutAdapter(), self.outcome, False)
-                self.assertIn(f'process_isolation = "{mode}"', report["meta"]["memory_advice"])
+                _finalize(report, self.run_dir, plan, adapter, self.outcome, False)
+                expected = adapter.memory_advice(plan.get("options") or {}, results / measured if measured else None)
+                self.assertEqual(report["meta"]["memory_advice"], expected)
 
     def test_a_run_that_died_with_nothing_per_mutant_counts_by_its_progress(self):
         # the adapter found nothing to read; progon's own count of done mutants is what is known: done K of M

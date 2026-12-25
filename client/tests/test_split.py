@@ -174,7 +174,20 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         units, unknown, covers = estimate.known(adapter.split_units(selection, profile, True, None, files))
         self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 9)
         self.assertFalse(unknown)
-        self.assertEqual(adapter.part_selection(selection, ["src/**"])["targets"], ["!src/gen.ts", "src/**"])
+        self.assertEqual(adapter.part_selection(selection, ["src/**"]),
+                         dict(selection, targets=["!src/gen.ts", "src/**"]))
+
+    def test_stryker_js_requires_a_source_after_ordered_exclusions(self):
+        from progon.errors import UsageError
+
+        files = write_files(temp_dir(self), {"src/a.ts": "a\n", "src/b.ts": "b\n"})
+        adapter = StrykerJsAdapter()
+        for targets in (["!src/a.ts", "src/a.ts"], ["src/a.ts", "src/b.ts", "!src/b.ts"]):
+            with self.subTest(targets=targets):
+                selected, _ = adapter.check_targets({"targets": targets}, Profile(), files, {})
+                self.assertEqual(selected["targets"], targets)
+        with self.assertRaises(UsageError):
+            adapter.check_targets({"targets": ["src/a.ts", "!src/a.ts"]}, Profile(), files, {})
 
     def test_stryker_net_character_span_on_a_glob_is_applied_to_each_product_file(self):
         files = write_files(temp_dir(self), {"src/App/App.csproj": "<Project/>", "src/App/A.cs": "x;\n" * 5,
@@ -186,6 +199,10 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         units, unknown, covers = estimate.known(adapter.split_units(selection, profile, True, None, files))
         self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 4)
         self.assertFalse(unknown)
+        for glob, expected in (("src/App/*.cs", 9), ("src/App/B*.cs", 4)):
+            with self.subTest(glob=glob):
+                whole, _ = adapter.check_targets({"targets": [glob], "since": None}, profile, files, {})
+                self.assertEqual(adapter.split_units(whole, profile, True, None, files)[0][1], expected)
 
     def test_stryker_js_since_ranges_are_weighted_by_lines(self):
         selection = {"targets": ["src/a.ts:3-7", "src/b.ts:20-20"], "since": {"ref": "main", "base": "abc"}}
