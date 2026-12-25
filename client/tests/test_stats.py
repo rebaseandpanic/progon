@@ -871,23 +871,27 @@ class FullAndJsonTest(unittest.TestCase):
 
     def test_out_of_range_capacity_and_peaks_keep_the_vm_and_other_measurements(self):
         large = 10 ** 400
-        document = full_document(ended=2, with_outcome=2, verdicts=verdicts(green=2),
-                                 capacity={"cpu": -large, "memory_mib": 61440, "disk_mib": 100000},
-                                 peaks={"cpu": 3, "memory_mib": large, "disk_mib": 1024, "grants": 2})
-        transport = Transport({("u@h1", "stats"): ok(**document)})
-        polls = stats.poll(vms(transport, 1), NOW - 86400, "team", True)
+        limit = int(sys.float_info.max)
+        for value, shown_capacity, shown_peak in ((large, "-", "-"), (limit, str(-limit), str(limit))):
+            with self.subTest(value=value):
+                document = full_document(ended=2, with_outcome=2, verdicts=verdicts(green=2),
+                                         capacity={"cpu": -value, "memory_mib": 61440, "disk_mib": 100000},
+                                         peaks={"cpu": 3, "memory_mib": value, "disk_mib": 1024, "grants": 2})
+                transport = Transport({("u@h1", "stats"): ok(**document)})
+                polls = stats.poll(vms(transport, 1), NOW - 86400, "team", True)
 
-        code, out, err = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
-        self.assertEqual((code, err), (0, []))
-        lines_by_resource = {line.split(":")[0].strip(): line.strip() for line in out}
-        self.assertTrue(lines_by_resource["cpu"].startswith("cpu: capacity -, peak requested 3 "))
-        self.assertTrue(lines_by_resource["memory"].startswith("memory: capacity 61440 MiB, peak requested - MiB "))
-        self.assertIn("pool 7d: 2 runs  vm1 100%  now: 0 running", out)
+                code, out, err = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                lines_by_resource = {line.split(":")[0].strip(): line.strip() for line in out}
+                self.assertTrue(lines_by_resource["cpu"].startswith("cpu: capacity %s, peak requested 3 " % shown_capacity))
+                self.assertTrue(lines_by_resource["memory"].startswith(
+                    "memory: capacity 61440 MiB, peak requested %s MiB " % shown_peak))
+                self.assertIn("pool 7d: 2 runs  vm1 100%  now: 0 running", out)
 
-        code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
-        self.assertEqual((code, err), (0, []))
-        vm = json.loads(out[0])["vms"][0]
-        self.assertEqual((vm["capacity"]["cpu"], vm["peaks"]["memory_mib"]), (-large, large))
+                code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                vm = json.loads(out[0])["vms"][0]
+                self.assertEqual((vm["capacity"]["cpu"], vm["peaks"]["memory_mib"]), (-value, value))
 
     def test_out_of_range_pool_counts_leave_other_counts_and_shares_available(self):
         limit = sys.int_info.str_digits_check_threshold
