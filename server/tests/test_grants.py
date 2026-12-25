@@ -689,6 +689,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     result = site.acquire(key="retry-ledger", disk="512")
                 self.assertEqual(result[0], 10)
                 self.refusal(result, [])
+                self.assertIsInstance(result[1]["error"]["message"], str)
+                self.assertTrue(result[1]["error"]["message"])
                 self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
                 self.assertLessEqual(site.clock() - start, 2 + imagestore.WAIT_INTERVAL)
                 self.assertEqual(diskledger.reserves(site.image_store), [])
@@ -1085,14 +1087,20 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 site = self.make_site(6656)
                 self.bind(site)
                 existing = site.grant(key="existing", disk="512")
+                site.ok(site.start(existing))
+                site.clock.advance(61)
                 with mock.patch.object(site.docker, operation,
                                        side_effect=ProgonError("docker_unavailable", "daemon query failed")):
                     result = site.acquire(key="retry-binding", disk="512")
                 self.assertEqual(result[0], 10)
                 self.refusal(result, [])
-                details = result[1]["error"]["details"]
+                error = result[1]["error"]
+                self.assertIsInstance(error["message"], str)
+                self.assertTrue(error["message"])
+                details = error["details"]
                 self.assertEqual(details["cause"], "docker_unavailable")
                 self.assertEqual(details["room"]["disk_mib"], 1024)
+                self.assertEqual(details["room"]["cpu"], 13)
                 self.assertEqual(details["capacity"]["disk_mib"], 494880)
                 self.assertEqual([holder["grant_id"] for holder in details["holders"]], [existing["grant_id"]])
                 [event] = refusal_lines(site.root)
