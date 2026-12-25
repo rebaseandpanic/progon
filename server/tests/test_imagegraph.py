@@ -123,6 +123,17 @@ class ChainTest(unittest.TestCase):
         self.assertEqual((error.details["rule"], error.details["folder"], error.details["line"]),
                          ("folder_missing", "gone", 2))
 
+    def test_only_folders_reached_from_the_final_stage_or_a_known_trigger_are_required(self):
+        order, settled = self.run_chain({
+            "app": ("FROM progon.local/absent AS unused\n"
+                    "FROM scratch AS tools\nCOPY --from=progon.local/a /tool /tool\n"
+                    "FROM scratch AS parent\nONBUILD COPY --from=tools /tool /tool\n"
+                    "FROM parent\nCOPY --from=progon.local/b /data /data\n"),
+            "a": "FROM progon.local/base\n", "b": "FROM progon.local/base\n", "base": "FROM scratch\n",
+        })
+        self.assertEqual(set(order), {"app", "a", "b", "base"})
+        self.assertEqual(set(settled["app"].neighbours()), {"a", "b"})
+
     def test_a_folder_that_reaches_itself_is_refused(self):
         for texts in ({"app": "FROM progon.local/base\n", "base": "FROM progon.local/app\n"},
                       {"app": "FROM alpine\nCOPY --from=progon.local/app /a /a\n"}):

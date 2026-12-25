@@ -110,8 +110,9 @@ def read_meta(image_store, tree):
 def _graph(document):
     if document is None:
         return None
+    graph = document.get("graph_with_spans", document.get("graph"))
     try:
-        return dockerfile.Graph.from_document(document["graph"])
+        return dockerfile.Graph.from_document(graph)
     except (KeyError, TypeError):
         return None
 
@@ -145,7 +146,8 @@ def read_counts(image_store, tree):
 
 def _metadata(image_store, tree):
     document = imagestore.read_json(meta_path(image_store, tree))
-    if isinstance(document, dict) and document.get("tree") == tree and isinstance(document.get("graph"), dict):
+    if isinstance(document, dict) and document.get("tree") == tree \
+            and isinstance(document.get("graph_with_spans", document.get("graph")), dict):
         return document
     return None
 
@@ -180,10 +182,12 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         target = content_path(image_store, tree)
         # A graph can outlive its context after eviction. Publish it first so a failed metadata write never
         # leaves new content without a graph, and a retried upload can reuse a graph already published.
+        # Older servers treat split-reference metadata as a miss, so they cannot rewrite just its first piece.
+        graph_field = "graph_with_spans" if any(ref.spans for ref in graph.refs) else "graph"
         previous = _metadata(image_store, tree)
-        if _graph(previous) is None or type(previous.get("dockerfile_ignore")) is not bool \
-                or read_counts(image_store, tree) is None:
-            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document(),
+        if _graph(previous) is None or graph_field not in previous \
+                or type(previous.get("dockerfile_ignore")) is not bool or read_counts(image_store, tree) is None:
+            store.write_json(meta_path(image_store, tree), {"tree": tree, graph_field: graph.document(),
                                                              "counts": validated,
                                                              "dockerfile_ignore": DOCKERFILE_IGNORE in files})
         try:

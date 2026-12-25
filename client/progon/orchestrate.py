@@ -995,16 +995,26 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
         outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
         raise
+    except _SessionLost:
+        outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
+                                           "was lost; the stage stops on the VM and the grant is released"
+                                           % IMAGE_SESSION_SECONDS)
+        return None
+    finally:
+        (run_dir / LIVE_STATE).unlink(missing_ok=True)
 
 
 def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
     log("image stage: interrupted; cancelling it")
     _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
     end = clock.monotonic() + IMAGE_STOP_SECONDS
-    while "image_stage" not in outcome and clock.monotonic() < end:
+    while "image_stage" not in outcome:
+        left = end - clock.monotonic()
+        if left <= 0:
+            break
         try:
-            reply = grant.image_build_poll(min(5, server.IMAGE_BUILD_POLL_MAX), follow["offset"],
-                                           timeout=IMAGE_CALL_SECONDS)
+            reply = grant.image_build_poll(min(5, server.IMAGE_BUILD_POLL_MAX, int(left)), follow["offset"],
+                                           timeout=min(IMAGE_CALL_SECONDS, left))
         except server.ServerError as exc:
             log("image stage after its cancel: %s" % exc.line())
             if not exc.transport:
@@ -1017,10 +1027,8 @@ def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
     if "image_stage" not in outcome:
         log("image stage: no outcome within %d s of its cancel" % IMAGE_STOP_SECONDS)
         return
-    if outcome.get("image_logs") is not None and not any(entry["error"] for entry in outcome["image_logs"]):
-        return  # every log was read whole before the interrupt was seen
-    outcome["image_logs"] = _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), None, log,
-                                        timeout=IMAGE_CALL_SECONDS)
+    _image_logs(grant, run_dir, outcome["image_stage"].get("logs"), outcome.setdefault("image_logs", []), None, log,
+                timeout=IMAGE_CALL_SECONDS)
 
 
 def _append_stage_log(run_dir, reply, offset):
@@ -1054,26 +1062,74 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                                                     "phase": "image", "activity": activity,
                                                     "failures": [], "survivors": []})
 
+    def setup_call(action, call, *, upload=False):
+        """Replay a begin or context while the session is live. A streaming call sends its own heartbeats."""
+        nonlocal answered
+        while True:
+            if interrupted():
+                raise server.Interrupted()
+            now = clock.monotonic()
+            if now >= build_end:
+                return None
+            session_end = answered + IMAGE_SESSION_SECONDS
+            if now >= session_end:
+                raise _SessionLost()
+            limit = build_end if upload else min(build_end, session_end)
+            try:
+                reply = call(limit - now)
+            except server.ServerError as exc:
+                ended = (exc.code == "invalid_arguments" and exc.details.get("state") in ("failed", "succeeded"))
+                now = clock.monotonic()
+                if upload and (ended or (exc.transport and now >= build_end)):
+                    # The upload may have kept the stage alive until its deadline. Poll for the outcome.
+                    answered = now
+                    return None
+                if not exc.transport:
+                    raise
+                left = min(build_end, session_end) - now
+                if left > 0:
+                    log("image stage %s: %s; trying again" % (action, exc.line()))
+                    server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
+                continue
+            answered = clock.monotonic()
+            return reply
+
+    def upload_folder(tree, timeout):
+        # A retry starts at the beginning of the same archive, even if SSH consumed all of it.
+        with open(images.archive_path(stored, tree), "rb") as folder_archive:
+            return grant.image_build_context(tree, folder_archive, interrupt=interrupted, timeout=timeout)
+
     def send(need):
         for tree in need or ():
             if tree not in folders:
                 continue  # never one of this stage's folders: nothing of the run's to send
             publish("sending image folder %s" % folders[tree])
             emit(printer.activity)
-            with open(images.archive_path(stored, tree), "rb") as folder_archive:
-                grant.image_build_context(tree, folder_archive, interrupt=interrupted)
+            if setup_call("context", lambda left: upload_folder(tree, left), upload=True) is None:
+                return
 
-    begun = grant.image_build_begin(document, interrupt=interrupted)
-    answered = clock.monotonic()  # the last answer of the stage: its session counts from it
-    log("image stage %s: %s%s" % (begun.get("stage_id"), begun.get("state"), " (replayed)" if begun.get("replayed")
-                                                                              else ""))
+    timeout = int(wanted["timeout_seconds"])
+    publish("preparing the project image")
+    answered = clock.monotonic()  # until the first reply, the session window starts with the first begin
+    build_end = answered + timeout
+    deadline = build_end + IMAGE_STAGE_SLACK
+    begun = setup_call("begin", lambda left: grant.image_build_begin(document, interrupt=interrupted, timeout=left))
+    if begun is not None:
+        log("image stage %s: %s%s" % (begun.get("stage_id"), begun.get("state"), " (replayed)" if begun.get("replayed")
+                                                                                  else ""))
+        send(begun.get("need"))
+
     def poll():
         """One answer of `--poll`; a call that gets none is tried again every IMAGE_RETRY_SECONDS, never past
         IMAGE_SESSION_SECONDS from the last answer (its network timeout ends there too): _SessionLost then."""
         while True:
-            left = IMAGE_SESSION_SECONDS - (clock.monotonic() - answered)
-            if left <= 0:
+            now = clock.monotonic()
+            if now >= deadline:
+                return None
+            session_end = answered + IMAGE_SESSION_SECONDS
+            if now >= session_end:
                 raise _SessionLost()
+            left = min(deadline, session_end) - now
             seconds = max(0, min(server.IMAGE_BUILD_POLL_MAX, int(left) - server.IMAGE_BUILD_POLL_SLACK))
             try:
                 return grant.image_build_poll(seconds, follow["offset"], interrupt=interrupted, timeout=left)
@@ -1081,44 +1137,31 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 if not exc.transport:
                     raise
                 log("image stage poll: %s; trying again" % exc.line())
-                left = IMAGE_SESSION_SECONDS - (clock.monotonic() - answered)
-                if left <= 0:
-                    raise _SessionLost() from None
-                server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
-    reply = {}
-    try:
-        send(begun.get("need"))
+                left = min(deadline, session_end) - clock.monotonic()
+                if left > 0:
+                    server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
+    while True:
+        if interrupted():
+            raise server.Interrupted()
+        reply = poll()
+        if reply is None:
+            _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
+            outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
+                                               "(image_build_timeout_seconds=%d); it was cancelled"
+                                      % (IMAGE_STAGE_SLACK, timeout))
+            return None
         answered = clock.monotonic()
-        deadline = answered + int(wanted["timeout_seconds"]) + IMAGE_STAGE_SLACK
-        while True:
-            if interrupted():
-                raise server.Interrupted()
-            if clock.monotonic() > deadline:
-                _cancel_stage(grant, log)
-                outcome["error"] = _error("image", "the image stage gave no outcome within %d s of its limit "
-                                                   "(image_build_timeout_seconds=%d); it was cancelled"
-                                          % (IMAGE_STAGE_SLACK, int(wanted["timeout_seconds"])))
-                return None
-            try:
-                reply = poll()
-            except _SessionLost:
-                outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
-                                                   "was lost; the stage stops on the VM and the grant is released"
-                                          % IMAGE_SESSION_SECONDS)
-                return None
-            answered = clock.monotonic()
-            follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
-            if isinstance(reply.get("outcome"), dict):
-                break
-            publish(image_activity(reply.get("current")))
-            printer.heartbeat(int(clock.monotonic() - started))
-            send(reply.get("need"))
-    finally:
-        # the stage's live state is for `progon status` while it goes on only
-        state_path.unlink(missing_ok=True)
+        follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
+        current = reply.get("current")
+        if isinstance(reply.get("outcome"), dict):
+            publish(image_activity(current) if current else "collecting image build logs")
+            break
+        publish(image_activity(current))
+        printer.heartbeat(int(clock.monotonic() - started))
+        send(reply.get("need"))
     result = reply["outcome"]
-    outcome["image_stage"] = dict(result, state=reply.get("state"))  # an interrupt from here reads the logs again
-    outcome["image_logs"] = _image_logs(grant, run_dir, result.get("logs"), interrupted, log)
+    outcome["image_stage"] = dict(result, state=reply.get("state"))
+    _image_logs(grant, run_dir, result.get("logs"), outcome.setdefault("image_logs", []), interrupted, log)
     if reply.get("state") == "succeeded" and _IMAGE_ID.fullmatch(str(result.get("image_id") or "")):
         log("image stage: %s" % result["image_id"])
         return result["image_id"]
@@ -1143,27 +1186,38 @@ def _cancel_stage(grant, log, timeout=None):
         log("image stage cancel: %s" % exc.line())
 
 
-def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
+def _image_logs(grant, run_dir, sizes, records, interrupted, log, timeout=None):
     """Each folder's full build log, read with `--log` up to the size the outcome names, into image/<folder>.log:
-    [{folder, size, kept, complete, error}]. A call that fails leaves what was read and says so; an interrupt is
-    raised (the stage's interrupt reads the logs again, uninterrupted)."""
-    kept = []
+    records [{folder, size, kept, complete, error}] are updated as bytes are saved. A second call for the same
+    stage keeps finished logs and resumes incomplete ones from their saved offsets."""
+    previous = {record["folder"]: record for record in records}
     for entry in sizes if isinstance(sizes, list) else ():
         if not isinstance(entry, dict) or not isinstance(entry.get("folder"), str):
             continue
         folder, size = entry["folder"], int(entry.get("size") or 0)
         path = run_dir / IMAGE_LOG_DIR / (folder + ".log")
-        record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+        record = previous.get(folder)
+        if record is None:
+            record = {"folder": folder, "size": size, "kept": 0, "complete": bool(entry.get("complete")), "error": None}
+            records.append(record)
+        elif record["kept"] == size:
+            continue
+        record["error"] = None
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"")
+            if record["kept"] == 0:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
             while record["kept"] < size:
                 part = grant.image_build_log(folder, record["kept"], interrupt=interrupted, timeout=timeout)
                 data = base64.b64decode(part.get("data_b64") or "")
                 if not data:
                     break  # the server has no more than this: the record says what came
-                _append(path, data)
-                record["kept"] += len(data)
+                with open(path, "ab", buffering=0) as handle:
+                    written = handle.write(data)
+                    record["kept"] += written
+                if written != len(data):
+                    record["error"] = "short write to %s" % path
+                    break
         except server.ServerError as exc:
             record["error"] = exc.line()
             log("image log %s: %d of %d bytes kept: %s" % (folder, record["kept"], size, record["error"]))
@@ -1171,8 +1225,6 @@ def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
             record["error"] = "cannot write %s: %s" % (path, exc)
         if record["kept"] < size and record["error"] is None:
             record["error"] = "the server gave %d of %d bytes" % (record["kept"], size)
-        kept.append(record)
-    return kept
 
 
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None,

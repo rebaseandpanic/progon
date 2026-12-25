@@ -4,7 +4,7 @@ in the image store's OCI layout, the source policy.
 The builder never reaches a registry: every source policy denies `docker-image://*`, and each external image and each
 neighbour's image is a named context `oci-layout://store@sha256:<manifest>` of `oci/` (mounted as the layout `store`).
 A context named as an image the Dockerfile names would also replace a stage of that name (`FROM alpine AS alpine`), so
-the Dockerfile's own references are rewritten, on their own line and nowhere else, to synthetic names
+the Dockerfile's own references are rewritten in place, keeping continuations, to synthetic names
 `progon.invalid/x<n>`, which no stage name can be (a stage name has no `/`): `FROM`, `COPY --from`, a mount's `from`
 and `# syntax=`. References to stages are left as they are. The references of a base's ONBUILD triggers cannot be
 rewritten (they are in the base's config): their contexts are named as the trigger writes them, which is how the
@@ -64,7 +64,13 @@ def prepare(text, graph, reach, digests):
         if synthetic is None:
             synthetic = names[ref.name] = SYNTHETIC % len(names)
             originals[synthetic] = _written(ref)
-        edits.setdefault(ref.line, []).append((ref.start, ref.end, synthetic))
+        if ref.spans is None:
+            edits.setdefault(ref.line, []).append((ref.start, ref.end, synthetic))
+        else:
+            # Keep a character on the last line so it still ends the instruction when the name is its only text.
+            pieces = [synthetic[:-1]] + [""] * (len(ref.spans) - 2) + [synthetic[-1:]]
+            for (line, start, end), piece in zip(ref.spans, pieces):
+                edits.setdefault(line, []).append((start, end, piece))
         if ref.name in digests:
             contexts[synthetic] = digests[ref.name]
     stages = {name for name in graph.stage_names() if name}

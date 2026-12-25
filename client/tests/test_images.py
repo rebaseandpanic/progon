@@ -479,6 +479,19 @@ class ChainTotalTest(Resolved):
         self.assertEqual(list(description.folders), ["ci", "a", "base", "b"])
         self.assertEqual(sum(folder.entries for folder in description.folders.values()), 4)
 
+    def test_only_folders_reached_from_the_final_stage_or_a_known_trigger_are_sent(self):
+        self.write("Dockerfile", "FROM progon.local/absent AS unused\n"
+                   "FROM scratch AS tools\nCOPY --from=progon.local/a /tool /tool\n"
+                   "FROM scratch AS parent\nONBUILD COPY --from=tools /tool /tool\n"
+                   "FROM parent\nCOPY --from=progon.local/b /data /data\n")
+        with mock.patch.object(images, "FOLDERS_LIMIT", 4):
+            self.assertEqual({folder["name"] for folder in self.describe().document()["folders"]},
+                             {"ci", "a", "b", "base"})
+
+    def test_a_stage_that_an_unknown_trigger_could_reach_still_has_its_folders_sent(self):
+        self.write("Dockerfile", "FROM progon.local/a AS tools\nFROM alpine\n")
+        self.assertEqual(list(self.describe().folders), ["ci", "a", "base"])
+
     def test_at_the_folder_count_it_passes_and_one_folder_more_is_refused(self):
         with mock.patch.object(images, "FOLDERS_LIMIT", 4):
             self.describe()

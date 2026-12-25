@@ -757,6 +757,8 @@ credentials.
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
   a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
   remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
+  A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
+  `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
@@ -798,7 +800,9 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 `--begin` is refused and an executor that has yet to start work leaves the store unpinned.
 
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
-are its heartbeats. While the last one is less than 60 s old the stage runs, and each one moves the grant's activation
+are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
+lost reply. An answered context refreshes the client's session window, including after a long transfer.
+While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
 for a lock or a folder (it asks every second). Late heartbeats do not renew an expired session or restart its executor.
@@ -1487,8 +1491,10 @@ nothing of the folder is kept:
 | `dockerfile_missing`, `dockerfile_too_large` | no regular `Dockerfile` at the top, or one over 1 MiB |
 | `tree_mismatch` | the folder's tree is not the one declared (`details{declared, received}`) |
 
-A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`. A file
-is written only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
+A `Dockerfile` the server's parser refuses is `image_build_invalid` with that refusal's `details{rule, line}`.
+Non-string JSON arguments to `COPY` or `ADD` are refused with rule `copy_arguments`. Their standalone `--`
+ends flag parsing. The arguments of an ONBUILD trigger come from its header, with heredoc bodies kept as content.
+The server writes a file only while the image store's filesystem keeps the grant's line (§4 "Disk reserves") free beyond it,
 evicting there first when short (§4 "Eviction"), else `image_insufficient_disk` (`details{fs: image_store,
 available_bytes, required_bytes, evictable_bytes}`).
 Disk or quota exhaustion during extraction or publication returns `image_disk_full` with `details.fs: image_store`
@@ -1509,14 +1515,16 @@ times nor owners are: two folders with the same files, names and modes have one 
 
 A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
 mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
-`contexts/meta/<hex of tree>.json` `{tree, graph, counts:{unpacked, entries}, dockerfile_ignore}`. The boolean
+`contexts/meta/<hex of tree>.json` `{tree, graph, counts:{unpacked, entries}, dockerfile_ignore}`. When an image
+reference is split by continuations, `graph_with_spans` replaces `graph` and older servers treat the record as a
+cache miss. The boolean
 `dockerfile_ignore` records whether there is a regular `Dockerfile.dockerignore` beside the Dockerfile. For older
 metadata without that field, the server checks the cached folder if its contents are still present. If the contents
 were evicted, the client uploads the folder to determine its key format. A stage checks the limits against the
 distinct trees' recorded counts before building. Older graphs without counts stay usable. The next upload records
 the verified counts and the ignore-file flag.
-A folder already there is kept as it is (`stored: false`). While
-the folder streams, the stage's session gets a heartbeat at least every 10 s.
+A folder already there is kept as it is (`stored: false`). While it streams, the stage's session gets a heartbeat
+at least every 10 s.
 
 What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base
 runs its triggers at the start of the stage, so an image, a neighbour folder or a stage a trigger names
@@ -1554,9 +1562,10 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   while that file names `<a>`, so a late output of an earlier attempt is never published. The attempt's log is also
   `attempts/<key>/<a>/build.*`, which its waiters read.
 
-- Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
+- Inputs. The Dockerfile, rewritten in place so that each image it names is a synthetic name
   `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
-  is not changed. The folder's `Dockerfile.dockerignore`, when present, is copied beside it so BuildKit applies it
+  is not changed. A continued reference is rewritten across its physical spans with its continuations kept.
+  The folder's `Dockerfile.dockerignore`, when present, is copied beside it so BuildKit applies it
   before the context's `.dockerignore`. Each image the build reaches is a named context of the image store's layout,
   `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
   root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's

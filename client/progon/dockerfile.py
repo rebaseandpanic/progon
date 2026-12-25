@@ -64,7 +64,7 @@ INSTRUCTIONS = frozenset({"ADD", "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXP
 HEREDOC_INSTRUCTIONS = frozenset({"RUN", "COPY", "ADD"})
 
 _DIRECTIVE = re.compile(r"#\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*?)\s*$")
-_HEREDOC = re.compile(r"<<(-?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+_HEREDOC = re.compile(r"[0-9]*<<(-?)\s*([^<]*)")
 _VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+])([^}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))")
 _STAGE_NAME = re.compile(r"[a-z][a-z0-9_.-]*")
 
@@ -80,18 +80,22 @@ class Ref:
     """One image reference. `kind` is STAGE (`target`: the stage's index), EXTERNAL (`name`: the normalized
     reference) or LOCAL (`name`: the neighbour folder). `stage` is the index of the stage it is written in (None for
     `syntax`); `line`, `start`, `end` place its text (1-based line, 0-based columns, end excluded; None for a
-    trigger)."""
+    trigger). For a split reference these describe its first piece, and the optional `spans` lists every piece."""
 
-    __slots__ = ("instruction", "kind", "name", "target", "stage", "text", "line", "start", "end")
+    __slots__ = ("instruction", "kind", "name", "target", "stage", "text", "line", "start", "end", "spans")
 
     def __init__(self, instruction, kind, name=None, target=None, stage=None, text="", line=None, start=None,
-                 end=None):
+                 end=None, spans=None):
         self.instruction, self.kind, self.name, self.target, self.stage = instruction, kind, name, target, stage
         self.text, self.line, self.start, self.end = text, line, start, end
+        self.spans = spans
 
     def document(self):
-        return {"instruction": self.instruction, "kind": self.kind, "name": self.name, "target": self.target,
-                "stage": self.stage, "text": self.text, "line": self.line, "start": self.start, "end": self.end}
+        document = {"instruction": self.instruction, "kind": self.kind, "name": self.name, "target": self.target,
+                    "stage": self.stage, "text": self.text, "line": self.line, "start": self.start, "end": self.end}
+        if self.spans is not None:
+            document["spans"] = self.spans
+        return document
 
     @classmethod
     def from_document(cls, document):
@@ -193,7 +197,7 @@ def parse_trigger(text, graph, stage):
     `from` in a Dockerfile."""
     parser = _Parser("\\", names=graph.stage_names(), stages=graph.stages, current=stage, trigger=text)
     logical = _Logical("\\")
-    logical.add(None, text.strip(), 0)
+    logical.add(None, text.lstrip().partition("\n")[0].rstrip(), 0)
     parser.trigger_instruction(logical)
     return parser.refs
 
@@ -249,12 +253,18 @@ class _Logical:
     def line(self):
         return self.places[0][0] if self.places else None
 
-    def place(self, start, end):
-        """(line, start column, end column) of the logical span [start, end), on one physical line."""
+    def spans(self, start, end):
+        """[line, start column, end column] for each physical piece of a logical span."""
         first, last = self.places[start], self.places[end - 1]
-        if first[0] != last[0]:
-            raise invalid("dockerfile_syntax", first[0], "an image reference is split across lines")
-        return first[0], first[1], last[1] + 1
+        if first[0] == last[0]:
+            return [[first[0], first[1], last[1] + 1]]
+        spans = [[first[0], first[1], first[1] + 1]]
+        for line, column in self.places[start + 1:end]:
+            if line == spans[-1][0]:
+                spans[-1][2] = column + 1
+            else:
+                spans.append([line, column, column + 1])
+        return spans
 
 
 def _instructions(lines, index, escape):
@@ -280,11 +290,58 @@ def _instructions(lines, index, escape):
                 index += 1  # comments and empty lines inside a continuation are dropped
             if index >= count:
                 break
-        if _carries_heredocs(logical.text):
-            for match in _HEREDOC.finditer(logical.text):
-                index, body = _skip_heredoc(lines, index, match.group(3), match.group(1) == "-", start_line + 1)
+        header = logical.text
+        if "<<" in header and _carries_heredocs(header):
+            for terminator, strip_tabs in _heredoc_markers(header):
+                index, body = _skip_heredoc(lines, index, terminator, strip_tabs, start_line + 1)
                 logical.heredocs.append(body)
         yield logical
+
+
+def _heredoc_markers(text):
+    """BuildKit matches a heredoc at the start of a quote-preserving shell word.
+
+    Keep the raw word to recognize the operator, and remove quoting and escapes for its delimiter.
+    """
+    markers = []
+    start = position = 0
+    quote = None
+    word = []
+
+    def finish(end):
+        match = _HEREDOC.fullmatch(text[start:end])
+        if match:
+            delimiter = "".join(word)[match.start(2):]
+            if delimiter:
+                markers.append((delimiter, match.group(1) == "-"))
+
+    while position < len(text):
+        char = text[position]
+        position += 1
+        if quote is None and char.isspace():
+            finish(position - 1)
+            word.clear()
+            start = position
+        elif char == quote:
+            quote = None
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        elif char == "\\" and quote != "'" and position < len(text) and (
+                quote is None or text[position] in ('"', "\\", "$")):
+            word.append(text[position])
+            position += 1
+        elif char == "<" and quote is None and text.startswith("<", position):
+            operator_start = position - 1
+            position += 1
+            while position < len(text) and text[position] in " \t":
+                position += 1
+            word.append(text[operator_start:position])
+        else:
+            word.append(char)
+    if quote is not None:
+        return []  # the frontend does not take heredoc words from an unclosed shell quote
+    finish(position)
+    return markers
 
 
 def _carries_heredocs(text):
@@ -304,20 +361,20 @@ def _after_flags(text):
     while rest.startswith("--"):
         parts = rest.split(None, 1)
         rest = parts[1].lstrip() if len(parts) > 1 else ""
+        if parts[0] == "--":
+            break
     return rest
 
 
 def _exec_form(text):
-    """The strings of an exec-form argument list (a JSON array of strings), else None."""
+    """The JSON array of an exec-form argument list, else None."""
     if not text.startswith("["):
         return None
     try:
         value = json.loads(text)
     except ValueError:
         return None
-    if isinstance(value, list) and all(isinstance(item, str) for item in value):
-        return value
-    return None
+    return value if isinstance(value, list) else None
 
 
 def _skip_heredoc(lines, index, terminator, strip_tabs, line):
@@ -445,12 +502,16 @@ class _Parser:
         while position < len(tokens) and tokens[position][0].startswith("--"):
             flag, offset = tokens[position]
             position += 1
+            if flag == "--":
+                break
             name, _, value = flag[2:].partition("=")
             if keyword == "COPY" and name.lower() == "from":
                 start = offset + len("--from=")
                 self.refs.append(self.flag_ref("copy", value, logical, start, numeric=True))
         rest = logical.text[tokens[position][1]:] if position < len(tokens) else ""
         arguments = _exec_form(rest)
+        if arguments is not None and not all(isinstance(item, str) for item in arguments):
+            raise self.refusal("copy_arguments", logical.line, "%s JSON arguments must be strings" % keyword)
         if (len(arguments) if arguments is not None else len(tokens) - position) < 2:
             raise self.refusal("copy_arguments", logical.line, "%s needs a source and a destination" % keyword)
 
@@ -517,8 +578,14 @@ class _Parser:
         lowered = value.lower()
         if lowered in names:
             return self.stage_ref(instruction, names.index(lowered), index, value, logical)
-        line, start, end = (None, None, None) if self.trigger is not None else logical.place(offset, offset + len(raw))
-        return self.external(instruction, value, line, start, end, index, literal=not used, line=logical.line)
+        if self.trigger is not None:
+            return self.external(instruction, value, None, None, None, index, literal=not used, line=logical.line)
+        spans = logical.spans(offset, offset + len(raw))
+        line, start, end = spans[0]
+        ref = self.external(instruction, value, line, start, end, index, literal=not used, line=logical.line)
+        if len(spans) > 1:
+            ref.spans = spans
+        return ref
 
     def stage_ref(self, instruction, target, index, value, logical):
         if target == index:

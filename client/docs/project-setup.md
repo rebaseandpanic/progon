@@ -69,7 +69,8 @@ nothing under `/work`, `ARG` defaults, pinned downloads, no secrets in the folde
 `CMD`, `HEALTHCHECK` do not apply (entrypoint setup goes to `prepare`). The folder sits beside the profile, in the git
 tree, and sends what a snapshot would take (no symlinks, devices, setuid/setgid files; at most 128 MiB compressed,
 512 MiB, 10000 entries, counting each content tree once); it is never part of the sources' snapshot. Another folder is named as
-`progon.local/<name>` (a literal, no tag; no cycle; at most 8 deep). `Dockerfile.dockerignore` takes precedence over
+`progon.local/<name>` (a literal, no tag; no cycle; at most 8 deep). The client skips unreachable stages' folders
+when the reachable bases' ONBUILD triggers are known. `Dockerfile.dockerignore` takes precedence over
 `.dockerignore`. The build is stage `image` of the run
 on its VM, before the sources (`progon status`: `building image <folder> (step i/n, …)`); its logs land in
 `image/<folder>.log` of the run directory, printed by `progon show <run> --build-log` (`show <group>
