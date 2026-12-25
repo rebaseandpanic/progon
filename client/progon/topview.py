@@ -264,14 +264,14 @@ def week_note(model):
 def day_line(entry, capacity):
     date = "%s.%s" % (entry["date"][8:10], entry["date"][5:7])
     mark = "~" if entry["incomplete"] else " "
+    wait = DASH if entry["p95"] is None else duration(entry["p95"])
     if entry["cpu_hours"] is None:
-        return "%s   %s   %6s    %s" % (date, " " * BAR, "?", "?")  # unknown: never `~`
-    if capacity > 0:
+        return "%s   %s   %6s    %s" % (date, " " * BAR, "?", "?" if entry["wait"] is None else wait)
+    if capacity is not None and capacity > 0:
         share = min(Fraction(entry["cpu_hours"]) / (Fraction(capacity) * 24), 1)
         shown = bar(half_up(share * BAR))
     else:
         shown = " " * BAR
-    wait = DASH if entry["p95"] is None else duration(entry["p95"])
     return "%s   %s   %6d%s   %s" % (date, shown, half_up(entry["cpu_hours"]), mark, wait)
 
 

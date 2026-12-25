@@ -543,7 +543,8 @@ def waiting(statuses, entries):
 def week_view(shown, today, of):
     """(week, top) of the VMs in `shown` ([(label, WeekData)], those with data of `today`); (None, None) without
     one. A day no shown VM covered at all is unknown (`cpu_hours` and `p95` None); a day any of them did not cover
-    fully is `incomplete`; the capacity is that of the shown VMs alone."""
+    fully is `incomplete`; the capacity is that of the shown VMs alone. Out-of-range hour and capacity totals
+    are unknown."""
     if not shown:
         return None, None
     days = []
@@ -552,11 +553,11 @@ def week_view(shown, today, of):
         known = [record for record in records if record["coverage"]["state"] != "none"]
         waits = [record["wait"] for record in known if record["wait"] is not None]
         merged = stats.merge_distributions(waits) if waits else None
-        days.append({"date": date,
-                     "cpu_hours": round(sum(record["cpu_hours"] or 0 for record in known), 6) if known else None,
+        hours = stats.finite_sum(record["cpu_hours"] for record in known) if known else None
+        days.append({"date": date, "cpu_hours": round(hours, 6) if hours is not None else None,
                      "incomplete": any(record["coverage"]["state"] != "full" for record in records),
                      "wait": merged, "p95": stats.percentile(merged, P95) if merged else None})
-    week = {"days": days, "capacity_cpu": sum(data.week["capacity_cpu"] for _, data in shown),
+    week = {"days": days, "capacity_cpu": stats.finite_sum(data.week["capacity_cpu"] for _, data in shown),
             "vms": [{"vm": label, "at": data.week["now"]} for label, data in shown], "of": of}
     totals = {}
     for _, data in shown:

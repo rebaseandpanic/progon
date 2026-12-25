@@ -1405,6 +1405,358 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-25T08:41:30Z",
+      "digest": "sha256:8537e689fd1c445c03e219e81ba46d9cad052b3dc16512dff6d54a015e190404",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:69a0c323d0fe8b3f47c9abda32fae49f785ece5e20c273cd31f6f00046775701",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if value >= 10:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "    if value > 10:",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8537e689fd1c445c03e219e81ba46d9cad052b3dc16512dff6d54a015e190404",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 385,
+        "mutator": "mutmut",
+        "replacement": "    if value > 10:",
+        "source": "    if value >= 10:"
+      },
+      "reason": "Equivalent: the branch change only affects exactly 10, which both formatting branches display as 10.",
+      "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-25T08:41:32Z",
+      "digest": "sha256:626e2e95066a52cbc7105682fce69a449bfca0be5c914dd69252e4ffd90c2959",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:69a0c323d0fe8b3f47c9abda32fae49f785ece5e20c273cd31f6f00046775701",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r626e2e95066a52cbc7105682fce69a449bfca0be5c914dd69252e4ffd90c2959",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 390,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: f and F give identical output for finite numbers. These formatting branches only receive finite values.",
+      "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-25T08:41:33Z",
+      "digest": "sha256:8d68ee08a9566682c123c297fca35d1c72d748297c69f8df8b29d2b36333dfa4",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:69a0c323d0fe8b3f47c9abda32fae49f785ece5e20c273cd31f6f00046775701",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8d68ee08a9566682c123c297fca35d1c72d748297c69f8df8b29d2b36333dfa4",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 390,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: rstrip treats the added X characters as an unordered set. Finite fixed-point output contains no X.",
+      "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-25T08:41:33Z",
+      "digest": "sha256:feee29d91b7a548c6cc75e5a8ba05c0a06bc3fdd671cff664df95df460ae15b7",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:69a0c323d0fe8b3f47c9abda32fae49f785ece5e20c273cd31f6f00046775701",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+          "scope": "progon.stats.x_percent",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfeee29d91b7a548c6cc75e5a8ba05c0a06bc3fdd671cff664df95df460ae15b7",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 390,
+        "mutator": "mutmut",
+        "replacement": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+        "source": "        text = (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: rstrip treats the added X characters as an unordered set. Finite fixed-point output contains no X.",
+      "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-25T08:41:30Z",
+      "digest": "sha256:403ca4a1047f3e626dfbb0a23a458a4c46594b44a6e17d5f451949f504471ef8",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:743f1b94c3c5569f41740c0924f605b53f8608594d92ad4e3b5436472328120a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value > 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r403ca4a1047f3e626dfbb0a23a458a4c46594b44a6e17d5f451949f504471ef8",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 410,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value > 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: the branch change only affects exactly 10, which both formatting branches display as 10.",
+      "run": "client-mutation-20261225-081943-89b9-p2"
+    },
+    {
+      "date": "2026-12-25T08:41:32Z",
+      "digest": "sha256:6aee2b0f9317b58b874c4ec31d06703ffbb1deb2572e8c3acc998dbd36820373",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:743f1b94c3c5569f41740c0924f605b53f8608594d92ad4e3b5436472328120a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6aee2b0f9317b58b874c4ec31d06703ffbb1deb2572e8c3acc998dbd36820373",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 410,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1F\" % value).rstrip(\"0\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: f and F give identical output for finite numbers. These formatting branches only receive finite values.",
+      "run": "client-mutation-20261225-081943-89b9-p2"
+    },
+    {
+      "date": "2026-12-25T08:41:33Z",
+      "digest": "sha256:8ad7991f9d98a3e516998d21523bc4198b816bec2102d8904e4dcfd53d634dfa",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:743f1b94c3c5569f41740c0924f605b53f8608594d92ad4e3b5436472328120a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ad7991f9d98a3e516998d21523bc4198b816bec2102d8904e4dcfd53d634dfa",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 410,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\"XX.XX\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: rstrip treats the added X characters as an unordered set. Finite fixed-point output contains no X.",
+      "run": "client-mutation-20261225-081943-89b9-p2"
+    },
+    {
+      "date": "2026-12-25T08:41:33Z",
+      "digest": "sha256:b134653dd24587b19e1110def00c7aa07cfa62213e22f7a9668a906a29f122ce",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:743f1b94c3c5569f41740c0924f605b53f8608594d92ad4e3b5436472328120a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+          "scope": "progon.stats.x_hours",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb134653dd24587b19e1110def00c7aa07cfa62213e22f7a9668a906a29f122ce",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 410,
+        "mutator": "mutmut",
+        "replacement": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"XX0XX\").rstrip(\".\")",
+        "source": "    return \"%d\" % round(value) if value >= 10 else (\"%.1f\" % value).rstrip(\"0\").rstrip(\".\")"
+      },
+      "reason": "Equivalent: rstrip treats the added X characters as an unordered set. Finite fixed-point output contains no X.",
+      "run": "client-mutation-20261225-081943-89b9-p2"
+    },
+    {
       "date": "2026-12-08T17:12:59Z",
       "digest": "sha256:11b59ab03ea30aa1395eb376f00149b77164f31d8f99b01acaef421496604f23",
       "fingerprint": {
@@ -1755,6 +2107,94 @@
       },
       "reason": "equivalent: json.dumps treats ensure_ascii=None as false, the same as ensure_ascii=False",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-25T08:41:34Z",
+      "digest": "sha256:fe06c66c0dcee700734a7052c1cacc8275af8cda66ebc513c0949588d962a5e8",
+      "fingerprint": {
+        "file": "progon/top.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0394178481228468ee11fe6f7fc5af65a08ac8264a7f4783698912544d76d289",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    out_of_range = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 25,
+            "whole_lines": true
+          },
+          "replacement": "    out_of_range = None",
+          "scope": "progon.top.x_week_view",
+          "tree": "progon/top.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/top.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfe06c66c0dcee700734a7052c1cacc8275af8cda66ebc513c0949588d962a5e8",
+      "readable": {
+        "file": "progon/top.py",
+        "line": 568,
+        "mutator": "mutmut",
+        "replacement": "    out_of_range = None",
+        "source": "    out_of_range = False"
+      },
+      "reason": "Equivalent: False and None are both falsey in the final logical or, whose right operand is a boolean.",
+      "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-25T08:41:37Z",
+      "digest": "sha256:a14cc2f744d370f272354cfa9d0c6c89e5b73e8cfcdcb69116786d9845b6514e",
+      "fingerprint": {
+        "file": "progon/topview.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:333957152a97c5de128a845ea554c6e04e5620c0f0042acfb507d4ea5c28d6a0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    date = \"%s.%s\" % (entry[\"date\"][8:10], entry[\"date\"][5:7])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    date = \"%s.%s\" % (entry[\"date\"][8:11], entry[\"date\"][5:7])",
+          "scope": "progon.topview.x_day_line",
+          "tree": "progon/topview.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/topview.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra14cc2f744d370f272354cfa9d0c6c89e5b73e8cfcdcb69116786d9845b6514e",
+      "readable": {
+        "file": "progon/topview.py",
+        "line": 265,
+        "mutator": "mutmut",
+        "replacement": "    date = \"%s.%s\" % (entry[\"date\"][8:11], entry[\"date\"][5:7])",
+        "source": "    date = \"%s.%s\" % (entry[\"date\"][8:10], entry[\"date\"][5:7])"
+      },
+      "reason": "Equivalent: the date is a ten-character UTC date, so extending the end of the last two characters slice past the string changes nothing.",
+      "run": "client-mutation-20261225-081943-89b9-p2"
     }
   ],
   "format": 1

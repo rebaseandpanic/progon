@@ -6,6 +6,14 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon stats` and `progon top` keep the exact percentile rank when pooling very large sample counts. (progon-454)
+- Fixed: `progon top` keeps the week visible when its pooled CPU-hours or capacity are out of range. (progon-455)
+- Fixed: `progon stats` shows unavailable pooled caller CPU-hours while keeping the caller's counts and per-VM usage. (progon-456)
+- Fixed: `progon stats` displays shares for very large counters and marks an out-of-range percentage as unavailable. (progon-457)
+- Fixed: `progon stats` preserves healthy usage rows when a pooled row with mixed integer and decimal contributions overflows. (progon-458)
+
 ### 0.33.6 - 2026-12-25
 
 - Fixed: image folder limits count identical content only once, even when it is used under multiple names. (progon-189)

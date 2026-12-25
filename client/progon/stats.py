@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from fractions import Fraction
 
 from . import server
 from .errors import UsageError
@@ -115,6 +116,15 @@ def _number(value):
 
 def _finite_number(value):
     return _number(value) and value <= sys.float_info.max
+
+
+def finite_sum(values):
+    """Sum finite numbers, or return None for an unrepresentable total."""
+    try:
+        total = sum(values)
+    except OverflowError:
+        return None
+    return total if -sys.float_info.max <= total <= sys.float_info.max else None
 
 
 def _keys(document, keys, check):
@@ -304,7 +314,7 @@ def percentile(distribution, fraction):
     total = distribution["n"]
     if not total:
         return None
-    rank = max(1, math.ceil(fraction * total))
+    rank = max(1, math.ceil(Fraction(str(fraction)) * total))
     seen = 0
     for second, count in distribution["exact"]:
         seen += count
@@ -341,6 +351,7 @@ def pool(polls):
     def field_total(part, key):
         return sum(document[part][key] for document in documents)
 
+    mine_hours = finite_sum(document["mine"]["cpu_hours"] for document in documents)
     return {
         "vms": [result.label for result in valid],
         "ended_by_vm": {result.label: result.document["ended"] for result in valid},
@@ -348,7 +359,7 @@ def pool(polls):
         "verdicts": {name: field_total("verdicts", name) for name in BUCKETS},
         "expired": {name: field_total("expired", name) for name in ("activation", "lease")},
         "mine": {"confirmed": field_total("mine", "confirmed"), "inferred": field_total("mine", "inferred"),
-                 "cpu_hours": round(sum(document["mine"]["cpu_hours"] for document in documents), 6)},
+                 "cpu_hours": round(mine_hours, 6) if mine_hours is not None else None},
         "projects": {"counts": projects, "rest": sum(document["projects"]["rest"] for document in documents),
                      "truncated": any(document["projects"]["truncated"] for document in documents)},
         "repositories": {"counts": repositories,
@@ -364,10 +375,13 @@ def pool(polls):
 # ---- the short output (US-1): at most 6 lines -------------------------------------------------------
 
 def percent(part, whole):
-    """`41%`, `1.8%`, `<0.1%` for a share that is not zero but would print as one; `-` without a whole."""
+    """`41%`, `1.8%`, `<0.1%` for a positive share that would print as zero; `-` for an unavailable share."""
     if not whole:
         return NO_VALUE
-    value = 100.0 * part / whole
+    try:
+        value = (100 * part) / whole
+    except OverflowError:
+        return NO_VALUE
     if value >= 10:
         text = "%d" % round(value)
     elif part and value < 0.05:
@@ -391,6 +405,8 @@ def duration(seconds):
 
 
 def hours(value):
+    if value is None:
+        return NO_VALUE
     return "%d" % round(value) if value >= 10 else ("%.1f" % value).rstrip("0").rstrip(".")
 
 
@@ -576,6 +592,9 @@ def aggregates(valid):
             for row in _usage_rows(usage.get(breakdown), key, allow_missing=optional):
                 name = tuple(row.get(part) for part in key)
                 held = table.setdefault(name if len(name) > 1 else name[0], {"cpu_hours": 0, "gib_hours": 0})
+                # All contributions are nonnegative, so an overflowed row stays out of range.
+                if not all(_finite_number(value) for value in held.values()):
+                    continue
                 held["cpu_hours"] = round(held["cpu_hours"] + row.get("cpu_hours", 0), 6)
                 held["gib_hours"] = round(held["gib_hours"] + row.get("gib_hours", 0), 6)
         refused = document.get("broker_refusals") or {}
