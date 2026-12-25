@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import docker, dockerfile, imagecontext, imagekey, imagestore
+from progon_server import docker, dockerfile, imagecontext, imagekey, imageresolve, imagestore
+from progon_server.errors import ProgonError
 from progon_server.imageresolve import Resolved
 
 BUILDER = "sha256:" + "b" * 64
@@ -136,6 +137,20 @@ class ChainKeysTest(unittest.TestCase):
         keys = self.keys(texts={"app": text}, trees={"app": self.trees["tools"]}, resolver=resolver)
         self.assertEqual(resolver.calls, [ALPINE])
         self.assertEqual(keys["app"], imagekey.key_of(self.trees["tools"], BUILDER, {ALPINE: digest("1")}, {}))
+
+    def test_a_missing_copy_source_takes_precedence_over_an_unreachable_base_registry(self):
+        registry = mock.Mock()
+        answers = {ALPINE: imageresolve.Answer(imageresolve.UNAVAILABLE),
+                   BUSYBOX: imageresolve.Answer(imageresolve.MISSING)}
+        registry.inspect.side_effect = lambda name, _stop: answers[name]
+
+        def resolver(names):
+            return imageresolve.resolve(self.store, names, registry, check_seconds=0, now=0)
+
+        text = "FROM nginx AS unused\nFROM alpine:3.20\nCOPY --from=busybox /b /b\n"
+        with self.assertRaises(ProgonError) as caught:
+            self.keys(texts={"app": text}, resolver=resolver)
+        self.assertEqual((caught.exception.code, caught.exception.details["ref"]), ("image_base_not_found", BUSYBOX))
 
     def test_a_base_whose_config_was_never_read_leaves_the_key_pending(self):
         graphs = {"app": dockerfile.parse("FROM alpine:3.20\n")}

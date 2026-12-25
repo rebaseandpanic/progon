@@ -518,6 +518,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: future-dated builder readiness records are ignored after a VM clock correction. (progon-177)
 - Fixed: manifests with unsupported media types cannot leave the OCI index unreadable. (progon-178)
 - Fixed: external images with a mismatched config or invalid build triggers are rejected before publishing the OCI root. (progon-180)
+- Fixed: a registry outage for one build input no longer hides a missing image among other reachable inputs. (progon-181)
 
 ### 0.21.1 - 2026-12-24
 

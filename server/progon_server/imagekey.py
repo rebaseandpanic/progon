@@ -14,6 +14,7 @@ import hashlib
 import json
 
 from . import dockerfile, imagegraph
+from .errors import ProgonError
 
 FORMAT = 1
 PLATFORM = "linux/amd64"
@@ -45,13 +46,18 @@ def chain_keys(graphs, trees, final, builder, resolve_refs, image_store):
     the ONBUILD instructions of its last stage, which are what its image will carry. A folder whose reach has a base
     with unknown triggers, or a neighbour without a key, has no key yet: `pending` names them.
     """
-    resolved, keyed = {}, {}
+    resolved, keyed, errors = {}, {}, []
 
-    def resolution(names):
-        missing = [name for name in names if name not in resolved]
-        if missing:
-            resolved.update(resolve_refs(missing))
-        return {name: resolved[name] for name in names}
+    def resolution(name):
+        if name not in resolved:
+            try:
+                resolved[name] = resolve_refs([name])[name]
+            except ProgonError as exc:
+                if exc.code not in ("image_base_not_found", "image_registry_unavailable"):
+                    raise
+                resolved[name] = None
+                errors.append(exc)
+        return resolved[name]
 
     def triggers_of(_folder, ref):
         if ref.kind == dockerfile.LOCAL:
@@ -60,14 +66,19 @@ def chain_keys(graphs, trees, final, builder, resolve_refs, image_store):
                 return None
             known = imagegraph.local_triggers(image_store, neighbour.key)
             return known if known is not None else list(graphs[ref.name].stages[-1].onbuild)
-        return resolution([ref.name])[ref.name].onbuild
+        external = resolution(ref.name)
+        return external.onbuild if external is not None else None
 
     def settle(folder, reach):
-        refs = {name: item.manifest_digest for name, item in resolution(reach.externals()).items()}
+        outcomes = {name: resolution(name) for name in reach.externals()}
+        refs = {name: item.manifest_digest for name, item in outcomes.items() if item is not None}
         neighbours = {name: keyed[name].key for name in reach.neighbours()}
         pending = [ref.name for ref in reach.pending] + [name for name, key in neighbours.items() if key is None]
+        pending.extend(name for name, item in outcomes.items() if item is None)
         key = None if pending else key_of(trees[folder], builder, refs, neighbours)
         keyed[folder] = Keyed(folder, key, refs, neighbours, list(dict.fromkeys(pending)), reach)
 
     imagegraph.chain(graphs, final, triggers_of, settle)
+    if errors:
+        raise min(errors, key=lambda error: error.code != "image_base_not_found")
     return keyed

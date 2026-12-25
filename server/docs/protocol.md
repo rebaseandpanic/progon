@@ -331,7 +331,7 @@ The registry's answer is a list of manifests, one per platform, or a lone manife
 is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
 it names a platform.
 
-An image of the daemon is never an external image. Of several references the worst outcome stands,
+An image of the daemon is never an external image. Of the references known to be reachable, the worst outcome stands,
 `image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second
 when the stage stops. An image whose `externals/manifests` record is missing, or names another config, has unknown
 ONBUILD triggers: its bytes are fetched before any key that depends on it is computed.
