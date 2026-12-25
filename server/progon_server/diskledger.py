@@ -209,6 +209,12 @@ def claims(store_dir):
     return _live(Path(store_dir) / CLAIMS)
 
 
+def other_image_claims(store_dir, fs, gid):
+    """Image eviction capacity already promised to other grants on this filesystem."""
+    return sum(_count(record, "bytes") for record in claims(store_dir)
+               if record["fs"] == fs and record["grant_id"] != gid)
+
+
 def _unclaimed_reserves(reserve_records, claim_records, root):
     """The other roots' unused bytes that are not already charged to an eviction pool."""
     own = str(Path(root).resolve())

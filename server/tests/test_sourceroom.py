@@ -858,12 +858,10 @@ class ImageStepSourceTest(SourceRoomCase):
                               config=SimpleNamespace(docker_image_dir="/custom-images"))
         bound = object()
         with mock.patch.object(sourceroom, "_bound", return_value=bound), \
-                mock.patch.object(sourceroom, "_settle") as settle, \
                 mock.patch.object(imagedisk, "evict", return_value={"count": 1, "freed_bytes": 9}) as evict:
             self.assertTrue(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
         self.assertEqual(evict.call_args.args[:4] + evict.call_args.args[5:], (bound, "docker", "device", 7, 500, "proj"))
-        self.assertEqual(evict.call_args.kwargs, {"sleep": "sleep", "image_directory": "/custom-images"})
-        settle.assert_called_once_with(ctx, "g", 7, diskledger.CLAIMS, 9)
+        self.assertEqual(evict.call_args.kwargs, {"sleep": "sleep", "image_directory": "/custom-images", "gid": "g"})
         with mock.patch.object(sourceroom, "_bound", return_value=None):
             self.assertFalse(sourceroom._evict_images(ctx, "g", 7, 500, "proj"))
 

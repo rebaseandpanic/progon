@@ -565,7 +565,7 @@ def _evict_for(root, grant, native, required, locked=False):
     (imagedisk.evict), naming what went in a grant event. Returns what could still be evicted there. Nothing of the
     image store or the build cache goes without a daemon to ask (`native.store_docker()` None), nor of the image
     store without a bound image store."""
-    from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
+    from progon_server import config as config_module, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
     image_directory = configured_image_directory(root)
     reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
@@ -587,10 +587,7 @@ def _evict_for(root, grant, native, required, locked=False):
         fs = imagedisk.device(root)
         project = (core.read_grant(root, grant.gid) or {}).get("project")
         report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                                 project, image_directory=image_directory)
-        if report["freed_bytes"]:
-            with bound.ledger_lock():  # the grant's claim there is settled by what was freed, as measured
-                diskledger.settle(bound.path, grant.gid, fs, report["freed_bytes"])
+                                 project, image_directory=image_directory, gid=grant.gid)
         if report["count"]:
             record_event(root, grant.gid, "image_evicted", None, None,
                          "evicted %d of the image store's entries for the preparation" % report["count"],

@@ -314,10 +314,9 @@ def _evict_images(ctx, gid, fs, target_bytes, project):
         if bound is None:
             return False
         report = imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
-                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir)
+                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir, gid=gid)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return False
-    _settle(ctx, gid, fs, diskledger.CLAIMS, report["freed_bytes"])
     return report["count"] > 0
 
 

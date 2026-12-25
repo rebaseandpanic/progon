@@ -256,37 +256,68 @@ def _pinned_roots(bound, guard):
 
 
 def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
-          info=None, *, report=None, image_directory=None):
+          info=None, *, report=None, image_directory=None, gid=None, line=None):
     """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
-    try. The report: {count, estimate_bytes, freed_bytes, keys, enough}; `keys` names an evicted key only when the
-    grant's `project` is among the projects of its record (the others are counted, not named)."""
+    try without using the capacity promised to other grants. An image step adds its `line()` under the ledger
+    lock. Settle the grant's claim there by the bytes freed as measured, even when eviction stops partway.
+    `keys` names an evicted key only when the grant's project is among the projects of its record."""
     report = _empty() if report is None else report
     tried = set()
     with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
-        while free() < target_bytes:
-            imagestore.check_stop(stop)
-            guard = protected(bound.path)  # every root's, read again under the exclusive lock before each removal
-            found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)
-            options = [candidate for candidate in found
-                       if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
-                       and not is_protected(candidate, guard)]
-            if not options:
-                break
-            candidate = options[0]
-            tried.add((candidate["kind"], candidate["name"]))
-            before = free()
-            imagestore.check_stop(stop)
-            with _eligible(bound, candidate, guard) as eligible:
-                if not eligible or not _remove(bound, docker, candidate, guard, stop, sleep):
-                    continue
-            report["count"] += 1
-            report["estimate_bytes"] += candidate["estimate_bytes"]
-            report["freed_bytes"] += max(0, free() - before)
-            if candidate["kind"] == KEY and project in candidate["projects"]:
-                report["keys"].append(candidate["name"])
-        imagestore.check_stop(stop)
-        report["enough"] = free() >= target_bytes
+        with bound.ledger_lock(stop=stop, sleep=sleep):
+            required = target_bytes + (line() if line is not None else 0)
+            report["required_bytes"] = required
+            keep = diskledger.other_image_claims(bound.path, fs, gid)
+            try:
+                while free() < required:
+                    imagestore.check_stop(stop)
+                    guard = protected(bound.path)
+                    found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)
+                    options = [candidate for candidate in found
+                               if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
+                               and not is_protected(candidate, guard)]
+                    if keep:
+                        options = _claim_safe_options(bound, options, guard, keep)
+                    if not options:
+                        break
+                    candidate = options[0]
+                    tried.add((candidate["kind"], candidate["name"]))
+                    before = free()
+                    imagestore.check_stop(stop)
+                    with _eligible(bound, candidate, guard) as eligible:
+                        if not eligible or not _remove(bound, docker, candidate, guard, stop, sleep):
+                            continue
+                    report["count"] += 1
+                    report["estimate_bytes"] += candidate["estimate_bytes"]
+                    report["freed_bytes"] += max(0, free() - before)
+                    if candidate["kind"] == KEY and project in candidate["projects"]:
+                        report["keys"].append(candidate["name"])
+                imagestore.check_stop(stop)
+                report["enough"] = free() >= required
+            finally:
+                if gid is not None:
+                    diskledger.settle(bound.path, gid, fs, report["freed_bytes"])
     return report
+
+
+def _claim_safe_options(bound, options, guard, keep):
+    """Only take a candidate if enough eligible bytes would still back the other grants' claims."""
+    eligible_options = []
+    image_sizes = {}
+    other_bytes = 0
+    for candidate in options:
+        with _eligible(bound, candidate, guard) as eligible:
+            if not eligible:
+                continue
+        eligible_options.append(candidate)
+        size = candidate["estimate_bytes"]
+        if candidate["kind"] == KEY:
+            image_id = candidate["image_id"]
+            image_sizes[image_id] = max(size, image_sizes.get(image_id, 0))
+        else:
+            other_bytes += size
+    spare = sum(image_sizes.values()) + other_bytes - keep
+    return [candidate for candidate in eligible_options if candidate["estimate_bytes"] <= spare]
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
@@ -350,28 +381,29 @@ class Room:
         `publish`, in any case: a step that checks its room many times (a folder, file by file) passes
         `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
-        required = self.line(path) + extra
         free = lambda: available(self.statvfs, path)  # noqa: E731
+        required = self.line(path) + extra  # plan the source eviction before taking either image-store lock
         if self.promise is not None and not extra and not self.stop():
             self.promise(fs, path, required, self.evicting)
         if self.source is not None and free() < required and not self.stop():
             self.source(fs, path, required, self.evicting)
-        evicted = free() < required
-        if evicted:
+        with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+            required = self.line(path) + extra
+            have = free()
+        short = have < required
+        if short:
             report = _empty()
             try:
                 with self.evicting():
-                    evict(self.bound, self.docker, self.device, fs, free, required, self.project,
-                          stop=self.stop, sleep=self.sleep, report=report, image_directory=self.image_directory)
+                    evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
+                          stop=self.stop, sleep=self.sleep, report=report, image_directory=self.image_directory,
+                          gid=self.gid, line=lambda: self.line(path))
             finally:
                 add_eviction(self.evicted, report)
                 if report["count"] and self.on_evict is not None:
                     self.on_evict(report)
-            if report["freed_bytes"]:
-                # the grant's claim there is settled by what its eviction freed, as measured (diskledger.settle)
-                with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
-                    diskledger.settle(self.bound.path, self.gid, fs, report["freed_bytes"])
-        if publish or evicted:
+            required = report["required_bytes"]
+        if publish or short:
             self.publish()
         have = free()
         if have < required:

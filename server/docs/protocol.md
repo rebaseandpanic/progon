@@ -1198,8 +1198,13 @@ Each image step checks the filesystem it writes before it writes: receiving a fo
 plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
-importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
-the line and no further, so what secures the other grants is never taken; still short, `image_insufficient_disk`
+importing the built image (the daemon's, before the load). The final preflight reads the line under
+`ledger.lock`. Short of the line, it evicts there (§4 "Eviction") up to the line and no further. Grant-driven image
+eviction takes `evict.lock` then `ledger.lock`, recomputes an image step's line there and settles the grant's own
+image claim before releasing the locks. This order also applies to ordinary preparation and to a source upload
+that evicts images. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
+filesystem than other grants' live image claims. An indivisible candidate can therefore leave the step short
+even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
