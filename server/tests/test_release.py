@@ -2435,6 +2435,35 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
                 self.assertIsNone(store.read_grant(site.root, gid))
 
+    def test_gc_recovers_an_outcome_month_after_its_history_mark_write_failed(self):
+        site = Site(self)
+        site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+        grant = self.unit_grant(site, "request-1")
+        gid = grant["grant_id"]
+        site.ok(site.call("release", *site.cred(grant)))
+        site.clock.advance(10)
+        real_write = store.write_grant
+
+        def write_grant(root, record):
+            if (record.get("history_mark") or {}).get("outcome_oseq") == 1:
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return real_write(root, record)
+
+        with mock.patch.object(store, "write_grant", write_grant):
+            site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                              "--base", "alice"))
+        self.assertEqual(site.stored(grant)["history_mark"]["files"], ["2026-11"])
+        site.clock.advance(8 * DAY)
+
+        with fsync_failing(history.month_path(site.root, "2026-12")):
+            result = self.gc(site)
+
+        self.assertEqual(result["history"]["errors"], [{"grant_id": gid, "code": "history_fsync_failed"}])
+        self.assertEqual(site.stored(grant)["history_mark"]["files"], ["2026-11", "2026-12"])
+        lines = history_lines(site.root, gid)
+        self.assertEqual([line["kind"] for line in lines], ["grant", "outcome"])
+        self.assertIn({"grant_id": gid, "action": "deleted"}, self.gc(site)["removed"])
+
     def test_the_durability_point_covers_each_month_file_of_the_lines_and_the_directory(self):
         november, december = "2026-11", "2026-12"
         for failing in ("november", "directory", "december"):
