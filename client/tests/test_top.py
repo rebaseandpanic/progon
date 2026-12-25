@@ -4,6 +4,7 @@ WHOSE, RUNNING NOW, WAITING FOR QUOTA, WEEK, TOP 7 DAYS and the `--json` documen
 import calendar
 import hashlib
 import json
+import sys
 import threading
 import unittest
 from concurrent.futures import Future
@@ -816,13 +817,23 @@ class WeekViewTest(unittest.TestCase):
 
     def test_the_capacity_and_the_sums_count_only_the_vms_shown(self):
         cache = top.WeekCache()
-        for label, capacity, hours, date in (("vm1", 8, 2.5, TODAY), ("vm2", 16, 4, TODAY),
+        for label, capacity, hours, date in (("vm1", 8, 1_000_000_000.000001, TODAY),
+                                             ("vm2", 16, 0.000001, TODAY),
                                              ("vm3", 32, 100, "2026-12-14")):
             cache.data[label] = top.WeekData(week_reply(capacity=capacity, days={7: day(TODAY, hours)})["week"],
                                              date, 0.0)
         week, _ = top.week_view(cache.shown(["vm1", "vm2", "vm3"], TODAY), TODAY, 3)
         self.assertEqual((week["capacity_cpu"], week["days"][7]["cpu_hours"], week["of"],
-                          [entry["vm"] for entry in week["vms"]]), (24, 6.5, 3, ["vm1", "vm2"]))
+                          [entry["vm"] for entry in week["vms"]]), (24, 1_000_000_000.000002, 3, ["vm1", "vm2"]))
+
+    def test_week_capacity_keeps_the_finite_limits(self):
+        for limit in (sys.float_info.max, -sys.float_info.max):
+            with self.subTest(limit=limit):
+                reply = week_reply(capacity=limit / 2)
+
+                week, _ = top.week_view(shown(reply, reply), TODAY, 2)
+
+                self.assertEqual(week["capacity_cpu"], limit)
 
     def test_week_overflow_leaves_other_measurements_available(self):
         for capacity, hours, total_capacity, total_hours in (

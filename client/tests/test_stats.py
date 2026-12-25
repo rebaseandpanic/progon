@@ -828,6 +828,14 @@ class FullAndJsonTest(unittest.TestCase):
                 else:
                     self.assertTrue(any(line.startswith("you (team): 3 runs 43%, - cpu·h") for line in out))
 
+    def test_pool_caller_hours_are_rounded_to_six_decimals(self):
+        polls = [answer("vm1", ended=1, mine=mine(cpu_hours=1_000_000_000.000001)),
+                 answer("vm2", ended=1, mine=mine(cpu_hours=0.000001))]
+
+        document = stats.json_document(polls, stats.parse_args(["--json"], NOW), "team")
+
+        self.assertEqual(document["pool"]["mine"]["cpu_hours"], 1_000_000_000.000002)
+
     def test_json_is_one_object_of_format_1_with_every_part_of_us_2(self):
         for argv in (["--json", "--since", "30d"], ["--full", "--json", "--since", "30d"]):
             with self.subTest(argv=argv):
@@ -1178,18 +1186,21 @@ class FullAndJsonTest(unittest.TestCase):
             with self.subTest(metric=metric, numeric_type=type(hours).__name__):
                 huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: hours}
                 later = {**huge, metric: 0.5}
-                healthy = {"repository": "healthy", "cpu_hours": 2, "gib_hours": 3}
+                first = {"repository": "healthy", "cpu_hours": 1_000_000_000.000001, "gib_hours": 1_000_000_000.000001}
+                second = {"repository": "healthy", "cpu_hours": 0.000001, "gib_hours": 0.000001}
+                pooled = {"repository": "healthy", "cpu_hours": 1_000_000_000.000002, "gib_hours": 1_000_000_000.000002}
                 polls = [stats.Poll("vm1", stats.VALID, document=full_document(usage={"by_repository": [huge]})),
                          stats.Poll("vm2", stats.VALID,
-                                    document=full_document(usage={"by_repository": [huge, healthy]})),
-                         stats.Poll("vm3", stats.VALID, document=full_document(usage={"by_repository": [later]}))]
+                                    document=full_document(usage={"by_repository": [huge, first]})),
+                         stats.Poll("vm3", stats.VALID,
+                                    document=full_document(usage={"by_repository": [later, second]}))]
 
                 code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
                 self.assertEqual(code, 0)
                 reply = json.loads(out[0], parse_constant=self.fail)
-                self.assertEqual(reply["pool"]["usage"]["by_repository"], [healthy])
+                self.assertEqual(reply["pool"]["usage"]["by_repository"], [pooled])
                 self.assertEqual([vm["usage"]["by_repository"] for vm in reply["by_vm"]],
-                                 [[huge], [healthy, huge], [later]])
+                                 [[huge], [first, huge], [second, later]])
                 code, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
                 self.assertEqual(code, 0)
                 self.assertNotIn("out-of-range", "\n".join(out))
