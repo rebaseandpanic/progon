@@ -106,7 +106,7 @@ class Poll:
 
 
 def _count(value):
-    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return type(value) is int and 0 <= value <= (1 << 63) - 1
 
 
 def _number(value):
@@ -115,6 +115,11 @@ def _number(value):
 
 def _finite_number(value):
     return _number(value) and value <= sys.float_info.max
+
+
+def _finite_signed(value):
+    return isinstance(value, numbers.Real) and not isinstance(value, bool) \
+        and -sys.float_info.max <= value <= sys.float_info.max
 
 
 def _keys(document, keys, check):
@@ -138,10 +143,17 @@ def _coverage(value):
     if not isinstance(value, dict) or not all(key in value for key in ("history", "records", "data_since",
                                                                          "incomplete", "skipped_lines", "refusals")):
         return False
-    return (isinstance(value["history"], dict) and isinstance(value["records"], dict)
+    history, records, refusals = value["history"], value["records"], value["refusals"]
+    return (_keys(history, ("enabled_at", "since"), lambda field: field is None or isinstance(field, str))
+            and _keys(records, ("since",), lambda field: isinstance(field, str))
             and (value["data_since"] is None or isinstance(value["data_since"], str))
-            and isinstance(value["incomplete"], list) and _count(value["skipped_lines"])
-            and (value["refusals"] is None or isinstance(value["refusals"], dict)))
+            and isinstance(value["incomplete"], list)
+            and all(_keys(row, ("month", "source", "reason"), lambda field: isinstance(field, str))
+                    for row in value["incomplete"])
+            and _count(value["skipped_lines"])
+            and (refusals is None or (_keys(refusals, ("since",), lambda field: isinstance(field, str))
+                 and isinstance(refusals.get("incomplete_months"), list)
+                 and all(isinstance(month, str) for month in refusals["incomplete_months"]))))
 
 
 def _projects(value, key="project"):
@@ -194,10 +206,36 @@ def _optional_rows(rows, check, key):
     return rows if isinstance(rows, list) and all(check(row, key) for row in rows) else []
 
 
-def valid_document(document):
+def _rows(document, key, check):
+    rows = document.get(key)
+    return isinstance(rows, list) and all(check(row) for row in rows)
+
+
+def _grant_row(row):
+    if not isinstance(row, dict) or not isinstance(row.get("grant_id"), str):
+        return False
+    if not all(row.get(key) is None or _finite_number(row[key]) for key in ("cpu", "memory_mib", "disk_mib")):
+        return False
+    outcome = row.get("outcome")
+    return outcome is None or (isinstance(outcome, dict) and
+                               (outcome.get("waited_seconds") is None or _count(outcome.get("waited_seconds"))))
+
+
+def _full_document(document):
+    return (_rows(document, "days", lambda row: _keys(row, ("day",), lambda day: isinstance(day, str))
+                  and _count(row.get("grants")))
+            and all(_rows(document, "verdicts_by_" + section, lambda row: _verdict_row(row, name))
+                    and _rows(document, "expired_by_" + section, lambda row: _expired_row(row, name))
+                    for section, name in (("project", "project"), ("kind", "run_kind")))
+            and _keys(document.get("broker_refusals"), ("count",), _count)
+            and isinstance(document["broker_refusals"].get("incomplete"), bool)
+            and _rows(document, "grants", _grant_row))
+
+
+def valid_document(document, full=False):
     """Whether `document` holds every part of the `stats` skeleton of format 1 (protocol §3): a VM's answer without
     one is no answer, and nothing of it is taken. Fields it does not know are allowed."""
-    if not isinstance(document, dict) or document.get("format") != FORMAT:
+    if not isinstance(document, dict) or type(document.get("format")) is not int or document["format"] != FORMAT:
         return False
     window = document.get("window")
     return (isinstance(window, dict) and isinstance(window.get("since"), str) and isinstance(window.get("now"), str)
@@ -209,9 +247,13 @@ def valid_document(document):
             and _finite_number(document["mine"].get("cpu_hours"))
             and _projects(document.get("projects"))
             and all(_distribution(document.get(name)) for name in ("wait", "preparation", "run"))
-            and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), lambda v: isinstance(
-                v, numbers.Real) and not isinstance(v, bool))
-            and _keys(document.get("peaks"), ("cpu", "memory_mib", "disk_mib", "grants"), _number))
+            and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), _finite_signed)
+            and _keys(document.get("peaks"), ("cpu", "memory_mib", "disk_mib"), _finite_number)
+            and _count(document["peaks"].get("grants"))
+            and (not (full or "refusals" in document) or _rows(
+                document, "refusals", lambda row: _keys(row, ("refusal",), lambda kind: isinstance(kind, str))
+                and _count(row.get("count"))))
+            and (not full or _full_document(document)))
 
 
 def ask(srv, since, base, full, clock=time):
@@ -237,7 +279,7 @@ def ask(srv, since, base, full, clock=time):
             if server.STATS not in features:
                 return Poll(srv.label, TOO_OLD)
         return Poll(srv.label, FAILED, exc.code)
-    if not valid_document(document):
+    if not valid_document(document, full):
         return Poll(srv.label, FAILED, server.BAD_REPLY)
     return Poll(srv.label, VALID, document=document)
 
@@ -341,6 +383,7 @@ def pool(polls):
     def field_total(part, key):
         return sum(document[part][key] for document in documents)
 
+    mine_hours = field_total("mine", "cpu_hours")
     return {
         "vms": [result.label for result in valid],
         "ended_by_vm": {result.label: result.document["ended"] for result in valid},
@@ -348,7 +391,7 @@ def pool(polls):
         "verdicts": {name: field_total("verdicts", name) for name in BUCKETS},
         "expired": {name: field_total("expired", name) for name in ("activation", "lease")},
         "mine": {"confirmed": field_total("mine", "confirmed"), "inferred": field_total("mine", "inferred"),
-                 "cpu_hours": round(sum(document["mine"]["cpu_hours"] for document in documents), 6)},
+                 "cpu_hours": round(mine_hours, 6) if _finite_number(mine_hours) else None},
         "projects": {"counts": projects, "rest": sum(document["projects"]["rest"] for document in documents),
                      "truncated": any(document["projects"]["truncated"] for document in documents)},
         "repositories": {"counts": repositories,
@@ -391,6 +434,8 @@ def duration(seconds):
 
 
 def hours(value):
+    if value is None:
+        return NO_VALUE
     return "%d" % round(value) if value >= 10 else ("%.1f" % value).rstrip("0").rstrip(".")
 
 

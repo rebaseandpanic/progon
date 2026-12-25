@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: malformed stats replies are rejected per VM so healthy VMs still appear in the pool output. (progon-148)
 - Fixed: mutmut memory advice uses the baseline's isolation when the memory journal attributes the kills to that stage. (progon-144)
 - Fixed: named mutmut runs contribute to split estimates only when the runner confirms the source files used for the weight. (progon-143)
 - Fixed: StrykerJS split runs preserve ordered exclusions, and Stryker.NET estimates apply native glob spans to each matching source file. (progon-142)

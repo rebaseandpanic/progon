@@ -919,6 +919,7 @@ Usage measurements are nonnegative and must fit in a finite double. An invalid `
 reply unusable. A malformed full usage breakdown is ignored on its own. For compatibility, absent hour fields
 in the base, project and kind breakdowns count as zero. A usage row whose pooled total is out of range is omitted
 from the pool breakdown. Per-VM breakdowns still show their representable totals.
+The client rejects malformed required coverage or full sections for their VM. The remaining VMs still form the pool.
 
 `stats --week D`, sent only to a server that names `stats_week` in `features`: the pool's week on this root, for a
 view of the pool, with no grant listed. `D` is the first of 8 representable UTC days, `YYYY-MM-DD` (else

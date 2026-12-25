@@ -150,6 +150,22 @@ class ClassifyTest(unittest.TestCase):
                 result, _ = self.classify(ok(**vm_document(mine=mine(1, 0, value))))
                 self.assertEqual((result.status, result.code), (stats.FAILED, server.BAD_REPLY))
 
+    def test_a_malformed_full_reply_leaves_the_other_vm_in_the_pool(self):
+        healthy = full_document(ended=1)
+        coverage = dict(healthy["coverage"], refusals={"incomplete_months": ["2026-12"]})
+        cases = [{"coverage": coverage}, {"days": [{"day": [], "grants": 1}]},
+                 {"grants": [{"waited_seconds": 3, "outcome": "GREEN"}]},
+                 {"verdicts_by_project": [{"project": "demo", "started": {"verdicts": []}}]}]
+        for overrides in cases:
+            with self.subTest(section=next(iter(overrides))):
+                transport = Transport({("u@h1", "stats"): ok(**full_document(ended=2, **overrides)),
+                                       ("u@h2", "stats"): ok(**healthy)})
+                polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+                self.assertEqual((polls[0].status, polls[0].code), (stats.FAILED, server.BAD_REPLY))
+                code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(out[0])["pool"]["ended"], 1)
+
     def test_every_outcome_of_a_vm_is_one_class(self):
         daemons = []
 
