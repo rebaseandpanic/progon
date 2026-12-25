@@ -526,16 +526,22 @@ class RunThroughTheCommandLineTest(ModeCase):
 
     def test_named_mutmut_patterns_use_a_distinct_basis_with_file_filters(self):
         self.sample("mutmut")
+        self.feature("mutmut")
         git(self.repo, "mv", "calc", "src")
         cfg = self.repo / "setup.cfg"
         cfg.write_text("[mutmut]\n")
         pattern = "core.*"
         _, unfiltered, _ = self.run_plan(pattern)
-        cfg.write_text("[mutmut]\nonly_mutate = src/core.py\n")
-        _, filtered, _ = self.run_plan(pattern)
         self.assertEqual(unfiltered["work"]["basis"], "function-lines")
-        self.assertEqual(filtered["work"]["basis"], "filtered-function-lines")
-        self.assertGreater(filtered["work"]["weight"], 1)
+        for key, value in (("source_paths", "src"), ("paths_to_mutate", "src"),
+                           ("only_mutate", "src/core.py"), ("do_not_mutate", "src/other.py")):
+            with self.subTest(key=key):
+                cfg.write_text("[mutmut]\n%s = %s\n" % (key, value))
+                _, filtered, _ = self.run_plan(pattern)
+                self.assertEqual(filtered["work"]["basis"], "filtered-function-lines")
+                self.assertGreater(filtered["work"]["weight"], 1)
+        _, diff, _ = self.run_plan("--since", "main")
+        self.assertEqual(diff["work"]["basis"], "since")
 
     def test_each_mode_reaches_the_run_as_chosen(self):
         self.sample("gomutants")

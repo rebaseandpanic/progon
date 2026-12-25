@@ -189,6 +189,10 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         with self.assertRaises(UsageError):
             adapter.check_targets({"targets": ["src/a.ts", "!src/a.ts"]}, Profile(), files, {})
 
+        duplicates = {"targets": ["src/a.ts", "!src/b.ts", "src/a.ts", "src/b.ts"]}
+        units, _, _ = estimate.known(adapter.split_units(duplicates, Profile(), True, None, files))
+        self.assertEqual(units, [("src/a.ts", 1), ("src/b.ts", 1)])
+
     def test_stryker_net_character_span_on_a_glob_is_applied_to_each_product_file(self):
         files = write_files(temp_dir(self), {"src/App/App.csproj": "<Project/>", "src/App/A.cs": "x;\n" * 5,
                                            "src/App/B.cs": "x;\n" * 4, "src/App/obj/C.cs": "x;\n" * 5})
@@ -199,6 +203,7 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
         units, unknown, covers = estimate.known(adapter.split_units(selection, profile, True, None, files))
         self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 4)
         self.assertFalse(unknown)
+        self.assertEqual(list(covers.values()), [{"src/App/A.cs": [[2, 3]], "src/App/B.cs": [[2, 3]]}])
         for glob, expected in (("src/App/*.cs", 9), ("src/App/B*.cs", 4)):
             with self.subTest(glob=glob):
                 whole, _ = adapter.check_targets({"targets": [glob], "since": None}, profile, files, {})
