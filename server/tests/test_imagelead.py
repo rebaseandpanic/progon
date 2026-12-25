@@ -421,6 +421,50 @@ class StopTest(LeadCase):
 
 
 class WaiterTest(LeadCase):
+    def test_a_waiter_uses_the_image_published_after_its_lead_failed(self):
+        self.image(ALPINE)
+        self.exit_codes["app"] = 1
+        folders = app(74)
+        lead = self.stage(self.site, folders)
+        waiter = self.stage(self.other, folders)
+        lead_thread = self.start(lead)
+        self.until(lambda: self.building, "buildctl runs")
+        sleeping, resume = threading.Event(), threading.Event()
+        make_context = self.other.context
+
+        def wait_between_lock_attempts(root, site_config):
+            ctx = make_context(root, site_config)
+            sleep = ctx.sleep
+
+            def suspend(seconds):
+                if self.mode(waiter, self.other) == "waiting":
+                    sleeping.set()
+                    resume.wait(10)
+                else:
+                    sleep(seconds)
+
+            ctx.sleep = suspend
+            return ctx
+
+        try:
+            with mock.patch.object(self.other, "context", wait_between_lock_attempts):
+                waiter_thread = self.start(waiter, self.other)
+            self.assertTrue(sleeping.wait(10), "the waiter reached the held lock")
+            self.gate.set()
+            self.stops(lead_thread)
+            self.assertEqual(self.outcome(lead)["error"]["code"], "image_build_failed")
+            self.exit_codes["app"] = 0
+            retry = self.stage(self.site, folders)
+            self.execute(retry)
+            published = self.outcome(retry)["images"][0]
+        finally:
+            resume.set()
+        self.stops(waiter_thread)
+        outcome = self.outcome(waiter, self.other)
+        self.assertNotIn("error", outcome)
+        waited = outcome["images"][0]
+        self.assertEqual((waited["result"], waited["image_id"]), ("waited", published["image_id"]))
+
     def test_a_waiter_past_its_limit_ends_at_once_with_the_build_so_far_and_the_build_goes_on(self):
         self.image(ALPINE)
         # Play the captured start of the first numbered step before letting buildctl wait.

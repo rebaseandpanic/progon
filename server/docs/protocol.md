@@ -833,15 +833,15 @@ exported. The final image is handed out under `evict.lock` (shared): its key che
 key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
 
 One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
-stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock finds the key's image (`waited`,
-its `used_at` written); or the failure of the attempt that ran while it waited (its `outcome.json`): it ends with
-that code and message and that attempt's log in its folder's log, and does not build the key again (a failure is not
-remembered: a stage that comes later builds it); or neither, when the holder left without an outcome (`--cancel`, a
-closed grant, a lost session, its time limit, a dead executor): then the waiter builds the key itself, from the start.
+stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock uses the key's ready image first
+(`waited`, its `used_at` written), including when a later attempt made it ready. Without a ready image, the waiter
+uses the failure of the attempt it observed (`outcome.json`): it ends with that code, message and log and does not
+build the key again. A stage arriving after a failure can build the key. If the waiter finds neither an image nor
+an observed failure, it builds the key itself from the start.
 A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
 A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
-gets what the attempt it waits for has logged so far (`started_steps: true`), or, before any attempt runs (the holder
-resolves or stores its bases), the message says that the build had not started its steps.
+gets what the observed attempt logged so far when it reached a numbered step (`started_steps: true`). Until then,
+the message says that the build had not started its steps, including when the holder is resolving or storing bases.
 
 Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
 `image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,

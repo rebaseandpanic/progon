@@ -930,13 +930,13 @@ class _Executor:
                 held.enter_context(self.store.key_lock(item.key, stop=stop_waiting, sleep=self.ctx.sleep))
                 observed = self.waited[2]
                 self.waited = None
-                self.shared_failure(item, observed)
             image_id = self.store.ready_image(item.key, self.ctx.docker)
             if image_id is not None:
                 found = self.present(item, image_id, "waited" if waiting else "present", started, locked=True, pin=needed)
                 if found is not None:
                     return found
             if waiting:
+                self.shared_failure(item, observed)
                 self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
                 self.at("resolving", item.folder)
             for name in item.refs:
