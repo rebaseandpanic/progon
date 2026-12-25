@@ -567,7 +567,7 @@ def _ensure_executor(ctx, grant, record):
         record["state"] = FAILED
         record["outcome"] = {"error": {"code": "docker_error", "message": "the stage's executor stopped %d times"
                                        % record["starts"], "details": {"folder": record["current"]["folder"]}},
-                             "logs": []}
+                             "images": [], "seconds": max(0, int(ctx.now() - record["created_at"])), "logs": []}
         _outcome_event(ctx, grant, record, "image_stage_failed", "executor stopped", "docker_error")
         return
     spawn = ctx.spawn_stage or _spawn
@@ -647,6 +647,8 @@ class _Executor:
                 return {"grant_id": self.gid, "state": state}
             if state == SUCCEEDED and (reason := self.stop()):
                 outcome, state = {"error": self.stopped(reason)}, FAILED
+            if state == FAILED:
+                outcome.update(images=self.images, seconds=int(self.ctx.monotonic() - self.started))
             outcome["logs"] = [{"folder": name, "size": log.size(), "complete": True}
                                for name, log in self.logs.items() if log.exists()]
             record.update(state=state, outcome=outcome, need=[])

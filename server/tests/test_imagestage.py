@@ -1190,6 +1190,19 @@ class FailedParentTest(Case):
         self.assertIn("base", [entry["folder"] for entry in answer["outcome"]["logs"]])
         self.assertTrue(error["details"]["tail"])
 
+    def test_a_child_failure_keeps_the_finished_parent_and_stage_duration(self):
+        self.image(ALPINE)
+        self.builder.fail = {"app": 2}
+        self.builder.during = lambda job: self.site.clock.advance({"base": 2, "app": 5}[job.folder])
+        answer = self.run_stage(self.grant(), CHAIN, "app")
+        self.assertEqual(answer["state"], "failed")
+        outcome = answer["outcome"]
+        self.assertEqual(outcome["error"]["code"], "image_build_failed")
+        self.assertEqual(outcome["seconds"], 7)
+        self.assertEqual([(item["folder"], item["result"], item["seconds"]) for item in outcome["images"]],
+                         [("base", "built", 2)])
+        self.assertNotIn("image_id", outcome)
+
 
 class KeyTest(Case):
     """The key of the final folder over two stages: equal when nothing it reaches moved, else different."""

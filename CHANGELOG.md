@@ -536,6 +536,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image folder limits include cached trees with verified counts, and concurrent uploads share one grant budget. Older graphs gain counts on their next upload. (progon-196)
 - Fixed: the image stage must finish before the grant can start its run. (progon-198)
 - Fixed: the detached image stage executor can read its record immediately after startup. (progon-199)
+- Fixed: failed image stages report the folders they finished and their elapsed time. (progon-206)
 
 #### Upgrade notes
 

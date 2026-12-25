@@ -776,7 +776,9 @@ with `image_stage_running` (exit 10). A new `--begin` refuses a grant whose star
   the folder's steps evicted of the image store's data, §4 "Eviction": the source store's contents they evicted, in
   mode `evicting` as well, are not counted in it), `image_id` (the final folder's),
   `seconds`, `logs[{folder, size, complete}]` (the size of each log to read with `--log` before `release`). On failure
-  `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}` and the same `logs`:
+  `error{code, message, details{folder, step, tail[≤ 20 lines of ≤ 200 characters], ...}}`, the same `logs` and
+  `seconds`, and `images` for the folders finished before the failure. Older servers can omit `images` and `seconds`
+  from a failed outcome. Errors include
   `image_build_timeout` with `details.mode` `build` or `wait` and `started_steps`; `image_grant_closed` with
   `details.reason` `cancelled`, `grant_closed` (the grant's record says `closing`, or its open marker is gone) or
   `session_lost`; `image_insufficient_disk` (a step's check before it writes) and `image_disk_full` (a filesystem

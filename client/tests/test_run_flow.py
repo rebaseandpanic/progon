@@ -1128,6 +1128,7 @@ class ImageStageFailureFlowTest(ImageStageCase):
         self.assertTrue(self.failed(report)["reason"].startswith(error["code"] + ":"))  # the break changes no code
         meta = report["meta"]["image_build"]
         self.assertEqual((meta["error"]["code"], meta["log_incomplete"]), (error["code"], ["ci"]))
+        self.assertEqual((meta["images"], meta["seconds"]), ([], None))  # older servers omit partial results
         self.assertEqual((self.run_dir / "image" / "base.log").read_bytes(), logs["base"])
         self.assertEqual((self.run_dir / "image" / "ci.log").read_bytes(), logs["ci"][:14])  # two answers of 7
         from progon.summary import build_log_lines, summary_lines
@@ -1145,6 +1146,18 @@ class ImageStageFailureFlowTest(ImageStageCase):
         self.config = Config(["u@h1"], ROOT, None, "agent", self.home, [], None, "environment")
         self.check({"code": "image_builder_unavailable", "message": "the builder is gone",
                     "details": {"folder": "base"}})
+
+    def test_a_failed_child_keeps_the_completed_parent_in_the_report(self):
+        parent = {"folder": "base", "key": "2" * 64, "image_id": "sha256:" + "a" * 64,
+                  "result": "built", "seconds": 3, "registry_checked": True}
+        outcome = {"images": [parent], "seconds": 7, "logs": [], "error": {
+            "code": "image_build_failed", "message": "step failed", "details": {"folder": "ci", "step": 2}}}
+        fake = self.fake([poll(state="failed", outcome=outcome)], logs={}, need=())
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        meta = report["meta"]["image_build"]
+        self.assertEqual((meta["state"], meta["seconds"], meta["error"]["folder"]), ("failed", 7, "ci"))
+        self.assertEqual(meta["images"], [parent])
 
     def test_a_wait_past_the_time_limit(self):
         self.check({"code": "image_build_timeout", "message": "waited too long",

@@ -311,7 +311,8 @@ IMAGE_TAIL_CHARS = 200
 def new_image_build(final, stage, logs):
     """meta.image_build: the project image's stage of a kind with image_build, from its outcome (protocol §3 "Image
     stage") and the logs the client read. `images`: each folder of the chain, neighbours first, `{folder, key,
-    result, seconds, image_id, registry_checked}`; `seconds` the whole stage; `error` of a failed stage `{code,
+    result, seconds, image_id, registry_checked}` for folders finished even on failure; `seconds` the whole stage
+    (None when absent on an older server); `error` of a failed stage `{code,
     message, folder, step, mode, tail}`, with registry details when supplied; `logs` `{folder, size, kept, complete}`
     and `log_incomplete` the folders
     whose full log did not arrive whole."""
