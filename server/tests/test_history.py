@@ -3,22 +3,18 @@ retention of months, enabling the history, and the layout's modes."""
 
 import errno
 import json
+import multiprocessing
 import os
-import subprocess
-import sys
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import progon_server
 from progon_server import grants, history, store
 from tests.support import (HistoryLockGuard, Site, failing_open, fd_path, force_remove, held_history_lock, make_tar)
 
 MOMENT = store.epoch("2026-12-08T10:00:00Z")
 MONTH = "2026-12"
-PACKAGE_PARENT = str(Path(progon_server.__file__).resolve().parent.parent)
 
 
 def line(number, **fields):
@@ -115,28 +111,47 @@ class ReaderTest(unittest.TestCase):
 
 
 class ParallelWritersTest(unittest.TestCase):
-    def run_writer(self, root, program, *arguments):
-        return subprocess.Popen([sys.executable, "-c", textwrap.dedent(program), str(root), *arguments],
-                                cwd=PACKAGE_PARENT, env=dict(os.environ, PYTHONPATH=PACKAGE_PARENT),
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def run_writer(self, target, *arguments):
+        # Reuse the runner's loaded modules, including mutmut's instrumented history, in a separate process.
+        process = multiprocessing.get_context("fork").Process(target=target, args=arguments)
+        process.start()
+        self.addCleanup(self.reap_writer, process)
+        return process
 
-    WRITER = """
-        import sys
-        from progon_server import history, store
-        root, name, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
-        moment = store.epoch("2026-12-08T10:00:00Z")
+    @staticmethod
+    def reap_writer(process):
+        if process.is_alive():
+            process.kill()
+        process.join()
+        process.close()
+
+    def wait_for_writer(self, process):
+        process.join(timeout=120)
+        self.assertIsNotNone(process.exitcode, "history writer did not finish")
+        self.assertEqual(process.exitcode, 0)
+
+    @staticmethod
+    def write_lines(root, name, count):
         for index in range(count):
             document = {"v": 1, "kind": "grant", "grant_id": "%s-%d" % (name, index), "pad": name * 70000}
             with history.writer(root, wait=True) as writer:
-                writer.append(document, moment)
-        """
+                writer.append(document, MOMENT)
+
+    @staticmethod
+    def write_torn_line(root):
+        def interrupt(real_write, fd, data):
+            real_write(fd, bytes(data)[:len(data) // 2])
+            os._exit(0)
+
+        with mock.patch("os.write", writes_to_months(os.write, interrupt)):
+            with history.writer(root, wait=True) as writer:
+                writer.append({"v": 1, "kind": "grant", "grant_id": "a", "pad": "a" * 1000}, MOMENT)
 
     def test_writers_in_separate_processes_neither_mix_nor_tear_their_lines(self):
         site = HistoryRoot(self)
-        processes = [self.run_writer(site.root, self.WRITER, name, "4") for name in "abc"]
+        processes = [self.run_writer(self.write_lines, site.root, name, 4) for name in "abc"]
         for process in processes:
-            _, err = process.communicate(timeout=120)
-            self.assertEqual(process.returncode, 0, err.decode()[-2000:])
+            self.wait_for_writer(process)
         lines, skipped = site.read()
         self.assertEqual(skipped, 0)
         expected = {("%s-%d" % (name, index), name * 70000) for name in "abc" for index in range(4)}
@@ -145,27 +160,8 @@ class ParallelWritersTest(unittest.TestCase):
 
     def test_a_writer_that_dies_in_the_middle_of_a_line_leaves_the_next_writer_a_whole_line(self):
         site = HistoryRoot(self)
-        dying = """
-            import os, sys
-            from progon_server import history, store
-            real = os.write
-            def write(fd, data):
-                if os.readlink("/proc/self/fd/%d" % fd).endswith(".jsonl"):
-                    data = bytes(data)
-                    real(fd, data[:len(data) // 2])
-                    os._exit(0)
-                return real(fd, data)
-            os.write = write
-            with history.writer(sys.argv[1], wait=True) as writer:
-                writer.append({"v": 1, "kind": "grant", "grant_id": "a", "pad": "a" * 1000},
-                              store.epoch("2026-12-08T10:00:00Z"))
-            """
-        process = self.run_writer(site.root, dying)
-        _, err = process.communicate(timeout=120)
-        self.assertEqual(process.returncode, 0, err.decode()[-2000:])
-        process = self.run_writer(site.root, self.WRITER, "b", "1")
-        _, err = process.communicate(timeout=120)
-        self.assertEqual(process.returncode, 0, err.decode()[-2000:])
+        self.wait_for_writer(self.run_writer(self.write_torn_line, site.root))
+        self.wait_for_writer(self.run_writer(self.write_lines, site.root, "b", 1))
         lines, skipped = site.read()
         self.assertEqual([(found["grant_id"], found["pad"]) for found in lines], [("b-0", "b" * 70000)])
         self.assertEqual(skipped, 1)
