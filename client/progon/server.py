@@ -298,6 +298,7 @@ class SshTransport:
         returning true kills the call and raises Interrupted. A call past
         `timeout` raises subprocess.TimeoutExpired.
         """
+        deadline = time.monotonic() + timeout
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT, host,
                    " ".join(shlex.quote(a) for a in argv)]
         data = stdin if isinstance(stdin, bytes) else None
@@ -336,28 +337,33 @@ class SshTransport:
                     raise subprocess.TimeoutExpired(command, timeout)
             if failed:
                 raise failed[0]
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                out, err = process.communicate(input=data, timeout=1)
-                if feeder is not None:
-                    feeder.join(timeout=5)  # ssh read all of its input: the feeder is at its end
-                copied()
-                if interrupt is not None and interrupt():
-                    raise Interrupted()  # the call ended, but an interrupt came during it: it stops the caller too
-                return process.returncode, out or b"", err or b""
-            except subprocess.TimeoutExpired:
-                data = None  # communicate() keeps feeding the input given first; a retry must not pass it again
-                if interrupt is not None and interrupt():
-                    process.kill()
-                    process.communicate()
-                    copied(wait=COPY_END_SECONDS)
-                    raise Interrupted() from None
-                if time.monotonic() >= deadline:
-                    process.kill()
-                    process.communicate()
-                    copied(wait=COPY_END_SECONDS)
-                    raise subprocess.TimeoutExpired(command, timeout) from None
+        try:
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    out, err = process.communicate(input=data, timeout=min(1, left))
+                except subprocess.TimeoutExpired:
+                    data = None  # communicate() keeps feeding the input given first
+                    if interrupt is not None and interrupt():
+                        raise Interrupted() from None
+                    continue
+                break
+        except (Interrupted, subprocess.TimeoutExpired):
+            process.kill()
+            process.communicate()
+            copied(wait=min(COPY_END_SECONDS, max(0, deadline - time.monotonic())))
+            raise
+
+        if feeder is not None:
+            feeder.join(timeout=min(5, max(0, deadline - time.monotonic())))
+        copied()
+        if interrupt is not None and interrupt():
+            raise Interrupted()  # the call ended, but an interrupt came during it
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return process.returncode, out or b"", err or b""
 
     def copy_from(self, host, remote_path, dest, timeout=300):
         """scp `host:remote_path` to the local `dest`; None, or the one-line reason it failed."""

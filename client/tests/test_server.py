@@ -875,6 +875,23 @@ class SshTransportTest(unittest.TestCase):
         with self.assertRaises(server.Interrupted):
             SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "status"], interrupt=lambda: True)
 
+    def test_a_reply_after_a_fractional_ssh_deadline_is_timed_out(self):
+        now = [0.0]
+        waits = []
+
+        def late_reply(input=None, timeout=None):
+            waits.append(timeout)
+            now[0] = 0.3
+            return b"reply", b""
+
+        child = mock.Mock(returncode=0)
+        child.communicate.side_effect = late_reply
+        with (mock.patch.object(server.time, "monotonic", side_effect=lambda: now[0]),
+              mock.patch.object(subprocess, "Popen", return_value=child),
+              self.assertRaises(subprocess.TimeoutExpired)):
+            SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "status"], timeout=0.25)
+        self.assertEqual(waits[0], 0.25)
+
     def test_a_stream_is_copied_into_its_file_and_a_full_disk_there_is_its_own_error(self):
         # (progon-264) the copy is made here, not by ssh: the write's ENOSPC is seen, whatever ssh's exit says
         big = self.directory / "ssh"

@@ -1008,10 +1008,13 @@ def _stop_image_stage(grant, run_dir, outcome, clock, log, follow):
     log("image stage: interrupted; cancelling it")
     _cancel_stage(grant, log, timeout=IMAGE_CALL_SECONDS)
     end = clock.monotonic() + IMAGE_STOP_SECONDS
-    while "image_stage" not in outcome and clock.monotonic() < end:
+    while "image_stage" not in outcome:
+        left = end - clock.monotonic()
+        if left <= 0:
+            break
         try:
-            reply = grant.image_build_poll(min(5, server.IMAGE_BUILD_POLL_MAX), follow["offset"],
-                                           timeout=IMAGE_CALL_SECONDS)
+            reply = grant.image_build_poll(min(5, server.IMAGE_BUILD_POLL_MAX, int(left)), follow["offset"],
+                                           timeout=min(IMAGE_CALL_SECONDS, left))
         except server.ServerError as exc:
             log("image stage after its cancel: %s" % exc.line())
             if not exc.transport:

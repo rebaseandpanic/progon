@@ -1630,6 +1630,14 @@ class ImageStageInterruptTest(ImageStageCase):
         self.assertEqual(actions[-1], "release")
         self.assertNotIn("image_build", report["meta"])
 
+    def test_a_poll_started_near_the_end_of_the_cancel_window_gets_only_the_time_left(self):
+        fake = self.fake([("reset", 24), ("hang",)])
+        fake.interrupt_on = ("--begin", 1)
+        _, report = self.run_with(fake, self.spec)
+        self.assertEqual(verdict(report), (EXIT_INFRASTRUCTURE, "CANCELLED"))
+        self.assertEqual([(at - fake.cancelled_at, limit) for at, limit in fake.poll_calls], [(0, 25), (29, 1)])
+        self.assertEqual(fake.actions()[-1], "release")
+
     def test_a_log_read_lost_after_the_cancel_is_marked_incomplete(self):
         fake = self.fake([poll(state="failed", outcome=CANCELLED_OUTCOME)], logs=dict(CANCELLED_LOGS),
                          poll_seconds=5, lost=("base",))
