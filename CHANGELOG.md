@@ -525,6 +525,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Fixed: disk admission counts the claimed part of another root's grant only once. (progon-216)
 - Fixed: grant-driven image eviction keeps capacity for other grants' live image claims and checks the current disk threshold before evicting. (progon-217)
+- Fixed: broker image loads credit only the archive blocks already written, including at the final spool check and when loading begins. (progon-218)
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 - Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)

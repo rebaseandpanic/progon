@@ -1836,8 +1836,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   Disk admission takes precedence over checking reserved archive names. Successful admission may evict even when
   the later archive check returns `reserved_name`; that refusal prevents the image load itself.
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
-  check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
-  write: below it the root's build cache goes first (§2 "Build cache", preparation flock waited for up to 5 s), and
+  check). Before each write and at EOF, free space plus the blocks already allocated by this spool on the
+  root's filesystem must meet that threshold. The credit is capped at the grant's disk budget and also applies
+  when the checked archive enters preparation. Below the threshold during spooling the root's build cache goes
+  first (§2 "Build cache", preparation flock waited for up to 5 s), and
   still below, the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
   partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,

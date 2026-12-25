@@ -1969,8 +1969,9 @@ class CountedBody:
     """A request body read by the spool: counts the bytes read, hands out at most `block` bytes a read, and runs
     `before_first` once, just before the first byte is read."""
 
-    def __init__(self, data, block=None, before_first=None):
+    def __init__(self, data, block=None, before_first=None, at_eof=None):
         self.data, self.block, self.before_first = data, block, before_first
+        self.at_eof = at_eof
         self.read_bytes = 0
         self.reads = 0
 
@@ -1981,6 +1982,8 @@ class CountedBody:
         size = min(size, self.block) if self.block else size
         chunk = self.data[self.read_bytes:self.read_bytes + size]
         self.read_bytes += len(chunk)
+        if not chunk and self.at_eof is not None:
+            self.at_eof()
         return chunk
 
 
@@ -2131,10 +2134,30 @@ class LoadDiskTest(PolicyCase):
 
     def test_a_spool_whose_disk_stays_at_the_threshold_loads(self):
         data = oci_archive(["docker.io/library/own:1"])
-        self.native.free_bytes = self.required
+        self.native.disk_free = lambda path: self.required - self.spool_blocks()
         body = CountedBody(data, block=512)
         self.assertEqual(self.load(body), [{"stream": "Loaded image: own:1\n"}])
         self.assertEqual((body.read_bytes, len(self.native.loads), self.spooled()), (len(data), 1, []))
+
+    def spool_blocks(self):
+        directory = self.root / "proxies" / GID / "load"
+        return sum(path.stat().st_blocks * 512 for path in directory.glob("*.tar"))
+
+    def test_a_small_unrelated_space_loss_is_detected_before_writing_and_at_eof(self):
+        data = oci_archive(["docker.io/library/own:1"])
+        for when in ("before the first chunk", "at EOF"):
+            with self.subTest(when=when):
+                loss = 0
+
+                def lose_space():
+                    nonlocal loss
+                    loss = 1
+
+                self.native.disk_free = lambda path: self.required - self.spool_blocks() - loss
+                body = CountedBody(data, before_first=lose_space if when == "before the first chunk" else None,
+                                   at_eof=lose_space if when == "at EOF" else None)
+                self.assertEqual(self.refused_load(body).code, "insufficient_disk")
+                self.assertEqual((self.spooled(), self.native.loads), ([], []))
 
 
 if __name__ == "__main__":

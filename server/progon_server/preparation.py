@@ -490,14 +490,14 @@ def _pending_error(job, message, gid=None):
     return PreparationError("preparation_pending", message, EXIT_CAPACITY, details=_holder_details(job, gid))
 
 
-def _admit(root, grant, native, ticks_of=process_start_ticks):
+def _admit(root, grant, native, ticks_of=process_start_ticks, *, spool_bytes=0):
     """Under the flock: recovery, then one in-flight preparation per VM, then the disk floor."""
     _require_active(root, grant)
     _recover_locked(root, ticks_of)
     holders = pending(root)
     if holders:
         raise _pending_error(holders[0], "An earlier image preparation on this VM has not finished", grant.gid)
-    admit_disk(root, grant, native, locked=True)
+    admit_disk(root, grant, native, locked=True, spool_bytes=spool_bytes)
 
 
 def disk_required(grant):
@@ -514,19 +514,21 @@ def short_of_disk(available, required, evictable=None):
                             EXIT_CAPACITY, details=details)
 
 
-def admit_disk(root, grant, native, locked=False):
+def admit_disk(root, grant, native, locked=False, *, spool_bytes=0):
     """The ordinary steps' disk admission: on the daemon's own filesystem, if it has one, the root's build cache
     there goes until the threshold is free there too (never a refusal); the threshold as it was; short of it, the
     root's build cache, then what
     the source store and the image store keep on the root's filesystem may go first; still short,
     `insufficient_disk` with the numbers, noted for the VM's operator. `locked`: the caller holds the preparation
-    flock (else the build cache is reclaimed only when the flock is free within RECLAIM_WAIT_SECONDS)."""
+    flock (else the build cache is reclaimed only when the flock is free within RECLAIM_WAIT_SECONDS).
+    A load on the root credits the blocks of its completed spool against the grant's budget."""
     required = disk_required(grant)
+    target = required - min(spool_bytes, grant.disk_bytes)
     _reclaim_on_docker_filesystem(root, grant.gid, native, required, locked)
-    if native.disk_free(root) < required:
-        evictable = _evict_for(root, grant, native, required, locked)
+    if native.disk_free(root) < target:
+        evictable = _evict_for(root, grant, native, target, locked)
         free = native.disk_free(root)
-        if free < required:
+        if free < target:
             raise refused_for_disk(root, grant.gid, native, short_of_disk(free, required, evictable))
 
 
@@ -1779,7 +1781,7 @@ def load(root, grant, archive, *, native, wait_seconds=REQUEST_WAIT_SECONDS):
     root = Path(root)
     grant = _as_grant(grant)
     with preparation_lock(root, grant, wait_seconds):
-        _admit(root, grant, native)
+        _admit(root, grant, native, spool_bytes=archive.allocated_on(root))
         job_id = secrets.token_hex(12)
         archive.name(image_namespace(grant.gid), job_id)
         images = [{"tag": image.tag, "id": None, "requested": list(image.requested)} for image in archive.images]
