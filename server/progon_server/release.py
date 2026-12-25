@@ -838,8 +838,22 @@ def _peer_images(ctx, checkpoint=None):
                 if checkpoint is not None:
                     checkpoint()
                 images.update(buildcache.read(root, strict=True))
+                owns_images = {}
                 for job in preparation.list_jobs(root, strict=True, checkpoint=checkpoint):
-                    images.update(_job_images(job, strict=True))
+                    found = set(_job_images(job, strict=True))
+                    if not found or found <= images:
+                        continue
+                    gid = job.get("grant_id")
+                    if store.valid_grant_id(gid):
+                        if gid not in owns_images:
+                            if checkpoint is not None:
+                                checkpoint()
+                            grant = store.read_grant(root, gid)
+                            owns_images[gid] = (grant is None or not grants.is_terminal(grant)
+                                                or grant.get("cleanup_pending") or grant.get("images_left"))
+                        if not owns_images[gid]:
+                            continue  # retained preparation history of a cleaned grant
+                    images.update(found)
     return images
 
 

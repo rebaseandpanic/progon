@@ -523,6 +523,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: cleanup retries the tags and build steps below a stacked image after a peer root stops holding it. (progon-495)
+- Fixed: a cleaned peer grant's preparation history no longer delays removing the last namespace tag. (progon-497)
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 - Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)

@@ -1834,8 +1834,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
-  --filter dangling=true`). With incomplete records, every image named by another root's build cache or job
-  records is protected, including candidates from the grant's own records or parent walk. Release or GC removes a
+  --filter dangling=true`). With incomplete records, images named by another root's build cache or preparation
+  records are protected, including candidates from the grant's own records or parent walk. History of a peer grant
+  that ended and has no cleanup or images pending no longer protects images. When its grant record is missing,
+  the preparation record still protects the image. Release or GC removes a
   grant tag on a peer-owned image only while another reference will keep the image. Otherwise GC retries the tag
   after a later change in references or ownership. A lower tag or step held by a peer-owned descendant also stays
   queued while the peer holds it. If an external name still holds the descendant after the peer gives up ownership,

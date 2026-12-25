@@ -799,25 +799,45 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(dangling, buildcache.read(self.site.root))
 
     def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
-        peer = Site(self, toml=self.site.toml)
-        peer.docker = self.site.docker
-        self.assertEqual(peer.call("gc")[0], 0)
-        peer_grant = peer.grant()
-        peer_id = peer_grant["grant_id"]
-        local_tag = "pg-%s/load:%s-1" % (self.gid[:12], "a" * 24)
-        peer_tag = "pg-%s/load:%s-1" % (peer_id[:12], "b" * 24)
-        image_id = "sha256:" + "6" * 64
-        image = {"Id": image_id, "Config": {}}
-        self.site.docker.images[local_tag] = self.site.docker.images[peer_tag] = image
-        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
-        write_job(peer.root, "b" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+        for peer_first, hold in ((False, None), (True, None), (True, "cleanup"), (True, "images"), (True, "cache")):
+            with self.subTest(peer_first=peer_first, hold=hold):
+                self.setUp()
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = self.site.docker
+                peer.ok(peer.call("gc"))
+                peer_grant = peer.grant()
+                peer_id = peer_grant["grant_id"]
+                local_tag = "pg-%s/load:%s-1" % (self.gid[:12], "a" * 24)
+                peer_tag = "pg-%s/load:%s-1" % (peer_id[:12], "b" * 24)
+                image_id = "sha256:" + "6" * 64
+                image = {"Id": image_id, "Config": {}}
+                self.site.docker.images[local_tag] = self.site.docker.images[peer_tag] = image
+                write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+                write_job(peer.root, "b" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
 
-        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
-        self.assertNotIn(local_tag, self.site.docker.images)
-        self.assertIn(peer_tag, self.site.docker.images)
+                if peer_first:
+                    peer.ok(peer.call("release", *peer.cred(peer_grant)))
+                    self.assertNotIn(peer_tag, self.site.docker.images)
+                    self.assertIn(local_tag, self.site.docker.images)
+                    if hold == "cache":
+                        buildcache.write(peer.root, {image_id: {"parent": None, "used_at": peer.clock.now}})
+                    elif hold:
+                        peer_record = peer.stored(peer_grant)
+                        if hold == "cleanup":
+                            peer_record["cleanup_pending"] = True
+                        else:
+                            peer_record["images_left"] = {"tags": [], "images": {image_id: None}}
+                        store.write_grant(peer.root, peer_record)
 
-        self.assertEqual(peer.call("release", *peer.cred(peer_grant))[0], 0)
-        self.assertIsNone(self.site.docker.image_inspect(image_id))
+                self.site.ok(self.site.call("release", *self.cred))
+                if not peer_first:
+                    self.assertNotIn(local_tag, self.site.docker.images)
+                    self.assertIn(peer_tag, self.site.docker.images)
+                    peer.ok(peer.call("release", *peer.cred(peer_grant)))
+
+                self.site.ok(self.site.call("gc"))
+                self.assertEqual(local_tag in self.site.docker.images, hold is not None)
+                self.assertEqual(self.site.docker.image_inspect(image_id) is not None, hold is not None)
 
     def test_gc_retries_the_last_tag_of_a_peer_image_until_another_reference_appears(self):
         peer = Site(self, toml=self.site.toml)
