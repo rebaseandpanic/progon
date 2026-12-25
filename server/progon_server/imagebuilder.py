@@ -531,13 +531,14 @@ def _import(ctx, job, archive, temporary, started, attempt):
         job.store.write_keymeta(job.key, {
             "key": job.key, "config_digest": config_digest, "onbuild": _triggers(config), "tree": job.tree,
             "refs": dict(job.refs), "neighbours": dict(job.neighbours), "builder": job.builder})
-        job.check_active()
-        # A directory sync can fail after the record has been renamed into place.
-        rollback.callback(_discard, job.store.record_path(job.key))
-        job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
-                                         "projects": [[job.project, job.folder]], "built_at": now,
-                                         "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
-        job.log(("built: %s as %s\n" % (job.key, image_id)).encode())
+        with store.grant_lock(ctx.root, job.grant["grant_id"]):
+            job.check_active()
+            # A directory sync can fail after the record has been renamed into place.
+            rollback.callback(_discard, job.store.record_path(job.key))
+            job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
+                                             "projects": [[job.project, job.folder]], "built_at": now,
+                                             "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
+            job.log(("built: %s as %s\n" % (job.key, image_id)).encode())
         rollback.pop_all()
     return image_id
 

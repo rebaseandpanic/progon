@@ -158,7 +158,7 @@ class FakeDocker:
         if ref in self.registry:
             self.images[ref] = self.registry[ref]
 
-    def build_image(self, tag, dockerfile, labels, timeout):
+    def build_image(self, tag, dockerfile, labels, timeout, stop=None):
         import hashlib
         self.builds.append((tag, dockerfile, dict(labels)))
         if self.build_stderr is not None:
@@ -435,7 +435,7 @@ class FakePreparation:
         self.jobs = []
         self.pulls = []
 
-    def pull(self, root, grant, image, record_cache_hit=True, check_seconds=None):
+    def pull(self, root, grant, image, record_cache_hit=True, check_seconds=None, stop=None):
         self.pulls.append((grant["grant_id"], image))
         pulled = image not in self.docker.images
         self.docker.images.setdefault(image, {"Id": "sha256:" + "c" * 64, "Config": {"Env": []}})

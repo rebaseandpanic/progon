@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import buildcache, diskrefusal, dockerfile, imageid, store
+from progon_server import buildcache, diskrefusal, dockerfile, imageid, imagestore, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -1168,11 +1168,27 @@ def _cached(root, grant, native, reference):
     return {"image_id": image_object.get("Id"), "pulled": False, "object": image_object}
 
 
-def _wait_pull(process, timeout):
+def _wait_pull(process, timeout, stop=None):
     """`_wait_process` for a pull: (exit code or None, stderr tail, stdout tail), stdout for the digest it reports."""
+    deadline = time.monotonic() + timeout
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-        return process.returncode, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
+        while True:
+            remaining = max(0, deadline - time.monotonic())
+            if stop is not None:
+                imagestore.check_stop(stop)
+            try:
+                stdout, stderr = process.communicate(timeout=remaining if stop is None else min(0.2, remaining))
+            except subprocess.TimeoutExpired:
+                if stop is None or time.monotonic() >= deadline:
+                    raise
+                continue
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return process.returncode, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
+    except imagestore.Stopped:
+        process.kill()
+        process.communicate()
+        raise
     except subprocess.TimeoutExpired:
         process.terminate()
         try:
@@ -1184,7 +1200,7 @@ def _wait_pull(process, timeout):
 
 
 def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, record_cache_hit=True,
-         check_seconds=None, now=None):
+         check_seconds=None, now=None, stop=None):
     """Make `image` present in the daemon cache, and, for a floating tag, as new as its registry's (checked at most
     every `check_seconds`, else server.toml's `image_check_seconds`). Returns {"image_id", "pulled", "refreshed",
     "repo_digest", "checked_at"} and `check_failed` (the reason) when the registry could not be asked: the image in
@@ -1202,6 +1218,12 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
     reference = normalize_reference(image)
     native = native or Native()
     clock = now if now is not None else time.time
+
+    def check_active():
+        if stop is not None:
+            imagestore.check_stop(stop)
+
+    check_active()
     if imageid.is_digest_ref(reference) and getattr(native, "docker", None) is not None:
         # An image given by its config digest: the daemon may call it by another id (containerd image store).
         # Looked up before the flock: reading images for it can take a while, and others wait on the flock.
@@ -1212,10 +1234,12 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
         cached = _cached(root, grant, native, reference)
         record = {} if pinned else _read_check(root, reference)
         if cached is not None and (pinned or _check_is_fresh(record, interval, clock(), cached["image_id"])):
+            check_active()
             return _reply(_checked_identity(cached["object"]), False, False,
                           _digest_of(cached["object"], reference, pinned, record),
                           None if pinned else record.get("checked_at"))
-    with preparation_lock(root, grant, wait_seconds):
+    with preparation_lock(root, grant, wait_seconds, stop=check_active):
+        check_active()
         _admit(root, grant, native)
         job = _new_job(root, grant, "pull", reference=reference, cache_hit=False)
         _publish(root, grant, job)  # the intent; the flock stays held until the terminal record
@@ -1225,6 +1249,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             before_object = image_object
             record = {} if pinned else _read_check(root, reference)
             # another grant may have checked it while this one waited for the flock
+            check_active()
             if image_object is not None and (pinned or _check_is_fresh(record, interval, clock(), previous)):
                 job["cache_hit"] = True
                 image_id = _checked_identity(image_object)
@@ -1234,9 +1259,10 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             process = native.spawn_pull(reference, PLATFORM)
             job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
             _write_job(root, job)
-            exit_code, stderr, stdout = _wait_pull(process, PULL_SECONDS)
+            exit_code, stderr, stdout = _wait_pull(process, PULL_SECONDS, stop)
             if exit_code is not None and exit_code == 0:
                 image_object = native.image_inspect(reference)
+                check_active()
                 if image_object is None:
                     job.update(state="failed", error_code="image_pull_failed", reason="absent_after_pull")
                     raise PreparationError("image_pull_failed", "Image is absent after a successful pull",
@@ -1289,6 +1315,9 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                            None if pinned or record.get("image_id") != image_id else record.get("checked_at"))
             reply["check_failed"] = reason
             return reply
+        except imagestore.Stopped:
+            job.update(state="failed", error_code="image_pull_stopped")
+            raise
         except PreparationError as error:
             if job["state"] == "running":
                 job.update(state="failed", error_code=error.code)

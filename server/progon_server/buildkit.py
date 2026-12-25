@@ -203,7 +203,7 @@ def derived_dockerfile(ref, uid, gid, subuid, subgid):
     return "FROM %s\nUSER 0:0\nRUN %s\nUSER %d:%d\n" % (ref, json.dumps(["/bin/sh", "-c", script]), uid, gid)
 
 
-def runner_image(ctx, grant, base):
+def runner_image(ctx, grant, base, stop=None):
     """The daemon's image derived from `base` (protocol §6): built once per host, base and runner ids, then reused."""
     uid, gid = ctx.config.runner_uid, ctx.config.runner_gid
     if uid == 0 or gid == 0:
@@ -219,17 +219,18 @@ def runner_image(ctx, grant, base):
     # A new base (the tag pulled again), runner or range is a new image; an unchanged one is reused.
     digest = hashlib.sha256(("%s\n%s" % (base["Id"], dockerfile)).encode()).hexdigest()[:16]
     tag = "%s:%s" % (DERIVED_REPOSITORY, digest)
-    image = ctx.docker.image_inspect(tag)
+    options = {"stop": stop} if stop is not None else {}
+    image = ctx.docker.image_inspect(tag, **options)
     if image is not None:
         return image
     try:
-        ctx.docker.build_image(tag, dockerfile, {DERIVED_LABEL: base["Id"]}, DERIVE_SECONDS)
+        ctx.docker.build_image(tag, dockerfile, {DERIVED_LABEL: base["Id"]}, DERIVE_SECONDS, **options)
     except ProgonError as exc:
         details = {"image": tag, "reason": "derive_failed", "build_error": exc.message}
         if exc.details.get("stderr"):
             details["stderr"] = exc.details["stderr"]
         raise ProgonError("buildkit_failed", "the buildkit daemon's image could not be built", details)
-    image = ctx.docker.image_inspect(tag)
+    image = ctx.docker.image_inspect(tag, **options)
     if image is None:
         raise ProgonError("buildkit_failed", "the buildkit daemon's image is absent after its build",
                           {"image": tag, "reason": "derive_failed"})

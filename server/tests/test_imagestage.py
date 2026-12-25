@@ -846,6 +846,49 @@ class ContextTest(Case):
 
 
 class SessionTest(Case):
+    def test_a_cancel_during_the_builder_pull_prevents_it_from_finishing(self):
+        self.site.docker.images.pop(BUILDKIT_IMAGE)
+        grant = self.grant()
+        pull = self.site.preparation.pull
+
+        def cancel_then_pull(*args, stop=imagestore.never, **kwargs):
+            self.ok(grant, "--cancel")
+            imagestore.check_stop(stop)
+            return pull(*args, **kwargs)
+
+        with mock.patch.object(self.site.preparation, "pull", cancel_then_pull):
+            answer = self.run_stage(grant, {"app": "FROM scratch\n"}, "app")
+        self.assertEqual(answer["outcome"]["error"]["details"]["reason"], "cancelled")
+        self.assertNotIn(BUILDKIT_IMAGE, self.site.docker.images)
+
+    def test_a_cancel_during_the_builder_derivation_prevents_it_from_finishing(self):
+        grant = self.grant()
+        build = self.site.docker.build_image
+
+        def cancel_then_build(*args, stop=imagestore.never):
+            self.ok(grant, "--cancel")
+            imagestore.check_stop(stop)
+            return build(*args)
+
+        with mock.patch.object(self.site.docker, "build_image", cancel_then_build):
+            answer = self.run_stage(grant, {"app": "FROM scratch\n"}, "app")
+        self.assertEqual(answer["outcome"]["error"]["details"]["reason"], "cancelled")
+        self.assertEqual(self.site.docker.builds, [])
+
+    def test_cancellation_before_the_terminal_stage_write_wins(self):
+        grant = self.grant()
+        stage = imagestage._Executor.stage
+
+        def cancel_after_build(executor):
+            outcome = stage(executor)
+            self.ok(grant, "--cancel")
+            return outcome
+
+        with mock.patch.object(imagestage._Executor, "stage", cancel_after_build):
+            answer = self.run_stage(grant, {"app": "FROM scratch\n"}, "app")
+        self.assertEqual(answer["state"], "failed")
+        self.assertEqual(answer["outcome"]["error"]["details"]["reason"], "cancelled")
+
     toml = BUILDKIT_TOML.replace("activation_seconds = 900", "activation_seconds = 1")
 
     def test_a_poll_held_25_seconds_keeps_the_session_and_the_grant(self):

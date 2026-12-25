@@ -116,12 +116,12 @@ class Docker:
         """`docker pull` with the host's registry credentials; docker_error (with stderr) or docker_unavailable."""
         self.run(["pull", "--platform", platform, ref], timeout=timeout)
 
-    def build_image(self, tag, dockerfile, labels, timeout):
+    def build_image(self, tag, dockerfile, labels, timeout, stop=None):
         """`docker build` of a Dockerfile without a context (stdin), no network, the base image as on the host."""
         args = ["build", "--network", "none", "--tag", tag]
         for key, value in sorted(labels.items()):
             args += ["--label", "%s=%s" % (key, value)]
-        self.run([*args, "-"], timeout=timeout, input_bytes=dockerfile.encode())
+        self.run([*args, "-"], timeout=timeout, input_bytes=dockerfile.encode(), stop=stop)
 
     def list_dangling_images(self, labels):
         """Ids of the images without a tag that carry every label in `labels`."""

@@ -764,6 +764,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   bytes `[N, N + M)` of the folder's full log (at most 16 MiB: past that its first 8 MiB, a line that says so and its
   end); `complete` once the folder is done or the stage has ended, `size` then final.
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
+  The builder image pull and derivation observe cancellation, grant close, the stage deadline and session expiry.
+  Cancellation and grant close checked before the terminal stage result is written take precedence over success.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
   evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
   the folder's steps evicted of the image store's data, §4 "Eviction": the source store's contents they evicted, in
@@ -1576,6 +1578,8 @@ However an attempt ends, its container, network and directory are removed (what 
 grant's labels and goes with the grant), except that a failed attempt still the key's (`keys/<key>.attempt`) keeps
 its directory with `outcome.json` and its log `build.*`, nothing else, until gc: the stages that waited for it read
 them. One that failed or was stopped leaves no image under the key, no record, no keymeta and no temporary name.
+The key record is committed under the grant lock after a stop check. A stop after an attempt committed may end
+the stage while leaving that completed image available for reuse.
 
 ## 6. Broker
 

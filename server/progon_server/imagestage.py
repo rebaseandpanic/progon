@@ -615,12 +615,14 @@ class _Executor:
         except OSError as exc:
             outcome, state = {"error": self.failed("docker_error", "%s: %s" % (
                 exc.strerror or type(exc).__name__, exc.filename or ""), {})}, FAILED
-        outcome["logs"] = [{"folder": name, "size": log.size(), "complete": True}
-                           for name, log in self.logs.items() if log.exists()]
         with grants.locked_grant(self.ctx, self.gid) as grant:
             record = read_record(self.ctx.root, self.gid)
             if record is None:  # released meanwhile: nothing of the stage is kept
                 return {"grant_id": self.gid, "state": state}
+            if state == SUCCEEDED and (reason := self.stop()):
+                outcome, state = {"error": self.stopped(reason)}, FAILED
+            outcome["logs"] = [{"folder": name, "size": log.size(), "complete": True}
+                               for name, log in self.logs.items() if log.exists()]
             record.update(state=state, outcome=outcome, need=[])
             if state == FAILED:
                 _outcome_event(self.ctx, grant, record, "image_stage_failed", outcome["error"]["message"][:200],
@@ -755,17 +757,17 @@ class _Executor:
         self.at("resolving", self.request["final"])
         snapshot = dict(store.read_grant(self.ctx.root, self.gid), events=[])  # what it records is kept below
         try:
-            base = self.ctx.docker.image_inspect(self.ctx.config.buildkit_image)
+            base = self.ctx.docker.image_inspect(self.ctx.config.buildkit_image, stop=self.stop)
             if base is None:
                 try:
                     pulled = self.ctx.preparation.pull(self.ctx.root, snapshot, self.ctx.config.buildkit_image,
-                                                       check_seconds=self.ctx.config.image_check_seconds)
+                                                       check_seconds=self.ctx.config.image_check_seconds, stop=self.stop)
                 except BrokerError as exc:
                     if exc.code == "insufficient_disk":
                         raise ProgonError("image_insufficient_disk", exc.message, dict(exc.details, fs="root")) from exc
                     raise ProgonError(exc.code, exc.message, exc.details) from exc
-                base = self.ctx.docker.image_inspect(pulled["image_id"])
-            image = buildkit.runner_image(self.ctx, snapshot, base)
+                base = self.ctx.docker.image_inspect(pulled["image_id"], stop=self.stop)
+            image = buildkit.runner_image(self.ctx, snapshot, base, stop=self.stop)
         except ProgonError as exc:
             if exc.code.startswith("buildkit_"):
                 reason = exc.details.get("reason")
