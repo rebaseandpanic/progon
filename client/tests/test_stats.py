@@ -254,6 +254,7 @@ class ClassifyTest(unittest.TestCase):
         for broken in ({"format": 2}, {"ended": -1}, {"verdicts": dict(whole["verdicts"], green="1")},
                        {"wait": dict(whole["wait"], n=None)}, {"wait": dict(whole["wait"], exact=[[1, 2, 3]])},
                        {"wait": dict(whole["wait"], exact=[[1, -1]])}, {"capacity": dict(whole["capacity"], cpu="14")},
+                       {"peaks": dict(whole["peaks"], memory_mib=-1)},
                        {"coverage": dict(whole["coverage"], history="2026-11-01")},
                        {"coverage": dict(whole["coverage"], skipped_lines=-1)},
                        {"coverage": dict(whole["coverage"], refusals=[])},
