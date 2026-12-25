@@ -684,6 +684,27 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(stats.percentile(document["preparation"], 0.5), stats.percentile(
             stats.histogram([30, 150]), 0.5))
 
+    def test_stats_reads_each_grants_image_jobs_before_history_is_written(self):
+        from tests.test_release import held_history_lock, write_job
+
+        site = StatsSite(self)
+        first = site.grant(key="request-1")
+        second = site.grant(key="request-2")
+        for job, grant, end in (("a", first, "2027-01-10T10:00:03Z"),
+                                ("b", second, "2027-01-10T10:00:11Z")):
+            write_job(site.root, job * 24, grant["grant_id"], state="succeeded", kind="pull",
+                      started_at="2027-01-10T10:00:00Z", finished_at=end)
+        with held_history_lock(site.root):
+            for grant in (first, second):
+                site.ok(site.call("release", *site.cred(grant)))
+
+        site.clock.advance(1)
+        with mock.patch("progon_server.preparation.grant_jobs", side_effect=AssertionError("rescanned jobs")):
+            report = stats.build(site.ctx(), site.clock() - DAY, None, True)
+        rows = by_id(report)
+        self.assertEqual(rows[first["grant_id"]]["preparation_seconds"], {"pull": 3})
+        self.assertEqual(rows[second["grant_id"]]["preparation_seconds"], {"pull": 11})
+
 
 class HistogramTest(unittest.TestCase):
     """Exact seconds up to 20 s, geometric buckets of α = 0.05 above; nearest-rank percentiles (NFR-2, SC-015)."""
