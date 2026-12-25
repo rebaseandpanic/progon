@@ -760,6 +760,9 @@ credentials.
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
   a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
   remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
+  An upload stopped by expiry of the session, cancellation or grant closure returns `image_grant_closed` (exit 4)
+  with `details.reason` `session_lost`, `cancelled` or `grant_closed`, including while waiting for the upload lock
+  or receiving bytes. A stopped upload does not renew the session.
   A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
   `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
@@ -778,6 +781,8 @@ credentials.
   end); `complete` once the folder is done or the stage has ended, `size` then final.
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
   The builder image pull and derivation observe cancellation, grant close, the stage deadline and session expiry.
+  A stopped builder pull kills and waits for its Docker CLI within a bounded interval, then closes its output pipes
+  without waiting for other writers to release them.
   Cancellation and grant close checked before the terminal stage result is written take precedence over success.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
   evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
@@ -805,6 +810,8 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
 lost reply. An answered context refreshes the client's session window, including after a long transfer.
+If the transport fails near or beyond that window during a context transfer, the client tries one immediate poll
+with a bounded network timeout. A reply lets it follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
@@ -834,15 +841,17 @@ exported. The final image is handed out under `evict.lock` (shared): its key che
 key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
 
 One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
-stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock finds the key's image (`waited`,
-its `used_at` written); or the failure of the attempt that ran while it waited (its `outcome.json`): it ends with
-that code and message and that attempt's log in its folder's log, and does not build the key again (a failure is not
-remembered: a stage that comes later builds it); or neither, when the holder left without an outcome (`--cancel`, a
-closed grant, a lost session, its time limit, a dead executor): then the waiter builds the key itself, from the start.
+stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock uses the key's ready image first
+(`waited`, its `used_at` written), including when a later attempt made it ready. Without a ready image, the waiter
+uses the failure of the attempt it observed (`outcome.json`): it ends with that code, message and log and does not
+build the key again. A stage arriving after a failure can build the key. If the waiter finds neither an image nor
+an observed failure, it builds the key itself from the start.
+A pointer left by an earlier success or stop does not keep a waiter from observing the next attempt. An observed
+failure that occurs during the wait is retained for that waiter even if another holder replaces the pointer.
 A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
 A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
-gets what the attempt it waits for has logged so far (`started_steps: true`), or, before any attempt runs (the holder
-resolves or stores its bases), the message says that the build had not started its steps.
+gets what the observed attempt logged so far when it reached a numbered step (`started_steps: true`). Until then,
+the message says that the build had not started its steps, including when the holder is resolving or storing bases.
 
 Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
 `image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,
@@ -919,7 +928,8 @@ whose `repository` is null; the `…_by_repository` parts are absent from an old
 `base`, in the order of their end.
 
 Usage measurements are nonnegative and must fit in a finite double. An invalid `mine.cpu_hours` makes the
-reply unusable. A malformed full usage breakdown is ignored on its own. For compatibility, absent hour fields
+reply unusable. If the caller's pooled CPU-hours are out of range, the client displays `-` in text and `null`
+in JSON. A malformed full usage breakdown is ignored on its own. For compatibility, absent hour fields
 in the base, project and kind breakdowns count as zero. A usage row whose pooled total is out of range is omitted
 from the pool breakdown. Per-VM breakdowns still show their representable totals.
 The client rejects malformed required coverage or full sections for their VM. The remaining VMs still form the pool.
@@ -1144,8 +1154,8 @@ root only, and measures the filesystem of the root only. No server queue: the cl
 
 Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
 filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
-entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
-reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
+entry or no snapshot adds nothing), less every live image claim on that filesystem and the unclaimed unused part of
+every live reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
 entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
 that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
 the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
@@ -1162,7 +1172,7 @@ the cache is tried before the workdir and markers are made, then the regular led
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
 latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
 its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
-roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
+roots' unclaimed unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
 writes no claim; its reserve is still written under `ledger.lock`, after the root's free space is measured again
 there (below, "Source store room"). Each eviction for the grant's own steps makes its claim on that
@@ -1205,8 +1215,13 @@ Each image step checks the filesystem it writes before it writes: receiving a fo
 plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
-importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
-the line and no further, so what secures the other grants is never taken; still short, `image_insufficient_disk`
+importing the built image (the daemon's, before the load). The final preflight reads the line under
+`ledger.lock`. Short of the line, it evicts there (§4 "Eviction") up to the line and no further. Grant-driven image
+eviction takes `evict.lock` then `ledger.lock`, recomputes an image step's line there and settles the grant's own
+image claim before releasing the locks. This order also applies to ordinary preparation and to a source upload
+that evicts images. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
+filesystem than other grants' live image claims. An indivisible candidate can therefore leave the step short
+even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
@@ -1231,7 +1246,9 @@ call, or `insufficient_disk` carries `details{available_bytes, required_bytes, e
 `image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). The broker's `load` (§6
 "Loading images") is admitted by that threshold before the first byte of its body is read, and the threshold is
 watched while the body is spooled. A root without a usable
-image store (no home for the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+image store (no home for the default, a directory others may write) publishes and reads nothing. A store bound
+to another daemon is excluded at `acquire` and left untouched by grant operations. The Docker-free
+`status` estimate can still reflect that store's snapshot. Grants of an older server on the same
 daemon publish no reserve.
 
 Source store room. The contents of the source store (§2 "Source store") that no pin holds are evictable as the image
@@ -1242,7 +1259,9 @@ filesystem `fs`, with `free` and `ifree` the free bytes and inodes, `src_ev` and
 after an idle time sees what a `gc` pass would; 0 when the lock is not free within 2 s, on another filesystem or
 without a usable store), `img_ev` the image store's evictable space (its snapshot, as above), `img_cl` the live
 `claims/`, `src_cl` and `src_cl_i` the live `source-claims/` (bytes, inodes), `writes` the live `source-writes/`
-there and `others_unused` the unused part of the other roots' live reserves there:
+there and `others_unused` the unused part of the other roots' live reserves there, less the bytes of each
+reserve's own live claims from the pools counted here (at least zero per reserve). A claim is matched by its
+grant ID and open marker on the same filesystem. Its bytes are still charged to its own eviction pool:
 `img_net = max(0, img_ev − img_cl − others_unused)` and `src_net = max(0, src_ev − src_cl − writes − max(0,
 others_unused − max(0, img_ev − img_cl)))`, `src_net_i = max(0, src_ev_i − src_cl_i − writes_i)` with `writes_i` the
 inodes of those writes. What of the live writes that net does not cover, `writes_left = max(0, writes − max(0,
@@ -1836,8 +1855,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   Disk admission takes precedence over checking reserved archive names. Successful admission may evict even when
   the later archive check returns `reserved_name`; that refusal prevents the image load itself.
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
-  check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
-  write: below it the root's build cache goes first (§2 "Build cache", preparation flock waited for up to 5 s), and
+  check). Before each write and at EOF, free space plus the blocks already allocated by this spool on the
+  root's filesystem must meet that threshold. The credit is capped at the grant's disk budget and also applies
+  when the checked archive enters preparation. Below the threshold during spooling the root's build cache goes
+  first (§2 "Build cache", preparation flock waited for up to 5 s), and
   still below, the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
   partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,
@@ -1883,10 +1904,14 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
-  --filter dangling=true`). With incomplete records, every image named by another root's build cache or job
-  records is protected, including candidates from the grant's own records or parent walk. Release or GC removes a
+  --filter dangling=true`). With incomplete records, images named by another root's build cache or preparation
+  records are protected, including candidates from the grant's own records or parent walk. History of a peer grant
+  that ended and has no cleanup or images pending no longer protects images. When its grant record is missing,
+  the preparation record still protects the image. Release or GC removes a
   grant tag on a peer-owned image only while another reference will keep the image. Otherwise GC retries the tag
-  after a later change in references or ownership. The shared image
+  after a later change in references or ownership. A lower tag or step held by a peer-owned descendant also stays
+  queued while the peer holds it. If an external name still holds the descendant after the peer gives up ownership,
+  its ancestors stay with it. The shared image
   store's `roots.json` lists the absolute paths of the roots that have run
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
@@ -1916,9 +1941,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   ownership was incomplete. For such grants and old records without the flag, every GC turn checks peer ownership
   again under the classic build fence before it removes a tag or adopts an image. If that check fails, the turn
   leaves the pending work for GC to retry. Optional `tag_plan` records each pending tag, its
-  image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
-  saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
-  child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
+  image id and ancestors at release. Old records without it build the plan on retry. Optional `parents` retains
+  links through inspected images, including peer-held descendants that have already lost the releasing grant's
+  tag. The optional `retry` object saves checked names, the rechecked tag order, the cursor and ancestors blocked
+  by a refusal or a peer hold. A change to the relevant peer holds invalidates the saved retry checks and order.
+  Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
   when that turn spent the remaining budget without removing an image.

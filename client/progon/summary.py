@@ -1284,7 +1284,8 @@ def image_failure_lines(image_build, run_id):
 def build_log_lines(run_dir, report):
     """`progon show <run> --build-log`: each folder of the image stage, its build log as the run kept it, or why
     there is none: no build in this run (present, waited for) with its key, a build that had not started its steps,
-    a log that did not arrive (with the failure's code and its last lines). Of a failed stage only the folder its
+    a previously saved log no longer on disk, or a log that did not arrive (with the failure's code and its last
+    lines). Of a failed stage only the folder its
     error names (the final one when it names none) is `not built`: the outcome of a failed stage reports no result
     of the other folders, so their heading claims none."""
     meta = report.get("meta") or {}
@@ -1308,7 +1309,10 @@ def build_log_lines(run_dir, report):
                             else "another run on the VM built it", image.get("key")))
             continue
         path = Path(run_dir) / "image" / (folder + ".log")
-        text = path.read_text(errors="replace") if path.is_file() else ""
+        try:
+            text = path.read_text(errors="replace")
+        except (FileNotFoundError, IsADirectoryError):
+            text = None
         if image:
             state = "built, key %s" % image.get("key")
         elif folder == failed:
@@ -1316,14 +1320,18 @@ def build_log_lines(run_dir, report):
         else:
             state = "result not reported (the stage failed)"
         incomplete = folder in (image_build.get("log_incomplete") or [])
-        if log is None or (incomplete and not text):
+        if log is None or (incomplete and not text and not log.get("kept")):
             lines.append("image %s: %s; the full build log did not arrive" % (folder, state))
             if folder == failed:
                 lines += ["  | " + line for line in error.get("tail") or []]
             continue
         lines.append("== image %s: %s%s ==" % (folder, state, ", log incomplete (%s of %s bytes)"
                                                 % (log["kept"], log["size"]) if incomplete else ""))
-        if text:
+        if text is None:
+            lines.append("%s (not on disk)" % path)
+            if folder == failed:
+                lines += ["  | " + line for line in error.get("tail") or []]
+        elif text:
             lines += text.splitlines()
         elif folder == failed and (error.get("mode") == "wait" or not error.get("step")):
             lines.append("(the build had not started its steps)")

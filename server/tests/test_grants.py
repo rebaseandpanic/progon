@@ -288,6 +288,30 @@ class EvictableAdmissionTest(unittest.TestCase):
         return {json.loads(path.read_text())["grant_id"]: json.loads(path.read_text())["bytes"] // MIB
                 for path in sorted(directory.glob("*.json"))} if directory.is_dir() else {}
 
+    def test_another_roots_claim_is_counted_once(self):
+        self.key(1, 8192)
+        code, first = self.acquire(self.a, 4096)
+        self.assertEqual(code, 0, first)
+        self.assertEqual(self.claims(), {first["grant_id"]: 3072})
+        self.assertEqual(self.status(self.b)["room"]["disk_mib"], 5120)
+        code, second = self.acquire(self.b, 3072)
+        self.assertEqual(code, 0, second)
+
+    def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
+        self.key(1, 8192)
+        self.step("0" * 32, 0)
+        inventory = self.a.image_store / "inventory.json"
+        original = inventory.read_bytes()
+        self.docker.info["ID"] = "other-daemon"
+        self.assertEqual(self.status(self.b)["room"]["disk_mib"], 9216)
+        code, refused = self.acquire(self.b, 2048)
+        self.assertEqual((code, refused.get("error", {}).get("code")), (10, "insufficient_capacity"))
+        code, accepted = self.acquire(self.b, 1024, key="free-only")
+        self.assertEqual(code, 0, accepted)
+        self.assertEqual(inventory.read_bytes(), original)
+        self.assertEqual(list((self.a.image_store / "reserves").glob("*.json")), [])
+        self.assertEqual(self.claims(), {})
+
     def test_one_claim_from_acquire_through_its_step_to_its_release(self):
         self.key(1, 8192)
         self.key(2, 8192)
@@ -321,7 +345,7 @@ class EvictableAdmissionTest(unittest.TestCase):
         # (c) the claim is smaller by what was freed as measured, not by the estimate: the other root sees that rest
         self.assertEqual(self.claims(), {first["grant_id"]: 2048 - 1024})
         room_b = self.status(self.b)["room"]["disk_mib"]
-        self.assertEqual(room_b, (2048) + (8192 - 1024 - 3072))  # free beyond the reserve + evictable − claim − a's
+        self.assertEqual(room_b, 2048 + 8192 - 3072)  # a's claim is part of its unused reserve
         code, refused = self.acquire(self.b, 10240)
         self.assertEqual((code, refused["error"]["code"]), (10, "insufficient_capacity"))
         # (d) the grant is released before any other step: its claim and reserve go, the other root gets that volume
@@ -768,6 +792,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         record = self.live_write(site, writer["grant_id"], 2 * MIB, 0)
         dead = diskledger.source_write_begin(Path(os.path.realpath(site.image_store)), site.root, writer["grant_id"],
                                              "op2", os.stat(site.root).st_dev, 50 * MIB, 0, self.LIVE_PID, "1")
+        self.assertEqual(self.room(site), 1)  # 3 MiB free less the live write's 2 MiB
         self.refusal(site.acquire(key="second", disk="2"), ["disk_mib"])  # 3 MiB free less the write's 2
         code, document = site.acquire(key="one", disk="1")  # the 1 MiB left; a write whose writer is gone holds none
         self.assertEqual(code, 0, document)
@@ -939,22 +964,22 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         from progon_server import admission
         floor = admission.MIN_FREE_INODES
         cases = [
-            # (label, free inodes, disk MiB of each, the first's promise, the second's refusal)
-            ("bytes", floor + 100, 3, (2 * MIB, 0), ["disk_mib"]),
-            ("inodes", floor - 5, 1, (0, 5), ["inodes"]),
+            # (label, free inodes, first and second disk MiB, the first's promise, the second's refusal)
+            ("bytes", floor + 100, 3, 5, (2 * MIB, 0), ["disk_mib"]),
+            ("inodes", floor - 5, 1, 1, (0, 5), ["inodes"]),
         ]
-        for label, inodes, disk, promise, resources in cases:
+        for label, inodes, first_disk, second_disk, promise, resources in cases:
             with self.subTest(label):
                 first = self.make_site(5120 + 1)
                 self.make_store(first)
                 self.unpinned(first, 6)
                 second = self.make_site(5120 + 1, other=first)
                 self.inodes(inodes, first, second)
-                code, document = first.acquire(key="first", disk=str(disk))
+                code, document = first.acquire(key="first", disk=str(first_disk))
                 self.assertEqual(code, 0, document)
                 self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
-                # the second: 6 contents less the first's promise (and, in bytes, the first's unused reserve)
-                self.refusal(second.acquire(key="second", disk=str(disk)), resources)
+                # In the bytes case 1 MiB free + 6 MiB evictable − 3 MiB committed leaves 4 MiB.
+                self.refusal(second.acquire(key="second", disk=str(second_disk)), resources)
                 self.assertEqual(self.records(first, "source-claims"), {document["grant_id"]: promise})
 
     def test_the_image_stores_records_stay_as_they_are_and_the_room_does_not_read_the_snapshot(self):
@@ -1004,18 +1029,28 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertEqual(self.room(site), expected)
 
     def test_a_clean_install_leaves_the_ledger_complete_after_the_first_acquire_and_its_release(self):
-        from progon_server import config, diskledger
+        from progon_server import diskledger
         from tests.support import force_remove
         site = self.make_site(400000)
         force_remove(site.image_store)  # no ledger and no image store bound
         grant = site.grant()
-        conf = config.load(site.root)
-        entries = diskledger.strict_entries(conf, site.root)
+        entries = diskledger.strict_entries(site.image_store, site.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
         for directory in diskledger.DIRECTORIES:
             self.assertTrue((site.image_store / directory).is_dir(), directory)
         site.ok(site.call("release", *site.cred(grant)))
-        self.assertEqual(diskledger.strict_entries(conf, site.root).reserves, [])
+        self.assertEqual(diskledger.strict_entries(site.image_store, site.root).reserves, [])
+
+    def test_an_existing_bound_ledger_offers_the_source_store_only_to_its_daemon(self):
+        for matches in (True, False):
+            with self.subTest(matches=matches):
+                site = self.make_site(6144)
+                self.bind(site)
+                if not matches:
+                    site.docker.info["ID"] = "other-daemon"
+                code, grant = site.acquire(disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertEqual("source_store" in grant["features"], matches)
 
 
 class DeadlineTest(unittest.TestCase):

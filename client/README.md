@@ -231,7 +231,8 @@ A run command also says on stderr, once per command, each agent session variable
    recorded state of the grant's containers; a group's, part by part. `--json` gives any view as JSON.
    `--build-log` (text only) prints the build log of each folder of a kind with `image_build`, as the run kept it
    in `image/<folder>.log`, or why there is none: nothing built (the VM had the image, or another run built it),
-   a build that had not started its steps, a log that did not arrive; a group's, part by part.
+   a build that had not started its steps, a log that did not arrive, or `(not on disk)` for a previously saved log
+   the run directory no longer holds; a group's, part by part.
    `progon show <run>` of a finished run or of a part ends, after the summary, with the way its sources reached
    the VM, as its `state.json` recorded it: `upload: source store, <N> files, <k> sent (<size>)` (the files of the
    manifest, and the contents the operation that published the tree received, by its publishing `source-ask` and its
@@ -356,7 +357,8 @@ as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITI
 quota a client announced, however many VMs hold it, hidden once the pair has a grant; WEEK, a line per UTC day of
 the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait, its header
 saying `(N of M VMs, oldest data <age> old; <vm> <why>, ...)` when not every VM is counted or the data are 5 minutes
-old or more; TOP 7 DAYS,
+old or more. An out-of-range daily CPU·h total is shown as `?`, with its quota wait still shown. An out-of-range
+capacity leaves the bars blank. TOP 7 DAYS,
 the five projects with the most CPU·h, ties by name. The pool ranks projects before rounding, using exact
 CPU-seconds from servers that provide them and reported CPU·h from older servers. A project whose pool total
 exceeds the finite range is omitted and the ranking is marked incomplete. Colours: green below 70 %,
@@ -398,8 +400,8 @@ UTC), `root` (`vm.root`), and
   `kind`, `request_key_hash`, `cpu`, `memory_mib`, `disk_mib`, `waited_seconds` (the longest of the VMs), `vms`;
   `incomplete` the VMs the block may lack;
 - `week` `{days, capacity_cpu, vms, of}`: `days[]` the 8 dates, each `date`, `cpu_hours`, `incomplete`, `wait`
-  (the merged distribution, as in `stats`), `p95`; `vms[]` `{vm, at, age_seconds}` the VMs counted; `of` the VMs
-  configured;
+  (the merged distribution, as in `stats`), `p95`; `cpu_hours` and `capacity_cpu` are null when their totals are
+  out of range; `vms[]` `{vm, at, age_seconds}` the VMs counted; `of` the VMs configured;
 - `top` `{projects, incomplete, vms}`: `projects[]` at most 5 `{project, cpu_hours}`; `vms[]` each counted VM's
   own window `{vm, since, until, projects}` and its part of the projects shown.
 

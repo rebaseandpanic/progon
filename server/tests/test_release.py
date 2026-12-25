@@ -690,6 +690,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, ids)
 
     def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
         final, grant_step, _ = self.grant_build()
         write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
         peer = Site(self, toml=self.site.toml)
@@ -798,26 +799,66 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(dangling, self.site.docker.images)
         self.assertNotIn(dangling, buildcache.read(self.site.root))
 
-    def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
+    def test_gc_rechecks_peer_ownership_for_a_deferred_record_from_before_the_incomplete_marker(self):
         peer = Site(self, toml=self.site.toml)
         peer.docker = self.site.docker
-        self.assertEqual(peer.call("gc")[0], 0)
+        peer.ok(peer.call("gc"))
         peer_grant = peer.grant()
-        peer_id = peer_grant["grant_id"]
-        local_tag = "pg-%s/load:%s-1" % (self.gid[:12], "a" * 24)
-        peer_tag = "pg-%s/load:%s-1" % (peer_id[:12], "b" * 24)
-        image_id = "sha256:" + "6" * 64
-        image = {"Id": image_id, "Config": {}}
-        self.site.docker.images[local_tag] = self.site.docker.images[peer_tag] = image
-        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
-        write_job(peer.root, "b" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+        final, step, base = self.grant_build()
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        self.built("a" * 24, final, step)
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        record = self.site.stored(self.grant)
+        record["images_left"] = {"tags": [tag], "images": {step: base}}
+        store.write_grant(self.site.root, record)
+        write_job(peer.root, "b" * 24, peer_grant["grant_id"], state="succeeded", kind="build", grant_steps=[final])
 
-        self.assertEqual(self.site.call("release", *self.cred)[0], 0)
-        self.assertNotIn(local_tag, self.site.docker.images)
-        self.assertIn(peer_tag, self.site.docker.images)
+        self.site.ok(self.site.call("gc"))
 
-        self.assertEqual(peer.call("release", *peer.cred(peer_grant))[0], 0)
-        self.assertIsNone(self.site.docker.image_inspect(image_id))
+        self.assertIn(tag, self.site.docker.images)
+        self.assertIn(step, self.site.docker.images)
+
+    def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
+        for peer_first, hold in ((False, None), (True, None), (True, "cleanup"), (True, "images"), (True, "cache")):
+            with self.subTest(peer_first=peer_first, hold=hold):
+                self.setUp()
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = self.site.docker
+                peer.ok(peer.call("gc"))
+                peer_grant = peer.grant()
+                peer_id = peer_grant["grant_id"]
+                local_tag = "pg-%s/load:%s-1" % (self.gid[:12], "a" * 24)
+                peer_tag = "pg-%s/load:%s-1" % (peer_id[:12], "b" * 24)
+                image_id = "sha256:" + "6" * 64
+                image = {"Id": image_id, "Config": {}}
+                self.site.docker.images[local_tag] = self.site.docker.images[peer_tag] = image
+                write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=None)
+                write_job(peer.root, "b" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+
+                if peer_first:
+                    peer.ok(peer.call("release", *peer.cred(peer_grant)))
+                    self.assertNotIn(peer_tag, self.site.docker.images)
+                    self.assertIn(local_tag, self.site.docker.images)
+                    if hold == "cache":
+                        buildcache.write(peer.root, {image_id: {"parent": None, "used_at": peer.clock.now}})
+                    elif hold:
+                        peer_record = peer.stored(peer_grant)
+                        if hold == "cleanup":
+                            peer_record["cleanup_pending"] = True
+                        else:
+                            peer_record["images_left"] = {"tags": [], "images": {image_id: None}}
+                        store.write_grant(peer.root, peer_record)
+
+                self.site.ok(self.site.call("release", *self.cred))
+                if not peer_first:
+                    self.assertNotIn(local_tag, self.site.docker.images)
+                    self.assertIn(peer_tag, self.site.docker.images)
+                    peer.ok(peer.call("release", *peer.cred(peer_grant)))
+
+                self.site.ok(self.site.call("gc"))
+                self.assertEqual(local_tag in self.site.docker.images, hold is not None)
+                self.assertEqual(self.site.docker.image_inspect(image_id) is not None, hold is not None)
 
     def test_gc_retries_the_last_tag_of_a_peer_image_until_another_reference_appears(self):
         peer = Site(self, toml=self.site.toml)
@@ -837,6 +878,49 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(tag, self.site.docker.images)
         self.assertIn("team/retained:1", self.site.docker.images)
         self.assertIn(step, self.site.docker.images)
+
+    def test_gc_recovers_ancestors_after_a_peer_stops_holding_a_stacked_image(self):
+        for defer_release, external_name, tagged_ancestor in (
+                (False, False, True), (True, False, True), (True, True, True), (True, False, False)):
+            with self.subTest(defer_release=defer_release, external_name=external_name,
+                              tagged_ancestor=tagged_ancestor):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                lower = tags[0]
+                if not tagged_ancestor:
+                    parent = self.site.docker.images.pop(lower)
+                    lower = parent["Id"]
+                    self.site.docker.images[lower] = parent
+                child = self.site.docker.images[tags[1]]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build",
+                          image_id=child["Id"], grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = self.site.docker
+                peer_grant = peer.grant()
+                peer_id = peer_grant["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                peer.docker.images[peer_tag] = child
+                if external_name:
+                    peer.docker.images["team/retained:1"] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load",
+                          images=[{"id": child["Id"]}])
+
+                fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
+                         if defer_release else contextlib.nullcontext())
+                with fence:
+                    self.site.ok(self.site.call("release", *self.cred))
+                self.site.ok(self.site.call("gc"))
+                self.assertNotIn(tags[1], self.site.docker.images)
+                self.assertIn(lower, self.site.docker.images)
+                self.assertIn(step, self.site.docker.images)
+
+                peer.ok(peer.call("release", *peer.cred(peer_grant)))
+                for _ in range(2):  # the cache can come before the grant's adoption turn
+                    self.site.ok(self.site.call("gc"))
+                self.assertEqual(lower in self.site.docker.images, external_name)
+                self.assertEqual(step in self.site.docker.images, external_name)
+                self.assertEqual("team/retained:1" in self.site.docker.images, external_name)
+                self.assertNotIn("images_left", self.site.stored(self.grant))
 
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it

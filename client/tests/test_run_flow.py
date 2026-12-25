@@ -1838,6 +1838,29 @@ class ImageStageSessionTest(ImageStageCase):
         self.assertEqual(code, EXIT_GREEN)
         self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
 
+    def test_a_lost_reply_to_a_long_upload_checks_what_the_live_stage_still_needs(self):
+        reset = (255, b"", b"ssh: connection reset")
+        fake = self.fake([poll(need=[BASE_TREE]), poll(need=[BASE_TREE]),
+                          poll(state="succeeded", outcome=SUCCEEDED)], need=(), poll_seconds=1,
+                         context_steps=[(55, reset), (0, ok(tree=BASE_TREE, stored=True))])
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+        self.assertEqual([data for action, _, _, data in fake.stage if action == "--context"],
+                         [b"archive of " + BASE_TREE.encode()] * 2)
+
+    def test_a_failed_probe_after_a_long_upload_does_not_extend_the_session(self):
+        reset = (255, b"", b"ssh: connection reset")
+        fake = self.fake([poll(need=[BASE_TREE]), ("hang",)], need=(), poll_seconds=1,
+                         context_steps=[(55, reset)])
+        code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        self.assertEqual(self.failed(report)["name"], "image")
+        self.assertEqual(len(fake.poll_calls), 2)
+        self.assertLessEqual(fake.poll_calls[-1][1], orchestrate.IMAGE_CALL_SECONDS)
+        self.assertEqual(fake.actions().count("image-build --context"), 1)
+        self.assertEqual(fake.actions()[-1], "release")
+
     def test_a_lost_begin_and_context_reply_are_retried_with_the_same_grant_and_bytes(self):
         reset = (255, b"", b"ssh: connection reset")
         fake = self.fake([poll(state="succeeded", outcome=SUCCEEDED)], poll_seconds=1,
@@ -2862,6 +2885,31 @@ class QuietRunTest(RunFlowCase):
                                            stop=ok(stopped=True))
         self.assertEqual(code, EXIT_TIMEOUT)
         self.assertTrue(self.failed(report)["stalled"])
+
+    def test_a_stall_waits_for_an_oom_candidate_to_be_classified(self):
+        activity = "test: no output yet"
+        memory = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\n"
+        oom = {"progon/memory.tsv": memory + "periodic\t75\t268435456\t268435456\t1\t1\n"}
+        for confirmed in (True, False):
+            with self.subTest(confirmed=confirmed):
+                self.setUp()
+                # The first four polls establish sixty seconds of unchanged activity at the fifth poll.
+                replies = [live_reply(activity, extra={"progon/memory.tsv": memory})] * 4
+                replies.append(live_reply(activity, extra=oom))
+                replies.append(live_reply("test: ⠋ Generating mutants" if confirmed else activity, extra=oom))
+
+                code, report, fake, _ = self.run_quiet(replies, stall=60, timeout=180, adapter="mutmut", exit_code=143,
+                                                      stop=ok(stopped=True))
+
+                self.assertEqual(fake.wait_seconds(), ["15"] * 5 + ["5"])
+                stage = self.failed(report)
+                if confirmed:
+                    self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                    self.assertEqual(stage["oom_phase"], "generating mutants")
+                else:
+                    self.assertEqual(code, EXIT_TIMEOUT)
+                    self.assertTrue(stage["stalled"])
+                    self.assertIsNone(stage.get("oom_phase"))
 
     def test_a_run_with_no_progress_is_stopped_at_its_stall_timeout_as_a_timeout(self):
         code, report, fake, states = self.run_quiet([live_reply("test: Running clean tests")], stall=600)

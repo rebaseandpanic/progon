@@ -5,14 +5,16 @@ import io
 import json
 import urllib.parse
 import os
+import signal
 import subprocess
 import sys
 import tarfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from progon_server import preparation
+from progon_server import imagestore, preparation
 from progon_server.broker.context import process_start_ticks
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import GID, FakeNative, image_id, lock_is_held, make_root, remove_root, write_grant
@@ -467,6 +469,22 @@ class PullTest(unittest.TestCase):
         self.assertEqual(preparation.pending(self.root), [])
         self.assertIn(image_id("c"), preparation.grant_image_ids(self.root, GID))
 
+    def test_a_cancelled_pull_reaps_the_cli_while_its_output_pipe_is_still_held_open(self):
+        # Keep a writer open as a local credential helper could, independently of the CLI's exit.
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process, \
+                ThreadPoolExecutor(max_workers=1) as pool, open(f"/proc/{process.pid}/fd/1", "wb"):
+            with mock.patch.object(self.native, "spawn_pull", return_value=process) as spawn:
+                running = pool.submit(preparation.pull, self.root, self.grant, "alpine:3.20", native=self.native,
+                                      stop=lambda: "cancelled" if spawn.called else None)
+                with self.assertRaises(imagestore.Stopped) as caught:
+                    running.result(timeout=2)
+            self.assertEqual(caught.exception.reason, "cancelled")
+            self.assertEqual(process.returncode, -signal.SIGKILL)
+            self.assertTrue(process.stdout.closed)
+            self.assertTrue(process.stderr.closed)
+        self.assertFalse(lock_is_held(self.root))
+
     def hold_flock(self):
         """Another preparation holds the VM-wide flock (an open file description of its own) for the test."""
         (self.root / "state").mkdir(exist_ok=True)
@@ -694,7 +712,7 @@ class AdmissionEvictionTest(unittest.TestCase):
                 self.native.free_bytes += size
             return done
         self.docker.untag_image = freeing
-        diskledger.publish(self.config, self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
+        diskledger.publish(Path(self.config.image_store), self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
         store.open_path(self.root, GID).touch()
         self.SimpleNamespace, self.diskledger, self.store = SimpleNamespace, diskledger, store
 
@@ -714,7 +732,7 @@ class AdmissionEvictionTest(unittest.TestCase):
         other = self.root / "other-root"
         (other / "state" / "grants").mkdir(parents=True, exist_ok=True)
         self.store.open_path(other, "f" * 32).touch()
-        self.diskledger.publish(self.config, other, "f" * 32, budget)
+        self.diskledger.publish(Path(self.config.image_store), other, "f" * 32, budget)
         if fs is not None:
             path = self.diskledger.reserve_path(self.bound.path, other, "f" * 32)
             path.write_text(json.dumps(dict(json.loads(path.read_text()), fs=fs)))

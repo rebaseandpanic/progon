@@ -512,6 +512,19 @@ class ShortOutputTest(unittest.TestCase):
         self.assertEqual([stats.percent(part, 2000) for part in (209, 200, 37, 1)], ["10%", "10%", "1.9%", "0.1%"])
         self.assertEqual([stats.hours(value) for value in (10.4, 10, 2.25, 0.3, 0)], ["10", "10", "2.2", "0.3", "0"])
 
+    def test_text_shares_keep_large_counters_and_other_measurements(self):
+        scale = 10 ** 400
+        cases = ((2 * scale, "20%"), (1, "<0.1%"), (scale * scale, "-"))
+        for oom, expected in cases:
+            with self.subTest(expected=expected):
+                polls = [answer("vm1", ended=4 * scale, oom=oom), answer("vm2", ended=6 * scale)]
+
+                code, lines = stats.short_lines(polls, "7d", "team")
+
+                self.assertEqual(code, 0)
+                self.assertIn("vm1 40% vm2 60%", lines[0])
+                self.assertIn("OOM " + expected + " expired 0%", lines[2])
+
     def test_pool_percentiles_come_from_the_merged_distributions(self):
         first, second = [1, 2, 3], [100, 100, 100, 100, 130]
         merged = stats.merge_distributions([distribution(first), distribution(second)])
@@ -540,6 +553,16 @@ class ShortOutputTest(unittest.TestCase):
         self.assertEqual(line, "wait: p50 - p95 - | prep p50 - | run p50 -")
         self.assertEqual([stats.duration(value) for value in (0, 252, 100, 7500, None)],
                          ["0s", "4m12s", "1m40s", "2h05m", "-"])
+
+    def test_pooled_wait_percentiles_keep_large_exact_counts(self):
+        scale = 10 ** 308
+        wait = {"n": 20 * scale - 1, "max": 9, "exact": [[2, 19 * scale], [9, scale - 1]], "geometric": []}
+        polls = [answer("vm1", ended=1, wait=wait), answer("vm2", ended=1, wait=distribution([9]))]
+        options = stats.parse_args(["--json"], NOW)
+
+        pooled = stats.json_document(polls, options, "team")["pool"]
+
+        self.assertEqual(pooled["wait"], {"n": 20 * scale, "max": 9, "p50": 2, "p95": 2})
 
     def test_your_projects_are_summed_over_the_vms_before_the_top_two(self):
         polls = [answer("vm1", ended=12, mine=mine(12), projects=projects([("beta", 5), ("gamma", 4), ("alpha", 3)])),
@@ -835,6 +858,31 @@ class FullAndJsonTest(unittest.TestCase):
 
     POLLS = [stats.Poll("vm1", stats.VALID, document=VM1_FULL), stats.Poll("vm2", stats.VALID, document=VM2_FULL),
              stats.Poll("vm3", stats.UNREACHABLE)]
+
+    def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
+        polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
+                 answer("vm2", ended=3, mine=mine(inferred=1, cpu_hours=1e308))]
+
+        for args in ([], ["--full"], ["--json"]):
+            with self.subTest(args=args):
+                code, out, err = stats.output(polls, stats.parse_args(args, NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                if args == ["--json"]:
+                    document = json.loads(out[0])
+                    mine_total = document["pool"]["mine"]
+                    self.assertEqual((mine_total["confirmed"], mine_total["inferred"]), (2, 1))
+                    self.assertIsNone(mine_total["cpu_hours"])
+                    self.assertEqual([vm["mine"]["cpu_hours"] for vm in document["by_vm"]], [1e308, 1e308])
+                else:
+                    self.assertTrue(any(line.startswith("you (team): 3 runs 43%, - cpu·h") for line in out))
+
+    def test_pool_caller_hours_are_rounded_to_six_decimals(self):
+        polls = [answer("vm1", ended=1, mine=mine(cpu_hours=1_000_000_000.000001)),
+                 answer("vm2", ended=1, mine=mine(cpu_hours=0.000001))]
+
+        document = stats.json_document(polls, stats.parse_args(["--json"], NOW), "team")
+
+        self.assertEqual(document["pool"]["mine"]["cpu_hours"], 1_000_000_000.000002)
 
     def test_json_is_one_object_of_format_1_with_every_part_of_us_2(self):
         for argv in (["--json", "--since", "30d"], ["--full", "--json", "--since", "30d"]):
@@ -1180,19 +1228,27 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual(code, 0)
 
     def test_out_of_range_pooled_repository_usage_keeps_other_rows_and_vm_totals(self):
-        for metric in ("cpu_hours", "gib_hours"):
-            with self.subTest(metric=metric):
-                huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: 1e308}
-                healthy = {"repository": "healthy", "cpu_hours": 2, "gib_hours": 3}
+        cases = (("cpu_hours", 1e308), ("gib_hours", 1e308),
+                 ("cpu_hours", 10 ** 308), ("gib_hours", 10 ** 308))
+        for metric, hours in cases:
+            with self.subTest(metric=metric, numeric_type=type(hours).__name__):
+                huge = {"repository": "out-of-range", "cpu_hours": 1, "gib_hours": 1, metric: hours}
+                later = {**huge, metric: 0.5}
+                first = {"repository": "healthy", "cpu_hours": 1_000_000_000.000001, "gib_hours": 1_000_000_000.000001}
+                second = {"repository": "healthy", "cpu_hours": 0.000001, "gib_hours": 0.000001}
+                pooled = {"repository": "healthy", "cpu_hours": 1_000_000_000.000002, "gib_hours": 1_000_000_000.000002}
                 polls = [stats.Poll("vm1", stats.VALID, document=full_document(usage={"by_repository": [huge]})),
                          stats.Poll("vm2", stats.VALID,
-                                    document=full_document(usage={"by_repository": [huge, healthy]}))]
+                                    document=full_document(usage={"by_repository": [huge, first]})),
+                         stats.Poll("vm3", stats.VALID,
+                                    document=full_document(usage={"by_repository": [later, second]}))]
 
                 code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
                 self.assertEqual(code, 0)
                 reply = json.loads(out[0], parse_constant=self.fail)
-                self.assertEqual(reply["pool"]["usage"]["by_repository"], [healthy])
-                self.assertEqual(reply["by_vm"][0]["usage"]["by_repository"], [huge])
+                self.assertEqual(reply["pool"]["usage"]["by_repository"], [pooled])
+                self.assertEqual([vm["usage"]["by_repository"] for vm in reply["by_vm"]],
+                                 [[huge], [first, huge], [second, later]])
                 code, out, _ = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
                 self.assertEqual(code, 0)
                 self.assertNotIn("out-of-range", "\n".join(out))

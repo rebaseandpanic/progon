@@ -1142,6 +1142,7 @@ class _Session:
         required = preparation.disk_required(grant)
 
         def room(spooled):
+            spooled = min(spooled, grant.disk_bytes)
             free = native.disk_free(root)
             if free + spooled < required:  # the root's build cache goes before the refusal, as at admission
                 preparation.reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev,

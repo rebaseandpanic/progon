@@ -622,7 +622,10 @@ class OtherRootTest(unittest.TestCase):
         return sorted(buildcache.read(self.reclaiming))
 
     def test_no_step_goes_while_a_build_of_another_root_runs(self):
+        from progon_server import config, imagestore
+        imagestore.bind(config.load(self.building), self.docker)
         native = FakeNative()
+        native.eviction_docker = self.docker
         during = []
         native.during_native = lambda: during.append(self.reclaim())
         grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)

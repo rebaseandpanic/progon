@@ -190,6 +190,7 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
         imageready.require(ctx)
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
+    ledger_path, bound = diskledger.verified_store(ctx.config, ctx.docker)
     while True:
         try:
             with store.global_lock(ctx.root):
@@ -198,11 +199,11 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
                     now = ctx.now()
-                    fs, source = _source_estimate(ctx)
+                    fs, source = _source_estimate(ctx, enabled=ledger_path is not None)
                     try:
                         admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
-                                        _evictable_mib(ctx, now, fs, source),
-                                        admission.evictable_inodes(ctx.config, ctx.root, source, fs, _lives(ctx)))
+                                        _evictable_mib(ctx, now, fs, source, ledger_path),
+                                        admission.evictable_inodes(ledger_path, ctx.root, source, fs, _lives(ctx)))
                     except ProgonError as exc:
                         if not _measure_again(ctx, exc, now, source):
                             raise
@@ -212,7 +213,7 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                     # Every reserve is written under ledger.lock, the free space measured again there (_secure): a
                     # write into the source store is reserved under the same lock and never overtakes it.
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
-                                   (sample, grants), repository)
+                                   sample, grants, ledger_path, bound, repository)
         except ProgonError as exc:
             _note_refusal(ctx, exc, owner, project, requested)
             _note_disk_short(ctx, exc, grants, requested)
@@ -255,19 +256,19 @@ def _source_present(ctx):
     return sourceroom.store_on(ctx)
 
 
-def _source_estimate(ctx):
+def _source_estimate(ctx, enabled=True):
     """(the root's filesystem, the source store's estimate there) for a root of this version (protocol §4 "Source
     store room"): 0 without a usable store there."""
     from . import sourcestore
     fs = ctx.device(ctx.root)
-    return fs, sourcestore.estimate(ctx, fs)
+    return fs, sourcestore.estimate(ctx, fs) if enabled else sourcestore.NOTHING
 
 
-def _evictable_mib(ctx, now, fs, source):
+def _evictable_mib(ctx, now, fs, source, path):
     """What eviction could free for admission, MiB: the image store's and the source store's (admission.evictable_mib)
     and the root's build cache on its filesystem as its entries estimate it (buildcache.estimate). The cache's part is
     an estimate only: a grant counting on it is admitted on the free space measured after the cache went (_secure)."""
-    return admission.evictable_mib(ctx.config, ctx.root, now, source=source, fs=fs, lives=_lives(ctx)) \
+    return admission.evictable_mib(path, ctx.root, now, source=source, fs=fs, lives=_lives(ctx)) \
         + buildcache.estimate(ctx.root, fs) / MIB
 
 
@@ -378,29 +379,30 @@ def _replay(ctx, gid, fingerprint):
     return result
 
 
-def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None, repository=None):
+def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
+            sample, grants, ledger_path, bound, repository):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
-    if secure is not None and _cache_present(ctx) and ctx.statvfs(ctx.root).f_favail < admission.MIN_FREE_INODES:
+    if _cache_present(ctx) and ctx.statvfs(ctx.root).f_favail < admission.MIN_FREE_INODES:
         # A workdir and its markers need inodes before the ledger can secure the grant.
         _reclaim_cache(ctx, ctx.device(ctx.root), 0, admission.MIN_FREE_INODES)
     try:
-        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure,
-                     repository)
+        return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build,
+                     sample, grants, ledger_path, bound, repository)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
                 tree.remove(workdir_of(ctx, gid))
             with contextlib.suppress(OSError):
-                diskledger.withdraw(ctx.config, ctx.root, gid)
+                diskledger.withdraw(ledger_path, ctx.root, gid)
             with contextlib.suppress(OSError):
                 store.delete_grant(ctx.root, gid)
         raise
 
 
-def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build, secure=None,
-          repository=None):
+def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build,
+          sample, grants, ledger_path, bound, repository):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -454,10 +456,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     store.make_grant_files(ctx.root, gid)
     # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
     # reserve whenever it exists.
-    if secure is None:
-        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now)
-    else:
-        _secure(ctx, gid, requested, *secure)
+    _secure(ctx, gid, requested, sample, grants, ledger_path, bound)
     source = _source_store(ctx, grant)
     refresh_activation(ctx, grant)  # the locks waited for above are not the client's time
     store.write_grant(ctx.root, grant)
@@ -466,7 +465,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     return result
 
 
-def _secure(ctx, gid, requested, sample, grants):
+def _secure(ctx, gid, requested, sample, grants, path, bound):
     """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
     `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
     store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
@@ -478,7 +477,6 @@ def _secure(ctx, gid, requested, sample, grants):
     store (`source-claims/`), with the inodes short of the floor. Short of them now, the acquire is refused
     (`insufficient_capacity`, `transient_shortage`, `disk_mib` and/or `inodes`, with these numbers) before the grant's
     record. The ledger's directories are made with the reserve, from the first grant on."""
-    path = diskledger.store_path(ctx.config)
     reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
     with contextlib.ExitStack() as stack:
         if path is not None:
@@ -496,9 +494,7 @@ def _secure(ctx, gid, requested, sample, grants):
         fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                     inodes_free=info.f_favail)
         now = ctx.now()
-        _, source = _source_estimate(ctx)
-        if not counted:
-            source = source._replace(bytes=0, inodes=0)
+        _, source = _source_estimate(ctx, enabled=counted)
 
         def shortfall(evictable):
             """(the nets, the free space less the live writes those nets do not cover, bytes and inodes short)."""
@@ -517,8 +513,8 @@ def _secure(ctx, gid, requested, sample, grants):
             fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
                                         inodes_free=info.f_favail)
             net, here, need, need_inodes = shortfall(0)
-        if need > 0 and counted:
-            evictable = _measured_evictable(ctx, path, fs, now)
+        if need > 0 and counted and bound is not None:
+            evictable = _measured_evictable(ctx, bound, fs, now)
             if evictable > 0:
                 net, here, need, need_inodes = shortfall(evictable)
         if need > 0 or need_inodes > 0:
@@ -535,18 +531,15 @@ def _secure(ctx, gid, requested, sample, grants):
             if need - image_part > 0 or need_inodes > 0:
                 diskledger.ensure_directories(path)
                 diskledger.source_claim(path, ctx.root, gid, fs, need - image_part, need_inodes)
-        diskledger.publish(ctx.config, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
+        diskledger.publish(path, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
 
 
-def _measured_evictable(ctx, path, fs, now):
+def _measured_evictable(ctx, bound, fs, now):
     """The evictable bytes on `fs` measured now (imagedisk.snapshot, which writes `inventory.json`); 0 when the store
-    is not bound or the daemon does not answer."""
+    daemon does not answer. `bound` was verified before taking the ledger lock."""
     from . import imagedisk  # imagedisk imports the image modules, some of which import this one
     try:
-        anchor = imagestore.read_json(path / "anchor.json")
-        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
-            return 0
-        document = imagedisk.snapshot(imagestore.Store(path, anchor["daemon_id"]), ctx.docker, ctx.device, now,
+        document = imagedisk.snapshot(bound, ctx.docker, ctx.device, now,
                                       image_directory=ctx.config.docker_image_dir)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return 0
@@ -717,9 +710,14 @@ def status(ctx, owner, wait=None):
         "disk_mib": g["disk_mib"], "created_at": g["created_at"],
         "activation_deadline": g["activation_deadline"], "lease_deadline": g.get("lease_deadline"),
     } for g in live if g["owner"] == owner]
-    fs, source = _source_estimate(ctx)
+    try:
+        path = diskledger.store_path(ctx.config)
+        fs, source = _source_estimate(ctx)
+    except OSError:
+        path = None
+        fs, source = _source_estimate(ctx, enabled=False)
     document = {"room": admission.room(sample, grants, ctx.config.reserve, now, ctx.config.cpu_floor,
-                                   _evictable_mib(ctx, now, fs, source)),
+                                   _evictable_mib(ctx, now, fs, source, path)),
             "room_provisional": ["disk_mib"] if _cache_present(ctx) else [],
             "capacity": admission.static_capacity(sample, ctx.config.reserve),
             "active_grants": len(live), "own": own, "draining": drain.public(drain.current(ctx.root)),

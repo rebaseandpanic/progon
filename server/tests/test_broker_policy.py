@@ -1969,8 +1969,9 @@ class CountedBody:
     """A request body read by the spool: counts the bytes read, hands out at most `block` bytes a read, and runs
     `before_first` once, just before the first byte is read."""
 
-    def __init__(self, data, block=None, before_first=None):
+    def __init__(self, data, block=None, before_first=None, at_eof=None):
         self.data, self.block, self.before_first = data, block, before_first
+        self.at_eof = at_eof
         self.read_bytes = 0
         self.reads = 0
 
@@ -1981,6 +1982,8 @@ class CountedBody:
         size = min(size, self.block) if self.block else size
         chunk = self.data[self.read_bytes:self.read_bytes + size]
         self.read_bytes += len(chunk)
+        if not chunk and self.at_eof is not None:
+            self.at_eof()
         return chunk
 
 
@@ -2063,9 +2066,18 @@ class LoadDiskTest(PolicyCase):
         self.assertEqual(eviction["details"]["keys"], [key])
 
     def test_below_the_threshold_eviction_finishes_before_the_body_and_both_loads_go_on_in_the_same_call(self):
+        from progon_server import diskledger
+        file = self.root / "server.toml"
+        file.write_text('docker_image_dir = %s\n%s' % (json.dumps(str(self.root)), file.read_text()))
+        self.daemon.info["DockerRootDir"] = "/proc"  # the configured image directory is on the root's filesystem
+        fs = os.stat(self.root).st_dev
+        store.open_path(self.root, GID).touch(exist_ok=True)
+        diskledger.ensure_directories(self.bound.path)
+        claim = diskledger.claim_path(self.bound.path, self.root, GID)
         for label, target in (("docker load", "/v1.51/images/load?quiet=0"), ("buildx --load", "/v1.51/images/load")):
             with self.subTest(label):
                 key = self.key(1, 64 * MIB)
+                diskledger.claim(self.bound.path, self.root, GID, fs, 32 * MIB)
                 self.native.free_bytes = self.required - 32 * MIB
                 seen = []
                 body = CountedBody(oci_archive(["docker.io/library/own:1"]),
@@ -2077,6 +2089,7 @@ class LoadDiskTest(PolicyCase):
                 self.assertEqual(lines, [{"stream": "Loaded image: own:1\n"}])
                 self.assertEqual(len(self.native.loads), loads + 1)
                 self.assertEqual(self.spooled(), [])
+                self.assertFalse(claim.exists())
 
     def test_with_room_enough_nothing_is_evicted(self):
         key = self.key(1, 64 * MIB)
@@ -2085,6 +2098,14 @@ class LoadDiskTest(PolicyCase):
                          [{"stream": "Loaded image: own:1\n"}])
         self.assertEqual(self.keys(), ["progon-image:" + key])
         self.assertEqual(len(self.native.loads), 1)
+
+    def test_load_does_not_evict_from_a_foreign_daemons_store(self):
+        key = self.key(1, 64 * MIB)
+        self.daemon.info["ID"] = "other-daemon"
+        self.native.free_bytes = self.required - 32 * MIB
+        body = CountedBody(oci_archive(["docker.io/library/own:1"]))
+        self.assertEqual(self.refused_load(body).code, "insufficient_disk")
+        self.assertEqual((self.keys(), body.read_bytes, self.native.loads), (["progon-image:" + key], 0, []))
 
     def test_an_archive_beyond_the_grants_budget_is_still_load_too_large(self):
         write_grant(self.root, cpu=self.cpu, memory_mib=self.memory_mib, disk_mib=1)
@@ -2131,10 +2152,30 @@ class LoadDiskTest(PolicyCase):
 
     def test_a_spool_whose_disk_stays_at_the_threshold_loads(self):
         data = oci_archive(["docker.io/library/own:1"])
-        self.native.free_bytes = self.required
+        self.native.disk_free = lambda path: self.required - self.spool_blocks()
         body = CountedBody(data, block=512)
         self.assertEqual(self.load(body), [{"stream": "Loaded image: own:1\n"}])
         self.assertEqual((body.read_bytes, len(self.native.loads), self.spooled()), (len(data), 1, []))
+
+    def spool_blocks(self):
+        directory = self.root / "proxies" / GID / "load"
+        return sum(path.stat().st_blocks * 512 for path in directory.glob("*.tar"))
+
+    def test_a_small_unrelated_space_loss_is_detected_before_writing_and_at_eof(self):
+        data = oci_archive(["docker.io/library/own:1"])
+        for when in ("before the first chunk", "at EOF"):
+            with self.subTest(when=when):
+                loss = 0
+
+                def lose_space():
+                    nonlocal loss
+                    loss = 1
+
+                self.native.disk_free = lambda path: self.required - self.spool_blocks() - loss
+                body = CountedBody(data, before_first=lose_space if when == "before the first chunk" else None,
+                                   at_eof=lose_space if when == "at EOF" else None)
+                self.assertEqual(self.refused_load(body).code, "insufficient_disk")
+                self.assertEqual((self.spooled(), self.native.loads), ([], []))
 
 
 if __name__ == "__main__":

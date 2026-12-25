@@ -38,7 +38,7 @@ class LedgerCase(unittest.TestCase):
         """A grant of `root` with its reserve published; `open_=False` leaves its open marker absent."""
         if open_:
             store.open_path(root, gid).touch()
-        diskledger.publish(self.config, root, gid, budget, used)
+        diskledger.publish(self.store, root, gid, budget, used)
         return gid
 
     def write(self, directory, name, document):
@@ -112,11 +112,11 @@ class StrictEntriesTest(unittest.TestCase):
 
     def unavailable(self, config=None):
         with self.assertRaises(diskledger.Unavailable) as caught:
-            diskledger.strict_entries(config or self.config, self.root)
+            diskledger.strict_entries(diskledger.store_path(config or self.config), self.root)
         return caught.exception.reason
 
     def test_a_complete_ledger_gives_every_live_record(self):
-        entries = diskledger.strict_entries(self.config, self.root)
+        entries = diskledger.strict_entries(self.store, self.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [self.gid])
         self.assertEqual((entries.claims, entries.source_claims, entries.writes), ([], [], []))
 
@@ -129,7 +129,7 @@ class StrictEntriesTest(unittest.TestCase):
             mark.unlink()
         else:
             mark.write_bytes(kept)
-        diskledger.strict_entries(self.config, self.root)
+        diskledger.strict_entries(self.store, self.root)
         self.assertEqual(self.unavailable(SimpleNamespace(image_store=str(self.store.parent / "absent"))), "missing")
         shutil.rmtree(self.store / "reserves")
         self.assertEqual(self.unavailable(), "missing")
@@ -139,14 +139,14 @@ class StrictEntriesTest(unittest.TestCase):
             if name != diskledger.RESERVES:
                 shutil.rmtree(self.store / name, ignore_errors=True)  # a ledger of before the source store
         self.assertEqual([document["grant_id"] for document in
-                          diskledger.strict_entries(self.config, self.root).reserves], [self.gid])
+                          diskledger.strict_entries(self.store, self.root).reserves], [self.gid])
         over = self.site.grant(key="over")["grant_id"]
         record = store.read_grant(self.root, over)
         record["state"] = "released"  # its open marker not removed yet
         store.write_grant(self.root, record)
         diskledger.reserve_path(self.store, self.root, over).unlink()
         self.assertTrue(store.open_path(self.root, over).exists())
-        diskledger.strict_entries(self.config, self.root)  # complete: a grant over holds nothing
+        diskledger.strict_entries(self.store, self.root)  # complete: a grant over holds nothing
         diskledger.reserve_path(self.store, self.root, self.gid).unlink()
         live = store.read_grant(self.root, self.gid)
         with mock.patch.object(store, "list_grants", lambda root: [record, live]):  # the one over first
@@ -209,14 +209,14 @@ class StrictEntriesTest(unittest.TestCase):
         for ticks, count in (("77", 1), (None, 0)):
             with self.subTest(ticks=ticks):
                 self.site.ticks[4242] = ticks
-                entries = diskledger.strict_entries(self.config, self.root, sourceroom.lives(ctx))
+                entries = diskledger.strict_entries(self.store, self.root, sourceroom.lives(ctx))
                 self.assertEqual(len(entries.writes), count)
 
     def test_a_live_grant_of_the_root_without_its_reserve_is_a_separate_ledger(self):
         diskledger.reserve_path(self.store, self.root, self.gid).unlink()
         self.assertEqual(self.unavailable(), "separate")
         store.open_path(self.root, self.gid).unlink()  # the grant closed: it holds nothing and needs no reserve
-        self.assertEqual(diskledger.strict_entries(self.config, self.root).reserves, [])
+        self.assertEqual(diskledger.strict_entries(self.store, self.root).reserves, [])
 
     def test_an_unreadable_open_marker_without_a_reserve_makes_the_ledger_unavailable(self):
         diskledger.reserve_path(self.store, self.root, self.gid).unlink()
@@ -253,7 +253,7 @@ class StrictEntriesTest(unittest.TestCase):
         # a closed one, even damaged, takes no part in whether the ledger is complete
         closed = "c" * 32
         store.grant_path(self.root, closed).write_text("{not json")
-        entries = diskledger.strict_entries(self.config, self.root)
+        entries = diskledger.strict_entries(self.store, self.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [self.gid])
         store.open_path(self.root, closed).touch()  # the same record, its grant open: what it holds is unknown
         self.assertEqual(self.unavailable(), "grants")
@@ -264,7 +264,7 @@ class StrictEntriesTest(unittest.TestCase):
         self.assertTrue(store.open_path(self.root, self.gid).exists())
         store.grant_path(self.root, self.gid).write_text("{not json")  # damaged from outside, its reserve live
         with self.assertRaises(diskledger.Unavailable) as caught:
-            diskledger.strict_entries(self.config, self.root)
+            diskledger.strict_entries(self.store, self.root)
         self.assertEqual(caught.exception.reason, "grants")
         ctx = self.site.context(self.root, self.config)
         with self.assertRaises(sourceroom.Refused) as refused:
@@ -323,7 +323,7 @@ class StrictLineTest(LedgerCase):
         diskledger.ensure_directories(self.store)
 
     def entries(self, lives=None):
-        return diskledger.strict_entries(self.config, self.roots[0], lives)
+        return diskledger.strict_entries(self.store, self.roots[0], lives)
 
     def records(self, gid, fs, claimed, source, source_inodes, write, write_inodes, op="op1", pid=None, marker=True):
         root = self.roots[1]
@@ -457,7 +457,7 @@ class SourceRecordsTest(LedgerCase):
             diskledger.source_claim(self.store, root, gid, self.fs, GIB, 1)
             diskledger.source_write_begin(self.store, root, gid, "op1", self.fs, GIB, 1, None, None)
             diskledger.source_write_begin(self.store, root, gid, "op2", self.fs, GIB, 1, None, None)
-        diskledger.withdraw(self.config, root_a, gid)
+        diskledger.withdraw(self.store, root_a, gid)
         self.assertFalse(diskledger.source_claim_path(self.store, root_a, gid).exists())
         self.assertTrue(diskledger.source_claim_path(self.store, root_b, other).exists())
         self.assertEqual(sorted(self.files("source-writes")),
@@ -469,14 +469,14 @@ class LifecycleTest(LedgerCase):
     def test_refresh_rewrites_the_use_of_an_open_grant_only_and_withdraw_removes_reserve_and_claim(self):
         root_a, _ = self.roots
         gid = self.grant(root_a, "a" * 32, 6 * GIB)
-        diskledger.refresh(self.config, root_a, gid, 2 * GIB)
+        diskledger.refresh(self.store, root_a, gid, 2 * GIB)
         self.assertEqual(diskledger.line(self.store, self.fs, "b" * 32), FLOOR + 4 * GIB)
         store.open_path(root_a, gid).unlink()
-        diskledger.refresh(self.config, root_a, gid, 0)  # a closed grant's record is left as it is
+        diskledger.refresh(self.store, root_a, gid, 0)  # a closed grant's record is left as it is
         path = diskledger.reserve_path(self.store, root_a, gid)
         self.assertEqual(json.loads(path.read_text())["used_bytes"], 2 * GIB)
         self.write("claims", path.name, {"grant_id": gid, "fs": self.fs, "bytes": 1, "marker_path": "x"})
-        diskledger.withdraw(self.config, root_a, gid)
+        diskledger.withdraw(self.store, root_a, gid)
         self.assertFalse(path.exists())
         self.assertFalse(diskledger.claim_path(self.store, root_a, gid).exists())
 
@@ -485,7 +485,7 @@ class LifecycleTest(LedgerCase):
         self.grant(root_a, "a" * 32, GIB)
         self.grant(root_b, "a" * 32, 2 * GIB)
         self.assertEqual(len(diskledger.reserves(self.store)), 2)
-        diskledger.withdraw(self.config, root_a, "a" * 32)
+        diskledger.withdraw(self.store, root_a, "a" * 32)
         self.assertEqual([r["budget_bytes"] for r in diskledger.reserves(self.store)], [2 * GIB])
 
 
@@ -500,12 +500,12 @@ class OrdinaryStepTest(unittest.TestCase):
         store.open_path(self.root, broker_fakes.GID).touch()
         from progon_server import config
         self.config = config.load(self.root)
-        diskledger.publish(self.config, self.root, broker_fakes.GID, 1024 * 1024 * 1024)
+        diskledger.publish(Path(self.config.image_store), self.root, broker_fakes.GID, 1024 * 1024 * 1024)
         # another root's grant of the same daemon reserves far more than the disk has
         other = self.root / "other-root"
         (other / "state" / "grants").mkdir(parents=True)
         store.open_path(other, "f" * 32).touch()
-        diskledger.publish(self.config, other, "f" * 32, 500 * GIB)
+        diskledger.publish(Path(self.config.image_store), other, "f" * 32, 500 * GIB)
 
     def admit(self, free):
         native = broker_fakes.FakeNative(free_bytes=free)
@@ -528,6 +528,23 @@ class OrdinaryStepTest(unittest.TestCase):
                              .read_text())
         self.assertGreaterEqual(reserve["used_bytes"], 4096)
         self.assertEqual(reserve["budget_bytes"], 1024 * 1024 * 1024)
+
+    def test_a_step_only_refreshes_a_bound_reserve_after_verifying_its_daemon(self):
+        from progon_server import imagestore
+        from tests.support import FakeClock, FakeDocker
+        dock = FakeDocker(FakeClock())
+        bound = imagestore.bind(self.config, dock)
+        path = diskledger.reserve_path(bound.path, self.root, broker_fakes.GID)
+        before = path.read_bytes()
+        (self.root / "runs" / broker_fakes.GID / "repo" / "data.bin").write_bytes(b"x" * 4096)
+        native = broker_fakes.FakeNative()
+        with preparation.preparation_lock(self.root, self.grant, native=native):
+            pass
+        self.assertEqual(path.read_bytes(), before)
+        native.eviction_docker = dock
+        with preparation.preparation_lock(self.root, self.grant, native=native):
+            pass
+        self.assertGreaterEqual(json.loads(path.read_bytes())["used_bytes"], 4096)
 
 
 if __name__ == "__main__":

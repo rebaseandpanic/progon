@@ -22,6 +22,17 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: StrykerJS split runs preserve ordered exclusions, and Stryker.NET estimates apply native glob spans to each matching source file. (progon-142)
 - Fixed: Stryker.NET and StrykerJS estimates count overlapping target lines once per run or part. (progon-141)
 - Fixed: `--split` starts with fresh estimate history for named gomutants packages with `--since` and named mutmut patterns with configured source paths or file filters. (progon-140)
+- Fixed: `progon stats` and `progon top` keep the exact percentile rank when pooling very large sample counts. (progon-454)
+- Fixed: `progon top` keeps the week visible when its pooled CPU-hours or capacity are out of range. (progon-455)
+- Fixed: `progon stats` shows unavailable pooled caller CPU-hours while keeping the caller's counts and per-VM usage. (progon-456)
+- Fixed: `progon stats` displays shares for very large counters and marks an out-of-range percentage as unavailable. (progon-457)
+- Fixed: `progon stats` preserves healthy usage rows when a pooled row with mixed integer and decimal contributions overflows. (progon-458)
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
+- Fixed: the client checks whether an image stage is still live after losing the reply to a long folder upload. (progon-502)
+- Fixed: the run cache removes image folder archives and build logs at the raw retention deadline, and `show --build-log` marks missing saved logs. (progon-251)
+
+### 0.33.6 - 2026-12-25
+
 - Fixed: image folder limits count identical content only once, even when it is used under multiple names. (progon-189)
 - Fixed: project image preparation skips folders referenced only by Dockerfile stages that cannot be reached. (progon-200)
 - Fixed: build logs that could only be partly saved to the local disk are marked incomplete. (progon-202)
@@ -541,6 +552,20 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)
 - Fixed: deferred history records use the grant's terminal month and keep outcomes reported after release on their own lines. (progon-146)
 - Fixed: garbage collection keeps the grant record if retained history has lost its marked rows. (progon-145)
+- Fixed: cleanup retries the tags and build steps below a stacked image after a peer root stops holding it. (progon-495)
+- Fixed: a cleaned peer grant's preparation history no longer delays removing the last namespace tag. (progon-497)
+- Fixed: stopping a builder image pull no longer waits for other processes to close the Docker CLI's output pipes. (progon-508)
+- Fixed: interrupted image folder uploads report whether the session expired, the stage was cancelled or the grant closed. (progon-507)
+- Fixed: stale attempt pointers no longer hide a later image build from waiting stages. (progon-506)
+- Fixed: a stage waiting on an image build uses the ready image if a retry published it before the wait ended. (progon-505)
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
+- Fixed: disk admission counts the claimed part of another root's grant only once. (progon-216)
+- Fixed: grant-driven image eviction keeps capacity for other grants' live image claims and checks the current disk threshold before evicting. (progon-217)
+- Fixed: broker image loads credit only the archive blocks already written, including at the final spool check and when loading begins. (progon-218)
+- Fixed: grants verify an image store's daemon binding before counting its capacity, writing disk reserves or evicting its contents. (progon-219)
+
+### 0.22.0 - 2026-12-25
+
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 - Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)

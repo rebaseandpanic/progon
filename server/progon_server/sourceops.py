@@ -68,7 +68,8 @@ def available(ctx):
     if isinstance(found, sourcestore.Unusable):
         return False, found.reason
     try:
-        diskledger.strict_entries(ctx.config, ctx.root, sourceroom.lives(ctx))
+        path, _ = diskledger.verified_store(ctx.config, ctx.docker)
+        diskledger.strict_entries(path, ctx.root, sourceroom.lives(ctx))
     except diskledger.Unavailable:
         return False, None
     return True, None

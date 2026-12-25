@@ -37,7 +37,7 @@ profile_path = ["~/work/profiles"]        # where <project>.toml is searched
 notify_command = ["notify-send", "progon"] # optional: run when a background run finishes
 netrc_file = "~/.config/progon/netrc"     # optional: credentials sent to kinds with netrc = true
 keep_days = 14                            # optional: how long a run stays in the run cache
-keep_results_days = 2                     # optional: how long its raw results (results/, server/, run.json, src/) stay
+keep_results_days = 2                     # optional raw retention, including image archives and build logs (see "Run cache")
 ```
 
 `vm.hosts` are SSH destinations as ssh takes them: an IPv6 address bare, without
@@ -542,12 +542,13 @@ the key `upload`; `progon status <run> --json` leaves it out.
 - `<home>/runs/<run-id>/` — one directory per run, see `progon/store.py`.
   A green run keeps only `plan.json`, `state.json` (with its `state.lock`),
   `report.json` and `summary.txt`, plus `progress.log` for a background run or a
-  split part, and for a kind with `image_build` `image/<folder>.log` (each folder's build log); other runs, or runs with `--keep`, also keep
+  split part, and for a kind with `image_build` `images/` (the archived folders) and `image/<folder>.log`
+  (each folder's build log) until raw cleanup; other runs, or runs with `--keep`, also keep
   `results/` (raw reports and logs, `runner.log`) and `server/` (`calls.log`: one line per
   server call, never the grant token; `live-errors.txt`; `diagnostics.json`) until the
   run cache removes them (`run.keep_results_days`, see [Run cache](#run-cache)).
 - `<home>/groups/<group-id>/` — a split run: `group.json` with its parts, which
-  are runs named `<group-id>-p<n>`; with `notify_command`, also the combined
+  are runs named `<group-id>-p<n>`, and `images/` with any shared image folder archives; with `notify_command`, also the combined
   `summary.txt` and the `notified` marker.
 - `<home>/clean.stamp`, `<home>/clean.lock` — when the run cache's last automatic pass went through
   everything, and the lock that keeps two passes apart ("Run cache").
@@ -561,12 +562,14 @@ the key `upload`; `progon status <run> --json` leaves it out.
 `<home>/runs/` and `<home>/groups/` are shared by every progon of the user on the machine (several agents
 in one container, for example), and progon removes what is old there itself, in two tiers:
 
-- the raw results of a run — `results/`, `server/`, `run.json`, and a `src/` a run left behind — once it
-  ended more than `run.keep_results_days` ago (default 2). What stays is what `progon show`, `show --new`,
+- the raw results of a run — `results/`, `server/`, `run.json`, a `src/` a run left behind, `images/` and
+  the build logs in `image/` — once it ended more than `run.keep_results_days` ago (default 2). For a split
+  run the same tier removes the shared `images/` directory and the parts' raw files once the group ends.
+  What stays is what `progon show`, `show --new`,
   `accept` and the time estimate read: `plan.json`, `state.json`, `report.json`, `summary.txt`,
   `progress.log`, `snapshot-files.json`; the project's files the profile names (`results/<adapter>/files`)
-  stay too, including files copied before an interrupted collection could finish its report. `show` then names a log or an attachment that was under `results/` with
-  `(not on disk)`;
+  stay too, including files copied before an interrupted collection could finish its report. `show` marks
+  a removed log or attachment with `(not on disk)`, including build logs shown by `show --build-log`;
 - the whole directory of a run, or of a split run's group with all its parts, once it ended more than
   `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever
   their age. The cache keeps the previous comparable group for `show --new` and the most recent group for the next

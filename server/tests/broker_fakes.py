@@ -555,6 +555,8 @@ class HeldSave:
 class FakeProcess:
     """A finished `docker pull` stand-in that still has a real pid (the test process's child)."""
 
+    stdout = stderr = None
+
     def __init__(self, exit_code, stderr=b"", stdout=b"", seconds=0):
         import subprocess
         import sys
@@ -567,9 +569,12 @@ class FakeProcess:
         self._stdout = stdout
 
     def communicate(self, timeout=None):
-        self._process.wait(timeout=timeout)
-        self.returncode = self._process.returncode
+        self.wait(timeout=timeout)
         return self._stdout, self._stderr
+
+    def wait(self, timeout=None):
+        self.returncode = self._process.wait(timeout=timeout)
+        return self.returncode
 
     def terminate(self):
         self._process.terminate()

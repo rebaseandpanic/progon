@@ -11,9 +11,9 @@ The measures and clocks are the context's (`Context.statvfs`, `device`, `now`, `
 preparation step, which has no context, gives its own measures (`native_context`).
 
 Lock order: the locks of a root, then `ledger.lock` of the image store, then the source store's `lock`;
-`evict.lock` of the image store is never held with the source store's lock. `ledger.lock` is held through the one
-eviction of the source store a reservation of a write makes (`reserve_write`), never through an eviction of the image
-store's data.
+`evict.lock` of the image store is never held with the source store's lock. A write reservation holds `ledger.lock`
+through its one eviction of the source store (`reserve_write`). Image eviction takes `evict.lock` before
+`ledger.lock` and holds both through claim settlement without taking the source store's lock.
 """
 
 import contextlib
@@ -88,7 +88,7 @@ def _ticks(ctx, pid):
 
 def _ledger(ctx):
     """The ledger's directory (the image store's), or None when there is none to read."""
-    path = diskledger.store_path(ctx.config)
+    path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     return path if path is not None and path.is_dir() else None
 
 
@@ -213,7 +213,7 @@ def reserve_write(ctx, gid, op, need_bytes, need_inodes, path=None, *, allow_evi
     with _ledger_lock(ctx, path):
         require_place()
         try:
-            entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
+            entries = diskledger.strict_entries(path, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
             raise Refused(LEDGER, {"why": exc.reason}) from None
         line_bytes, line_inodes = diskledger.line_strict(entries, fs, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
@@ -248,7 +248,7 @@ def pin_promised(ctx, gid, name, op, shas):
     fs = ctx.device(store_place(ctx))
     with _ledger_lock(ctx, path):
         try:
-            entries = diskledger.strict_entries(ctx.config, ctx.root, lives(ctx))
+            entries = diskledger.strict_entries(path, ctx.root, lives(ctx))
         except diskledger.Unavailable as exc:
             raise Refused(LEDGER, {"why": exc.reason}) from None
         others = [document for document in entries.source_claims
@@ -297,13 +297,7 @@ def _evict_source(ctx, gid, fs, want_bytes, want_inodes, path=None, stop=imagest
 
 def _bound(ctx):
     """The image store bound to a daemon, or None."""
-    path = _ledger(ctx)
-    if path is None or ctx.docker is None:
-        return None
-    anchor = imagestore.read_json(path / "anchor.json")
-    if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
-        return None
-    return imagestore.Store(path, anchor["daemon_id"])
+    return diskledger.verified_store(ctx.config, ctx.docker)[1]
 
 
 def _evict_images(ctx, gid, fs, target_bytes, project):
@@ -314,10 +308,9 @@ def _evict_images(ctx, gid, fs, target_bytes, project):
         if bound is None:
             return False
         report = imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
-                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir)
+                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir, gid=gid)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return False
-    _settle(ctx, gid, fs, diskledger.CLAIMS, report["freed_bytes"])
     return report["count"] > 0
 
 
@@ -471,7 +464,7 @@ def native_context(root, native):
     step's (`native.disk_free`, `native.inodes_free`, `native.now`)."""
     from . import config as config_module
     from .context import Context
-    return Context(root=Path(root), config=config_module.load(root), docker=None, clock=native.now,
+    return Context(root=Path(root), config=config_module.load(root), docker=native.store_docker(), clock=native.now,
                    statvfs=lambda path: SimpleNamespace(f_bavail=native.disk_free(path), f_frsize=1,
                                                         f_favail=native.inodes_free(path)),
                    device=imagedisk.device)

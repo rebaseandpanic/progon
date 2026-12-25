@@ -1021,6 +1021,55 @@ class SessionTest(Case):
         self.assertEqual(self.record(grant)["heartbeat"], before)
         self.assertIsNone(imagecontext.read_meta(self.store(), tree))
 
+    def test_a_context_interrupted_during_ingest_reports_the_stop_reason(self):
+        for reason in ("session_lost", "cancelled", "grant_closed"):
+            with self.subTest(reason=reason):
+                grant = self.grant()
+                self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+                data, tree, _ = self.sent["app"]
+                before = self.record(grant)["heartbeat"]
+                site = self.site
+                cancel = lambda: self.ok(grant, "--cancel")
+
+                class Reader(io.BytesIO):
+                    def readinto(self, buffer):
+                        if self.tell() == 0:
+                            site.clock.advance(60 if reason == "session_lost" else 10)
+                            if reason == "cancelled":
+                                cancel()
+                            elif reason == "grant_closed":
+                                store.close_grant(site.root, grant["grant_id"])
+                        return super().readinto(buffer)
+
+                code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=Reader(data))
+                error = answer["error"]
+                self.assertEqual((code, error["code"], error.get("details", {}).get("reason")),
+                                 (4, "image_grant_closed", reason))
+                self.assertEqual(self.record(grant)["heartbeat"], before)
+                self.assertIsNone(imagecontext.read_meta(self.store(), tree))
+
+    def test_a_context_waiting_for_the_upload_lock_reports_session_expiry(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        data, tree, _ = self.sent["app"]
+        before = self.record(grant)["heartbeat"]
+        path = imagestage._context_lock_path(self.site.root, grant["grant_id"])
+
+        def expire(_seconds):
+            self.site.clock.advance(60)
+            # Give an older implementation a terminal session record so its lock wait ends too.
+            self.ticks.clear()
+            self.poll(grant)
+
+        self.on_sleep = expire
+        with imagestore.hold(path, shared=False):
+            code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=data)
+        error = answer["error"]
+        self.assertEqual((code, error["code"], error.get("details", {}).get("reason")),
+                         (4, "image_grant_closed", "session_lost"))
+        self.assertEqual(self.record(grant)["heartbeat"], before)
+        self.assertIsNone(imagecontext.read_meta(self.store(), tree))
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
@@ -1687,7 +1736,7 @@ class PrivateStoreTest(Case):
         from progon_server import diskledger
         from tests.broker_fakes import GID, MIB
         site_config = config.load(self.site.root)
-        diskledger.publish(site_config, self.site.root, GID, MIB)  # the store does not exist yet: the reserve makes it
+        diskledger.publish(Path(site_config.image_store), self.site.root, GID, MIB)  # the store does not exist yet: the reserve makes it
         self.image(ALPINE)
         answer = self.run_stage(self.grant(), CHAIN, "app")
         self.assertEqual(answer["state"], "succeeded", answer)
