@@ -504,9 +504,7 @@ class ImageToolsTest(ScriptCase):
                 self.assertIn(errors.IMAGE_TOOLS_HINT, reason)
 
     def test_an_image_with_just_the_checked_utilities_runs_the_whole_runner(self):
-        # the check covers what the runner runs: with exactly those in PATH it reaches its end
-        needed = sorted({tool for _, tools in script.required_tools(ImageProfile(), {}, [], None) for tool in tools})
-        result = self.run_with(self.bin_with(needed))
+        result = self.run_with(self.bin_with(RUNNER_UTILITIES))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("not found", result.stderr)
         stages = [line.split("\t")[:3] for line in (self.root / "results/progon/stages.tsv").read_text().splitlines()]
@@ -575,11 +573,25 @@ class ImageToolsTest(ScriptCase):
                          "%s: the image lacks mkdir, git for --since; %s"
                          % (errors.IMAGE_TOOLS_MISSING, errors.IMAGE_TOOLS_HINT))
 
-    def test_a_baseline_with_patch_and_without_git_passes_the_check(self):
-        result = self.run_with(self.bin_with(list(RUNNER_UTILITIES) + ["patch"]),
-                               baseline_patch=str(self.root / "base.patch"))
+    def test_a_baseline_with_patch_and_without_git_uses_the_reverted_source(self):
+        (self.root / "repo" / "sub" / "dummy.txt").write_text("after\n")
+        patch = self.root / "base.patch"
+        patch.write_text("--- a/sub/dummy.txt\n+++ b/sub/dummy.txt\n@@ -1 +1 @@\n-before\n+after\n")
+
+        class ReadingSource(FakeAdapter):
+            def test_fragment(self, profile, selection, ctx):
+                return "\n".join([super().test_fragment(profile, selection, ctx),
+                                  'cat "%s/sub/dummy.txt" > "%s/source.txt"' % (ctx.repo_dir, ctx.report_dir)])
+
+        result = self.run_with(self.bin_with([*RUNNER_UTILITIES, "patch"]), baseline_patch=str(patch),
+                               adapter=ReadingSource())
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.missing(), [])
-        self.assertTrue((self.root / "results/progon/stages.tsv").is_file(), result.stderr)  # went on to its stages
+        results = self.root / "results"
+        stages = [line.split("\t")[:3] for line in (results / "progon/stages.tsv").read_text().splitlines()]
+        self.assertIn(["baseline", "done", "0"], stages)
+        self.assertEqual((results / "fake/source.txt").read_bytes(), b"after\n")
+        self.assertEqual((results / "fake-baseline/source.txt").read_bytes(), b"before\n")
 
     def test_the_servers_image_unusable_gets_the_same_hint(self):
         refusal = ServerError("vm1", "start", "image_unusable", "the image has no sh",

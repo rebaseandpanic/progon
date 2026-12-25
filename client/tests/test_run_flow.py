@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, sources, store
+from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, script, sources, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
@@ -875,6 +875,18 @@ class ImageStageCase(RunFlowCase):
 class ImageStageFlowTest(ImageStageCase):
     """A kind with image_build: the stage on the grant's VM before the sources go up, the run started from the image
     id the stage answered, every folder's log read whole before the release."""
+
+    def test_a_missing_runner_utility_is_reported_as_an_image_failure(self):
+        fake = self.fake(self.green_polls())
+        fake.replies["wait"] = [ok(state="exited", exit_code=script.STAGE_FAILED_EXIT, oom_killed=False, finished_at="f")]
+        fake.replies["results"] = [(0, results_tar([], [], {"missing-tools.txt": b"runner:wc\n"}, phase=""), b"")]
+        code, report = self.run_with(fake, self.spec)
+        failure = self.failed(report)
+        self.assertEqual((code, failure["name"]), (EXIT_INFRASTRUCTURE, "image"))
+        self.assertEqual(failure["reason"].partition(":")[0], "image_tools_missing")
+        self.assertIn("wc", failure["reason"])
+        self.assertIn("PATH", failure["reason"])
+        self.assertIn("release", fake.actions())
 
     def test_the_stage_comes_before_the_upload_and_the_run_starts_from_its_image_id(self):
         fake = self.fake(self.green_polls())
