@@ -49,6 +49,7 @@ EXIT_CODES = {
     "image_disk_full": EXIT_RETRYABLE,
     # capacity or pending work: the client may retry
     "insufficient_capacity": EXIT_RETRYABLE,
+    "image_stage_running": EXIT_RETRYABLE,
     "budget_exceeded": EXIT_RETRYABLE,
     "cleanup_pending": EXIT_RETRYABLE,
     "preparation_pending": EXIT_RETRYABLE,

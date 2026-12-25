@@ -147,6 +147,8 @@ def begin(ctx, gid, token, stdin):
                               {"grant_id": gid, "stage_id": record["stage_id"]})
         now = ctx.now()
         if not replayed:
+            if grant.get("spec_fingerprint") is not None:
+                raise ProgonError("grant_started", "the grant already has a start request", {"grant_id": gid})
             record = {"format": FORMAT, "stage_id": secrets.token_hex(12), "grant_id": gid,
                       "project": grant["project"], "request": request, "fingerprint": fingerprint,
                       "created_at": now, "deadline": now + request["timeout_seconds"], "heartbeat": now,

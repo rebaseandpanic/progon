@@ -738,6 +738,9 @@ checking or restoring the previous tree fails the command and leaves the replace
 A grant acquired with `--image-build` builds the project images of its run before `start`: the folders of
 `.progon/images/` that its final folder reaches (§5 "Image folders"). The stage runs in an executor of its own
 (`image-stage`), so a broken connection does not stop it; the client calls the server in short SSH calls only.
+`start` and the image stage share the grant's resources. Under the grant lock, `start` refuses a running image stage
+with `image_stage_running` (exit 10). A new `--begin` refuses a grant whose start request was already recorded with
+`grant_started` (exit 4).
 
 - `--begin`, stdin `{final, folders:[{name, tree, bytes, entries}], timeout_seconds}` (≤ 64 KiB; 1..64 folders,
   names as folders of `.progon/images/`, trees `sha256:<64 hex>`, `timeout_seconds` 60..86400; `bytes` and

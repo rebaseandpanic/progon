@@ -500,10 +500,13 @@ def start(ctx, gid, token, text):
         if grant["state"] in grants.STARTED_STATES:
             return _start_result(grant, replayed=True)
         grants.require_state(grant, "offered")
+        stage = imagestage.read_record(ctx.root, gid)
+        if stage is not None and stage["state"] == imagestage.RUNNING:
+            raise ProgonError("image_stage_running", "the grant's image stage is still running", {"grant_id": gid})
         repotree.require_sources(grant)
         workdir = workdir_path(ctx, grant)
         ensure_run_dirs(ctx, workdir)
-        stage_image = _is_stage_image(ctx, gid, spec)
+        stage_image = _is_stage_image(stage, spec)
         image_info = ctx.docker.image_inspect(spec["image"])
         if image_info is None:
             raise _image_missing(spec, stage_image, "image is not present on the host; call `image` first")
@@ -607,11 +610,10 @@ def start(ctx, gid, token, text):
         return _start_result(grant, replayed=replayed)
 
 
-def _is_stage_image(ctx, gid, spec):
+def _is_stage_image(record, spec):
     """Whether the spec's image is the final image of this grant's own image stage (protocol §3 "Image stage"): only
     then is the run container made as one of a project image (container_arguments); an image of the same id named any
     other way is an image like any other."""
-    record = imagestage.read_record(ctx.root, gid)
     outcome = (record or {}).get("outcome") or {}
     return (record or {}).get("state") == imagestage.SUCCEEDED and outcome.get("image_id") == spec["image"]
 

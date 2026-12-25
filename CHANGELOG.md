@@ -534,6 +534,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: failed image imports roll back tags and records even when Docker applied a request before the reply was lost. (progon-194)
 - Fixed: stopping an image stage interrupts builder image preparation and is checked before publishing the result. (progon-195)
 - Fixed: image folder limits include cached trees with verified counts, and concurrent uploads share one grant budget. Older graphs gain counts on their next upload. (progon-196)
+- Fixed: the image stage must finish before the grant can start its run. (progon-198)
 
 #### Upgrade notes
 

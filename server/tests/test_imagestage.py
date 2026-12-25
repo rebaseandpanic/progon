@@ -300,6 +300,29 @@ CHAIN = {"base": "FROM %s\nRUN true\n" % ALPINE, "app": "FROM progon.local/base\
 
 
 class CommandTest(Case):
+    def test_start_requires_the_image_stage_to_finish(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        code, answer, _ = self.site.start(grant)
+        self.assertEqual((code, answer.get("error", {}).get("code")), (10, "image_stage_running"))
+        self.assertEqual(self.site.docker.created_through_api, [])
+        self.execute(grant)
+        image_id = self.poll(grant)["outcome"]["image_id"]
+        self.site.ok(self.site.start(grant, image=image_id))
+
+    def test_an_existing_start_request_prevents_beginning_an_image_stage(self):
+        grant = self.grant()
+        gid = grant["grant_id"]
+        present = store.read_grant(self.site.root, gid)
+        present["spec_fingerprint"] = "1" * 64
+        store.write_grant(self.site.root, present)
+        data, tree, entries = folder_archive("FROM scratch\n")
+        request = {"final": "app", "timeout_seconds": 600, "folders": [
+            {"name": "app", "tree": tree, "bytes": len(data), "entries": entries}]}
+        code, answer, _ = self.command(grant, "--begin", stdin=json.dumps(request).encode())
+        self.assertEqual((code, answer.get("error", {}).get("code")), (4, "grant_started"))
+        self.assertIsNone(self.record(grant))
+
     def test_a_begin_that_loses_the_grant_to_cleanup_does_not_publish_a_stage(self):
         grant = self.grant()
         gid = grant["grant_id"]
