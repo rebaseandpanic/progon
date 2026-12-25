@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon stats --since` accepts dates before 1970 and durations with leading zeroes, and reports unrepresentable durations as usage errors. (progon-149)
 - Fixed: malformed stats replies are rejected per VM so healthy VMs still appear in the pool output. (progon-148)
 - Fixed: mutmut memory advice uses the baseline's isolation when the memory journal attributes the kills to that stage. (progon-144)
 - Fixed: named mutmut runs contribute to split estimates only when the runner confirms the source files used for the weight. (progon-143)

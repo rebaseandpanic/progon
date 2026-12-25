@@ -18,9 +18,10 @@ from . import server
 from .errors import UsageError
 
 DEFAULT_SINCE = "7d"
-_SPAN = re.compile(r"([1-9][0-9]*)([hdw])\Z")
+_SPAN = re.compile(r"([0-9]+)([hdw])\Z")
 _DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})\Z")
 _UNIT_SECONDS = {"h": 3600, "d": 86400, "w": 7 * 86400}
+_EARLIEST_UTC = calendar.timegm((1, 1, 1, 0, 0, 0))
 USAGE = "usage: progon stats [--since <N>h|<N>d|<N>w|YYYY-MM-DD] [--full] [--json]"
 
 
@@ -37,7 +38,13 @@ def window_start(text, now):
     `YYYY-MM-DD`, the start of that day in UTC. Anything else (a git ref, `0d`, `1.5d`) is a UsageError."""
     match = _SPAN.match(text)
     if match:
-        start = now - int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
+        digits = match.group(1).lstrip("0")
+        if not digits:
+            raise UsageError("--since requires a positive duration\n%s" % USAGE)
+        try:
+            start = now - int(digits) * _UNIT_SECONDS[match.group(2)]
+        except (ValueError, OverflowError):
+            raise UsageError("--since duration is outside the UTC date range\n%s" % USAGE) from None
     else:
         match = _DATE.match(text)
         if not match:
@@ -48,8 +55,8 @@ def window_start(text, now):
         except ValueError:
             raise UsageError("--since %s is not a date\n%s" % (text, USAGE)) from None
         start = calendar.timegm((year, month, day, 0, 0, 0))
-    if start < 0:
-        raise UsageError("--since %s starts before 1970\n%s" % (text, USAGE))
+    if start < _EARLIEST_UTC:
+        raise UsageError("--since duration is outside the UTC date range\n%s" % USAGE)
     return float(start)
 
 

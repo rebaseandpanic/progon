@@ -17,6 +17,7 @@ credentialed handle of an acquired grant.
 """
 
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -604,7 +605,8 @@ def _activation_seconds(reply):
 
 def utc_moment(epoch):
     """Epoch seconds as `stats --since` takes them: `YYYY-MM-DDTHH:MM:SSZ`, in UTC whatever the local zone."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(epoch)))
+    moment = datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc)
+    return moment.isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _number(value):
