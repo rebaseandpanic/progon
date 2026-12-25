@@ -119,6 +119,19 @@ class TiersTest(RetentionCase):
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (5, 5))
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "file-lines"), (50, 1))
 
+    def test_an_invalid_estimate_archive_does_not_supply_timings(self):
+        from progon import estimate
+
+        archive = self.config.runs_dir.parent / "estimates.json"
+        sample = {"run": "old", "key": ["demo", "mutation", "lines"], "at": NOW, "rate": 2}
+        cases = (0, {"run": 1}, {"key": ["demo", "lines"]}, {"key": ["demo", "mutation", 1]},
+                 {"at": "yesterday"}, {"at": float("inf")}, {"rate": True}, {"rate": 0})
+        for invalid in cases:
+            with self.subTest(invalid=invalid):
+                row = dict(sample, **invalid) if isinstance(invalid, dict) else invalid
+                store.write_json(archive, [sample, row])
+                self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (None, 0))
+
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
 
@@ -267,7 +280,7 @@ class TiersTest(RetentionCase):
 
     def test_files_an_earlier_cleanup_left_aside_are_put_back_not_removed(self):
         run_dir = self.cache.run("cut-off", 3)
-        target = self.declared(run_dir)
+        target = run_dir / "results" / "go" / "files"
         aside = run_dir / retention.KEPT_ASIDE
         aside.mkdir()
         (aside / "coverage.out").write_text("mode: set\n")
