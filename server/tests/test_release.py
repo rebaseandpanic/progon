@@ -1648,6 +1648,31 @@ class HistoryLinesTest(unittest.TestCase):
     def run_container(self, site, grant):
         return site.stored(grant)["run_container"]
 
+    def test_a_deferred_grant_line_keeps_its_terminal_month_and_post_end_outcome_stays_separate(self):
+        for reported_after_release in (False, True):
+            with self.subTest(reported_after_release=reported_after_release):
+                site = Site(self)
+                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                grant = self.unit_grant(site)
+                gid = grant["grant_id"]
+                report = ["report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "3", "--base", "alice"]
+                with held_history_lock(site.root):
+                    if not reported_after_release:
+                        site.ok(site.call(*report))
+                    site.ok(site.call("release", *site.cred(grant)))
+                    if reported_after_release:
+                        site.ok(site.call(*report))
+                site.clock.advance(10)
+                site.ok(site.call("gc"))
+                rows, _ = history.read_file(history.month_path(site.root, "2026-11"))
+                [line] = [row for row in rows if row.get("grant_id") == gid]
+                self.assertEqual((line["kind"], line["at"]), ("grant", "2026-11-30T23:59:55Z"))
+                self.assertEqual("outcome" in line, not reported_after_release)
+                separate = history_lines(site.root, gid, "outcome")
+                self.assertEqual(len(separate), int(reported_after_release))
+                if reported_after_release:
+                    self.assertEqual(separate[0]["oseq"], 1)
+
     def keep_once(self, site, cid, times=1):
         """`docker rm` of `cid` does nothing `times` times (None: always): its cleanup cannot finish."""
         real = site.docker.remove_container

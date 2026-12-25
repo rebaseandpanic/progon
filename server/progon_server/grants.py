@@ -830,10 +830,10 @@ def report(ctx, gid, token, verdict, waited_seconds, base, counters):
         grant = authenticate(ctx, gid, token)
         current = grant.get("client_outcome")
         if isinstance(current, dict) and {key: value for key, value in current.items()
-                                          if key not in ("at", "oseq")} == outcome:
+                                          if key not in ("at", "oseq", "after_end")} == outcome:
             return {"grant_id": gid, "at": current["at"], "oseq": current["oseq"], "changed": False}
         oseq = (current.get("oseq") or 0) + 1 if isinstance(current, dict) else 1
-        grant["client_outcome"] = dict(outcome, at=store.iso(ctx.now()), oseq=oseq)
+        grant["client_outcome"] = dict(outcome, at=store.iso(ctx.now()), oseq=oseq, after_end=is_terminal(grant))
         try:
             store.write_grant(ctx.root, grant)
         except OSError as exc:

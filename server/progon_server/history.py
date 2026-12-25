@@ -485,7 +485,7 @@ def outcome_fields(grant, outcome):
     """The client outcome `outcome` of the record as a line carries it: `at`, `oseq`, the verdict, the seconds waited
     and the counters as they are, and the base as its difference with the grant's owner: `base_cut`, the number of
     characters cut from the end of the owner, when the owner starts with it, else `base` itself."""
-    fields = {key: value for key, value in outcome.items() if key != "base"}
+    fields = {key: value for key, value in outcome.items() if key not in ("base", "after_end")}
     owner, base = grant.get("owner"), outcome.get("base")
     if isinstance(owner, str) and isinstance(base, str) and owner.startswith(base):
         fields["base_cut"] = len(owner) - len(base)
@@ -513,6 +513,12 @@ def outcome_line(grant, outcome, moment):
     return line
 
 
+def _outcome_after_end(outcome, ended):
+    if "after_end" in outcome:
+        return outcome["after_end"]
+    return store.epoch(outcome.get("at")) > ended  # older records have only second-resolution timestamps
+
+
 # ---- sync of a grant's lines ------------------------------------------------
 
 def sync(ctx, gid, wait):
@@ -537,13 +543,16 @@ def sync(ctx, gid, wait):
         if not need_facts and not need_outcome:
             return
         moment = ctx.now()
+        ended = store.epoch(grant.get("released_at") or grant.get("finished_at") or grant["created_at"])
         failure = None
         moved = False
         try:
             with writer(ctx.root, wait) as history:
                 # A line written by an earlier sync whose record could not be stored with its mark is not in the
                 # mark: go on from the lines that are there, never write a second line of the same fseq.
-                written_fseq, has_grant, written_oseq = written(ctx.root, gid, _first_month(grant), month_of(moment))
+                written_fseq, has_grant, written_oseq, written_months = written(
+                    ctx.root, gid, _first_month(grant), month_of(max(moment, ended)))
+                mark["files"] = sorted(set(mark["files"]) | written_months)
                 if written_fseq > mark["fseq"]:
                     mark["fseq"] = written_fseq
                 if has_grant and mark["facts"] is None:
@@ -557,15 +566,17 @@ def sync(ctx, gid, wait):
                     fseq = mark["fseq"] + 1
                     embedded = None
                     if mark["facts"] is None:
-                        line = dict(current, v=VERSION, kind="grant", grant_id=gid, at=store.iso(moment), fseq=fseq)
-                        if need_outcome:  # an outcome that came before the grant line goes inside it
+                        line_moment = ended
+                        line = dict(current, v=VERSION, kind="grant", grant_id=gid, at=store.iso(ended), fseq=fseq)
+                        if need_outcome and not _outcome_after_end(outcome, ended):
                             embedded = outcome.get("oseq")
                             line["outcome"] = outcome_fields(grant, outcome)
                     else:
+                        line_moment = moment
                         changed = {key: value for key, value in current.items()
                                    if key not in mark["facts"] or mark["facts"][key] != value}
                         line = dict(changed, v=VERSION, kind="update", grant_id=gid, at=store.iso(moment), fseq=fseq)
-                    month = history.append(line, moment)
+                    month = history.append(line, line_moment)
                     mark.update(fseq=fseq, facts=current, files=sorted(set(mark["files"]) | {month}))
                     if embedded is not None:
                         mark["outcome_oseq"] = embedded
@@ -597,14 +608,15 @@ def _first_month(grant):
 
 
 def written(root, gid, first, last):
-    """(highest fseq, whether a `grant` line is there, highest outcome oseq or None) of the lines of `gid` in the
-    months `first`..`last`. Only the lines that name the grant are decoded; a month without its file holds none.
+    """(highest fseq, whether a `grant` line is there, highest outcome oseq or None, months with rows) for `gid`.
+    Only the lines that name the grant are decoded; a month without its file holds none.
     Raises HistoryUnavailable when a file cannot be read: what is written is then not known."""
     needle = gid.encode()
-    fseq, has_grant, oseq = 0, False, None
+    fseq, has_grant, oseq, months = 0, False, None, set()
     for index in range(_month_number(first), _month_number(last) + 1):
+        month = month_name(index)
         try:
-            with open(month_path(root, month_name(index)), "rb") as handle:
+            with open(month_path(root, month), "rb") as handle:
                 data = handle.read()
         except FileNotFoundError:
             continue
@@ -619,11 +631,13 @@ def written(root, gid, first, last):
             if line.get("kind") in ("grant", "update") and _whole(line.get("fseq")):
                 fseq = max(fseq, line["fseq"])
                 has_grant = has_grant or line["kind"] == "grant"
+                months.add(month)
             outcome = line.get("outcome") if line.get("kind") == "grant" else line if line.get("kind") == "outcome" \
                 else None
             if isinstance(outcome, dict) and _whole(outcome.get("oseq")):
                 oseq = outcome["oseq"] if oseq is None else max(oseq, outcome["oseq"])
-    return fseq, has_grant, oseq
+                months.add(month)
+    return fseq, has_grant, oseq, months
 
 
 def _whole(value):

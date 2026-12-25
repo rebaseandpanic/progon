@@ -502,16 +502,17 @@ not a JSON object. A line with a field they do not know is read.
 gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
 passed for the last moment of M.
 
-Every line has `v`, `kind` and `at` (when it was written, but for an `outcome` line, below; the line's file is the
-month it was written in), a grant's lines also `grant_id`. The lines of a grant are written once its terminal state (`released` or `expired`) is on record, by the command that recorded it
+Every line has `v`, `kind` and `at`. A grant's lines also have `grant_id`. The lines of a grant are written once its terminal state (`released` or `expired`) is on record, by the command that recorded it
 (release, an expiry, a cleanup; `diagnostics` when the grant ended while it looked), or else by gc:
 
-- `grant`: the grant's facts, every key below, `fseq`, and `outcome` when a client outcome came before it;
+- `grant`: the grant's facts, every key below, `fseq`, and `outcome` when a client outcome was accepted before
+  the grant ended. Its `at` and file are the terminal instant and its UTC month, including on deferred writes;
 - `update`: the facts that changed since the grant's last `grant` or `update` line (a cleanup that finished, an OOM a
   later cleanup counted), and `fseq`;
-- `outcome`: a client outcome taken after the grant line (`report`, §3): its `at` (when it was taken, not before
-  the grant's end) and `oseq`, `written_at` (when the line was), and its fields below. An outcome taken before the
-  grant line is inside that line instead, as `outcome` with the same fields.
+- `outcome`: an outcome reported after the grant ended or after its `grant` line was written (`report`, §3):
+  its `at` (when it was accepted), `oseq`, `written_at` (when the line was written), and its fields below.
+  Update, outcome and refusal lines go in the UTC month when they were written. Updates and refusals use that instant
+  for `at`.
 
 The fields of an outcome: `verdict`, `waited_seconds`, the counters it has (`passed`, `failed`, `skipped`, `other`),
 and the base as its difference with the grant's owner: `base_cut`, how many characters the base cuts from the end of
