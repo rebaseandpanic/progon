@@ -778,6 +778,8 @@ credentials.
   end); `complete` once the folder is done or the stage has ended, `size` then final.
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
   The builder image pull and derivation observe cancellation, grant close, the stage deadline and session expiry.
+  A stopped builder pull kills and waits for its Docker CLI within a bounded interval, then closes its output pipes
+  without waiting for other writers to release them.
   Cancellation and grant close checked before the terminal stage result is written take precedence over success.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
   evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
