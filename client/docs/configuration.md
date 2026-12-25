@@ -565,7 +565,7 @@ in one container, for example), and progon removes what is old there itself, in 
   ended more than `run.keep_results_days` ago (default 2). What stays is what `progon show`, `show --new`,
   `accept` and the time estimate read: `plan.json`, `state.json`, `report.json`, `summary.txt`,
   `progress.log`, `snapshot-files.json`; the project's files the profile names (`results/<adapter>/files`)
-  stay too, as after a green run. `show` then names a log or an attachment that was under `results/` with
+  stay too, including files copied before an interrupted collection could finish its report. `show` then names a log or an attachment that was under `results/` with
   `(not on disk)`;
 - the whole directory of a run, or of a split run's group with all its parts, once it ended more than
   `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever

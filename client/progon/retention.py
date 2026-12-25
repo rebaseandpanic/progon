@@ -371,20 +371,24 @@ def _restore_aside(run_dir, adapter_name):
 
 
 def _declared(run_dir, adapter_name, files_meta):
-    """results/<adapter>/files when the run put the project's files the profile names there (the report's meta.files
-    counts some and names that place) and it is a directory, else None. The place is compared by its last parts (the
-    run, results, the adapter, files), not as the whole path the report wrote: the same cache can be reached by
-    another spelling of its path (a link). Files placed beside the results (files.ASIDE: the run wrote that directory
-    itself) are no such place."""
-    if not adapter_name or not files_meta or not files_meta.get("total") or not isinstance(files_meta.get("dir"), str):
+    """Keep the real project-files directory when the report names it or a partial collection may have left it.
+
+    An explicit different destination means the collection used the directory beside results. Compare the path
+    suffix because the cache can be reached by another spelling of its path.
+    """
+    if not adapter_name or adapter_name in (".", "..") or Path(adapter_name).name != adapter_name:
         return None
-    target = run_dir / "results" / adapter_name / files.DIR
-    if Path(files_meta["dir"]).parts[-4:] != target.parts[-4:]:
+    results = run_dir / "results"
+    target = results / adapter_name / files.DIR
+    placed = (files_meta or {}).get("dir")
+    if isinstance(placed, str) and Path(placed).parts[-4:] != target.parts[-4:]:
         return None
     try:
-        return target if stat.S_ISDIR(os.lstat(target).st_mode) else None
+        if all(stat.S_ISDIR(os.lstat(path).st_mode) for path in (results, target.parent, target)):
+            return target
     except OSError:
-        return None
+        pass
+    return None
 
 
 def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False, out_of_time=_no_deadline):

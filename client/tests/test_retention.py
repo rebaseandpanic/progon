@@ -157,6 +157,31 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.names(run_dir / "results" / "go"), ["files"])
         self.assertFalse((run_dir / "server").exists())
 
+    def test_partial_file_collection_survives_raw_cleanup_without_a_report_entry(self):
+        from progon import files
+
+        run = self.cache.run("partially-collected", 3)
+        results = run / "results"
+        exports = results / ".progon-export" / "repo"
+        exports.mkdir(parents=True)
+        (exports / "a.txt").write_text("already collected")
+        (exports / "b.txt").write_text("copy failed")
+        real_copy = shutil.copyfile
+
+        def copy(source, destination, **kwargs):
+            if Path(source).name == "b.txt":
+                raise OSError("the second file cannot be copied")
+            return real_copy(source, destination, **kwargs)
+
+        with mock.patch.object(shutil, "copyfile", side_effect=copy), self.assertRaises(OSError):
+            files.collect(files.new_meta(["*.txt"]), results, "go", ".", None, None, run / "src")
+        self.clean()
+
+        target = results / "go" / "files"
+        self.assertEqual((target / "a.txt").read_text(), "already collected")
+        self.assertFalse((results / "go" / "stream.log").exists())
+        self.assertFalse(exports.exists())
+
     def declared(self, run_dir):
         """results/go/files of `run_dir` named by its report as the project's files."""
         target = run_dir / "results" / "go" / "files"
