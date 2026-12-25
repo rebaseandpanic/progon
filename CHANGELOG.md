@@ -6,6 +6,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: `progon clean --dry-run` accounts for a blocked timing archive and leaves the cache untouched. (progon-538)
+- Fixed: cache cleanup rebuilds invalid split timing history so eligible runs can be retired. (progon-531)
+- Fixed: automatic cache cleanup reclaims expired raw results before reading comparison reports that could exhaust its time budget. (progon-530)
+
 ### 0.34.0 - 2026-12-25
 
 - Fixed: `progon.pyz` exits with retry advice when an update replaces it with an incompatible archive during startup. (progon-173)

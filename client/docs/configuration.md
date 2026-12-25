@@ -576,7 +576,9 @@ in one container, for example), and progon removes what is old there itself, in 
   split run even if they fall outside those five. Older groups kept for comparison retain their summaries and metadata.
   Their raw results, project files and image directories go when the groups would otherwise expire. The cache also
   keeps up to five comparable timings per project, kind and weight basis in `estimates.json` for `--split auto`
-  after their run directories go.
+  after their run directories go. Cleanup rebuilds an invalid timing archive from the samples it retires.
+  If the archive cannot be read or written because of an I/O error, a run with a sample stays, except for its raw
+  results, so the next pass can retry.
 
 A group and its parts are one: it ended when its last part did. An interrupted group retirement resumes from the
 trash, and its remaining parts do not count as standalone runs. Before a run or group is removed whole,
@@ -589,7 +591,9 @@ group with such a part. A run directory still being made counts from its own las
 
 **When.** `progon <project> <kind>` makes a pass before it prepares the run, at most once an hour
 (`<home>/clean.stamp`); a pass another progon is making is not waited for (`<home>/clean.lock`). A pass
-spends at most about 10 s across inventory and deletion. An interrupted deletion resumes on the next pass,
+spends at most about 10 s across inventory and deletion. When old groups are due for retirement, it reclaims
+independently expired raw results before reading the reports that determine which groups to keep for comparison.
+An interrupted deletion resumes on the next pass,
 and only a complete pass advances the hourly timestamp. When it removed something it says
 so on stderr: `progon: run cache: removed 3 runs, 1 group and the raw results of 56 runs: 5.6 GiB
 (keep_days, keep_results_days: progon help configuration)`, with `; 2 could not be removed` when a run or
@@ -599,8 +603,9 @@ run goes on.
 `status`, `wait`, `show`, `list` and `cancel` never remove anything.
 
 **`progon clean [--dry-run] [--days N]`** makes the pass at once, with no time limit, waiting for one
-another progon is making. `--dry-run` counts and checks whether the evidence destination can be written.
-Free space and other conditions at write time can still change the result. `--days N` keeps runs `N` days this time (`1` or more: a run
+another progon is making. `--dry-run` counts without creating cache files and checks whether the evidence
+and timing archive destinations can be written. Free space and other conditions at write time can still
+change the result. `--days N` keeps runs `N` days this time (`1` or more: a run
 still being prepared is never removed) and their raw results at most `N`; the 5 newest of each project and kind
 stay. One line: `removed <what>: <size>`,
 `would remove <what>: <size>`, or `nothing to remove: runs stay 14 days, their raw results 2, and the 5
