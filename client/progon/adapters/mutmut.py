@@ -225,6 +225,17 @@ class MutmutAdapter(MutationAdapter):
 
     explicit_basis = "function-lines"
 
+    def work_basis(self, selection, profile, explicit, since, files):
+        if explicit and since is None:
+            try:
+                setting = _config_setting(targets_module.under_workdir(files, profile))
+                if any(_paths_setting(setting, key) for key in
+                       ("source_paths", "paths_to_mutate", "only_mutate", "do_not_mutate")):
+                    return "filtered-function-lines"
+            except _NotKnown:
+                pass  # split_units records an unknown weight for an unreadable config
+        return super().work_basis(selection, profile, explicit, since, files)
+
     def split_units(self, selection, profile, explicit, since, files):
         if selection.get("since"):
             return [(pattern, 1) for pattern in selection["targets"]]  # each changed function (or file) is a unit

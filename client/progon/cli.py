@@ -312,35 +312,33 @@ class _Plan:
         self.auto = auto  # split by its estimate, not by --split: stopped, it stops as the one run it was asked as
 
 
-def _units(profile, adapter, selection, options, narrowing, since):
-    from .snapshot import snapshot_files
-    if adapter.kind != "mutation":
-        raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
-    if options.get("baseline_without"):
-        raise UsageError("--split cannot be combined with --baseline-without")
-    from . import estimate
-    return estimate.known(adapter.split_units(selection, profile, bool(narrowing), since,
-                                              snapshot_files(profile.sources)))
-
-
 def _plan(config, profile, adapter, selection, options, narrowing, since):
     """The run or the parts, with the work of each and what to say about it. No VM is contacted."""
     from . import estimate
+    from .snapshot import snapshot_files
     if adapter.kind != "mutation":
         if options.get("split") is not None:
             raise UsageError("--split applies to mutation adapters; %s is a test adapter" % adapter.name)
         return _Plan([selection], [None], False, [])
-    basis = estimate.basis_of(bool(narrowing), since, bool(selection.get("lines")), adapter.explicit_basis)
     wanted = options.get("split")
+    if wanted is not None:
+        if wanted != "auto" and wanted < 2:
+            raise UsageError("--split needs at least 2 parts")
+        if options.get("baseline_without"):
+            raise UsageError("--split cannot be combined with --baseline-without")
+    files = snapshot_files(profile.sources)
+    explicit = bool(narrowing)
+    basis = adapter.work_basis(selection, profile, explicit, since, files)
+    try:
+        units, unknown, covers = estimate.known(adapter.split_units(selection, profile, explicit, since, files))
+    except UsageError:
+        if wanted is not None:
+            raise
+        # what the tool mutates by default is not known: no weight, no estimate
+        units, unknown, covers = None, set(), {}
+    rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
     if wanted is None:
-        try:
-            units, unknown, covers = estimate.known(adapter.split_units(selection, profile, bool(narrowing), since,
-                                                                        _snapshot_files_for(profile)))
-        except UsageError:
-            # what the tool mutates by default is not known: no weight, no estimate
-            units, unknown, covers = None, set(), {}
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
-        rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
         if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
                 and not options.get("no_split") and not options.get("baseline_without"):
             # it will not fit: divided as `--split auto` would, said in one line
@@ -352,10 +350,6 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             plan.auto = True
             return plan
         return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
-    if wanted != "auto" and wanted < 2:
-        raise UsageError("--split needs at least 2 parts")
-    units, unknown, covers = _units(profile, adapter, selection, options, narrowing, since)
-    rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
     lines = []
     count = wanted
     if wanted == "auto":
@@ -378,11 +372,6 @@ def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basi
     selections = [adapter.part_selection(selection, part) for part in parts]
     lines = lines + estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
     return _Plan(selections, works, True, lines)
-
-
-def _snapshot_files_for(profile):
-    from .snapshot import snapshot_files
-    return snapshot_files(profile.sources)
 
 
 def cmd_run(config, project, kind, args):

@@ -504,6 +504,37 @@ class RunThroughTheCommandLineTest(ModeCase):
         run_dir = self.started[-1]
         return out, store.read_json(run_dir / "plan.json"), run_dir / "src" / ".progon-run"
 
+    def test_named_go_packages_with_since_do_not_use_old_seconds_per_pattern(self):
+        from progon import estimate, model, store
+
+        self.sample("gomutants")
+        self.feature("gomutants")
+        old = load_config().runs_dir / "old"
+        old.mkdir(parents=True)
+        store.write_json(old / "plan.json", {"project": "demo", "kind": "mutation",
+                                             "work": {"weight": 1, "basis": "since"}})
+        report = model.new_report({"seconds": 7200})
+        report["mutation"] = {"mutants": [model.new_mutant("1", "f", "m", "Killed", 1)]}
+        model.write_report(old / "report.json", report)
+
+        _, implicit, _ = self.run_plan("--since", "main")
+        _, named, _ = self.run_plan("--since", "main", "./calc")
+        self.assertEqual(estimate.speed(old.parent, "demo", "mutation", implicit["work"]["basis"]), (7200, 1))
+        self.assertEqual(estimate.speed(old.parent, "demo", "mutation", named["work"]["basis"]), (None, 0))
+
+    def test_named_mutmut_patterns_use_a_distinct_basis_with_file_filters(self):
+        self.sample("mutmut")
+        git(self.repo, "mv", "calc", "src")
+        cfg = self.repo / "setup.cfg"
+        cfg.write_text("[mutmut]\n")
+        pattern = "core.*"
+        _, unfiltered, _ = self.run_plan(pattern)
+        cfg.write_text("[mutmut]\nonly_mutate = src/core.py\n")
+        _, filtered, _ = self.run_plan(pattern)
+        self.assertEqual(unfiltered["work"]["basis"], "function-lines")
+        self.assertEqual(filtered["work"]["basis"], "filtered-function-lines")
+        self.assertGreater(filtered["work"]["weight"], 1)
+
     def test_each_mode_reaches_the_run_as_chosen(self):
         self.sample("gomutants")
         self.feature("gomutants")  # line 8 (Clamp) changes; Sign (lines 15-23) does not

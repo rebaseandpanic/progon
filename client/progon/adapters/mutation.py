@@ -386,6 +386,11 @@ class MutationAdapter(Adapter):
     # The estimate's basis of named targets (estimate.basis_of): its weights are comparable only with the same basis's.
     explicit_basis = "explicit"
 
+    def work_basis(self, selection, profile, explicit, since, files):
+        """Only runs weighed on the same basis supply an estimate."""
+        from ..estimate import basis_of
+        return basis_of(explicit, since, bool(selection.get("lines")), self.explicit_basis)
+
     def split_units(self, selection, profile, explicit, since, files):
         """The targets `--split` divides, as [(target, weight)] in a stable order.
 

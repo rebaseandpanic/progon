@@ -136,6 +136,11 @@ class GomutantsAdapter(MutationAdapter):
     # Named package patterns weigh the source lines of the packages they take (`since`: their changed lines).
     explicit_basis = "package-lines"
 
+    def work_basis(self, selection, profile, explicit, since, files):
+        if explicit and since is not None and not selection.get("lines"):
+            return "since-package-lines"
+        return super().work_basis(selection, profile, explicit, since, files)
+
     def split_units(self, selection, profile, explicit, since, files):
         if selection.get("lines"):
             # Units stay packages; the ranges of one package are in one unit, weighed by their selected lines.

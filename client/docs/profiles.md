@@ -2014,7 +2014,9 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 of the same project, kind and basis of weight (`since`, `lines`, the basis of named targets — `function-lines` for
 mutmut, `package-lines` for gomutants, `file-lines` for Stryker.NET and StrykerJS, `explicit` for Cosmic Ray — or
 `default`; they are not comparable: an earlier run of named targets recorded as `explicit` with 1 per target is not
-used for mutmut, gomutants, Stryker.NET or StrykerJS) that had no failed stage, measured at least one mutant and has complete
+used for mutmut, gomutants, Stryker.NET or StrykerJS; named gomutants packages with `--since` use `since-package-lines`,
+and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`) that had no
+failed stage, measured at least one mutant and has complete
 mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
 The weight of one run counts each function its mutmut patterns take once, and each package or file its gomutants,
 Stryker.NET or StrykerJS targets take once; `--split auto` counts the parts by each
