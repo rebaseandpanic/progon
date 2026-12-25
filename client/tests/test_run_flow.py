@@ -1866,6 +1866,9 @@ class ImageStageSessionTest(ImageStageCase):
                 first, _ = fake.poll_calls[0]
                 self.assertEqual(self.clock.now - first, recovery_time)
                 self.assertTrue(all(at + limit <= first + recovery_time for at, limit in fake.poll_calls))
+                holds = [argv[argv.index("--seconds") + 1] for action, argv, _, _ in fake.stage
+                         if action == "--poll"]
+                self.assertEqual(holds, ["0"] * len(fake.poll_calls))
                 self.assertEqual(fake.actions().count("image-build --context"), 1)
                 self.assertEqual(fake.actions()[-1], "release")
 
@@ -1909,6 +1912,8 @@ class ImageStageSessionTest(ImageStageCase):
         self.assertEqual(last_start - answered, 49)  # tried again at the 49th second ...
         self.assertLessEqual(last_start + last_timeout, answered + 50)  # ... with a timeout that ends at the boundary
         self.assertEqual(len(fake.poll_calls), 3)  # and none after it
+        last_poll = [argv for action, argv, _, _ in fake.stage if action == "--poll"][-1]
+        self.assertEqual(last_poll[last_poll.index("--seconds") + 1], "0")
         self.assertLess(self.clock.now - answered, 60)
         actions = fake.actions()
         self.assertEqual(actions[-1], "release")
