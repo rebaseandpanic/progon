@@ -437,16 +437,17 @@ def _restore_aside(run_dir, adapter_name):
 def _declared(run_dir, adapter_name, files_meta):
     """Keep the real project-files directory when the report names it or a partial collection may have left it.
 
-    An explicit different destination means the collection used the directory beside results. Compare the path
-    suffix because the cache can be reached by another spelling of its path.
+    None means the destination is unknown. A completed report can explicitly name no destination or use the
+    directory beside results. Compare the suffix because the cache can be reached by another spelling of its path.
     """
     if not adapter_name or adapter_name in (".", "..") or Path(adapter_name).name != adapter_name:
         return None
     results = run_dir / "results"
     target = results / adapter_name / files.DIR
-    placed = (files_meta or {}).get("dir")
-    if isinstance(placed, str) and Path(placed).parts[-4:] != target.parts[-4:]:
-        return None
+    if files_meta is not None:
+        placed = files_meta.get("dir")
+        if not isinstance(placed, str) or Path(placed).parts[-4:] != target.parts[-4:]:
+            return None
     try:
         if all(stat.S_ISDIR(os.lstat(path).st_mode) for path in (results, target.parent, target)):
             return target
@@ -501,8 +502,17 @@ def remove_raw(run_dir, adapter_name, files_meta, names=RAW, out_of_time=_no_dea
 
 def _meta_files(run_dir):
     report = _json_object(run_dir / "report.json") or {}
-    meta = report.get("meta") if isinstance(report.get("meta"), dict) else {}
-    return meta.get("files") if isinstance(meta.get("files"), dict) else None
+    meta = report.get("meta")
+    stages = report.get("stages")
+    if not isinstance(meta, dict) or not isinstance(stages, list):
+        return None
+    files_meta = meta.get("files") if isinstance(meta.get("files"), dict) else {}
+    if files_meta.get("dir") is None and any(
+        isinstance(stage, dict) and stage.get("name") == "collection" and stage.get("status") == "fail"
+        for stage in stages
+    ):
+        return None  # Older reports from interrupted collections may have lost the destination.
+    return files_meta
 
 
 def _raw_dry(run_dir, adapter_name):

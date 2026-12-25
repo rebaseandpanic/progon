@@ -173,8 +173,12 @@ class TiersTest(RetentionCase):
                 raise OSError("the second file cannot be copied")
             return real_copy(source, destination, **kwargs)
 
+        report = model.read_report(run / "report.json")
+        report["meta"]["files"] = files.new_meta(["*.txt"])
         with mock.patch.object(shutil, "copyfile", side_effect=copy), self.assertRaises(OSError):
-            files.collect(files.new_meta(["*.txt"]), results, "go", ".", None, None, run / "src")
+            files.collect(report["meta"]["files"], results, "go", ".", None, None, run / "src")
+        report["stages"].append(model.new_stage("collection", "fail"))
+        model.write_report(run / "report.json", report)
         self.clean()
 
         target = results / "go" / "files"

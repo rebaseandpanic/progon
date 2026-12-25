@@ -2538,7 +2538,7 @@ def _refusal_stage(refusal, log):
 def _cleanup(run_dir, plan, code, files_meta=None):
     """Keep the raw results with --keep or a non-green result. Files the profile asks to retain always stay."""
     if code == 0 and not plan.get("keep"):
-        retention.remove_raw(run_dir, plan["adapter"], files_meta, names=("results", SERVER_DIR, "run.json"))
+        retention.remove_raw(run_dir, plan["adapter"], files_meta or {}, names=("results", SERVER_DIR, "run.json"))
 
 
 GROUP_NOTIFIED = "notified"
