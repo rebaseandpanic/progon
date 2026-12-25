@@ -501,20 +501,23 @@ class InputPinTest(Case):
         self.assertIn("ext:" + later.digest, self.roots())
         self.assertFalse(answer["outcome"]["images"][-1]["registry_checked"])
 
-    def test_a_pinned_index_child_is_protected_before_its_config_is_read(self):
+    def test_a_pinned_index_child_is_protected_when_its_root_is_published(self):
         image = Archive("docker.io/library/debian", layer=b"debian", pinned_index=True)
         pinned = "docker.io/library/debian@" + image.pin
         self.daemon.archives[pinned] = image
-        read = imageexternal._record_of
+        add = imageoci.add
+        seen = []
 
-        def evict_before_config(image_store, descriptor):
+        def evict_after_publication(*args, **kwargs):
+            descriptor = add(*args, **kwargs)
             self.evict_elsewhere()
-            self.assertIn("ext:" + image.digest, self.roots())
-            return read(image_store, descriptor)
+            seen.append("ext:" + image.digest in self.roots())
+            return descriptor
 
-        with mock.patch.object(imageexternal, "_record_of", evict_before_config):
+        with mock.patch.object(imageoci, "add", evict_after_publication):
             answer = self.run_stage(self.grant(), {"app": "FROM %s\nRUN cold\n" % pinned}, "app")
         self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual(seen, [True])
 
     def test_an_external_base_stays_while_a_build_reads_it_and_may_go_once_the_stage_ended(self):
         tagged = self.image(ALPINE)
@@ -535,14 +538,15 @@ class InputPinTest(Case):
     def test_a_base_whose_triggers_are_learned_by_materializing_it_stays_from_its_publication_on(self):
         image = self.image(ALPINE, onbuild=["RUN echo"])  # the store is cold: its triggers are unknown until then
         root = "ext:" + image.digest
-        read = imageexternal._record_of
+        add = imageoci.add
         seen = []
 
-        def published(image_store, descriptor):  # the root just published, its config not read yet
+        def published(*args, **kwargs):  # the root just published, its manifest record not yet written
+            descriptor = add(*args, **kwargs)
             self.evict_elsewhere()
             seen.append(imageoci.complete(self.store(), root))
-            return read(image_store, descriptor)
-        with mock.patch.object(imageexternal, "_record_of", published):
+            return descriptor
+        with mock.patch.object(imageoci, "add", published):
             answer = self.run_stage(self.grant(), {"app": "FROM %s\nRUN true\n" % ALPINE}, "app")
         self.assertEqual(answer["state"], "succeeded", answer)
         self.assertEqual(seen, [True])

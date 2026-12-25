@@ -279,6 +279,26 @@ class MaterializeTest(Case):
             self.materialize(config_digest="sha256:" + "0" * 64)
         self.assertEqual(caught.exception.code, "docker_error")
         self.assertIsNone(self.store.read_manifest(self.image.digest))
+        self.assertEqual(self.root_names(), [])
+
+    def test_a_cached_image_must_match_the_expected_config(self):
+        known = self.materialize()
+        self.daemon.calls.clear()
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize(config_digest="sha256:" + "0" * 64)
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual(self.daemon.calls, [])
+        self.assertEqual(self.root_names(), ["ext:" + self.image.digest])
+        self.assertEqual(self.store.read_manifest(self.image.digest), known)
+
+    def test_an_image_with_unreadable_triggers_is_never_published(self):
+        self.image = Archive(REFERENCE, onbuild=[17])
+        self.daemon.archives["docker.io/library/alpine@" + self.image.digest] = self.image
+        with self.assertRaises(ProgonError) as caught:
+            self.materialize()
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual(self.root_names(), [])
+        self.assertIsNone(self.store.read_manifest(self.image.digest))
 
     def test_the_grants_room_knows_the_preparation_flock_is_held_through_every_check(self):
         test = self

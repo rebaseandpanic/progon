@@ -343,7 +343,8 @@ stop when the stage stops, including the checks before and after protecting an i
 pinned index's child, the stage pins the child digest before publishing its export.
 Under the root's preparation flock and then the
 image's lock in the store (`externals/locks/<x>.lock`; both waits end when the stage stops), which one root of the
-daemon holds at a time: a root that waited for it and finds the image's root and record there does nothing more. Then,
+daemon holds at a time: a root that finds the image's root and record there reuses it if its config matches the one
+the registry named, when supplied. A mismatch is `docker_error`. Otherwise, when the image is missing,
 with the grant's line free on the daemon's filesystem and the store's (§4 "Disk reserves", evicting there first when
 short): `docker pull --platform
 linux/amd64 <registry>/<repository>@<resolved digest>` as the server user (a moved tag changes nothing), in a child
@@ -352,8 +353,8 @@ or a pinned index's linux/amd64 child); `GET /images/get` of that name to `exter
 that image and nothing else (the image's referrers, attestations the daemon writes into the archive's index next to
 it with the annotation `io.containerd.manifest.subject`, are not roots and are not stored); removal of that
 name from the daemon at once, unless the daemon had it before the pull (an earlier or another grant's copy is never
-touched); the export added to `oci/` as the root `ext:<image digest>` (the linux/amd64 image manifest); then
-`externals/manifests/<x>.json` from the image's config, which must be the one the registry named, under the digest
+touched); the config and ONBUILD triggers validated before the export is added to `oci/` as the root
+`ext:<image digest>` (the linux/amd64 image manifest); then `externals/manifests/<x>.json` under the digest
 resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>`
 is exported into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry
 answers with `manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it

@@ -70,6 +70,7 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
     done for an image already there."""
     known = materialized(image_store, manifest_digest)
     if known is not None:
+        _check_config(known, config_digest, manifest_digest)
         return known
     target = pinned(reference, manifest_digest)
     with imagestore.hold(preparation.lock_path(root), shared=False, stop=stop, sleep=sleep), \
@@ -77,6 +78,7 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             image_store.external_lock(manifest_digest, stop=stop, sleep=sleep):
         known = materialized(image_store, manifest_digest)  # another root of the daemon may have done it
         if known is not None:
+            _check_config(known, config_digest, manifest_digest)
             return known
         places = [("docker", daemon.root_dir()), ("image_store", image_store.path)]
         for fs, path in places:
@@ -99,8 +101,14 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             if roots != [image]:
                 raise ProgonError("docker_error", "the daemon exported %s, not the linux/amd64 image %s of %s"
                                   % (", ".join(map(str, roots)) or "nothing", image, target), {"command": "images/get"})
-            descriptor = _add(image_store, archive, imageoci.root_name("ext", image), image, watched, sleep, room,
-                              floor_bytes, statvfs)
+            record = {}
+
+            def validate(manifest, config):
+                record.update(_record_of(image, manifest, config), image_digest=image)
+                _check_config(record, config_digest, manifest_digest)
+
+            _add(image_store, archive, imageoci.root_name("ext", image), image, watched, sleep, room,
+                 floor_bytes, statvfs, validate=validate)
         except BaseException:
             if ours:
                 try:
@@ -110,10 +118,6 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             raise
         finally:
             _discard(archive)
-        record = dict(_record_of(image_store, descriptor), image_digest=image)
-        if config_digest is not None and record["config_digest"] != config_digest:
-            raise ProgonError("docker_error", "the image %s has config %s, not the %s its registry named"
-                              % (target, record["config_digest"], config_digest), {"command": "images/get"})
         if image != manifest_digest:
             store.write_json(image_store.manifest_path(image), record)
         store.write_json(image_store.manifest_path(manifest_digest), record)
@@ -177,46 +181,43 @@ def _watched(room, stop, places):
     return stop if room is None else room.watch(stop, places)
 
 
-def _add(image_store, archive, name, manifest_digest, stop, sleep, room, floor_bytes, statvfs):
+def _add(image_store, archive, name, manifest_digest, stop, sleep, room, floor_bytes, statvfs, validate=None):
     """The archive made a root of `oci/`: the image store's line (or floor) had before the copy, kept through it (the
     watch in `stop`) and checked again before the root is published."""
     _require_floor("image_store", image_store.path, floor_bytes, statvfs, room)
     check = None if room is None else (lambda: room.after([("image_store", image_store.path)]))
     try:
         return imageoci.add(image_store, archive, name, manifest_digest=manifest_digest, stop=stop, sleep=sleep,
-                            check=check)
+                            check=check, validate=validate)
     except imageoci.LayoutError as exc:
         raise ProgonError("docker_error", "the daemon's export does not hold the image: %s" % exc,
                           {"command": "images/get"}) from None
 
 
-def _record_of(image_store, descriptor):
-    """{config_digest, onbuild, size} of a root, read from its blobs in `oci/`."""
-    oci = imageoci.layout_path(image_store)
-    manifest = _read_blob(oci, descriptor["digest"])
-    config_digest = manifest.get("config", {}).get("digest") if isinstance(manifest, dict) else None
-    config = _read_blob(oci, config_digest) if isinstance(config_digest, str) else None
+def _record_of(image, manifest, config):
+    """{config_digest, onbuild, size} from the archive's verified manifest and config documents."""
     if not isinstance(config, dict):
-        raise ProgonError("docker_error", "the image config of %s cannot be read" % descriptor["digest"],
+        raise ProgonError("docker_error", "the image config of %s cannot be read" % image,
                           {"command": "images/get"})
-    triggers = (config.get("config") or {}).get("OnBuild") or []
+    settings = config.get("config")
+    if settings is not None and not isinstance(settings, dict):
+        raise ProgonError("docker_error", "the image config of %s is not an object" % image,
+                          {"command": "images/get"})
+    triggers = (settings or {}).get("OnBuild")
+    if triggers is None:
+        triggers = []
     if not isinstance(triggers, list) or not all(isinstance(trigger, str) for trigger in triggers):
-        raise ProgonError("docker_error", "the ONBUILD triggers of %s cannot be read" % descriptor["digest"],
+        raise ProgonError("docker_error", "the ONBUILD triggers of %s cannot be read" % image,
                           {"command": "images/get"})
     size = sum(item.get("size", 0) for item in [manifest.get("config", {})] + list(manifest.get("layers") or [])
                if isinstance(item, dict) and isinstance(item.get("size"), int))
-    return {"config_digest": config_digest, "onbuild": list(triggers), "size": size}
+    return {"config_digest": manifest["config"]["digest"], "onbuild": list(triggers), "size": size}
 
 
-def _read_blob(oci, digest):
-    match = imageoci.DIGEST_PATTERN.fullmatch(digest or "")
-    if match is None:
-        return None
-    try:
-        data = (oci / "blobs" / "sha256" / match.group(1)).read_bytes()
-        return json.loads(data)
-    except (OSError, ValueError):
-        return None
+def _check_config(record, expected, manifest_digest):
+    if expected is not None and record["config_digest"] != expected:
+        raise ProgonError("docker_error", "the image %s has config %s, not the %s its registry named"
+                          % (manifest_digest, record["config_digest"], expected), {"command": "images/get"})
 
 
 def _require_floor(fs, path, floor_bytes, statvfs, room=None):

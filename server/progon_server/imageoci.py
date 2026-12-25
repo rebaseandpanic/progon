@@ -69,19 +69,24 @@ def layout_path(bound):
 
 # ---- adding -----------------------------------------------------------------------------------------------------------
 
-def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep, check=None):
+def add(bound, archive, root, manifest_digest=None, stop=imagestore.never, sleep=time.sleep, check=None, validate=None):
     """Add the image of the archive `archive` (a `GET /images/get` tar) as `root` (root_name) and return its manifest
     descriptor. `manifest_digest` picks the image; without it the archive must hold exactly one linux/amd64 image. A
     root already in the index is kept and its missing blobs are written. A key export with an explicitly named
     manifest replaces an export of an older image under that key. `stop` is asked during the waits for
     `oci.lock` (with `sleep`) and before each chunk a blob is copied in: a reason ends the add with Stopped, the root
-    unpublished. `check()`, once the blobs are written and before the root is published, may refuse it by raising."""
+    unpublished. `validate(manifest, config)` may refuse the image before any writes. `check()`, once the blobs are
+    written and before the root is published, may refuse it by raising."""
     oci = layout_path(bound)
     with tarfile.open(archive, "r:*") as tar:
         members = _blob_members(tar)
         manifest = _manifest_descriptor(tar, members, manifest_digest)
         key_export = root.startswith("key:") and manifest_digest is not None
         needed = _graph_of(tar, members, manifest)
+        if validate is not None:
+            document = _archive_document(tar, members, manifest["digest"])
+            config = _archive_document(tar, members, document["config"]["digest"])
+            validate(document, config)
         writer = secrets.token_hex(8)
         _ensure_layout(oci)
         claimed = []
