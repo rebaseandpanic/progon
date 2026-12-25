@@ -75,6 +75,8 @@ class LineTest(LedgerCase):
                                                        "used_bytes": 0, "marker_path": str(marker)})
         self.write("claims", "x-%s.json" % ("c" * 32), {"grant_id": "c" * 32, "fs": other, "bytes": 2 * GIB,
                                                      "marker_path": str(marker)})
+        self.write("claims", "previous-filesystem.json", {"grant_id": "c" * 32, "fs": self.fs,
+                                                         "bytes": 3 * GIB, "marker_path": str(marker)})
         self.assertEqual(diskledger.line(self.store, self.fs, "a" * 32), FLOOR)
         self.assertEqual(diskledger.line(self.store, other, "a" * 32), FLOOR + 6 * GIB)
 
