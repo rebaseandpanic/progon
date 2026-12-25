@@ -503,12 +503,12 @@ def short_lines(polls, period, base):
 
 
 def _pool_line(total, period):
-    line = "pool %s: %d runs" % (period, total["ended"])
+    line = "pool %s: %s runs" % (period, _count_text(total["ended"]))
     if total["ended"]:
         line += "  " + " ".join("%s %s" % (label, percent(total["ended_by_vm"][label], total["ended"]))
                                 for label in total["vms"])
     if total["ended"] or total["live"]:
-        line += "  now: %d running" % total["live"]
+        line += "  now: %s running" % _count_text(total["live"])
     return line
 
 
@@ -533,7 +533,8 @@ def _verdict_line(total):
 def _you_line(total, base):
     mine = total["mine"]
     runs = mine["confirmed"] + mine["inferred"]
-    line = "you (%s): %d runs %s, %s cpu·h" % (base, runs, percent(runs, total["ended"]), hours(mine["cpu_hours"]))
+    line = "you (%s): %s runs %s, %s cpu·h" % (
+        base, _count_text(runs), percent(runs, total["ended"]), hours(mine["cpu_hours"]))
     confirmed = mine["confirmed"]
     if not confirmed:
         return line
@@ -543,7 +544,7 @@ def _you_line(total, base):
     others = confirmed - sum(count for _, count in ranked)
     if others > 0:
         shares.append("others %s%s" % (approximate, percent(others, confirmed)))
-    line += "; top projects (of %d confirmed): %s" % (confirmed, ", ".join(shares))
+    line += "; top projects (of %s confirmed): %s" % (_count_text(confirmed), ", ".join(shares))
     repositories = total["repositories"]
     named = sum(repositories["counts"].values()) + repositories["rest"]
     if not named:  # none from an older server or client: the line stays as it was
@@ -724,17 +725,38 @@ def json_document(polls, options, base):
     return document
 
 
+def _decimal_count(value):
+    if value is None:
+        return None
+    try:
+        return str(value)
+    except ValueError:  # Python's configured decimal integer conversion limit
+        return None
+
+
 def _count_text(value):
-    return NO_VALUE if value is None else str(value)
+    shown = _decimal_count(value)
+    return NO_VALUE if shown is None else shown
+
+
+def _json_safe_counts(value):
+    """Keep JSON's numeric types and mark integers beyond the decimal limit unavailable."""
+    if type(value) is int and _decimal_count(value) is None:
+        return None
+    if isinstance(value, dict):
+        return {key: _json_safe_counts(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_safe_counts(item) for item in value]
+    return value
 
 
 def _cell_text(cell):
     # a bucket of a newer server is printed by its name in the document (format 1 only adds fields)
-    parts = ["%s %d" % (LABELS.get(name, name), count) for name, count in cell["verdicts"].items()
+    parts = ["%s %s" % (LABELS.get(name, name), _count_text(count)) for name, count in cell["verdicts"].items()
              if count and name != "other"]
-    parts += ["%s %d" % (label, count) for label, count in sorted(cell["other_labels"].items())]
+    parts += ["%s %s" % (label, _count_text(count)) for label, count in sorted(cell["other_labels"].items())]
     if cell["no_outcome"]:
-        parts.append("no verdict %d" % cell["no_outcome"])
+        parts.append("no verdict %s" % _count_text(cell["no_outcome"]))
     return ", ".join(parts) or NO_VALUE
 
 
@@ -752,8 +774,8 @@ def full_lines(polls, options, base):
             continue
         document = result.document
         capacity, peak = document["capacity"], document["peaks"]
-        lines.append("%s: answered, %d ended, %d live; peak %d grants at once" % (
-            result.label, document["ended"], document["live"], peak["grants"]))
+        lines.append("%s: answered, %s ended, %s live; peak %s grants at once" % (
+            result.label, _count_text(document["ended"]), _count_text(document["live"]), _count_text(peak["grants"])))
         for key, name, unit, note in CAPACITY_NOTES:
             lines.append("  %s: capacity %s%s, peak requested %s%s (%s)" % (
                 name, _number_text(capacity[key]), unit, _number_text(peak[key]), unit, note))
@@ -763,8 +785,8 @@ def full_lines(polls, options, base):
     lines += summary
     total = aggregates(valid)
     wait = total["wait"]
-    lines.append("wait for quota: %d measured, p50 %s, p95 %s, max %s" % (
-        wait["n"], duration(wait["p50"]), duration(wait["p95"]), duration(wait["max"])))
+    lines.append("wait for quota: %s measured, p50 %s, p95 %s, max %s" % (
+        _count_text(wait["n"]), duration(wait["p50"]), duration(wait["p95"]), duration(wait["max"])))
     mine = total["mine"]
     approximate = "~" if mine["repositories_approximate"] else ""
     shares = ["%s %s%s" % (row["repository"], approximate, percent(row["grants"]["numerator"], mine["confirmed"]))
@@ -772,8 +794,8 @@ def full_lines(polls, options, base):
     if mine["repositories_rest"]["numerator"]:
         shares.append("others %s%s" % (approximate, percent(mine["repositories_rest"]["numerator"],
                                                             mine["confirmed"])))
-    lines.append("your repositories (of %d confirmed): %s" % (mine["confirmed"], ", ".join(shares) or NO_VALUE))
-    lines.append("grants a day: " + (", ".join("%s %d" % (row["day"], row["grants"]) for row in total["days"])
+    lines.append("your repositories (of %s confirmed): %s" % (_count_text(mine["confirmed"]), ", ".join(shares) or NO_VALUE))
+    lines.append("grants a day: " + (", ".join("%s %s" % (row["day"], _count_text(row["grants"])) for row in total["days"])
                                      or NO_VALUE))
     for title, rows, key in (("verdicts by project", total["verdicts_by_project"], "project"),
                              ("verdicts by repository", total["verdicts_by_repository"], "repository"),
@@ -785,9 +807,9 @@ def full_lines(polls, options, base):
     for title, rows, key in (("expired by project", total["expired_by_project"], "project"),
                              ("expired by repository", total["expired_by_repository"], "repository"),
                              ("expired by kind", total["expired_by_kind"], "run_kind")):
-        lines.append("%s: %s" % (title, ", ".join("%s activation %d lease %d" % (
-            _name(row[key]), row["activation"], row["lease"]) for row in rows) or NO_VALUE))
-    lines.append("OOM: %d" % total["oom"]["numerator"])
+        lines.append("%s: %s" % (title, ", ".join("%s activation %s lease %s" % (
+            _name(row[key]), _count_text(row["activation"]), _count_text(row["lease"])) for row in rows) or NO_VALUE))
+    lines.append("OOM: %s" % _count_text(total["oom"]["numerator"]))
     usage = total["usage"]
     lines.append("usage by base: " + (", ".join("%s (%s) %s cpu·h %s GiB·h" % (
         _name(row["base"]), row["belonging"], hours(row["cpu_hours"]), hours(row["gib_hours"]))
@@ -801,7 +823,7 @@ def full_lines(polls, options, base):
     lines.append("refusals: " + ("; ".join(_refusals_text(result, counted.get(result.label) or [])
                                            for result in valid) or NO_VALUE))
     broker = total["broker_refusals"]
-    lines.append("broker refusals: %d%s" % (broker["count"], " (incomplete)" if broker["incomplete"] else ""))
+    lines.append("broker refusals: %s%s" % (_count_text(broker["count"]), " (incomplete)" if broker["incomplete"] else ""))
     records = grants_in_end_order(valid)
     lines.append("grants (%d):" % len(records))
     lines += [grant_line(record) for record in records]
@@ -824,7 +846,8 @@ def _refusals_text(result, counted):
     coverage = refusal_coverage(result.document)
     if coverage == "none":
         return "%s not measured (no history)" % result.label
-    text = "%s %s" % (result.label, ", ".join("%s %d" % (item["refusal"], item["count"]) for item in counted) or "0")
+    text = "%s %s" % (result.label, ", ".join("%s %s" % (item["refusal"], _count_text(item["count"]))
+                                            for item in counted) or "0")
     if coverage == "partial":
         refusals = result.document["coverage"]["refusals"]
         known = ["since %s" % refusals["since"]] if refusals["since"] > result.document["window"]["since"] else []
@@ -870,7 +893,11 @@ def output(polls, options, base):
     error = [] if valid else ["progon stats: no VM answered: " + "; ".join(marks(polls))]
     if options.json:
         document = json_document(polls, options, base)
-        return (0 if valid else EXIT_NO_ANSWER), [json.dumps(document, ensure_ascii=False, sort_keys=True)], error
+        try:
+            serialized = json.dumps(document, ensure_ascii=False, sort_keys=True)
+        except ValueError:
+            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=False, sort_keys=True)
+        return (0 if valid else EXIT_NO_ANSWER), [serialized], error
     if not valid:
         return EXIT_NO_ANSWER, [], error
     if options.full:

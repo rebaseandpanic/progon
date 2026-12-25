@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -866,6 +867,35 @@ class FullAndJsonTest(unittest.TestCase):
 
     POLLS = [stats.Poll("vm1", stats.VALID, document=VM1_FULL), stats.Poll("vm2", stats.VALID, document=VM2_FULL),
              stats.Poll("vm3", stats.UNREACHABLE)]
+
+    def test_out_of_range_pool_counts_leave_other_counts_and_shares_available(self):
+        limit = sys.int_info.str_digits_check_threshold
+        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+        sys.set_int_max_str_digits(limit)
+        large = 6 * 10 ** (limit - 1)
+        document = full_document(ended=large, live=1, mine=mine(large, 0, 1.5),
+                                 days=[{"day": "2026-12-01", "grants": large}])
+        transport = Transport({("u@h1", "stats"): ok(**document), ("u@h2", "stats"): ok(**document)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+
+        for switches in ([], ["--full"], ["--json"]):
+            with self.subTest(switches=switches):
+                code, out, err = stats.output(polls, stats.parse_args(switches, NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                if switches == ["--json"]:
+                    result = json.loads(out[0])
+                    self.assertIsNone(result["pool"]["ended"])
+                    self.assertEqual(result["pool"]["live"], 2)
+                    self.assertEqual(result["pool"]["vms"][0]["ended"],
+                                     {"numerator": large, "denominator": None})
+                    self.assertEqual(result["pool"]["days"], [{"day": "2026-12-01", "grants": None}])
+                    self.assertEqual(result["pool"]["mine"]["cpu_hours"], 3)
+                    self.assertEqual([vm["ended"] for vm in result["by_vm"]], [large, large])
+                else:
+                    self.assertIn("pool 7d: - runs  vm1 50% vm2 50%  now: 2 running", out)
+                    self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%", out)
+                    if switches:
+                        self.assertIn("grants a day: 2026-12-01 -", out)
 
     def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
         polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
