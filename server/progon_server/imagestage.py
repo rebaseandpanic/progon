@@ -77,6 +77,7 @@ ATTEMPT_LOG = "build"  # the log of an attempt at a key in its directory of the 
 START_LIMIT = 3  # executors started for one stage: a stage whose executor keeps dying fails
 MODES = ("resolving", "waiting", "building", "evicting", "materializing", "awaiting_context", "present")
 RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
+SESSION_LOST_MESSAGE = "the client's session of the image stage was lost"
 STOP_CODES = {"cancelled": "image_grant_closed", "grant_closed": "image_grant_closed",
               "session_lost": "image_grant_closed", "timeout": "image_build_timeout",
               imagedisk.DISK_FULL: "image_disk_full"}
@@ -166,9 +167,8 @@ def begin(ctx, gid, token, stdin):
                       "outcome": None}
             grants.record(ctx, grant, "image_stage_begun", "stage %s final %s folders %d" % (
                 record["stage_id"], request["final"], len(request["folders"])))
-        _beat(ctx, grant, record)
-        _ensure_executor(ctx, grant, record)
-        store.write_json(record_path(ctx.root, gid), record)
+        if record["state"] == RUNNING:
+            _renew_session(ctx, grant, record, restart=True)
     return {"stage_id": record["stage_id"], "state": record["state"], "need": _need(bound, record),
             "replayed": replayed}
 
@@ -190,8 +190,9 @@ def _receive_context(ctx, gid, tree, stdin):
             raise ProgonError("invalid_arguments", "the tree is none of the stage's folders", {"field": "tree"})
         if record["state"] != RUNNING:
             raise ProgonError("invalid_arguments", "the image stage has ended", {"state": record["state"]})
-        _beat(ctx, grant, record)
-        store.write_json(record_path(ctx.root, gid), record)
+        renewed = _renew_session(ctx, grant, record)
+    if not renewed:
+        raise ProgonError("image_grant_closed", SESSION_LOST_MESSAGE, {"reason": "session_lost"})
     counts = {}
     bound = _bind(ctx)
     limits = _remaining_context_limits(bound, record, receiving=tree)
@@ -203,7 +204,7 @@ def _receive_context(ctx, gid, tree, stdin):
     with grants.locked_grant(ctx, gid) as grant:
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
-        if record["state"] == RUNNING:
+        if record["state"] == RUNNING and not _session_expired(ctx, record):
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
     return result
@@ -284,8 +285,11 @@ def heartbeat(ctx, gid):
     with grants.locked_grant(ctx, gid) as grant:
         record = read_record(ctx.root, gid)
         if record is not None and record["state"] == RUNNING:
-            _beat(ctx, grant, record)
-            store.write_json(record_path(ctx.root, gid), record)
+            renewed = _renew_session(ctx, grant, record)
+        else:
+            renewed = True
+    if not renewed:
+        raise imagestore.Stopped("session_lost")
 
 
 @contextlib.contextmanager
@@ -383,10 +387,34 @@ def _touch(ctx, gid):
     with grants.locked_grant(ctx, gid) as grant:
         record = _require_record(ctx, gid)
         if record["state"] == RUNNING:
-            _beat(ctx, grant, record)
-            _ensure_executor(ctx, grant, record)
-            store.write_json(record_path(ctx.root, gid), record)
+            _renew_session(ctx, grant, record, restart=True)
     return record
+
+
+def _session_expired(ctx, record):
+    return ctx.now() - record["heartbeat"] >= SESSION_SECONDS
+
+
+def _renew_session(ctx, grant, record, restart=False):
+    """Under the grant lock, renew a live session or publish an expired session whose executor has already gone."""
+    gid = record["grant_id"]
+    if _session_expired(ctx, record):
+        if not _alive(ctx, record):
+            # The executor may have reached its flock before its PID was recorded. Let it finish if so.
+            with imagestore.attempt(_run_lock_path(ctx.root, gid), shared=False) as idle:
+                if idle:
+                    executor = _Executor(ctx, gid, record)
+                    outcome = {"error": executor.stopped("session_lost"), "images": [], "logs": executor.log_sizes(),
+                               "seconds": max(0, int(ctx.now() - record["created_at"]))}
+                    record.update(state=FAILED, need=[], outcome=outcome)
+                    _outcome_event(ctx, grant, record, "image_stage_failed", SESSION_LOST_MESSAGE, "image_grant_closed")
+                    store.write_json(record_path(ctx.root, gid), record)
+        return False
+    _beat(ctx, grant, record)
+    if restart:
+        _ensure_executor(ctx, grant, record)
+    store.write_json(record_path(ctx.root, gid), record)
+    return True
 
 
 def _beat(ctx, grant, record):
@@ -556,6 +584,9 @@ def _closed_reason(ctx, gid):
     grant = store.read_grant(ctx.root, gid)
     if grant is None or grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
         return "grant_closed"
+    if record["state"] == FAILED and (record.get("outcome") or {}).get("error", {}).get("details", {}).get("reason") \
+            == "session_lost":
+        return "session_lost"
     return None
 
 
@@ -658,8 +689,7 @@ class _Executor:
                 outcome, state = {"error": self.stopped(reason)}, FAILED
             if state == FAILED:
                 outcome.update(images=self.images, seconds=int(self.ctx.monotonic() - self.started))
-            outcome["logs"] = [{"folder": name, "size": log.size(), "complete": True}
-                               for name, log in self.logs.items() if log.exists()]
+            outcome["logs"] = self.log_sizes()
             record.update(state=state, outcome=outcome, need=[])
             if state == FAILED:
                 _outcome_event(self.ctx, grant, record, "image_stage_failed", outcome["error"]["message"][:200],
@@ -669,6 +699,9 @@ class _Executor:
             store.write_json(record_path(self.ctx.root, self.gid), record)
         self.protect(trees=False)
         return {"grant_id": self.gid, "state": state}
+
+    def log_sizes(self):
+        return [{"folder": name, "size": log.size(), "complete": True} for name, log in self.logs.items() if log.exists()]
 
     def stopped(self, reason):
         current = self.current()
@@ -692,7 +725,7 @@ class _Executor:
         else:
             message = {"cancelled": "the image stage was cancelled",
                        "grant_closed": "the grant was closed during the image stage",
-                       "session_lost": "the client's session of the image stage was lost",
+                       "session_lost": SESSION_LOST_MESSAGE,
                        imagedisk.DISK_FULL: "a filesystem the image stage writes fell below its line"}[reason]
             details = {"reason": reason}
         return self.failed(STOP_CODES[reason], message, dict(details, folder=folder, step=current["step"]))
@@ -1114,7 +1147,7 @@ class _Executor:
         now = self.ctx.now()
         if now >= record["deadline"]:
             return "timeout"
-        if now - record["heartbeat"] >= SESSION_SECONDS:
+        if _session_expired(self.ctx, record):
             return "session_lost"
         return None
 

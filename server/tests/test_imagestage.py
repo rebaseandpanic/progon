@@ -983,13 +983,52 @@ class SessionTest(Case):
         error = self.poll(grant)["outcome"]["error"]
         self.assertEqual((error["code"], error["details"]["reason"]), ("image_grant_closed", "session_lost"))
 
+    def test_a_late_poll_or_begin_replay_cannot_restart_a_dead_executor(self):
+        folders = {"app": "FROM scratch\n"}
+        for operation in ("poll", "begin replay"):
+            with self.subTest(operation=operation):
+                grant = self.grant()
+                self.begin(grant, folders, "app", send=False)
+                before = self.record(grant)["heartbeat"]
+                started = len(self.spawned)
+                self.ticks.clear()
+                self.site.clock.advance(60)
+                late = (self.poll(grant) if operation == "poll" else self.begin(grant, folders, "app", send=False))
+                self.assertEqual((late["state"], len(self.spawned)), ("failed", started))
+                first = self.poll(grant)["outcome"]
+                self.assertEqual(first["error"]["details"]["reason"], "session_lost")
+                self.assertEqual(self.poll(grant)["outcome"], first)
+                self.assertEqual(self.record(grant)["heartbeat"], before)
+
+    def test_a_late_poll_leaves_an_active_executor_to_finish_stopping(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        before = self.record(grant)["heartbeat"]
+        self.site.clock.advance(60)
+        self.assertEqual(self.poll(grant)["state"], "running")
+        self.assertEqual(self.record(grant)["heartbeat"], before)
+        self.execute(grant)
+        self.assertEqual(self.poll(grant)["outcome"]["error"]["details"]["reason"], "session_lost")
+
+    def test_a_late_context_upload_is_refused_without_renewing_the_session(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        data, tree, _ = self.sent["app"]
+        before = self.record(grant)["heartbeat"]
+        self.site.clock.advance(60)
+        code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=data)
+        self.assertEqual((code, answer.get("error", {}).get("details", {}).get("reason")), (4, "session_lost"))
+        self.assertEqual(self.record(grant)["heartbeat"], before)
+        self.assertIsNone(imagecontext.read_meta(self.store(), tree))
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
         grant = self.grant()
         self.begin(grant, CHAIN, "app", send=False)
-        self.site.clock.advance(100)
-        self.poll(grant)
+        for _ in range(2):
+            self.site.clock.advance(50)
+            self.poll(grant)
         self.assertEqual(store.epoch(self.site.stored(grant)["activation_deadline"]), int(self.site.clock()) + 900)
 
 

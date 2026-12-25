@@ -540,6 +540,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: an image build waiter reads the failure of the attempt it observed when that outcome is still available. (progon-208)
 - Fixed: image build waiters distinguish preparation logs from actual build steps when they time out. (progon-210)
 - Fixed: image-stage credential refusals use a consistent response. (progon-213)
+- Fixed: a late poll, replay, or upload cannot revive an expired image stage session. (progon-215)
 
 #### Upgrade notes
 
