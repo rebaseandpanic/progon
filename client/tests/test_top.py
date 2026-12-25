@@ -835,6 +835,15 @@ class WeekViewTest(unittest.TestCase):
 
                 self.assertEqual(week["capacity_cpu"], limit)
 
+    def test_week_capacity_and_bars_survive_signed_intermediate_overflow(self):
+        for capacities in ((1e308, 1e308, -1e308), (1e308, -1e308, 1e308), (-1e308, 1e308, 1e308)):
+            with self.subTest(capacities=capacities):
+                vms = [Vm("vm%d" % index, week=week_reply(capacity=capacity, days=days))
+                       for index, (capacity, days) in enumerate(zip(capacities, ({7: day(TODAY, 1e308)}, {}, {})), 1)]
+                frame = top.cycle(vms, top.WeekCache(), Clock())
+                self.assertEqual(top.document(frame, "/r")["week"]["capacity_cpu"], 1e308)
+                self.assertEqual(topview.week_lines(frame)[8].split()[1], "█" + "░" * 19)
+
     def test_week_overflow_leaves_other_measurements_available(self):
         for capacity, hours, total_capacity, total_hours in (
                 (8, 1e308, 16, None),

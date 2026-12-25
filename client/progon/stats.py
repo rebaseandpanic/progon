@@ -131,12 +131,13 @@ def _measurement(value):
 
 
 def finite_sum(values):
-    """Sum finite numbers, or return None for an unrepresentable total."""
-    try:
-        total = sum(values)
-    except OverflowError:
+    """Sum finite numbers exactly before converting a float result to the display range."""
+    values = tuple(values)
+    fractional = any(isinstance(value, float) for value in values)
+    total = sum(map(Fraction, values) if fractional else values)
+    if not -sys.float_info.max <= total <= sys.float_info.max:
         return None
-    return total if -sys.float_info.max <= total <= sys.float_info.max else None
+    return float(total) if fractional else total
 
 
 def _keys(document, keys, check):
