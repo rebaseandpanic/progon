@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the client checks whether an image stage is still live after losing the reply to a long folder upload. (progon-502)
 - Fixed: image folder limits count identical content only once, even when it is used under multiple names. (progon-189)
 - Fixed: project image preparation skips folders referenced only by Dockerfile stages that cannot be reached. (progon-200)
 - Fixed: build logs that could only be partly saved to the local disk are marked incomplete. (progon-202)

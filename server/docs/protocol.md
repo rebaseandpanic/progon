@@ -802,6 +802,8 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
 lost reply. An answered context refreshes the client's session window, including after a long transfer.
+If the transport fails near or beyond that window during a context transfer, the client tries one immediate poll
+with a bounded network timeout. A reply lets it follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
