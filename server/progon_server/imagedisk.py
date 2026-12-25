@@ -31,9 +31,8 @@ rm --no-prune` uses the image), and measures the filesystem after each removal: 
 from the estimate. It stops once the target is met or nothing is left to try.
 
 `inventory.json` {measured_at, filesystems[{st_dev, evictable_bytes}]} is the snapshot `status` reads: the estimate
-of what is not protected, per filesystem. Each room check of an image step writes it (a folder's, once the
-folder is received, not for each file), every eviction of a step after it, an acquire that claims and every `gc`
-pass too.
+of what is not protected, per filesystem. Each room check of an image step updates it, with a bounded attempt
+after a folder is received. Each eviction, an acquire that claims and every `gc` pass also update it.
 
 The lifecycle (`gc`, run by `progon-server gc` under `evict.lock` exclusive, protection read under it):
   contexts/<x>/          removed once unused for `context_keep_seconds`; its graph in `contexts/meta/` stays
@@ -222,6 +221,7 @@ def snapshot(bound, docker, device, now, info=None, stop=imagestore.never, sleep
         totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
     document = {"measured_at": store.iso(now),
                 "filesystems": [{"st_dev": fs, "evictable_bytes": total} for fs, total in sorted(totals.items())]}
+    imagestore.check_stop(stop)
     store.write_json(bound.path / INVENTORY_FILE, document)
     return document
 
@@ -419,11 +419,18 @@ class Room:
             self.refused(error.code, error.details)
         return error
 
-    def publish(self):
+    def publish(self, *, timeout=None):
         """Write the snapshot `status` and admission read: what is evictable now; one that cannot be written is left
-        to the next writer."""
+        to the next writer. With a timeout, stop the scan at that deadline too."""
+        stop = self.stop
+        if timeout is not None:
+            deadline = self.monotonic() + timeout
+
+            def stop():
+                return self.stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
+
         with contextlib.suppress(OSError, ValueError, ProgonError, imagestore.Stopped):
-            snapshot(self.bound, self.docker, self.device, self.clock(), stop=self.stop, sleep=self.sleep,
+            snapshot(self.bound, self.docker, self.device, self.clock(), stop=stop, sleep=self.sleep,
                      image_directory=self.image_directory)
 
     def after(self, places):

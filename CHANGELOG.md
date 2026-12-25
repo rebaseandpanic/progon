@@ -548,6 +548,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### 0.22.1 - 2026-12-25
 
+- Fixed: a slow eviction inventory refresh after an image folder upload no longer expires the build session. (progon-567)
 - Fixed: history reuses finalized preparation totals and stats reads static capacity without sampling active containers or workdirs. (progon-150)
 - Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)
 - Fixed: deferred history records use the grant's terminal month and keep outcomes reported after release on their own lines. (progon-146)

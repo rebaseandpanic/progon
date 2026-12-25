@@ -1021,6 +1021,26 @@ class SessionTest(Case):
         self.assertEqual(self.record(grant)["heartbeat"], before)
         self.assertIsNone(imagecontext.read_meta(self.store(), tree))
 
+    def test_a_slow_inventory_refresh_does_not_expire_a_received_context(self):
+        self.site.use_devices({self.site.docker.info["DockerRootDir"]: 2})
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        key, image_id = "1" * 64, "sha256:" + "2" * 64
+        self.store().write_record(key, {"key": key, "image_id": image_id, "projects": []})
+        self.site.docker.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": 128}
+
+        def slow_disk_usage(stop=imagestore.never):
+            for _ in range(60):
+                self.site.clock.advance(1)
+                imagestore.check_stop(stop)
+            return {}
+
+        with mock.patch.object(self.site.docker, "image_disk_usage", slow_disk_usage):
+            answer = self.send(grant, "app")
+        self.assertEqual(answer["tree"], self.sent["app"][1])
+        self.assertTrue(answer["stored"])
+        self.assertEqual(self.poll(grant)["state"], "running")
+
     def test_a_context_interrupted_during_ingest_reports_the_stop_reason(self):
         for reason in ("session_lost", "cancelled", "grant_closed"):
             with self.subTest(reason=reason):

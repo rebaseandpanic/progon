@@ -26,7 +26,7 @@ HEARTBEAT_SECONDS while bytes keep coming, and at the end; `stop()` is asked bef
 (a cancel, the grant closing, the session lost) ends the transfer (imagestore.Stopped). Each file is written only
 while the image store's filesystem keeps the disk floor (`reserve.disk_mib`) free beyond it
 (`image_insufficient_disk`); with a grant's room (imagedisk.Room) above its line, evicting when short, and the
-image store's snapshot of what is evictable is written once for the folder, not for each file.
+image store's advisory snapshot of what is evictable gets one heartbeat interval to refresh after publication.
 """
 
 import contextlib
@@ -210,9 +210,11 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
     finally:
         if incoming.exists():
             _remove(incoming)
-        if room is not None:
-            room.publish()  # the step's snapshot, once for the folder (an eviction on the way wrote its own)
     pulse.beat()
+    if room is not None:
+        # The client is still waiting for the upload reply. A slow inventory scan must leave time for its next call.
+        room.publish(timeout=HEARTBEAT_SECONDS)
+        pulse.beat()
     if counts is not None:
         counts.update(validated, sent=reader.count)
     return {"tree": tree, "stored": stored}

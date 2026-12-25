@@ -760,6 +760,8 @@ credentials.
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
   a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
   remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
+  After a folder is published, the server gives the advisory eviction inventory refresh a 5 s budget. A scan that
+  reaches that budget leaves the previous inventory in place and the upload can still succeed.
   An upload stopped by expiry of the session, cancellation or grant closure returns `image_grant_closed` (exit 4)
   with `details.reason` `session_lost`, `cancelled` or `grant_closed`, including while waiting for the upload lock
   or receiving bytes. A stopped upload does not renew the session.
@@ -807,9 +809,10 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 `--begin` checks that the grant is open under the grant lock before publishing a stage. Once cleanup starts,
 `--begin` is refused and an executor that has yet to start work leaves the store unpinned.
 
-The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
-are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
-lost reply. An answered context refreshes the client's session window, including after a long transfer.
+The session: `--begin`, a `--context` while it reads (at least every 10 s) and before and after the inventory
+refresh, and the entry and the answer of `--poll` are its heartbeats. The client can replay the same begin and
+retry a context with the original archive after a lost reply. An answered context refreshes the client's session
+window, including after a long transfer.
 If the transport fails near or beyond that window during a context transfer, the client tries one immediate poll
 with a bounded network timeout. A reply lets it follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
