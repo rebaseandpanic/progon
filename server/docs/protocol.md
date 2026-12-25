@@ -246,7 +246,7 @@ same directory.
   externals/incoming/<r>.tar an image's export while it is added to `oci/`; never read
   externals/locks/<x>.lock   flock of the materialization of the image of manifest `sha256:<x>`, for every root
   contexts/<x>/              a received image folder of tree `sha256:<x>` (§5 "Image folders")
-  contexts/meta/<x>.json     {tree, graph}: that folder's syntactic graph; kept when the folder is evicted
+  contexts/meta/<x>.json     {tree, graph, counts, dockerfile_ignore}: folder metadata; kept when the folder is evicted
   contexts/incoming/<r>/     a folder while it is received; never read
   ledger.lock                flock of the disk ledger
   builds.lock                flock: shared by every root's classic builds while they run, exclusive while a root removes
@@ -751,7 +751,8 @@ credentials.
   else `image_build_invalid` with
   `transfer_limit` or `member_count_limit`) → `stage_id, state, need[tree], replayed`. A malformed request is
   `invalid_arguments`. The same request again joins the stage and answers the same fields with `replayed: true` (the
-  outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
+  outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose
+  graph or Dockerfile-specific ignore-file information the server lacks.
 - `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
   a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
@@ -1508,9 +1509,12 @@ times nor owners are: two folders with the same files, names and modes have one 
 
 A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
 mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
-`contexts/meta/<hex of tree>.json` `{tree, graph, counts:{unpacked, entries}}`. A stage checks the limits against
-the distinct trees' recorded counts before building. Older graphs without counts stay usable. The next upload of
-such a tree, for example after eviction when a build needs its contents, records its verified counts.
+`contexts/meta/<hex of tree>.json` `{tree, graph, counts:{unpacked, entries}, dockerfile_ignore}`. The boolean
+`dockerfile_ignore` records whether there is a regular `Dockerfile.dockerignore` beside the Dockerfile. For older
+metadata without that field, the server checks the cached folder if its contents are still present. If the contents
+were evicted, the client uploads the folder to determine its key format. A stage checks the limits against the
+distinct trees' recorded counts before building. Older graphs without counts stay usable. The next upload records
+the verified counts and the ignore-file flag.
 A folder already there is kept as it is (`stored: false`). While
 the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
@@ -1531,14 +1535,14 @@ built, before the key that depends on it. Refused as `image_build_invalid`:
 | any rule of the Dockerfile's own | a trigger the parser refuses, with `details{base, stage}` |
 
 The key of a folder's image is the hex sha256 of the compact JSON (sorted keys, no spaces, ASCII) of
-`{format: 2, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
+`{format, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
 <manifest digest>}, neighbours: {<folder>: <key>}}`: `refs` every external image the build reaches (the frontend and
-the references of its bases' triggers included), `neighbours` every neighbour folder it reaches. Keys are computed
-from the bottom of the chain up, from the trees, the registry's metadata and `keymeta`, without a folder's content
-or an ancestor's image; a neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions
-of its last stage. A folder edited changes its key and the keys of the folders that reach it, and only those; one
-folder used by two projects has one key. Format 2 changes the build input semantics to include the Dockerfile-specific
-ignore file. Images recorded under format 1 remain eligible for ordinary eviction once unused.
+the references of its bases' triggers included), `neighbours` every neighbour folder it reaches. The format is 2 for
+a folder with `Dockerfile.dockerignore` beside its Dockerfile, and 1 for every other folder. Keys are computed from
+the bottom of the chain up, from the folder metadata, the registry's metadata and `keymeta`, without an ancestor's
+image. A neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions of its last stage.
+An edit to a folder, or a change to its format, changes its key and the keys of the folders that reach it. One
+folder used by two projects has one key. Images recorded under old keys remain eligible for ordinary eviction once unused.
 
 ### Building a folder
 

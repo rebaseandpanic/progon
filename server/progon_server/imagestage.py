@@ -433,9 +433,9 @@ def _require_record(ctx, gid):
 
 
 def _need(bound, record):
-    """The trees the client sends: a folder without its graph, and the folders the executor waits for."""
+    """The trees the client sends: folders missing key inputs, and the folders the executor waits for."""
     trees = list(dict.fromkeys(item["tree"] for item in record["request"]["folders"]))
-    missing = [tree for tree in trees if imagecontext.read_meta(bound, tree) is None]
+    missing = [tree for tree in trees if imagecontext.read_build_meta(bound, tree) is None]
     return list(dict.fromkeys(missing + [tree for tree in record["need"] if tree in trees]))
 
 
@@ -790,9 +790,9 @@ class _Executor:
         self.store = bound
         self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting, track_evictions=True)
         self.protect(trees=True)
-        graphs = self.graphs()
+        graphs, dockerfile_ignores = self.graphs()
         builder = self.builder_id()
-        keyed = self.keys(graphs, builder)
+        keyed = self.keys(graphs, builder, dockerfile_ignores)
         self.needed = {key for item in keyed.values() for key in item.neighbours.values()}
         final = self.request["final"]
         while True:
@@ -813,10 +813,10 @@ class _Executor:
         return {"images": self.images, "image_id": image_id, "seconds": int(self.ctx.monotonic() - self.started)}
 
     def graphs(self):
-        """The syntactic graph of each folder, waiting for the folders the client has not sent yet."""
+        """The graphs and folders with Dockerfile-specific ignores, waiting for any missing key inputs."""
         while True:
-            graphs = {name: imagecontext.read_meta(self.store, tree) for name, tree in self.folders.items()}
-            missing = [name for name, graph in graphs.items() if graph is None]
+            metadata = {name: imagecontext.read_build_meta(self.store, tree) for name, tree in self.folders.items()}
+            missing = [name for name, entry in metadata.items() if entry is None]
             if not missing:
                 _, unpacked, entries = _remaining_context_limits(self.store, _require_record(self.ctx, self.gid))
                 if unpacked < 0:
@@ -825,7 +825,8 @@ class _Executor:
                     raise imagecontext.invalid("member_count_limit", message="the image chain exceeds the entry limit")
                 for tree in self.folders.values():  # each folder's use: its graph's time (imagedisk)
                     imagedisk.touch(imagecontext.meta_path(self.store, tree), self.ctx.now())
-                return graphs
+                return ({name: graph for name, (graph, _) in metadata.items()},
+                        {name for name, (_, dockerfile_ignore) in metadata.items() if dockerfile_ignore})
             self.at("awaiting_context", missing[0])
             self.pause()
 
@@ -856,12 +857,13 @@ class _Executor:
                     store.add_event(grant, event)
         return image["Id"]
 
-    def keys(self, graphs, builder):
+    def keys(self, graphs, builder, dockerfile_ignores):
         """The keys of the chain; an external base with unknown triggers is materialized and the keys made again."""
         final = self.request["final"]
         while True:
             self.at("resolving", final)
-            keyed = imagekey.chain_keys(graphs, self.folders, final, builder, self.resolve, self.store)
+            keyed = imagekey.chain_keys(graphs, self.folders, final, builder, self.resolve, self.store,
+                                        dockerfile_ignores=dockerfile_ignores)
             self.pin_chain(keyed)
             if keyed[final].key is not None:
                 break

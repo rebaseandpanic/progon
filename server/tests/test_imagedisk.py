@@ -263,7 +263,7 @@ class ProtectionTest(DiskCase):
     def test_disk_pressure_evicts_an_unused_image_from_the_previous_key_format(self):
         tree, builder = "sha256:" + "a" * 64, "sha256:" + "b" * 64
         previous = imagekey.key_of(tree, builder, {}, {}, format=1)
-        current = imagekey.key_of(tree, builder, {}, {})
+        current = imagekey.key_of(tree, builder, {}, {}, format=2)
         self.key(1, 4000, 100, key=previous)
         self.key(2, 4000, 200, key=current)
         report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)

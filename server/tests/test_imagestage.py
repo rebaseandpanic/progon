@@ -24,7 +24,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import buildcache, buildkit, config, imagecontext, imagedisk, imageexternal, imageoci, imagestage
-from progon_server import imagestore, preparation, store
+from progon_server import imagekey, imagestore, preparation, store
 from progon_server.errors import ProgonError
 from progon_server.imageresolve import FOUND, UNAVAILABLE, Answer
 from tests.support import Site
@@ -174,9 +174,9 @@ class Case(unittest.TestCase):
     def ok(self, grant, *arguments, stdin=b""):
         return self.site.ok(self.command(grant, *arguments, stdin=stdin))
 
-    def begin(self, grant, folders, final, timeout=600, send=True):
+    def begin(self, grant, folders, final, timeout=600, send=True, extras=None):
         """`--begin` of {name: Dockerfile text}, every folder then sent with `--context` unless `send` is false."""
-        self.sent = {name: folder_archive(text) for name, text in folders.items()}
+        self.sent = {name: folder_archive(text, (extras or {}).get(name)) for name, text in folders.items()}
         request = {"final": final, "timeout_seconds": timeout,
                    "folders": [{"name": name, "tree": tree, "bytes": len(data), "entries": entries}
                                for name, (data, tree, entries) in self.sent.items()]}
@@ -1317,6 +1317,23 @@ class FailedParentTest(Case):
 
 
 class KeyTest(Case):
+    def test_only_a_folder_with_a_dockerfile_ignore_uses_format_two(self):
+        chain = {"base": "FROM scratch\nRUN first\n", "app": "FROM progon.local/base\nRUN second\n"}
+        for extra, version in (({".dockerignore": b"root\n", "sub/Dockerfile.dockerignore": b"nested\n"}, 1),
+                               ({"Dockerfile.dockerignore": b"excluded\n"}, 2)):
+            with self.subTest(version=version):
+                answer = self.run_stage(self.grant(), chain, "app", extras={"base": extra})
+                self.assertEqual(answer["state"], "succeeded", answer)
+                base, app = self.builder.jobs[-2:]
+                legacy = imagekey.key_of(base.tree, base.builder, {}, {}, format=1)
+                expected_base = imagekey.key_of(base.tree, base.builder, {}, {}, format=version)
+                self.assertEqual(base.key, expected_base)
+                self.assertEqual(base.key == legacy, version == 1)
+                self.assertEqual(app.key, imagekey.key_of(app.tree, app.builder, {}, {"base": expected_base},
+                                                         format=1))
+                self.assertEqual(app.key == imagekey.key_of(app.tree, app.builder, {}, {"base": legacy}, format=1),
+                                 version == 1)
+
     """The key of the final folder over two stages: equal when nothing it reaches moved, else different."""
 
     def test_a_key_published_before_an_immediate_lock_is_reused(self):
@@ -1396,8 +1413,8 @@ class KeyTest(Case):
         self.daemon.during_pull = lambda: order.append("pull")
         original = imagestage._Executor.keys
 
-        def keys(executor, graphs, builder):
-            keyed = original(executor, graphs, builder)
+        def keys(executor, graphs, builder, dockerfile_ignores):
+            keyed = original(executor, graphs, builder, dockerfile_ignores)
             order.append("key")
             return keyed
         with mock.patch.object(imagestage._Executor, "keys", keys):
@@ -1499,13 +1516,14 @@ class SumLimitTest(Case):
     def test_reupload_after_eviction_adds_counts_to_a_legacy_graph(self):
         self._count_cached_tree(legacy=True)
 
-    def test_a_ready_key_with_a_legacy_graph_does_not_need_an_upload(self):
+    def test_a_ready_key_without_recorded_counts_does_not_need_an_upload(self):
         folders = {"app": "FROM scratch\n"}
         first = self.run_stage(self.grant(), folders, "app")
         self.assertEqual(first["state"], "succeeded")
         _, tree, _ = self.sent["app"]
         graph = imagecontext.read_meta(self.store(), tree)
-        store.write_json(imagecontext.meta_path(self.store(), tree), {"tree": tree, "graph": graph.document()})
+        store.write_json(imagecontext.meta_path(self.store(), tree),
+                         {"tree": tree, "graph": graph.document(), "dockerfile_ignore": False})
         shutil.rmtree(imagecontext.content_path(self.store(), tree))
 
         second = self.grant()
@@ -1513,6 +1531,40 @@ class SumLimitTest(Case):
             self.assertEqual(self.begin(second, folders, "app", send=False)["need"], [])
             self.execute(second)
         self.assertEqual(self.poll(second)["outcome"]["images"][0]["result"], "present")
+
+    def test_a_legacy_graph_can_determine_the_key_from_its_cached_context(self):
+        folders = {"app": "FROM scratch\n"}
+        extras = {"app": {"Dockerfile.dockerignore": b"excluded\n"}}
+        first = self.run_stage(self.grant(), folders, "app", extras=extras)
+        _, tree, _ = self.sent["app"]
+        graph = imagecontext.read_meta(self.store(), tree)
+        path = imagecontext.meta_path(self.store(), tree)
+        store.write_json(path, {"tree": tree, "graph": graph.document()})
+        imagedisk.touch(path, self.site.clock())
+
+        second = self.grant()
+        self.assertEqual(self.begin(second, folders, "app", send=False, extras=extras)["need"], [])
+        self.execute(second)
+        self.assertEqual(self.poll(second)["outcome"]["image_id"], first["outcome"]["image_id"])
+
+    def test_a_legacy_graph_without_its_context_requests_one_upload_to_find_the_key_format(self):
+        folders = {"app": "FROM scratch\n"}
+        extras = {"app": {"Dockerfile.dockerignore": b"excluded\n"}}
+        first = self.run_stage(self.grant(), folders, "app", extras=extras)
+        _, tree, _ = self.sent["app"]
+        graph = imagecontext.read_meta(self.store(), tree)
+        store.write_json(imagecontext.meta_path(self.store(), tree), {"tree": tree, "graph": graph.document()})
+        shutil.rmtree(imagecontext.content_path(self.store(), tree))
+
+        second = self.grant()
+        self.assertEqual(self.begin(second, folders, "app", send=False, extras=extras)["need"], [tree])
+        self.send(second, "app")
+        self.execute(second)
+        self.assertEqual(self.poll(second)["outcome"]["image_id"], first["outcome"]["image_id"])
+
+        shutil.rmtree(imagecontext.content_path(self.store(), tree))
+        third = self.grant()
+        self.assertEqual(self.begin(third, folders, "app", send=False, extras=extras)["need"], [])
 
     def test_two_folder_names_with_one_tree_offer_one_upload_at_the_limit(self):
         data, tree, entries = folder_archive("FROM scratch\n", {})

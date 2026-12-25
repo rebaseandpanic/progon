@@ -56,6 +56,7 @@ HEARTBEAT_SECONDS = 5  # the session's heartbeat while a folder streams: at most
 CHUNK = 64 * 1024
 TREE_PREFIX = "sha256:"
 DOCKERFILE = "Dockerfile"
+DOCKERFILE_IGNORE = "Dockerfile.dockerignore"
 NO_ROOM = (errno.ENOSPC, errno.EDQUOT)
 
 
@@ -103,13 +104,33 @@ def meta_path(image_store, tree):
 
 def read_meta(image_store, tree):
     """The syntactic graph of a received folder (dockerfile.Graph), or None when its meta is missing or unreadable."""
-    document = _metadata(image_store, tree)
+    return _graph(_metadata(image_store, tree))
+
+
+def _graph(document):
     if document is None:
         return None
     try:
         return dockerfile.Graph.from_document(document["graph"])
     except (KeyError, TypeError):
         return None
+
+
+def read_build_meta(image_store, tree):
+    """The graph and whether a folder has a Dockerfile-specific ignore file, or None if either is unknown."""
+    document = _metadata(image_store, tree)
+    graph = _graph(document)
+    if graph is None:
+        return None
+    dockerfile_ignore = document.get("dockerfile_ignore")
+    if type(dockerfile_ignore) is not bool:
+        # Older metadata did not record the file. Eviction removes files one at a time under this lock.
+        with image_store.evict_lock(shared=True):
+            folder = content_path(image_store, tree)
+            if not (folder / DOCKERFILE).is_file():
+                return None
+            dockerfile_ignore = (folder / DOCKERFILE_IGNORE).is_file()
+    return graph, dockerfile_ignore
 
 
 def read_counts(image_store, tree):
@@ -159,8 +180,12 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
         target = content_path(image_store, tree)
         # A graph can outlive its context after eviction. Publish it first so a failed metadata write never
         # leaves new content without a graph, and a retried upload can reuse a graph already published.
-        if read_counts(image_store, tree) is None or read_meta(image_store, tree) is None:
-            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document(), "counts": validated})
+        previous = _metadata(image_store, tree)
+        if _graph(previous) is None or type(previous.get("dockerfile_ignore")) is not bool \
+                or read_counts(image_store, tree) is None:
+            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document(),
+                                                             "counts": validated,
+                                                             "dockerfile_ignore": DOCKERFILE_IGNORE in files})
         try:
             os.rename(incoming, target)
             stored = True

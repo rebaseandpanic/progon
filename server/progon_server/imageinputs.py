@@ -19,7 +19,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import dockerfile, imageoci, store
+from . import dockerfile, imagecontext, imageoci, store
 
 LAYOUT = "store"  # the name of the image store's layout in `--oci-layout`
 SYNTHETIC = "progon.invalid/x%d"
@@ -95,7 +95,7 @@ def write(image_store, key, attempt, inputs, context_dir):
     dockerfile_dir = directory / "df"
     store.make_private_dirs(dockerfile_dir)
     (dockerfile_dir / "Dockerfile").write_text(inputs.dockerfile, encoding="utf-8")
-    ignore = context_dir / "Dockerfile.dockerignore"
+    ignore = context_dir / imagecontext.DOCKERFILE_IGNORE
     if ignore.is_file():
         shutil.copyfile(ignore, dockerfile_dir / ignore.name)
     policy = directory / "policy.json"

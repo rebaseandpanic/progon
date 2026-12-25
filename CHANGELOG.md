@@ -544,7 +544,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 #### Upgrade notes
 
-- Project images rebuild once on first use after upgrading because the image key format changed. Unused images with old keys remain eligible for eviction. (progon-190)
+- On upgrade, only images built from folders with a `Dockerfile.dockerignore` and the images that depend on them rebuild on first use. Unused images with old keys remain eligible for eviction. (progon-190)
 
 ### 0.21.1 - 2026-12-24
 

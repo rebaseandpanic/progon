@@ -6,8 +6,8 @@
 `builder` is the id of the builder image (`buildkit.runner_image`), `tree` the folder's canonical tree, `refs` every
 external image the build reaches (its frontend and the references of its bases' triggers included), `neighbours`
 the key of every neighbour folder it reaches. Nothing else is an input: neither times nor owners (the tree has
-none), nor what is unreachable. Keys are computed bottom-up along the chain, from the trees, the registry's metadata
-and `keymeta`: no folder's content and no ancestor's image is read.
+none), nor what is unreachable. The format is 2 for a folder with a Dockerfile-specific ignore file, otherwise 1.
+Keys are computed bottom-up along the chain from the trees and their formats, the registry's metadata and `keymeta`.
 """
 
 import hashlib
@@ -16,7 +16,7 @@ import json
 from . import dockerfile, imagegraph
 from .errors import ProgonError
 
-FORMAT = 2
+FORMAT = 1
 PLATFORM = "linux/amd64"
 
 
@@ -36,10 +36,11 @@ class Keyed:
         self.pending, self.reach = pending, reach
 
 
-def chain_keys(graphs, trees, final, builder, resolve_refs, image_store):
+def chain_keys(graphs, trees, final, builder, resolve_refs, image_store, *, dockerfile_ignores=()):
     """{folder: Keyed} for `final` and every folder it reaches, neighbours first.
 
-    `graphs` {folder: dockerfile.Graph} and `trees` {folder: tree} describe the folders sent; `resolve_refs(names)`
+    `graphs` {folder: dockerfile.Graph}, `trees` {folder: tree} and `dockerfile_ignores` (folders with that file)
+    describe the folders sent. `resolve_refs(names)`
     gives {name: imageresolve.Resolved} for normalized external references (it may refuse: image_base_not_found,
     image_registry_unavailable) and is asked only for what is reached. A base's triggers: an external image's from
     its resolution (`onbuild`, None until its config was read), a neighbour's from the keymeta of its key, else from
@@ -75,7 +76,8 @@ def chain_keys(graphs, trees, final, builder, resolve_refs, image_store):
         neighbours = {name: keyed[name].key for name in reach.neighbours()}
         pending = [ref.name for ref in reach.pending] + [name for name, key in neighbours.items() if key is None]
         pending.extend(name for name, item in outcomes.items() if item is None)
-        key = None if pending else key_of(trees[folder], builder, refs, neighbours)
+        format = 2 if folder in dockerfile_ignores else FORMAT
+        key = None if pending else key_of(trees[folder], builder, refs, neighbours, format=format)
         keyed[folder] = Keyed(folder, key, refs, neighbours, list(dict.fromkeys(pending)), reach)
 
     imagegraph.chain(graphs, final, triggers_of, settle)
