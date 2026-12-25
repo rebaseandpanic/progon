@@ -603,8 +603,9 @@ run goes on.
 `status`, `wait`, `show`, `list` and `cancel` never remove anything.
 
 **`progon clean [--dry-run] [--days N]`** makes the pass at once, with no time limit, waiting for one
-another progon is making. `--dry-run` counts and checks whether the evidence destination can be written.
-Free space and other conditions at write time can still change the result. `--days N` keeps runs `N` days this time (`1` or more: a run
+another progon is making. `--dry-run` counts without creating cache files and checks whether the evidence
+and timing archive destinations can be written. Free space and other conditions at write time can still
+change the result. `--days N` keeps runs `N` days this time (`1` or more: a run
 still being prepared is never removed) and their raw results at most `N`; the 5 newest of each project and kind
 stay. One line: `removed <what>: <size>`,
 `would remove <what>: <size>`, or `nothing to remove: runs stay 14 days, their raw results 2, and the 5

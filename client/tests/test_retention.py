@@ -175,6 +175,49 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.clean().runs, 1)
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (20, 2))
 
+    def test_dry_run_counts_only_raw_cleanup_when_the_timing_archive_path_is_blocked(self):
+        archive = self.config.home / "estimates.json"
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("old", 30, "lines", 10, raw=True)
+        archive.mkdir()
+
+        dry = self.clean(dry_run=True)
+        self.assertEqual((dry.runs, dry.raw, dry.failed), (0, 1, 1))
+        self.assertTrue((old / "results").is_dir())
+        applied = self.clean()
+        self.assertEqual((applied.runs, applied.raw, applied.failed), (0, 1, 1))
+        self.assertTrue(old.is_dir())
+        self.assertTrue(archive.is_dir())
+
+    def test_dry_run_checks_whether_the_timing_archive_can_be_written(self):
+        from progon import estimate
+
+        archive = self.config.home / "estimates.json"
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("old", 30, "lines", 10, raw=True)
+        archive.write_bytes(b"[")
+        access = os.access
+
+        def read_only(path, mode, **kwargs):
+            if Path(path) == self.config.home and mode & os.W_OK:
+                return False
+            return access(path, mode, **kwargs)
+
+        with mock.patch.object(os, "access", side_effect=read_only):
+            dry = self.clean(dry_run=True)
+            applied = self.clean()
+        self.assertEqual((dry.runs, dry.raw, dry.failed), (0, 1, 1))
+        self.assertEqual((applied.runs, applied.raw, applied.failed), (0, 1, 1))
+        self.assertTrue(old.is_dir())
+
+        self.assertEqual(self.clean(dry_run=True).runs, 1)
+        self.assertEqual(archive.read_bytes(), b"[")
+        self.assertTrue(old.is_dir())
+        self.assertEqual(self.clean().runs, 1)
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
+
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
 
@@ -1010,6 +1053,7 @@ class CleanCommandTest(RetentionCase):
             self.assertEqual(code, 0)
             self.assertRegex(lines[0], r"^would remove 2 runs and the raw results of 5 runs: \d+ KiB$")
             self.assertEqual(len(self.names(self.config.runs_dir)), 7)
+            self.assertFalse((self.config.home / retention.LOCK).exists())
             code, lines = self.command(["--days=5"])
             self.assertRegex(lines[0], r"^removed 2 runs and the raw results of 5 runs: \d+ KiB$")
             self.assertEqual(self.command([])[1],

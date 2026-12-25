@@ -693,15 +693,14 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             return result
         if unit.path in comparisons:
             continue
-        if not dry_run:
-            try:
-                archive.keep(unit.paths, lambda: _checkpoint(out_of_time))
-            except _BudgetExpired:
-                return result
-            except (OSError, ValueError):
-                result.failed += 1
-                raw.insert(0, unit)
-                continue
+        try:
+            archive.keep(unit.paths, lambda: _checkpoint(out_of_time), dry_run=dry_run)
+        except _BudgetExpired:
+            return result
+        except (OSError, ValueError):
+            result.failed += 1
+            raw.insert(0, unit)
+            continue
         if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
@@ -736,15 +735,24 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
 
 
 @contextlib.contextmanager
-def _locked(home, wait, until=None, clock=time.monotonic):
+def _locked(home, wait, until=None, clock=time.monotonic, read_only=False):
     """The cache's cleanup lock: yields True when held, False when another holds it and `wait` is false, or when it
     is still held by another at `until` (on `clock`; None: waits as long as it takes)."""
-    Path(home).mkdir(parents=True, exist_ok=True)
-    handle = os.open(Path(home) / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    home = Path(home)
+    if read_only:
+        try:
+            handle = os.open(home / LOCK, os.O_RDONLY)
+        except FileNotFoundError:
+            yield True  # A dry run on a fresh cache can inspect it without creating the lock.
+            return
+    else:
+        home.mkdir(parents=True, exist_ok=True)
+        handle = os.open(home / LOCK, os.O_CREAT | os.O_RDWR, 0o600)
+    mode = fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
     try:
         while True:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait and until is None else fcntl.LOCK_NB))
+                fcntl.flock(handle, mode | (0 if wait and until is None else fcntl.LOCK_NB))
                 break
             except BlockingIOError:
                 if not wait or clock() >= until:
@@ -759,7 +767,7 @@ def _locked(home, wait, until=None, clock=time.monotonic):
 def clean(config, days=None, dry_run=False):
     """`progon clean`: everything due, `days` in place of keep_days (and of keep_results_days when shorter)."""
     raw_days = config.keep_results_days if days is None else min(days, config.keep_results_days)
-    with _locked(config.home, wait=True):
+    with _locked(config.home, wait=True, read_only=dry_run):
         return run(config, keep_days=days, keep_results_days=raw_days, dry_run=dry_run)
 
 

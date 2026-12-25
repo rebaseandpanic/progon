@@ -27,7 +27,10 @@ numbers, weighed by the whole function) says so (a fourth element, False): its w
 history.
 """
 
+import errno
 import math
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -130,6 +133,8 @@ class Archive:
     def read(self):
         if self.samples is None:
             try:
+                if not stat.S_ISREG(self.path.stat().st_mode):
+                    raise OSError(errno.EINVAL, "estimate archive is not a regular file", self.path)
                 rows = store.read_json(self.path)
             except FileNotFoundError:
                 rows = []
@@ -144,7 +149,8 @@ class Archive:
             self.samples = rows
         return self.samples
 
-    def keep(self, paths, checkpoint):
+    def keep(self, paths, checkpoint, dry_run=False):
+        """Keep comparable samples, or check whether the archive could be updated without writing it."""
         candidates = []
         for path in paths:
             checkpoint()
@@ -164,7 +170,11 @@ class Archive:
         kept = [row for key, runs in sorted(by_key.items()) for row in _recent(runs.values())]
         if kept != self.samples:
             checkpoint()
-            store.write_json(self.path, kept)
+            parent = self.path.parent
+            if not os.access(parent, os.W_OK | os.X_OK, effective_ids=os.access in os.supports_effective_ids):
+                raise PermissionError(errno.EACCES, "cannot replace the estimate archive", self.path)
+            if not dry_run:
+                store.write_json(self.path, kept)
             self.samples = kept
 
 
