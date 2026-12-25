@@ -376,7 +376,8 @@ oci/incoming/<w>/            its temporary blob files
 - A root is an image manifest whose image config says `os` linux and `architecture` amd64, whether the manifest is
   named by its digest or chosen from the archive's index; a config of another platform or of none is refused. A
   registry's multi-platform index, whose other platforms the archive does not hold, is never a root: its linux/amd64
-  manifest is.
+  manifest is. A manifest named by digest can declare an OCI or Docker image manifest media type. Omitting the media
+  type uses the OCI image manifest type.
 - Adding: under `oci.lock` the writer registers (its flock, claim and directory) and sees which blobs are missing; it
   writes those outside the lock, each to a temporary file, checked against its digest and size and linked into
   `blobs/sha256/` (an existing blob is never overwritten); then under `oci.lock` again it checks every blob of the

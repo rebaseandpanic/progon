@@ -442,11 +442,13 @@ def _manifest_descriptor(tar, members, wanted):
         document = _archive_document(tar, members, wanted)
         if not _is_image_manifest(document):
             raise LayoutError("the archive holds no image manifest %s" % wanted)
+        media_type = document.get("mediaType", MANIFEST_MEDIA_TYPES[0])
+        if media_type not in MANIFEST_MEDIA_TYPES:
+            raise LayoutError("the image manifest %s has an unsupported media type" % wanted)
         platform = _config_platform(tar, members, document)
         if platform != PLATFORM:
             raise LayoutError("image %s is for %s, not linux/amd64" % (wanted, _platform_text(platform)))
-        return {"mediaType": document.get("mediaType") or MANIFEST_MEDIA_TYPES[0], "digest": wanted,
-                "size": members[wanted].size}
+        return {"mediaType": media_type, "digest": wanted, "size": members[wanted].size}
     index = _archive_index(tar)
     candidates = {}
     for descriptor in (index or {}).get("manifests") or ():

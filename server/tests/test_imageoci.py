@@ -43,7 +43,7 @@ class Image:
     """A `GET /images/get` archive of one image, written to `directory`."""
 
     def __init__(self, directory, name, layers, extra_platform=False, platform=("linux", "amd64"),
-                 config_digest=None, descriptor_digest=None):
+                 config_digest=None, descriptor_digest=None, manifest_media_type=OCI_MANIFEST):
         self.blobs = {}
         self.layers = [self._blob(layer) for layer in layers]
         config = {"rootfs": {"type": "layers", "diff_ids": [descriptor["digest"] for descriptor in self.layers]}}
@@ -52,10 +52,11 @@ class Image:
         config = dict(self._blob(_json(config)), mediaType=OCI_CONFIG)
         if config_digest is not None:  # the manifest names its config by something else than its digest
             config["digest"] = config_digest
-        manifest = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST,
-                          "config": config,
-                          "layers": [dict(layer, mediaType=OCI_LAYER) for layer in self.layers]})
-        self.manifest = self._blob(manifest)
+        manifest = {"schemaVersion": 2, "config": config,
+                    "layers": [dict(layer, mediaType=OCI_LAYER) for layer in self.layers]}
+        if manifest_media_type is not None:
+            manifest["mediaType"] = manifest_media_type
+        self.manifest = self._blob(_json(manifest))
         self.digests = set(self.blobs)
         top = dict(self.manifest, mediaType=OCI_MANIFEST)
         if descriptor_digest is not None:
@@ -178,6 +179,17 @@ class AddTest(LayoutCase):
                     with self.assertRaises(imageoci.LayoutError):
                         self.add(image)
                     self.assertEqual(imageoci.roots(self.store), {})
+
+    def test_an_explicit_manifest_with_an_unknown_media_type_is_never_published(self):
+        image = self.image("unknown", manifest_media_type="application/octet-stream")
+        with self.assertRaises(imageoci.LayoutError):
+            imageoci.add(self.store, image.path, "ext:" + image.digest, manifest_digest=image.digest)
+        self.assertEqual(imageoci.roots(self.store), {})
+
+    def test_an_explicit_manifest_without_a_media_type_uses_the_oci_default(self):
+        image = self.image("implicit", manifest_media_type=None)
+        imageoci.add(self.store, image.path, "ext:" + image.digest, manifest_digest=image.digest)
+        self.assertEqual(imageoci.roots(self.store)["ext:" + image.digest]["mediaType"], OCI_MANIFEST)
 
     def test_a_root_already_there_is_kept(self):
         image = self.image("alpha")
