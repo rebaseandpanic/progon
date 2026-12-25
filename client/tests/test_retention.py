@@ -93,15 +93,41 @@ class RetentionCase(unittest.TestCase):
 
 
 class TiersTest(RetentionCase):
+    def test_whole_cleanup_keeps_five_recent_timings_per_basis_without_invalid_samples(self):
+        from progon import estimate
+
+        def timed(name, age, basis, seconds, weight=1):
+            run = self.cache.run(name, age, kind="mutation", raw=False)
+            plan = store.read_json(run / "plan.json")
+            store.write_json(run / "plan.json", dict(plan, work={"basis": basis, "weight": weight}))
+            os.utime(run / "plan.json", (NOW - age * DAY, NOW - age * DAY))
+            report = model.read_report(run / "report.json")
+            report["meta"]["seconds"] = seconds
+            report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Killed", 1)],
+                                                    model.COMPLETE, "final")
+            model.write_report(run / "report.json", report)
+
+        for n in range(5):
+            self.cache.run("new-%d" % n, 0.1, kind="mutation", raw=False)
+        for rate in range(1, 7):
+            timed("lines-%d" % rate, 30 + rate, "lines", rate)
+        timed("other-basis", 30, "file-lines", 50)
+        timed("negative", 22, "lines", -10)
+        timed("zero-rate", 24, "lines", 1, weight=float("inf"))
+
+        self.assertEqual(self.clean().runs, 9)
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (5, 5))
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "file-lines"), (50, 1))
+
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
 
         old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
         previous = self.cache.group("old", [old_part.name])
-        recent_part = self.cache.run("recent-p1", 3, kind="mutation", group="recent")
+        recent_part = self.cache.run("recent-p1", 24, kind="mutation", group="recent")
         recent = self.cache.group("recent", [recent_part.name])
         info = group.load(recent)
-        store.write_json(recent / group.GROUP_FILE, dict(info, created=NOW - 3 * DAY))
+        store.write_json(recent / group.GROUP_FILE, dict(info, created=NOW - 24 * DAY))
         record = self.cache.run("timed", 25, kind="mutation")
         for path in (old_part, recent_part, record):
             report = model.read_report(path / "report.json")
@@ -185,6 +211,41 @@ class TiersTest(RetentionCase):
         self.assertEqual((target / "a.txt").read_text(), "already collected")
         self.assertFalse((results / "go" / "stream.log").exists())
         self.assertFalse(exports.exists())
+
+    def test_completed_file_metadata_lets_raw_cleanup_remove_the_runs_own_files(self):
+        run = self.cache.run("unmatched", 3, raw=False, files_meta={"dir": None})
+        aside_run = self.cache.run("collected-aside", 3, raw=False)
+        aside = aside_run / "files"
+        aside.mkdir()
+        (aside / "kept.txt").write_text("declared by the project")
+        for path, stage, destination in ((run, "test", None), (aside_run, "collection", str(aside))):
+            report = model.read_report(path / "report.json")
+            report["meta"]["files"] = {"dir": destination}
+            report["stages"].append(model.new_stage(stage, "fail"))
+            model.write_report(path / "report.json", report)
+            own = path / "results" / "go" / "files"
+            own.mkdir(parents=True)
+            (own / "unrelated.txt").write_text("made by the run")
+            (own.parent / "stream.log").write_text("raw output")
+
+        self.assertEqual(self.clean().raw, 2)
+        self.assertFalse((run / "results").exists())
+        self.assertFalse((aside_run / "results").exists())
+        self.assertEqual((aside / "kept.txt").read_text(), "declared by the project")
+
+    def test_incomplete_report_metadata_keeps_files_with_unknown_ownership(self):
+        run = self.cache.run("interrupted", 3)
+        report_path = run / "report.json"
+        report = model.read_report(report_path)
+        del report["meta"]
+        model.write_report(report_path, report)
+        files = run / "results" / "go" / "files"
+        files.mkdir()
+        (files / "collected.txt").write_text("already collected")
+
+        self.assertEqual(self.clean().raw, 1)
+        self.assertEqual((files / "collected.txt").read_text(), "already collected")
+        self.assertFalse((files.parent / "stream.log").exists())
 
     def declared(self, run_dir):
         """results/go/files of `run_dir` named by its report as the project's files."""
@@ -286,7 +347,18 @@ class TiersTest(RetentionCase):
                                                 model.COMPLETE, "final")
         model.write_report(old / "report.json", report)
         destination = acceptance.evidence_path(self.config.home, "demo", "mutation")
-        destination.parent.parent.mkdir()
+        ancestor = destination.parent.parent
+        ancestor.mkdir()
+        real_access = os.access
+
+        def read_and_walk_only(path, mode, **kwargs):
+            if path == ancestor:
+                return not (mode & os.W_OK)
+            return real_access(path, mode, **kwargs)
+
+        with mock.patch.object(os, "access", side_effect=read_and_walk_only):
+            restricted = self.clean(dry_run=True)
+        self.assertEqual((restricted.runs, restricted.failed, restricted.raw), (0, 1, 1))
         destination.parent.write_text("a file blocks the evidence directory")
 
         dry = self.clean(dry_run=True)
@@ -440,7 +512,7 @@ class TrashTest(RetentionCase):
         before = self.names(old)
         with mock.patch.object(retention.os, "rename", side_effect=OSError("another file system")):
             result = self.clean()
-        self.assertEqual((result.runs, result.failed), (0, 1))
+        self.assertEqual((result.runs, result.failed, result.bytes), (0, 1, 0))
         self.assertEqual(self.names(old), before)
 
     def test_bytes_a_deletion_left_in_the_trash_count_when_they_go(self):
