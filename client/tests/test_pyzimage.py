@@ -155,6 +155,30 @@ class ReplacedPyzTest(unittest.TestCase):
         self.assertEqual(process.returncode, 0, err.decode(errors="replace"))
         return out
 
+    def test_replacement_between_loading_the_entry_and_opening_the_archive_exits_cleanly(self):
+        run_entry = """
+import os, sys, zipimport
+archive, replacement = sys.argv[1:]
+loader = zipimport.zipimporter(archive)
+entry = loader.get_code("__main__")
+os.replace(replacement, archive)
+exec(entry, {"__name__": "__main__", "__loader__": loader})
+"""
+        for older in (True, False):
+            with self.subTest(older=older):
+                shutil.copyfile(self.built, self.pyz)
+                staged = self.work / "startup-replacement.pyz"
+                with zipfile.ZipFile(self.built) as source, zipfile.ZipFile(staged, "w") as replacement:
+                    replacement.writestr("__main__.py", "raise SystemExit(0)\n")
+                    if not older:
+                        replacement.writestr("progon/pyzimage.py", source.read("progon/pyzimage.py"))
+                process = subprocess.run([sys.executable, "-I", "-c", run_entry, str(self.pyz), str(staged)],
+                                         capture_output=True, timeout=30)
+                self.assertEqual(process.returncode, 2)
+                self.assertEqual(process.stdout, b"")
+                self.assertNotIn(b"Traceback", process.stderr)
+                self.assertIn(b"retry", process.stderr)
+
     def test_modules_and_files_loaded_after_the_replacement_are_the_starting_build(self):
         result = json.loads(self.run_replaced(LATER))
         self.assertFalse(result["replaced_module"])
