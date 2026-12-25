@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.34.1 - 2026-12-25
 
 - Fixed: `progon clean --dry-run` accounts for a blocked timing archive and leaves the cache untouched. (progon-538)
 - Fixed: cache cleanup rebuilds invalid split timing history so eligible runs can be retired. (progon-531)
@@ -559,7 +559,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.22.2 - 2026-12-25
 
 - Fixed: garbage collection records complete preparation times for grants that finish cleanup during its pass. (progon-532)
 - Fixed: admission returns a retryable capacity refusal when it cannot take the disk ledger lock within two seconds. (progon-529)
