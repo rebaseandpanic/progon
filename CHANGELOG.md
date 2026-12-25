@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.34.0 - 2026-12-25
 
 - Fixed: `progon.pyz` exits with retry advice when an update replaces it with an incompatible archive during startup. (progon-173)
 - Fixed: cache cleanup resumes interrupted group retirements without ranking pending parts as standalone runs. (progon-169)
@@ -546,7 +546,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.22.1 - 2026-12-25
 
 - Fixed: history reuses finalized preparation totals and stats reads static capacity without sampling active containers or workdirs. (progon-150)
 - Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)
