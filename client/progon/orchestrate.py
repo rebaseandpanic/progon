@@ -1162,8 +1162,12 @@ def _image_logs(grant, run_dir, sizes, interrupted, log, timeout=None):
                 data = base64.b64decode(part.get("data_b64") or "")
                 if not data:
                     break  # the server has no more than this: the record says what came
-                _append(path, data)
-                record["kept"] += len(data)
+                with open(path, "ab", buffering=0) as handle:
+                    written = handle.write(data)
+                    record["kept"] += written
+                if written != len(data):
+                    record["error"] = "short write to %s" % path
+                    break
         except server.ServerError as exc:
             record["error"] = exc.line()
             log("image log %s: %d of %d bytes kept: %s" % (folder, record["kept"], size, record["error"]))

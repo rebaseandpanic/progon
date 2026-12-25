@@ -12,6 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: a VM probe cut short by the quota deadline no longer extends the host's backoff. (progon-489)
 - Fixed: the client stops a mutation run after a kernel OOM kill during recognized startup and reports the phase and memory limit. (progon-494)
 - Fixed: project image preparation skips folders referenced only by Dockerfile stages that cannot be reached. (progon-200)
+- Fixed: build logs that could only be partly saved to the local disk are marked incomplete. (progon-202)
 
 ### 0.33.4 - 2026-12-24
 

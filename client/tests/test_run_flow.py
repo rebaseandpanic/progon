@@ -969,6 +969,24 @@ class ImageStageFlowTest(ImageStageCase):
         self.assertEqual(fake.actions()[-1], "release")
         self.assertEqual(report["meta"]["image_build"]["log_incomplete"], ["base", "ci"])
 
+    def test_a_local_write_failure_after_one_log_slice_reports_only_saved_bytes(self):
+        base_log = self.run_dir / "image" / "base.log"
+        real_open = open
+
+        def open_log(path, mode="r", *args, **kwargs):
+            if path == base_log and mode == "ab" and base_log.stat().st_size:
+                raise OSError("no space left")
+            return real_open(path, mode, *args, **kwargs)
+
+        fake = self.fake(self.green_polls(), chunk=8)
+        with mock.patch("builtins.open", side_effect=open_log):
+            code, report = self.run_with(fake, self.spec)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertEqual(base_log.read_bytes(), LONG_LOG[:8])
+        image_build = report["meta"]["image_build"]
+        self.assertEqual(image_build["logs"][0]["kept"], 8)
+        self.assertEqual(image_build["log_incomplete"], ["base"])
+
     def test_a_failed_stage_sends_no_sources_and_starts_nothing_but_keeps_its_logs(self):
         failed = {"error": {"code": "image_build_failed", "message": "step 3 exited 1",
                             "details": {"folder": "base", "step": 3, "tail": ["boom"]}},

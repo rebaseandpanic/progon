@@ -54,7 +54,8 @@ stage; `images`, the reported folders of the chain in neighbours-first order, wi
 `error` of a failed stage, else null, `{code, message, folder, step, mode, tail}` with at most 20 lines of at most 200
 characters. Registry errors may also include `ref` and `registry_message` from the server. The text view
 `progon show <run> --infra` displays that diagnostic. `logs`, `{folder, size, kept, complete}` of each folder's build log read into `image/<folder>.log` of the
-run directory; `log_incomplete`, the folders whose log did not arrive whole; the summary's `image <folder>: ...`
+run directory (`kept` counts bytes saved locally); `log_incomplete`, the folders whose log could not be retrieved
+or saved in full; the summary's `image <folder>: ...`
 lines), `image` (the image the run used: `reference`, the
 profile's; `id`, the image the server answered, which the run started from (with `image_setup` the image built from the
 base); `digest`, the registry digest of that image (with `image_setup`, of the base)
