@@ -2860,6 +2860,31 @@ class QuietRunTest(RunFlowCase):
         self.assertEqual(code, EXIT_TIMEOUT)
         self.assertTrue(self.failed(report)["stalled"])
 
+    def test_a_stall_waits_for_an_oom_candidate_to_be_classified(self):
+        activity = "test: no output yet"
+        memory = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\n"
+        oom = {"progon/memory.tsv": memory + "periodic\t75\t268435456\t268435456\t1\t1\n"}
+        for confirmed in (True, False):
+            with self.subTest(confirmed=confirmed):
+                self.setUp()
+                # The first four polls establish sixty seconds of unchanged activity at the fifth poll.
+                replies = [live_reply(activity, extra={"progon/memory.tsv": memory})] * 4
+                replies.append(live_reply(activity, extra=oom))
+                replies.append(live_reply("test: ⠋ Generating mutants" if confirmed else activity, extra=oom))
+
+                code, report, fake, _ = self.run_quiet(replies, stall=60, timeout=180, adapter="mutmut", exit_code=143,
+                                                      stop=ok(stopped=True))
+
+                self.assertEqual(fake.wait_seconds(), ["15"] * 5 + ["5"])
+                stage = self.failed(report)
+                if confirmed:
+                    self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                    self.assertEqual(stage["oom_phase"], "generating mutants")
+                else:
+                    self.assertEqual(code, EXIT_TIMEOUT)
+                    self.assertTrue(stage["stalled"])
+                    self.assertIsNone(stage.get("oom_phase"))
+
     def test_a_run_with_no_progress_is_stopped_at_its_stall_timeout_as_a_timeout(self):
         code, report, fake, states = self.run_quiet([live_reply("test: Running clean tests")], stall=600)
         self.assertEqual((code, verdict(report)[1]), (EXIT_TIMEOUT, "TIMEOUT"))

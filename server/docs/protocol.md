@@ -1877,10 +1877,14 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   build of the grant has no complete `grant_steps`, the steps are walked down before the untag (each `Parent` while
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
-  --filter dangling=true`). With incomplete records, every image named by another root's build cache or job
-  records is protected, including candidates from the grant's own records or parent walk. Release or GC removes a
+  --filter dangling=true`). With incomplete records, images named by another root's build cache or preparation
+  records are protected, including candidates from the grant's own records or parent walk. History of a peer grant
+  that ended and has no cleanup or images pending no longer protects images. When its grant record is missing,
+  the preparation record still protects the image. Release or GC removes a
   grant tag on a peer-owned image only while another reference will keep the image. Otherwise GC retries the tag
-  after a later change in references or ownership. The shared image
+  after a later change in references or ownership. A lower tag or step held by a peer-owned descendant also stays
+  queued while the peer holds it. If an external name still holds the descendant after the peer gives up ownership,
+  its ancestors stay with it. The shared image
   store's `roots.json` lists the absolute paths of the roots that have run
   `gc` with the store present and validated against its Docker daemon. `gc` adds its path under `ledger.lock`
   without waiting for a busy lock. Missing
@@ -1910,9 +1914,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   ownership was incomplete. For such grants and old records without the flag, every GC turn checks peer ownership
   again under the classic build fence before it removes a tag or adopts an image. If that check fails, the turn
   leaves the pending work for GC to retry. Optional `tag_plan` records each pending tag, its
-  image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
-  saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
-  child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
+  image id and ancestors at release. Old records without it build the plan on retry. Optional `parents` retains
+  links through inspected images, including peer-held descendants that have already lost the releasing grant's
+  tag. The optional `retry` object saves checked names, the rechecked tag order, the cursor and ancestors blocked
+  by a refusal or a peer hold. A change to the relevant peer holds invalidates the saved retry checks and order.
+  Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
   when that turn spent the remaining budget without removing an image.
