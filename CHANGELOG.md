@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the backoff progress log and quota-wait acquire diagnostics include the configured VM host. (progon-537)
 - Fixed: `progon top` keeps weekly capacity and its bars when large signed VM contributions sum to a finite total. (progon-515)
 - Fixed: `progon stats --full` marks out-of-range VM capacity or peak values as unavailable while keeping other measurements. (progon-512)
 - Fixed: `progon stats` keeps reporting when a pooled count exceeds the decimal integer conversion limit. (progon-511)
