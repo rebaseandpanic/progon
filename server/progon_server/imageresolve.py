@@ -211,15 +211,14 @@ def parse_inspect(output):
         document = json.loads(output)
     except ValueError:
         return Answer(UNAVAILABLE, message="the answer is not JSON")
-    entries = document if isinstance(document, list) else [document]
-    if not entries or not all(isinstance(entry, dict) for entry in entries):
+    if isinstance(document, list) and all(isinstance(item, dict) for item in document):
+        entry = next((item for item in document if _platform(item) == PLATFORM), None)
+    elif isinstance(document, dict):
+        entry = document if _platform(document) in (None, PLATFORM) else None
+    else:
         return Answer(UNAVAILABLE, message="the answer names no manifest")
-    chosen = [entry for entry in entries if _platform(entry) == PLATFORM]
-    if not chosen and len(entries) == 1 and _platform(entries[0]) is None:
-        chosen = entries
-    if not chosen:
+    if entry is None:
         return Answer(MISSING, message="the image has no linux/amd64 manifest")
-    entry = chosen[0]
     descriptor = entry.get("Descriptor")
     manifest = entry.get("OCIManifest") or entry.get("SchemaV2Manifest")
     manifest_digest = descriptor.get("digest") if isinstance(descriptor, dict) else None

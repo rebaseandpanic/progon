@@ -327,9 +327,9 @@ asked rather than the registry because it is the copy that is exported, and the 
 child as its root without the index. The record of the pin names the child as `image_digest`; a later resolution of
 the pin reads that record and asks neither the registry nor the daemon.
 
-The registry's answer is a list of manifests, one per platform, or a lone manifest. Of a list, the entry whose platform
-is linux/amd64 is taken, and a list without one is `image_base_not_found`; a lone manifest is taken whether or not
-it names a platform.
+The registry's answer is a list of manifests, one per platform, or a lone manifest object. A list needs a linux/amd64
+entry, including a list with only one entry. An empty list produces `image_base_not_found`. A lone object can omit
+its platform. A lone object that names a platform must name linux/amd64.
 
 An image of the daemon is never an external image. Of the references known to be reachable, the worst outcome stands,
 `image_base_not_found` before `image_registry_unavailable`. An inquiry is a child process killed within a second

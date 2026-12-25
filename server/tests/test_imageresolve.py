@@ -189,11 +189,17 @@ class InspectAnswerTest(unittest.TestCase):
                 self.assertEqual((answer.state, answer.manifest_digest), (FOUND, digest("7")))
 
     def test_an_index_without_linux_amd64_is_missing(self):
-        output = json.dumps([self.entry(digest("1"), digest("2"), {"architecture": "arm64", "os": "linux"})]).encode()
-        self.assertEqual(parse_inspect(output).state, MISSING)
+        for entries in ([], [self.entry(digest("1"), digest("2"))],
+                        [self.entry(digest("1"), digest("2"), {"architecture": "arm64", "os": "linux"})]):
+            with self.subTest(entries=entries):
+                self.assertEqual(parse_inspect(json.dumps(entries).encode()).state, MISSING)
+
+    def test_a_lone_manifest_for_another_platform_is_missing(self):
+        entry = self.entry(digest("1"), digest("2"), {"architecture": "arm64", "os": "linux"})
+        self.assertEqual(parse_inspect(json.dumps(entry).encode()).state, MISSING)
 
     def test_an_answer_without_digests_is_no_answer(self):
-        for output in (b"not json", b"[]", b"{}", json.dumps(self.entry("sha256:12", digest("2"))).encode()):
+        for output in (b"not json", b"{}", b"[null]", json.dumps(self.entry("sha256:12", digest("2"))).encode()):
             with self.subTest(output=output[:20]):
                 self.assertEqual(parse_inspect(output).state, UNAVAILABLE)
 

@@ -522,6 +522,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image folder uploads validate the entire gzip stream and count all transferred bytes before publication. (progon-182)
 - Fixed: image folder writes that run out of disk or quota return a retryable refusal. (progon-183)
 - Fixed: the registry check ignores manifest lists staged locally by the server user's Docker CLI. (progon-184)
+- Fixed: registry answers distinguish a lone manifest from a one-entry or empty platform list. (progon-186)
 
 ### 0.21.1 - 2026-12-24
 
