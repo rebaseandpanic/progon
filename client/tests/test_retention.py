@@ -304,21 +304,49 @@ class LiveRunsTest(RetentionCase):
 
 class GroupsTest(RetentionCase):
     def test_a_groups_shared_archives_are_cleaned_and_its_age_stays_the_same(self):
-        part = self.cache.run("g1-p1", 3, group="g1", raw=False)
-        group = self.cache.group("g1", [part.name])
+        groups, archives = [], []
+        for gid in ("g1", "g2"):
+            part = self.cache.run(gid + "-p1", 3, group=gid, raw=False)
+            group = self.cache.group(gid, [part.name])
+            archive = group / "images" / "ci.tar.gz"
+            archive.parent.mkdir()
+            archive.write_bytes(b"fixture" * 2048)
+            os.utime(group, (NOW - 3 * DAY, NOW - 3 * DAY))
+            groups.append(group)
+            archives.append(archive)
+        allocated = sum(archive.stat().st_blocks * 512 for archive in archives)
+        self.assertGreater(allocated, 0)
+        dry = self.clean(dry_run=True)
+        self.assertTrue(all(archive.is_file() for archive in archives))
+        real = self.clean()
+        self.assertTrue(real)
+        self.assertEqual((dry.raw_groups, dry.bytes), (real.raw_groups, real.bytes))
+        self.assertEqual(real.raw_groups, 2)
+        self.assertGreaterEqual(real.bytes, allocated)
+        self.assertTrue(all(not archive.parent.exists() for archive in archives))
+        self.assertTrue(all((group / "group.json").is_file() for group in groups))
+        self.assertEqual([unit.ended for unit in retention.units(self.config)], [NOW - 3 * DAY] * 2)
+
+    def test_group_archives_wait_for_recent_group_work(self):
+        complete = self.cache.group("complete", [])
+        (complete / "summary.txt").write_text("group summary\n")
+        incomplete = self.config.groups_dir / "incomplete"
+        incomplete.mkdir()
+        for group in (complete, incomplete):
+            (group / "images").mkdir()
+        os.utime(complete, (NOW - 3 * DAY, NOW - 3 * DAY))
+        result = self.clean()
+        self.assertEqual(result.raw_groups, 0)
+        self.assertTrue(all((group / "images").is_dir() for group in (complete, incomplete)))
+
+    def test_a_group_whose_shared_archives_cannot_be_removed_is_counted_as_failed(self):
+        group = self.cache.group("g1", [])
         images = group / "images"
         images.mkdir()
-        (images / "ci.tar.gz").write_bytes(b"fixture")
-        os.utime(group, (NOW - 3 * DAY, NOW - 3 * DAY))
-        dry = self.clean(dry_run=True)
+        with mock.patch.object(store, "remove_tree", return_value=None):
+            result = self.clean()
         self.assertTrue(images.is_dir())
-        real = self.clean()
-        self.assertFalse(images.exists())
-        self.assertEqual((dry.bytes, dry.text()), (real.bytes, real.text()))
-        self.assertGreater(real.bytes, 0)
-        self.assertTrue((group / "group.json").is_file())
-        [unit] = retention.units(self.config)
-        self.assertEqual(unit.ended, NOW - 3 * DAY)
+        self.assertEqual((result.raw_groups, result.failed), (0, 1))
 
     def test_an_ended_group_goes_with_its_parts_as_one(self):
         for n in range(5):
