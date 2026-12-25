@@ -360,7 +360,7 @@ touched); the config and ONBUILD triggers validated before the export is added t
 resolved or pinned and, for a pinned index, under its child's digest too. A neighbour's image `progon-image:<key>`
 is exported into `oci/` as the root `key:<key>` without a pull and without being removed. A pull the registry
 answers with `manifest unknown` or with no linux/amd64 manifest is `image_base_not_found`; any other failure of it
-`image_registry_unavailable`.
+`image_registry_unavailable`. A malformed daemon inspection or export index is `docker_error`.
 
 The OCI layout `oci/`. One layout for every root on the daemon: external images and neighbour images a build reads
 from it by digest; an image's blobs are stored once, whichever images share them. An image is put in from the archive

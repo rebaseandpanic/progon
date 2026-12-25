@@ -148,19 +148,30 @@ def archive_roots(archive):
     as a build's provenance), which the daemon writes next to it with the annotation REFERRER_ANNOTATION, are no
     image of the archive and are left out."""
     with tarfile.open(archive, "r:*") as tar:
-        index = _archive_index(tar)
-    return [descriptor.get("digest") for descriptor in (index or {}).get("manifests") or ()
-            if isinstance(descriptor, dict) and REFERRER_ANNOTATION not in (descriptor.get("annotations") or {})]
+        descriptors = _archive_descriptors(tar)
+    roots = []
+    for descriptor in descriptors:
+        digest, annotations = descriptor.get("digest"), descriptor.get("annotations")
+        if not isinstance(digest, str) or DIGEST_PATTERN.fullmatch(digest) is None \
+                or (annotations is not None and not isinstance(annotations, dict)):
+            raise LayoutError("the archive index has an invalid image descriptor")
+        if REFERRER_ANNOTATION not in (annotations or {}):
+            roots.append(digest)
+    return roots
 
 
-def _archive_index(tar):
-    """The archive's `index.json`, None when it is missing or not JSON."""
+def _archive_descriptors(tar):
+    """The top-level descriptors in the archive's `index.json`."""
     member = next((m for m in tar.getmembers() if m.name.lstrip("./") == "index.json"), None)
-    source = tar.extractfile(member) if member is not None and member.isfile() else None
+    source = tar.extractfile(member) if member is not None and member.isfile() and member.size <= DOCUMENT_LIMIT else None
     try:
-        return json.loads(source.read()) if source is not None else None
+        index = json.loads(source.read()) if source is not None else None
     except ValueError:
-        return None
+        index = None
+    descriptors = index.get("manifests") if isinstance(index, dict) else None
+    if not isinstance(descriptors, list) or not all(isinstance(item, dict) for item in descriptors):
+        raise LayoutError("index.json of the archive has no manifest descriptor list")
+    return descriptors
 
 
 @contextlib.contextmanager
@@ -454,9 +465,8 @@ def _manifest_descriptor(tar, members, wanted):
         if platform != PLATFORM:
             raise LayoutError("image %s is for %s, not linux/amd64" % (wanted, _platform_text(platform)))
         return {"mediaType": media_type, "digest": wanted, "size": members[wanted].size}
-    index = _archive_index(tar)
     candidates = {}
-    for descriptor in (index or {}).get("manifests") or ():
+    for descriptor in _archive_descriptors(tar):
         for found in _platform_images(tar, members, descriptor):
             candidates[found["digest"]] = found
     if len(candidates) != 1:

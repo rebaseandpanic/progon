@@ -561,7 +561,7 @@ def _archive_image(archive, folder):
             if not isinstance(config_digest, str) or imageoci.DIGEST_PATTERN.fullmatch(config_digest) is None:
                 raise ValueError("its manifest names no image config")
             config = _document(tar, blobs, config_digest)
-    except (OSError, ValueError, tarfile.TarError) as exc:
+    except (OSError, ValueError, tarfile.TarError, imageoci.LayoutError) as exc:
         raise ProgonError("image_build_failed", "the image the build wrote cannot be read: %s" % exc,
                           {"folder": folder, "reason": "output"}) from None
     platform = "%s/%s" % (config.get("os"), config.get("architecture"))

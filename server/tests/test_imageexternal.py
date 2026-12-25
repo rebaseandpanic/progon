@@ -45,7 +45,7 @@ class Archive:
     index's digest, and the archive still holds only the child, without the index."""
 
     def __init__(self, name, onbuild=(), layer=b"layer", pinned_index=False, amd64=True, referrer=False,
-                 second_root=False):
+                 second_root=False, index_document=None):
         self.blobs = {}
         layer_descriptor = self._blob(layer * 16)
         config = _json({"os": "linux", "architecture": "amd64", "config": {"OnBuild": list(onbuild)},
@@ -77,7 +77,8 @@ class Archive:
         if second_root:  # another image of the archive, no referrer
             other = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": self.config, "layers": []})
             roots.append(dict(self._blob(other), mediaType=OCI_MANIFEST))
-        index = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": roots})
+        index = _json(index_document if index_document is not None else
+                      {"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": roots})
         raw = io.BytesIO()
         with tarfile.open(fileobj=raw, mode="w") as tar:
             for path, data in [("oci-layout", _json({"imageLayoutVersion": "1.0.0"})), ("index.json", index)] + [
@@ -435,9 +436,28 @@ class PinnedIndexTest(Case):
         self.assertEqual(caught.exception.code, "docker_error")
         self.assertEqual(self.daemon.present, set())
 
+    def test_malformed_manifests_from_the_daemon_return_docker_error(self):
+        for field, value in (("ImageData", "invalid"), ("ID", []), ("ImageData", {"Platform": []})):
+            with self.subTest(field=field, value=value):
+                image = Archive(REFERENCE, pinned_index=True)
+                image.inspected["Manifests"][0][field] = value
+                with self.assertRaises(ProgonError) as caught:
+                    self.materialize_pin(self.pin(image), image)
+                self.assertEqual(caught.exception.code, "docker_error")
+                self.assertEqual((self.root_names(), self.daemon.present), ([], set()))
+
 
 class ReferrerTest(Case):
     """An export of one platform names the image's referrers (attestations) next to it in its index."""
+
+    def test_malformed_archive_indexes_return_docker_error(self):
+        for document in ([True], {"manifests": 3}, {"manifests": [{"annotations": 42}]}):
+            with self.subTest(document=document):
+                self.daemon.archives[self.target] = Archive(REFERENCE, onbuild=["COPY . /app"], index_document=document)
+                with self.assertRaises(ProgonError) as caught:
+                    self.materialize()
+                self.assertEqual(caught.exception.code, "docker_error")
+                self.assertEqual(self.root_names(), [])
 
     def test_a_resolved_tag_whose_export_carries_an_attestation_is_materialized_as_its_image(self):
         self.image = Archive(REFERENCE, onbuild=["COPY . /app"], referrer=True)

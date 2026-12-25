@@ -36,6 +36,7 @@ import os
 import secrets
 import signal
 import subprocess
+import tarfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -97,7 +98,11 @@ def materialize(image_store, root, daemon, reference, manifest_digest, *, config
             if ours:
                 daemon.remove(target)  # before the root is published, and long before a builder starts
                 ours = False
-            roots = imageoci.archive_roots(archive)
+            try:
+                roots = imageoci.archive_roots(archive)
+            except (imageoci.LayoutError, tarfile.TarError, OSError) as exc:
+                raise ProgonError("docker_error", "the daemon's export cannot be read: %s" % exc,
+                                  {"command": "images/get"}) from None
             if roots != [image]:
                 raise ProgonError("docker_error", "the daemon exported %s, not the linux/amd64 image %s of %s"
                                   % (", ".join(map(str, roots)) or "nothing", image, target), {"command": "images/get"})
@@ -137,23 +142,34 @@ def _image_of(inspected, reference, manifest_digest):
     if target.get("mediaType") not in imageoci.INDEX_MEDIA_TYPES or not isinstance(inspected.get("Manifests"), list):
         raise ProgonError("docker_error", "the daemon does not list the images of %s" % reference,
                           {"command": "images/json"})
-    images = {summary.get("ID") for summary in inspected["Manifests"]
-              if isinstance(summary, dict) and summary.get("Kind") == "image" and summary.get("Available") is True
-              and _matches_export_platform(summary)}
+    images = set()
+    for summary in inspected["Manifests"]:
+        if not isinstance(summary, dict):
+            raise _invalid_manifest_summary(reference)
+        if summary.get("Kind") != "image" or summary.get("Available") is not True:
+            continue
+        data, digest = summary.get("ImageData"), summary.get("ID")
+        platform = data.get("Platform") if isinstance(data, dict) else None
+        if not isinstance(platform, dict) or not isinstance(digest, str) or not imageoci.DIGEST_PATTERN.fullmatch(digest):
+            raise _invalid_manifest_summary(reference)
+        if _matches_export_platform(platform):
+            images.add(digest)
     if not images:
         raise ProgonError("image_base_not_found", "the image %s has no linux/amd64 image" % reference,
                           {"ref": reference})
-    if len(images) > 1 or imageoci.DIGEST_PATTERN.fullmatch(str(next(iter(images)))) is None:
+    if len(images) > 1:
         raise ProgonError("docker_error", "the daemon lists no single linux/amd64 image of %s" % reference,
                           {"command": "images/json"})
     return next(iter(images))
 
 
-def _matches_export_platform(summary):
+def _invalid_manifest_summary(reference):
+    return ProgonError("docker_error", "the daemon returned an invalid image descriptor for %s" % reference,
+                       {"command": "images/json"})
+
+
+def _matches_export_platform(platform):
     """The strict linux/amd64 platform Docker exports, with containerd's amd64 aliases and baseline variant."""
-    platform = (summary.get("ImageData") or {}).get("Platform") or {}
-    if not isinstance(platform, dict):
-        return False
     os_name, architecture, variant = platform.get("os"), platform.get("architecture"), platform.get("variant", "")
     return (all(isinstance(value, str) for value in (os_name, architecture, variant))
             and os_name.lower() == "linux"
