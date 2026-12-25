@@ -41,7 +41,7 @@ import json
 import os
 import re
 import time
-from collections import namedtuple
+from collections import defaultdict, namedtuple
 from pathlib import Path
 
 from . import imagestore, store
@@ -108,18 +108,29 @@ def ensure_directories(store_dir):
 
 
 def store_path(config):
-    """The image store directory the ledger lives in, or None when there is none to use (no home for the default, or
-    a directory that is not the server user's alone): the root then publishes nothing and reads no reserve."""
+    """The configured ledger for advisory reads that do not ask Docker, or None when its files rule it out."""
     try:
         return imagestore.check_files(config)
     except imagestore.Unusable:
         return None
 
 
-def publish(config, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
+def verified_store(config, docker):
+    """(ledger path, bound image store) for authoritative reads and writes. An unbound store can hold reserves,
+    but only a verified bound store can supply image eviction. Neither is used after a binding conflict."""
+    try:
+        if docker is None:
+            path = store_path(config)
+            return (path, None) if path is not None and not os.path.lexists(path / "anchor.json") else (None, None)
+        path, daemon_id, anchored, _ = imagestore.check_binding(config, docker)
+    except (imagestore.Unusable, ProgonError):
+        return None, None
+    return path, imagestore.Store(path, daemon_id) if anchored else None
+
+
+def publish(path, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
     """Write the grant's reserve (all of it, replacing what was there), the ledger's directories made first. `fs`: the
     filesystem of the root (None: measured here). A failed write raises."""
-    path = store_path(config)
     if path is None:
         return
     ensure_directories(path)
@@ -130,10 +141,9 @@ def publish(config, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
         "marker_path": str(store.open_path(root, gid))})
 
 
-def refresh(config, root, gid, used_bytes, now=None):
+def refresh(path, root, gid, used_bytes, now=None):
     """After a preparation step: the grant's `used_bytes` now. Only a reserve that is there and still open is
     rewritten; a failed write keeps the previous record (it holds more, never less) and is not the step's failure."""
-    path = store_path(config)
     if path is None:
         return
     target = reserve_path(path, root, gid)
@@ -146,14 +156,10 @@ def refresh(config, root, gid, used_bytes, now=None):
         store.write_json(target, document)
 
 
-def withdraw(config, root, gid):
+def withdraw(path, root, gid):
     """At the grant's cleanup, or when its acquire failed before its record: its reserve, claims and source store
     writes are removed (a removal needs no room). One that cannot be removed holds nothing once the grant's open marker
     is gone."""
-    try:
-        path = store_path(config)
-    except OSError:
-        return
     if path is None:
         return
     writes = []
@@ -209,16 +215,28 @@ def claims(store_dir):
     return _live(Path(store_dir) / CLAIMS)
 
 
-def held(store_dir, fs, root):
-    """What admission of a grant of `root` may not take of the evictable space on `fs`: every live claim there (of
-    any root) plus the unused part of every live reserve there of another root (the root's own grants are counted
-    by its admission already)."""
+def other_image_claims(store_dir, fs, gid):
+    """Image eviction capacity already promised to other grants on this filesystem."""
+    return sum(_count(record, "bytes") for record in claims(store_dir)
+               if record["fs"] == fs and record["grant_id"] != gid)
+
+
+def _unclaimed_reserves(reserve_records, claim_records, root):
+    """The other roots' unused bytes that are not already charged to an eviction pool."""
     own = str(Path(root).resolve())
-    total = sum(_count(document, "bytes") for document in claims(store_dir) if document["fs"] == fs)
-    for document in reserves(store_dir):
-        if document["fs"] == fs and document.get("root") != own:
-            total += max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-    return total
+    claimed = defaultdict(int)
+    for record in claim_records:
+        claimed[record["marker_path"], record["grant_id"]] += _count(record, "bytes")
+    return sum(max(0, _count(record, "budget_bytes") - _count(record, "used_bytes")
+                   - claimed.get((record["marker_path"], record["grant_id"]), 0))
+               for record in reserve_records if record.get("root") != own)
+
+
+def held(store_dir, fs, root):
+    """What image-only admission may not take on `fs`: image claims and other roots' unclaimed unused reserves."""
+    image = [record for record in claims(store_dir) if record["fs"] == fs]
+    reserved = (record for record in reserves(store_dir) if record["fs"] == fs)
+    return sum(_count(record, "bytes") for record in image) + _unclaimed_reserves(reserved, image, root)
 
 
 def claim(store_dir, root, gid, fs, claimed_bytes):
@@ -325,7 +343,7 @@ def source_writes(store_dir, lives=None):
 
 def pools(store_dir, fs, root, lives=None, unreadable=None):
     """What of the evictable space on `fs` is taken already, for admission (silent reads): the live claims on the
-    image store's data (of any root), the unused part of the live reserves of the other roots' grants, the live
+    image store's data (of any root), the unclaimed unused part of the reserves of the other roots' grants, the live
     claims on the source store (bytes, inodes) and the live writes into it (bytes, inodes). If `unreadable` is a
     set, add the names of directories that could not be read and return the totals from the readable ones."""
     def on_fs(directory, read, *args):
@@ -337,13 +355,12 @@ def pools(store_dir, fs, root, lives=None, unreadable=None):
             unreadable.add(directory)
             return []
 
-    own = str(Path(root).resolve())
-    image_claims = sum(_count(document, "bytes") for document in on_fs(CLAIMS, claims))
-    others = sum(max(0, _count(document, "budget_bytes") - _count(document, "used_bytes"))
-                 for document in on_fs(RESERVES, reserves) if document.get("root") != own)
+    image = on_fs(CLAIMS, claims)
     source = on_fs(SOURCE_CLAIMS, source_claims)
+    others = _unclaimed_reserves(on_fs(RESERVES, reserves), image + source, root)
     writes = on_fs(SOURCE_WRITES, source_writes, lives)
-    return Pools(image_claims, others, sum(_count(document, "bytes") for document in source),
+    return Pools(sum(_count(document, "bytes") for document in image), others,
+                 sum(_count(document, "bytes") for document in source),
                  sum(_count(document, "inodes") for document in source),
                  sum(_count(document, "bytes") for document in writes),
                  sum(_count(document, "inodes") for document in writes))
@@ -414,13 +431,12 @@ def _strict(directory, kind, required):
     return found
 
 
-def strict_entries(config, root, lives=None):
+def strict_entries(path, root, lives=None):
     """Every live record, for a write into the source store: Unavailable unless the ledger is complete (protocol §4
     "Source store room"): the image store is usable, the ledger and its `reserves/` are there, every directory reads,
     every record reads and has its fields, and every live grant of `root` has its reserve, whatever filesystem the
     reserve is on (a root that publishes elsewhere keeps a separate ledger). Which filesystem a record counts on is
     the line's business (line_strict), not the ledger's completeness."""
-    path = store_path(config)
     if path is None:
         raise Unavailable("no_store")
     if not os.path.isdir(path):

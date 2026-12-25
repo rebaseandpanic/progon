@@ -335,7 +335,7 @@ def _publish(root, grant, job):
 
 
 @contextlib.contextmanager
-def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None):
+def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None, *, native=None):
     """Hold the VM-wide preparation flock. Waits a bounded time, no longer than until `stop()` gives a reason;
     re-checks the grant (if any) while waiting."""
     store.make_private_dirs(_state_dir(root))
@@ -360,10 +360,10 @@ def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None):
     finally:
         os.close(fd)  # closing the only descriptor releases the flock
         if grant is not None:
-            _refresh_reserve(root, grant)
+            _refresh_reserve(root, grant, native)
 
 
-def _refresh_reserve(root, grant):
+def _refresh_reserve(root, grant, native):
     """After a step of the grant: what it uses of its disk budget now, in its reserve (protocol §4)."""
     from progon_server import config, diskledger, tree
     from progon_server.broker.context import workdir
@@ -373,7 +373,8 @@ def _refresh_reserve(root, grant):
         return
     try:
         used = tree.directory_bytes(workdir(root, gid))
-        diskledger.refresh(config.load(root), root, gid, used)
+        path, _ = diskledger.verified_store(config.load(root), None if native is None else native.store_docker())
+        diskledger.refresh(path, root, gid, used)
     except (OSError, ValueError, ProgonError):
         pass  # the reserve keeps what it said: it holds more, never less
 
@@ -491,14 +492,14 @@ def _pending_error(job, message, gid=None):
     return PreparationError("preparation_pending", message, EXIT_CAPACITY, details=_holder_details(job, gid))
 
 
-def _admit(root, grant, native, ticks_of=process_start_ticks):
+def _admit(root, grant, native, ticks_of=process_start_ticks, *, spool_bytes=0):
     """Under the flock: recovery, then one in-flight preparation per VM, then the disk floor."""
     _require_active(root, grant)
     _recover_locked(root, ticks_of)
     holders = pending(root)
     if holders:
         raise _pending_error(holders[0], "An earlier image preparation on this VM has not finished", grant.gid)
-    admit_disk(root, grant, native, locked=True)
+    admit_disk(root, grant, native, locked=True, spool_bytes=spool_bytes)
 
 
 def disk_required(grant):
@@ -515,19 +516,21 @@ def short_of_disk(available, required, evictable=None):
                             EXIT_CAPACITY, details=details)
 
 
-def admit_disk(root, grant, native, locked=False):
+def admit_disk(root, grant, native, locked=False, *, spool_bytes=0):
     """The ordinary steps' disk admission: on the daemon's own filesystem, if it has one, the root's build cache
     there goes until the threshold is free there too (never a refusal); the threshold as it was; short of it, the
     root's build cache, then what
     the source store and the image store keep on the root's filesystem may go first; still short,
     `insufficient_disk` with the numbers, noted for the VM's operator. `locked`: the caller holds the preparation
-    flock (else the build cache is reclaimed only when the flock is free within RECLAIM_WAIT_SECONDS)."""
+    flock (else the build cache is reclaimed only when the flock is free within RECLAIM_WAIT_SECONDS).
+    A load on the root credits the blocks of its completed spool against the grant's budget."""
     required = disk_required(grant)
+    target = required - min(spool_bytes, grant.disk_bytes)
     _reclaim_on_docker_filesystem(root, grant.gid, native, required, locked)
-    if native.disk_free(root) < required:
-        evictable = _evict_for(root, grant, native, required, locked)
+    if native.disk_free(root) < target:
+        evictable = _evict_for(root, grant, native, target, locked)
         free = native.disk_free(root)
-        if free < required:
+        if free < target:
             raise refused_for_disk(root, grant.gid, native, short_of_disk(free, required, evictable))
 
 
@@ -580,18 +583,13 @@ def _evict_for(root, grant, native, required, locked=False):
     if docker is None:
         return source
     try:
-        path = imagestore.check_files(config_module.load(root))
-        anchor = imagestore.read_json(path / "anchor.json")
-        if not isinstance(anchor, dict) or not isinstance(anchor.get("daemon_id"), str):
+        _, bound = diskledger.verified_store(config_module.load(root), docker)
+        if bound is None:
             return source
-        bound = imagestore.Store(path, anchor["daemon_id"])
         fs = imagedisk.device(root)
         project = (core.read_grant(root, grant.gid) or {}).get("project")
         report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                                 project, image_directory=image_directory)
-        if report["freed_bytes"]:
-            with bound.ledger_lock():  # the grant's claim there is settled by what was freed, as measured
-                diskledger.settle(bound.path, grant.gid, fs, report["freed_bytes"])
+                                 project, image_directory=image_directory, gid=grant.gid)
         if report["count"]:
             record_event(root, grant.gid, "image_evicted", None, None,
                          "evicted %d of the image store's entries for the preparation" % report["count"],
@@ -646,7 +644,7 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
         with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds, stop):
             if not buildcache.read(root):
                 return
-            with no_build_reuses_steps(root) as free_of_builds, evicting():
+            with no_build_reuses_steps(root, docker) as free_of_builds, evicting():
                 if not free_of_builds:
                     return
                 report = buildcache.reclaim(root, docker, enough=enough)
@@ -667,30 +665,30 @@ def _make_record_room(root, native):
         return
     until = time.monotonic() + RECORD_ROOM_SECONDS
     with contextlib.suppress(ProgonError, DockerError, OSError, ValueError), \
-            no_build_reuses_steps(root) as free_of_builds:
+            no_build_reuses_steps(root, docker) as free_of_builds:
         if free_of_builds:
             buildcache.reclaim(root, docker, enough=lambda: time.monotonic() >= until)
 
 
-def _builds_lock_path(root):
+def _builds_lock_path(root, docker):
     """`builds.lock` of the image store the daemon's roots share, or None when the root has none to use."""
     from progon_server import config, diskledger
     from progon_server.errors import ProgonError
     try:
-        path = diskledger.store_path(config.load(root))
+        path, _ = diskledger.verified_store(config.load(root), docker)
     except (OSError, ValueError, ProgonError):
         return None
     return None if path is None else path / "builds.lock"
 
 
 @contextlib.contextmanager
-def _reusing_steps(root, grant):
+def _reusing_steps(root, grant, docker):
     """Held by a classic build while it runs: a step it finds in the daemon's layer cache may be another root's, whose
     build cache is not removed meanwhile (no_build_reuses_steps). Shared by the builds of every root; waits while a
     removal runs, checking that the grant is still open. A lock file that cannot be made does not stop a build."""
     from progon_server import imagestore
     with contextlib.ExitStack() as stack:
-        path = _builds_lock_path(root)
+        path = _builds_lock_path(root, docker)
         if path is not None:
             with contextlib.suppress(OSError):
                 stack.enter_context(imagestore.hold(path, shared=True, stop=lambda: _require_active(root, grant)))
@@ -698,12 +696,12 @@ def _reusing_steps(root, grant):
 
 
 @contextlib.contextmanager
-def no_build_reuses_steps(root):
+def no_build_reuses_steps(root, docker=None):
     """Yields whether no classic build of any root on the daemon runs (tried once, never waited for); none starts
     until the end of the block. True as well when the roots share no lock (_builds_lock_path)."""
     from progon_server import imagestore
     with contextlib.ExitStack() as stack:
-        path, free = _builds_lock_path(root), True
+        path, free = _builds_lock_path(root, docker), True
         if path is not None:
             with contextlib.suppress(OSError):
                 free = stack.enter_context(imagestore.attempt(path, shared=False))
@@ -1250,7 +1248,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             return _reply(_checked_identity(cached["object"]), False, False,
                           _digest_of(cached["object"], reference, pinned, record),
                           None if pinned else record.get("checked_at"))
-    with preparation_lock(root, grant, wait_seconds, stop=check_active):
+    with preparation_lock(root, grant, wait_seconds, stop=check_active, native=native):
         check_active()
         _admit(root, grant, native)
         job = _new_job(root, grant, "pull", reference=reference, cache_hit=False)
@@ -1567,10 +1565,10 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
         raise _context_refusal("dockerfile_missing", options.dockerfile)
     refuse_reserved_labels(context, options.dockerfile)
     write = buildcache.StepTap(_swallowing_output(on_output))
-    with preparation_lock(root, grant, wait_seconds), contextlib.ExitStack() as stack:
+    with preparation_lock(root, grant, wait_seconds, native=native), contextlib.ExitStack() as stack:
         _admit(root, grant, native)
         _make_record_room(root, native)
-        stack.enter_context(_reusing_steps(root, grant))  # after the admission, which may give the cache back
+        stack.enter_context(_reusing_steps(root, grant, native.store_docker()))
         with budget if budget is not None else contextlib.nullcontext():
             cpu, memory = caps()
             job_id = secrets.token_hex(12)
@@ -1745,7 +1743,7 @@ def commit(root, grant, container_id, *, requested, pause, comment, author, nati
     """Commit one of the grant's containers to a grant-local image; `requested` becomes its alias."""
     root = Path(root)
     grant = _as_grant(grant)
-    with preparation_lock(root, grant, wait_seconds):
+    with preparation_lock(root, grant, wait_seconds, native=native):
         _admit(root, grant, native)
         job_id = secrets.token_hex(12)
         repo = f"{image_namespace(grant.gid)}/commit"
@@ -1793,8 +1791,8 @@ def load(root, grant, archive, *, native, wait_seconds=REQUEST_WAIT_SECONDS):
     """
     root = Path(root)
     grant = _as_grant(grant)
-    with preparation_lock(root, grant, wait_seconds):
-        _admit(root, grant, native)
+    with preparation_lock(root, grant, wait_seconds, native=native):
+        _admit(root, grant, native, spool_bytes=archive.allocated_on(root))
         job_id = secrets.token_hex(12)
         archive.name(image_namespace(grant.gid), job_id)
         images = [{"tag": image.tag, "id": None, "requested": list(image.requested)} for image in archive.images]

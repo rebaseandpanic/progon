@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon stats` preserves healthy usage rows when a pooled row with mixed integer and decimal contributions overflows. (progon-458)
 - Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
 - Fixed: the client checks whether an image stage is still live after losing the reply to a long folder upload. (progon-502)
+- Fixed: the run cache removes image folder archives and build logs at the raw retention deadline, and `show --build-log` marks missing saved logs. (progon-251)
 
 ### 0.33.6 - 2026-12-25
 
@@ -540,6 +541,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: stale attempt pointers no longer hide a later image build from waiting stages. (progon-506)
 - Fixed: a stage waiting on an image build uses the ready image if a retry published it before the wait ended. (progon-505)
 - Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
+- Fixed: disk admission counts the claimed part of another root's grant only once. (progon-216)
+- Fixed: grant-driven image eviction keeps capacity for other grants' live image claims and checks the current disk threshold before evicting. (progon-217)
+- Fixed: broker image loads credit only the archive blocks already written, including at the final spool check and when loading begins. (progon-218)
+- Fixed: grants verify an image store's daemon binding before counting its capacity, writing disk reserves or evicting its contents. (progon-219)
 
 ### 0.22.0 - 2026-12-25
 

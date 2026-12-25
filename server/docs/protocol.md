@@ -1147,8 +1147,8 @@ root only, and measures the filesystem of the root only. No server queue: the cl
 
 Disk room (in `status` and `acquire`) adds what eviction could free there: the evictable space on the root's
 filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an older one, another filesystem's
-entry or no snapshot adds nothing), less every live claim on that filesystem and the unused part of every live
-reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
+entry or no snapshot adds nothing), less every live image claim on that filesystem and the unclaimed unused part of
+every live reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
 entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
 that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
 the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
@@ -1165,7 +1165,7 @@ the cache is tried before the workdir and markers are made, then the regular led
 store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
 latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
 its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
-roots' unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
+roots' unclaimed unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
 writes no claim; its reserve is still written under `ledger.lock`, after the root's free space is measured again
 there (below, "Source store room"). Each eviction for the grant's own steps makes its claim on that
@@ -1208,8 +1208,13 @@ Each image step checks the filesystem it writes before it writes: receiving a fo
 plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
-importing the built image (the daemon's, before the load). Short of the line, it evicts there (§4 "Eviction") up to
-the line and no further, so what secures the other grants is never taken; still short, `image_insufficient_disk`
+importing the built image (the daemon's, before the load). The final preflight reads the line under
+`ledger.lock`. Short of the line, it evicts there (§4 "Eviction") up to the line and no further. Grant-driven image
+eviction takes `evict.lock` then `ledger.lock`, recomputes an image step's line there and settles the grant's own
+image claim before releasing the locks. This order also applies to ordinary preparation and to a source upload
+that evicts images. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
+filesystem than other grants' live image claims. An indivisible candidate can therefore leave the step short
+even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
@@ -1234,7 +1239,9 @@ call, or `insufficient_disk` carries `details{available_bytes, required_bytes, e
 `image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). The broker's `load` (§6
 "Loading images") is admitted by that threshold before the first byte of its body is read, and the threshold is
 watched while the body is spooled. A root without a usable
-image store (no home for the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+image store (no home for the default, a directory others may write) publishes and reads nothing. A store bound
+to another daemon is excluded at `acquire` and left untouched by grant operations. The Docker-free
+`status` estimate can still reflect that store's snapshot. Grants of an older server on the same
 daemon publish no reserve.
 
 Source store room. The contents of the source store (§2 "Source store") that no pin holds are evictable as the image
@@ -1245,7 +1252,9 @@ filesystem `fs`, with `free` and `ifree` the free bytes and inodes, `src_ev` and
 after an idle time sees what a `gc` pass would; 0 when the lock is not free within 2 s, on another filesystem or
 without a usable store), `img_ev` the image store's evictable space (its snapshot, as above), `img_cl` the live
 `claims/`, `src_cl` and `src_cl_i` the live `source-claims/` (bytes, inodes), `writes` the live `source-writes/`
-there and `others_unused` the unused part of the other roots' live reserves there:
+there and `others_unused` the unused part of the other roots' live reserves there, less the bytes of each
+reserve's own live claims from the pools counted here (at least zero per reserve). A claim is matched by its
+grant ID and open marker on the same filesystem. Its bytes are still charged to its own eviction pool:
 `img_net = max(0, img_ev − img_cl − others_unused)` and `src_net = max(0, src_ev − src_cl − writes − max(0,
 others_unused − max(0, img_ev − img_cl)))`, `src_net_i = max(0, src_ev_i − src_cl_i − writes_i)` with `writes_i` the
 inodes of those writes. What of the live writes that net does not cover, `writes_left = max(0, writes − max(0,
@@ -1839,8 +1848,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   Disk admission takes precedence over checking reserved archive names. Successful admission may evict even when
   the later archive check returns `reserved_name`; that refusal prevents the image load itself.
 - the body is spooled to `proxies/<gid>/load/` (not mounted into any container, so the run cannot change it after the
-  check). While it arrives, the free space plus what this spool has written is kept at that threshold before each
-  write: below it the root's build cache goes first (§2 "Build cache", preparation flock waited for up to 5 s), and
+  check). Before each write and at EOF, free space plus the blocks already allocated by this spool on the
+  root's filesystem must meet that threshold. The credit is capped at the grant's disk budget and also applies
+  when the checked archive enters preparation. Below the threshold during spooling the root's build cache goes
+  first (§2 "Build cache", preparation flock waited for up to 5 s), and
   still below, the spool stops with `insufficient_disk` (`details{available_bytes, required_bytes}`) and the
   partial archive is removed. Its size, and the sum of the sizes of its regular members, are at most the grant's disk budget not used by
   its workdir (spools of the grant waiting for their load count too) and 16 GiB; beyond that `load_too_large` (413,

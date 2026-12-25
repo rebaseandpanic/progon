@@ -1802,7 +1802,7 @@ class PutEntryTest(SourceRoomCase):
             done = real_ensure(ctx, record)
             if room_for_put:
                 place = sourceroom.store_place(ctx)
-                entries = diskledger.strict_entries(ctx.config, ctx.root, sourceroom.lives(ctx))
+                entries = diskledger.strict_entries(diskledger.store_path(ctx.config), ctx.root, sourceroom.lives(ctx))
                 line_bytes, line_inodes = diskledger.line_strict(entries, ctx.device(place),
                                                                  reserve_bytes=ctx.config.reserve.disk_mib * MIB)
                 need_bytes = (sourceroom.directory_need()[0] + sourceroom.file_need(len(payload))[0]

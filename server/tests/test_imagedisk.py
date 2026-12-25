@@ -2,6 +2,7 @@
 "Eviction"): the order, what is never touched, what is protected across the roots of a daemon, the race with a
 hand-out, and what an event may name."""
 
+import contextlib
 import os
 import shutil
 import tempfile
@@ -11,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
+from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
 
@@ -260,6 +261,100 @@ class OrderTest(DiskCase):
 
 
 class ProtectionTest(DiskCase):
+    def claim(self, fs, size):
+        other = self.roots[1]
+        gid = "b" * 32
+        store.open_path(other, gid).touch()
+        diskledger.ensure_directories(self.bound.path)
+        diskledger.claim(self.bound.path, other, gid, fs, size)
+
+    def test_a_cancelled_image_step_stops_waiting_for_the_ledger(self):
+        for operation in ("preflight", "eviction"):
+            with self.subTest(operation=operation), contextlib.ExitStack() as held:
+                held.enter_context(self.bound.ledger_lock())
+
+                def cancel():
+                    held.close()
+                    return "cancelled"
+
+                def release_lock(_):
+                    held.close()
+
+                with self.assertRaises(imagestore.Stopped) as stopped:
+                    if operation == "preflight":
+                        room = imagedisk.Room(
+                            self.bound, self.docker, "a" * 32, PROJECT, 0,
+                            statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
+                            device=self.device, stop=cancel, sleep=release_lock)
+                        room.require("docker", self.docker.info["DockerRootDir"])
+                    else:
+                        imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS),
+                                        CAPACITY + 1, PROJECT, stop=cancel, sleep=release_lock)
+                self.assertEqual(stopped.exception.reason, "cancelled")
+
+    def test_an_image_step_refuses_to_evict_the_last_candidate_backing_another_claim(self):
+        key, _ = self.key(1, 4000, 100)
+        self.claim(DOCKER_FS, 3000)
+        room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 0,
+                              statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
+                              device=self.device)
+        path = self.docker.info["DockerRootDir"]
+        with self.assertRaises(ProgonError) as raised:
+            room.require("docker", path, CAPACITY - 6999)
+        self.assertEqual(raised.exception.code, "image_insufficient_disk")
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_idle_eligible_images_can_be_evicted_up_to_the_claim_boundary(self):
+        busy, _ = self.key(1, 4000, 100)
+        spare, _ = self.key(2, 1000, 200)
+        promised, _ = self.key(3, 4000, 300)
+        with self.bound.key_lock(busy):
+            target = self.free(DOCKER_FS)() + 1
+            self.claim(DOCKER_FS, 4001)
+            self.assertFalse(self.evict(DOCKER_FS, target)["enough"])
+            self.assertEqual(self.keys_left(), [busy, spare, promised])
+            self.claim(DOCKER_FS, 4000)
+            self.assertTrue(self.evict(DOCKER_FS, target)["enough"])
+        self.assertEqual(self.keys_left(), [busy, promised])
+
+    def test_two_tags_of_one_image_supply_its_capacity_once(self):
+        old, _ = self.key(1, 2000, 100)
+        tag, _ = self.key(2, 4000, 200)
+        alias, _ = self.key(2, 4000, 300, key=key_of(3))
+        self.claim(DOCKER_FS, 6000)
+        self.assertFalse(self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)["enough"])
+        self.assertEqual(self.keys_left(), [old, tag, alias])
+
+    def test_contexts_can_back_claims_when_no_daemon_images_are_on_the_filesystem(self):
+        spare = self.context(1, 512, 100)
+        promised = self.context(2, 8192, 200)
+        protected = imagecontext.content_path(self.bound, promised)
+        self.claim(STORE_FS, directory_bytes(protected))
+        self.assertTrue(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["enough"])
+        self.assertFalse(imagecontext.content_path(self.bound, spare).exists())
+        self.assertTrue(protected.is_dir())
+
+    def test_an_image_step_counts_a_reserve_published_while_it_waits_to_evict(self):
+        self.key(1, 4000, 100)
+        self.key(2, 4000, 200)
+        other = self.roots[1]
+        gid = "b" * 32
+        store.open_path(other, gid).touch()
+        with contextlib.ExitStack() as held:
+            held.enter_context(self.bound.evict_lock(shared=False))
+
+            def admitted(_):
+                with self.bound.ledger_lock():
+                    diskledger.publish(self.bound.path, other, gid, 4000, fs=DOCKER_FS)
+                held.close()
+
+            room = imagedisk.Room(
+                self.bound, self.docker, "a" * 32, PROJECT, 0,
+                statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
+                device=self.device, sleep=admitted)
+            room.require("docker", self.docker.info["DockerRootDir"], CAPACITY - 4000)
+        self.assertEqual(self.keys_left(), [])
+
     def test_disk_pressure_evicts_an_unused_image_from_the_previous_key_format(self):
         tree, builder = "sha256:" + "a" * 64, "sha256:" + "b" * 64
         previous = imagekey.key_of(tree, builder, {}, {}, format=1)

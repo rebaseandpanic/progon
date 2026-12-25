@@ -129,6 +129,10 @@ class Archive:
     images: list = field(default_factory=list)
     manifest: list = None
 
+    def allocated_on(self, root):
+        """The bytes of this spool already charged to the root's filesystem."""
+        return _allocated_on(self.path.stat(), os.stat(root).st_dev)
+
     def discard(self):
         try:
             self.path.unlink()
@@ -322,13 +326,17 @@ def _spool_bytes(directory):
     return total
 
 
+def _allocated_on(info, fs):
+    return info.st_blocks * 512 if info.st_dev == fs else 0
+
+
 def receive(root, gid, stream, budget_left, room, *, lock_seconds=SPOOL_LOCK_SECONDS):
     """Spool the request body to the grant's load directory and check it. Returns the Archive.
 
     `budget_left()` is the grant's disk budget not used by its workdir. Spools of one grant run one at a time,
     so the spools already there (archives waiting for their load) count against that budget too.
-    `room(spooled)` watches the disk while the body arrives: it is asked with the bytes this spool will hold once the
-    next chunk is written, before that write, and raises to stop the spool; the partial archive is then removed.
+    `room(spooled)` watches the disk before each write and once at EOF, with the blocks this spool has already
+    allocated on the root's filesystem. A refusal removes the spool.
     """
     directory = spool_dir(root, gid)
     make_private_dir(directory, exist_ok=True)
@@ -345,6 +353,7 @@ def receive(root, gid, stream, budget_left, room, *, lock_seconds=SPOOL_LOCK_SEC
                                   EXIT_STATE, http_status=409) from None
                 time.sleep(0.2)
         limit = min(MAX_ARCHIVE_BYTES, budget_left() - _spool_bytes(directory))
+        root_fs = os.stat(root).st_dev
         path = directory / f"{secrets.token_hex(8)}.tar"
         size = 0
         try:
@@ -357,10 +366,12 @@ def receive(root, gid, stream, budget_left, room, *, lock_seconds=SPOOL_LOCK_SEC
                     size += len(chunk)
                     if size > limit:
                         raise too_large(limit)
-                    room(size)
+                    room(_allocated_on(os.fstat(output.fileno()), root_fs))
                     output.write(chunk)
+                    output.flush()
             if size == 0:
                 raise _unsafe("empty_archive")
+            room(_allocated_on(path.stat(), root_fs))
             return check(path, size, limit)
         except BaseException:
             try:

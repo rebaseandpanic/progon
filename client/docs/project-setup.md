@@ -74,7 +74,8 @@ when the reachable bases' ONBUILD triggers are known. `Dockerfile.dockerignore` 
 `.dockerignore`. The build is stage `image` of the run
 on its VM, before the sources (`progon status`: `building image <folder> (step i/n, …)`); its logs land in
 `image/<folder>.log` of the run directory, printed by `progon show <run> --build-log` (`show <group>
---build-log`: per part; text only, `--json` is refused); the summary has a line per folder (`image <folder>: built
+--build-log`: per part; text only, `--json` is refused). The raw retention period applies to these logs and to the
+image folder archives. The summary has a line per folder (`image <folder>: built
 <key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the folder, the step and its last
 lines (a timeout says whether the build or the wait for another run's build ran out; Ctrl-C or `progon cancel`
 cancels the stage, keeps its logs, releases; 50 s without an answer of the VM gives the stage up); a log that did not arrive whole is said in the summary (`the full build log did not arrive (K of N bytes

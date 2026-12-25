@@ -4309,6 +4309,19 @@ class ShowBuildLogTest(unittest.TestCase):
         self.assertIn("#1 RUN make", out)
         self.assertIn("k" * 64, out)
 
+    def test_a_previously_saved_build_log_is_marked_not_on_disk_when_missing(self):
+        out = self.run_with({"state": "succeeded", "images": [self.image("built")]},
+                            [{"folder": "ci", "size": 12, "kept": 12, "complete": True}])
+        self.assertIn("ci.log (not on disk)", out)
+
+    def test_a_failed_build_keeps_its_diagnostic_tail_after_its_partial_log_is_gone(self):
+        stage = {"state": "failed", "error": {"code": "image_build_failed", "details": {
+            "folder": "ci", "step": 2, "tail": ["make: Error 2"]}}}
+        out = self.run_with(stage, [{"folder": "ci", "size": 64, "kept": 14, "complete": True}])
+        self.assertIn("ci.log (not on disk)", out)
+        self.assertIn("14 of 64 bytes", out)
+        self.assertIn("make: Error 2", out)
+
     def test_present_and_waited_say_no_build_ran_and_name_the_key(self):
         for result in ("present", "waited"):
             with self.subTest(result=result):

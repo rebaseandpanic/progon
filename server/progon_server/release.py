@@ -282,7 +282,10 @@ def _remove_files(ctx, grant):
     workdir = grants.workdir_of(ctx, grant["grant_id"])
     _remove_workdir(ctx, grant, workdir)
     imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record
-    diskledger.withdraw(ctx.config, ctx.root, grant["grant_id"])  # its disk reserve and claim (protocol §4)
+    path = None
+    with contextlib.suppress(OSError):
+        path, _ = diskledger.verified_store(ctx.config, ctx.docker)
+    diskledger.withdraw(path, ctx.root, grant["grant_id"])  # its disk reserve and claim (protocol §4)
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
     if uploads.is_symlink():
         uploads.unlink()
@@ -358,7 +361,7 @@ def _remove_images(ctx, grant, label):
         except (preparation.PreparationError, OSError):
             can_remove = False
         else:
-            can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root))
+            can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root, ctx.docker))
         if can_remove:
             with contextlib.suppress(_ImageRetryBudget):
                 if _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
@@ -616,7 +619,7 @@ def _take_left(ctx, gid, enough):
         left = (grant or {}).get("images_left")
         if not isinstance(left, dict) or not grants.is_terminal(grant):
             return
-        with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+        with preparation.no_build_reuses_steps(ctx.root, ctx.docker) as free_of_builds:
             if not free_of_builds:
                 return
             # A build may have recorded the image since release or since the last GC turn. Old records
@@ -827,7 +830,7 @@ def _job_images(job, *, strict=False):
 
 def _peer_images(ctx, checkpoint=None):
     from . import imagestore
-    path = diskledger.store_path(ctx.config)
+    path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     images = set()
     if path is not None:
         own_root = Path(ctx.root).resolve()
@@ -1220,7 +1223,7 @@ def _gc_image_turns(ctx, now, left, enough):
 def _reclaim_old_cache(ctx, now, enough):
     if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
         return {"removed": 0, "kept": 0}
-    with preparation.no_build_reuses_steps(ctx.root) as free_of_builds:
+    with preparation.no_build_reuses_steps(ctx.root, ctx.docker) as free_of_builds:
         if not free_of_builds:
             return {"skipped": "builds_running"}
         return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,

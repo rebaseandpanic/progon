@@ -298,7 +298,8 @@ image folder, progress and `progon status` show its name. The summary has a line
 VM could not ask a base's registry); a split's group summary has them once when every part has the same, else per
 part. `progon show <run> --build-log` prints each folder's log, says that nothing was built (with the key) for an
 image the VM had or another run built, that the build had not started its steps, or, for a log that did not
-arrive, the failure's code and its last lines; for a group, per part. Of a failed stage only the folder the failure
+arrive, the failure's code and its last lines. A previously saved log the run directory no longer holds is marked
+`(not on disk)`. For a group, logs are shown per part. Of a failed stage only the folder the failure
 names is `not built`; the VM reports no result of the others, so their log is headed `result not reported`. `report.json` has the stage in
 `meta.image_build` (model.md).
 

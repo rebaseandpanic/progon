@@ -690,6 +690,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, ids)
 
     def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
         final, grant_step, _ = self.grant_build()
         write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
         peer = Site(self, toml=self.site.toml)

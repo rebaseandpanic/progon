@@ -222,10 +222,10 @@ def usage_counts(grant, now, cpu_floor):
     return in_startup_window(grant, now) or floored(grant, now, cpu_floor)
 
 
-def evictable_mib(config, root, now, source=None, fs=None, lives=None):
+def evictable_mib(path, root, now, source=None, fs=None, lives=None):
     """What eviction could free for this root's admission (protocol §4), in MiB: the evictable space on the root's
     filesystem in the image store's snapshot (`inventory.json`, at most 300 s old; other filesystems never count),
-    less every live claim there and the unused reserves of the other roots' grants there. 0 without a usable store,
+    less every live claim there and the other roots' unclaimed unused reserves. 0 without a usable store,
     a fresh snapshot or a readable ledger; never below 0 without `source`.
 
     With `source` (sourcestore.estimate of the root's filesystem `fs`, a root of this version) the net of the source
@@ -234,7 +234,6 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
     from . import diskledger, imageready  # imageready imports buildkit, which imports grants, which imports this
     if source is None:
         try:
-            path = diskledger.store_path(config)
             if path is None:
                 return 0
             evictable, _ = imageready.evictable(path, root, now)
@@ -243,27 +242,23 @@ def evictable_mib(config, root, now, source=None, fs=None, lives=None):
             return max(0, evictable - diskledger.held(path, diskledger.filesystem(root), root) / MIB)
         except OSError:
             return 0
-    image, held, source = _ledger_view(config, root, now, fs, lives, source)
+    image, held, source = _ledger_view(path, root, now, fs, lives, source)
     found = nets(image, held, source)
     return (found.image + found.source - found.writes_left) / MIB
 
 
-def evictable_inodes(config, root, source, fs, lives=None):
+def evictable_inodes(path, root, source, fs, lives=None):
     """The inodes eviction of the source store could free for this root's admission: its estimate less the live
     claims and writes on it on `fs`; below 0 by the inodes of live writes the store does not cover."""
-    _, held, source = _ledger_view(config, root, None, fs, lives, source)
+    _, held, source = _ledger_view(path, root, None, fs, lives, source)
     found = nets(0, held, source)
     return found.source_inodes - found.writes_left_inodes
 
 
-def _ledger_view(config, root, now, fs, lives, source):
+def _ledger_view(path, root, now, fs, lives, source):
     """Image and source eviction estimates and the ledger's pools on `fs`. An unreadable pool removes the credit
     for eviction, but records of live writes in a readable pool still reduce free space."""
     from . import diskledger, imageready, sourcestore
-    try:
-        path = diskledger.store_path(config)
-    except OSError:
-        return 0, diskledger.NO_POOLS, sourcestore.NOTHING
     if path is None:
         return 0, diskledger.NO_POOLS, source
     unreadable = set()
@@ -282,7 +277,7 @@ Nets = namedtuple("Nets", "image source source_inodes writes_left writes_left_in
 
 def nets(image_bytes, held, source):
     """What eviction may free for a new grant on one filesystem, per pool (bytes; inodes of the source store):
-    the image store's data less the claims on it and the other roots' unused reserves, then the source store's
+    the image store's data less the claims on it and the other roots' unclaimed unused reserves, then the source store's
     estimate less the claims and writes on it and less what of those unused reserves the image store's data left
     uncovered (protocol §4 "Source store room"). `writes_left` and `writes_left_inodes`: what of the live writes
     into the store that net does not cover, which the free space itself must hold (each write is counted once)."""

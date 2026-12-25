@@ -52,7 +52,7 @@ import time
 from pathlib import Path
 
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imagekey, imageoci, imageready, imageresolve
-from . import imagedisk, imagestore, store
+from . import diskledger, imagedisk, imagestore, store
 from .errors import ProgonError
 from .broker.errors import BrokerError
 
@@ -380,13 +380,12 @@ def sweep(ctx, gid):
 
 def forget(ctx, gid):
     """At release: the grant's protection of its images in `uses/`, and its stage's record and logs."""
-    try:
-        path = uses_path(imagestore.configured_path(ctx.config), ctx.root, gid)
-    except imagestore.Unusable:
-        path = None
+    path = None
+    with contextlib.suppress(OSError):
+        path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     if path is not None:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
+            os.unlink(uses_path(path, ctx.root, gid))
     logs = logs_dir(ctx.root, gid)
     if logs.is_dir():
         for item in logs.iterdir():
