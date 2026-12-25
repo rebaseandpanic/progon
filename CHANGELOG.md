@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon top` keeps the partial-day marker when a weekly row only has a quota wait measurement. (progon-510)
 - Fixed: `progon top` marks out-of-range folded grant resources as unavailable and keeps showing other rows. (progon-509)
 - Fixed: `progon.pyz` exits with retry advice when an update replaces it with an incompatible archive during startup. (progon-173)
 - Fixed: cache cleanup resumes interrupted group retirements without ranking pending parts as standalone runs. (progon-169)

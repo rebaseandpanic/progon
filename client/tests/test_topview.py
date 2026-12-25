@@ -319,6 +319,12 @@ class WeekTextTest(unittest.TestCase):
         days = self.days(self.week(Vm("vm1", week=week_reply(capacity=1, days={7: day(DATES[7], 12)}))))
         self.assertEqual(days[7].split(), ["15.12", "█" * 10 + "░" * 10, "12", "—"])
 
+    def test_partial_day_keeps_its_marker_when_only_wait_can_be_shown(self):
+        days = {7: day(DATES[7], 1e308, wait=distribution([[7, 1]]))}
+        partial = {7: day(DATES[7], 1e308, state="partial", reasons=["skipped_lines"])}
+        lines = self.week(Vm("vm1", week=week_reply(days=days)), Vm("vm2", week=week_reply(days=partial)))
+        self.assertEqual(self.days(lines)[7].split(), ["15.12", "?~", "7", "s"])
+
     def test_the_header_names_the_vms_left_out(self):
         lines = self.week(Vm("vm1"), Vm("vm2", error("ssh_failed")), Vm("vm3", week=error("ssh_failed")),
                           Vm("vm4", reply(features=[name for name in ALL if name != "stats_week"])),

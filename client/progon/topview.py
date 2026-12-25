@@ -267,7 +267,9 @@ def day_line(entry, capacity):
     mark = "~" if entry["incomplete"] else " "
     wait = DASH if entry["p95"] is None else duration(entry["p95"])
     if entry["cpu_hours"] is None:
-        return "%s   %s   %6s    %s" % (date, " " * BAR, "?", "?" if entry["wait"] is None else wait)
+        if entry["wait"] is None:
+            return "%s   %s   %6s    ?" % (date, " " * BAR, "?")
+        return "%s   %s   %6s%s   %s" % (date, " " * BAR, "?", mark, wait)
     if capacity is not None and capacity > 0:
         share = min(Fraction(entry["cpu_hours"]) / (Fraction(capacity) * 24), 1)
         shown = bar(half_up(share * BAR))
