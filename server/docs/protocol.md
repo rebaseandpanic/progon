@@ -289,6 +289,11 @@ The store cannot serve, and the root does not build project images, when:
 
 Nothing is changed in a store that cannot serve.
 
+A failed Docker query leaves the binding unknown. A new acquire that cannot verify its disk ledger returns
+`insufficient_capacity` (`transient_shortage`, empty `resources`, the Docker error code in `details.cause`)
+before recording a grant. Classic builds still take the configured store's shared `builds.lock` if its files allow
+it. Cache removal and cleanup that would need to infer image ownership from peer roots wait for a later attempt.
+
 Writes. Every file is written whole to a temporary file next to it and fsynced, then published, then its directory
 is fsynced. A file written once (`format`, `anchor.json`, a blob of `oci/`) is published by a link, so an existing one
 wins and is never replaced; every other file (records, `keymeta/`, `daemon.json`, `health.json`, `inventory.json`,
@@ -766,7 +771,10 @@ credentials.
   reaches that budget leaves the previous inventory in place and the upload can still succeed.
   An upload stopped by expiry of the session, cancellation or grant closure returns `image_grant_closed` (exit 4)
   with `details.reason` `session_lost`, `cancelled` or `grant_closed`, including while waiting for the upload lock
-  or receiving bytes. A stopped upload does not renew the session.
+  or receiving bytes. If grant cleanup has removed the stage, the interrupted upload still reports `grant_closed`.
+  The server checks for a stop under the grant lock before accepting the transfer counts and returning success.
+  A stopped upload does not renew the session or commit its transfer counts. A validated folder already published
+  in the shared store remains available for reuse.
   A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
   `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
@@ -815,8 +823,10 @@ The session: `--begin`, a `--context` while it reads (at least every 10 s) and b
 refresh, and the entry and the answer of `--poll` are its heartbeats. The client can replay the same begin and
 retry a context with the original archive after a lost reply. An answered context refreshes the client's session
 window, including after a long transfer.
-If the transport fails near or beyond that window during a context transfer, the client tries one immediate poll
-with a bounded network timeout. A reply lets it follow the outcome or send any folders the stage still needs.
+If the transport fails near or beyond that window during a context transfer before the build deadline, the
+client polls immediately and retries transport failures every 5 s. This recovery ends at the earlier of the
+build deadline and 50 s from the failed transfer, with each poll bounded to 20 s or the time left. A reply
+lets the client follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
@@ -919,7 +929,9 @@ added. Every part is present in every `ok` answer, an empty window included:
   is not held with it.
 
 Stats reads the host totals needed for capacity without sampling dynamic admission usage. History reuses a grant's
-preparation totals once cleanup has fenced preparation and the totals are in its history mark.
+preparation totals once cleanup has fenced preparation and the totals are in its history mark. Garbage collection
+uses a shared snapshot of preparation jobs for grants known clean before the snapshot. Its history sync reads
+fresh jobs for a grant that finishes cleanup during the pass.
 
 The short document carries no grant, owner or project but the caller's: its filter is about noise and courtesy, not
 protection (anyone who can run `stats` can run `--full`). Of ASCII names it stays within 64 KiB. `--full` adds
@@ -1204,12 +1216,15 @@ Disk reserves. Every grant of every root on the Docker daemon, with or without `
 budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,
 budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its root's filesystem; `used_bytes` (what
 its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
-record (an acquire that fails before its record removes it too; a replay writes none). A record whose `marker_path`
+record (an acquire that fails before its record removes it too; a replay writes none). A new acquire waits up to 2 s
+for `ledger.lock` before returning `insufficient_capacity` (`transient_shortage`, empty `resources`,
+`details.cause: disk_ledger_busy`). A record whose `marker_path`
 (the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
-part (`budget_bytes − used_bytes`, at least 0) of every other live reserve on that filesystem plus every other live
-claim there, a root of this version adding every other grant's live claim on the source store there
+part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
+Preflight accounts for the claimed part in the image eviction pool. The line also includes every other grant's
+live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem
 never are. The check before a step and the watch during it use that one line. The

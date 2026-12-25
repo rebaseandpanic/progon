@@ -215,9 +215,11 @@ def _receive_context(ctx, gid, tree, stdin, stop):
         stop=stop, clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
         counts=counts, room=room)
     with grants.locked_grant(ctx, gid) as grant:
+        if reason := stop():
+            raise imagestore.Stopped(reason)
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
-        if record["state"] == RUNNING and not stop():
+        if record["state"] == RUNNING:
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
     return result
@@ -381,7 +383,7 @@ def sweep(ctx, gid):
 def forget(ctx, gid):
     """At release: the grant's protection of its images in `uses/`, and its stage's record and logs."""
     path = None
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ProgonError):
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     if path is not None:
         with contextlib.suppress(FileNotFoundError):
@@ -593,11 +595,13 @@ def _floor_bytes(ctx):
 def _closed_reason(ctx, gid, *, check_expiry=False):
     """Why a step of the stage stops (cancel, a closing grant), or None: what `--context` and the executor share."""
     record = read_record(ctx.root, gid)
-    if record is None or record.get("cancel"):
+    if record is not None and record.get("cancel"):
         return "cancelled"
     grant = store.read_grant(ctx.root, gid)
     if grant is None or grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
         return "grant_closed"
+    if record is None:
+        return "cancelled"
     if record["state"] == FAILED and (record.get("outcome") or {}).get("error", {}).get("details", {}).get("reason") \
             == "session_lost":
         return "session_lost"

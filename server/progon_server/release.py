@@ -283,7 +283,7 @@ def _remove_files(ctx, grant):
     _remove_workdir(ctx, grant, workdir)
     imagestage.forget(ctx, grant["grant_id"])  # its images' protection in the image store, its stage's record
     path = None
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ProgonError):
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     diskledger.withdraw(path, ctx.root, grant["grant_id"])  # its disk reserve and claim (protocol §4)
     uploads = store.uploads_dir(ctx.root, grant["grant_id"])  # what an interrupted upload left (server's own)
@@ -1050,7 +1050,7 @@ def gc(ctx):
     now = ctx.now()
     retention = ctx.config.retention_days * SECONDS_PER_DAY
     durability = history.DurabilityCheck(ctx.root, now, ctx.config.history_months)
-    history_jobs = preparation.JobIndex(ctx.root)
+    history_jobs = _FinalizedJobIndex(ctx.root)
     left = []  # finished grants whose release left images it could not remove
     leftovers = None  # grant ids that Docker objects carry, read once when a finished grant is there to check
     for gid in store.list_grant_ids(ctx.root):
@@ -1242,6 +1242,29 @@ def _gc_source_store(ctx):
         return sourcestore.gc(ctx, ctx.config.source_keep_seconds, ctx.config.source_store_max_bytes)
     except (OSError, ProgonError):
         return {"unusable": "unavailable"}
+
+
+class _FinalizedJobIndex(preparation.JobIndex):
+    """Share a job snapshot only for grants whose cleanup was known complete before it was taken."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.finalized = None
+
+    def get(self, gid, default):
+        if self.finalized is None:
+            finalized = set()
+            for candidate in store.list_grant_ids(self.root):
+                try:
+                    grant = store.read_grant(self.root, candidate)
+                except (OSError, ProgonError):
+                    continue  # the main scan reports the unreadable grant
+                if grant is not None and grants.is_terminal(grant) and not grant.get("cleanup_pending"):
+                    finalized.add(candidate)
+            self.finalized = finalized
+        if gid in self.finalized:
+            return super().get(gid, default)
+        return preparation.grant_jobs(self.root, gid)
 
 
 def _sync_history(ctx, gid, errors, jobs):

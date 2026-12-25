@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import grants, history, store
+from progon_server.errors import ProgonError
 from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, held_history_lock, host_sample,
                            make_tar)
 
@@ -671,6 +672,37 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             site.on_sleep = None
         return result, [seconds for seconds in site.sleeps if seconds == imagestore.WAIT_INTERVAL]
 
+    def test_acquire_returns_retryable_capacity_while_eviction_holds_the_ledger(self):
+        from progon_server import diskledger, imagestore
+        for shared in (False, True):
+            with self.subTest(shared=shared):
+                site = self.make_site(6144)
+                self.bind(site)
+                start = site.clock()
+                previous = start
+
+                def prevent_an_unbounded_wait(now):
+                    nonlocal previous
+                    self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
+                    previous = now
+                    if now - start > 120:
+                        self.fail("acquire waited longer than the client's timeout")
+
+                site.on_sleep = prevent_an_unbounded_wait
+                with imagestore.hold(site.image_store / "ledger.lock", shared=shared):
+                    result = site.acquire(key="retry-ledger", disk="512")
+                self.assertEqual(result[0], 10)
+                self.refusal(result, [])
+                self.assertIsInstance(result[1]["error"]["message"], str)
+                self.assertTrue(result[1]["error"]["message"])
+                self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
+                self.assertLessEqual(site.clock() - start, 2 + imagestore.WAIT_INTERVAL)
+                self.assertEqual(diskledger.reserves(site.image_store), [])
+
+                code, grant = site.acquire(key="retry-ledger", disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
+
     def diverge(self, site, mib, inodes):
         """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
         base = site.sample
@@ -1051,6 +1083,38 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 code, grant = site.acquire(disk="512")
                 self.assertEqual(code, 0, grant)
                 self.assertEqual("source_store" in grant["features"], matches)
+
+    def test_a_store_binding_query_failure_refuses_admission_until_it_can_reserve(self):
+        from progon_server import diskledger
+        for operation in ("daemon_info", "inspect_volume"):
+            with self.subTest(operation=operation):
+                site = self.make_site(6656)
+                self.bind(site)
+                existing = site.grant(key="existing", disk="512")
+                site.ok(site.start(existing))
+                site.clock.advance(61)
+                with mock.patch.object(site.docker, operation,
+                                       side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+                    result = site.acquire(key="retry-binding", disk="512")
+                self.assertEqual(result[0], 10)
+                self.refusal(result, [])
+                error = result[1]["error"]
+                self.assertIsInstance(error["message"], str)
+                self.assertTrue(error["message"])
+                details = error["details"]
+                self.assertEqual(details["cause"], "docker_unavailable")
+                self.assertEqual(details["room"]["disk_mib"], 1024)
+                self.assertEqual(details["room"]["cpu"], 13)
+                self.assertEqual(details["capacity"]["disk_mib"], 494880)
+                self.assertEqual([holder["grant_id"] for holder in details["holders"]], [existing["grant_id"]])
+                [event] = refusal_lines(site.root)
+                self.assertEqual((event["owner"], event["project"]), ("alice", "demo"))
+                code, grant = site.acquire(key="retry-binding", disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
+                entries = diskledger.strict_entries(site.image_store, site.root)
+                self.assertEqual({document["grant_id"] for document in entries.reserves},
+                                 {existing["grant_id"], grant["grant_id"]})
 
 
 class DeadlineTest(unittest.TestCase):

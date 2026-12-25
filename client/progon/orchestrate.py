@@ -996,10 +996,10 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
         outcome["interrupted_stage"] = "image"  # no runner stage yet: the report names the stage it happened in
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
         raise
-    except _SessionLost:
-        outcome["error"] = _error("image", "no answer of the image stage for %d s: the connection to the VM "
-                                           "was lost; the stage stops on the VM and the grant is released"
-                                           % IMAGE_SESSION_SECONDS)
+    except _SessionLost as exc:
+        reason = str(exc) or "no answer of the image stage for %d s" % IMAGE_SESSION_SECONDS
+        outcome["error"] = _error("image", reason + ": the connection to the VM was lost; "
+                                 "the stage stops on the VM and the grant is released")
         return None
     finally:
         (run_dir / LIVE_STATE).unlink(missing_ok=True)
@@ -1043,7 +1043,7 @@ def _append_stage_log(run_dir, reply, offset):
 
 
 class _SessionLost(Exception):
-    """No answer of the stage for IMAGE_SESSION_SECONDS: the client gives it up."""
+    """The stage did not answer before the session or context recovery deadline."""
 
 
 def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, follow, writes):
@@ -1054,7 +1054,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         folders.setdefault(folder["tree"], folder["name"])
     stored = Path(wanted["dir"])
     state_path = run_dir / LIVE_STATE
-    probe_after_upload = False
+    recovery_end = None
     emit("stage: image")
     printer.phase = "image"
 
@@ -1066,7 +1066,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
 
     def setup_call(action, call, *, upload=False):
         """Replay a begin or context while the session is live. A streaming call sends its own heartbeats."""
-        nonlocal answered, probe_after_upload
+        nonlocal answered, recovery_end
         while True:
             if interrupted():
                 raise server.Interrupted()
@@ -1091,7 +1091,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                 if upload and now + IMAGE_RETRY_SECONDS >= session_end:
                     # The transfer may have renewed the server session even though its reply was lost.
                     log("image stage %s: %s; checking the stage" % (action, exc.line()))
-                    probe_after_upload = True
+                    recovery_end = min(build_end, now + IMAGE_SESSION_SECONDS)
                     return None
                 left = min(build_end, session_end) - now
                 if left > 0:
@@ -1127,32 +1127,30 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         send(begun.get("need"))
 
     def poll():
-        """Follow the last confirmed session window, with one short probe after an ambiguous long upload."""
+        """Follow the confirmed session, or probe a session that a long upload may have renewed."""
+        call_end = recovery_end if recovery_end is not None else answered + IMAGE_SESSION_SECONDS
+        limit = min(deadline, call_end)
         while True:
             now = clock.monotonic()
             if now >= deadline:
                 return None
-            if probe_after_upload:
-                try:
-                    return grant.image_build_poll(0, follow["offset"], interrupt=interrupted,
-                                                  timeout=min(IMAGE_CALL_SECONDS, deadline - now))
-                except server.ServerError as exc:
-                    if not exc.transport:
-                        raise
-                    log("image stage poll after context: %s" % exc.line())
-                    raise _SessionLost() from exc
-            session_end = answered + IMAGE_SESSION_SECONDS
-            if now >= session_end:
+            left = limit - now
+            if left <= 0:
+                if recovery_end is not None:
+                    raise _SessionLost("no answer while checking the image stage after a lost folder upload reply")
                 raise _SessionLost()
-            left = min(deadline, session_end) - now
-            seconds = max(0, min(server.IMAGE_BUILD_POLL_MAX, int(left) - server.IMAGE_BUILD_POLL_SLACK))
+            if recovery_end is not None:
+                seconds = 0
+            else:
+                seconds = max(0, min(server.IMAGE_BUILD_POLL_MAX, int(left) - server.IMAGE_BUILD_POLL_SLACK))
             try:
                 return grant.image_build_poll(seconds, follow["offset"], interrupt=interrupted, timeout=left)
             except server.ServerError as exc:
                 if not exc.transport:
                     raise
-                log("image stage poll: %s; trying again" % exc.line())
-                left = min(deadline, session_end) - clock.monotonic()
+                left = limit - clock.monotonic()
+                action = "poll after context" if recovery_end is not None else "poll"
+                log("image stage %s: %s%s" % (action, exc.line(), "; trying again" if left > 0 else ""))
                 if left > 0:
                     server.pause(min(IMAGE_RETRY_SECONDS, left), interrupted, clock)
     while True:
@@ -1166,7 +1164,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                                       % (IMAGE_STAGE_SLACK, timeout))
             return None
         answered = clock.monotonic()
-        probe_after_upload = False
+        recovery_end = None
         follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
         current = reply.get("current")
         if isinstance(reply.get("outcome"), dict):

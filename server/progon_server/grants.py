@@ -38,6 +38,7 @@ FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "poo
 MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1
+ADMISSION_LEDGER_WAIT_SECONDS = 2  # an eviction can hold the ledger much longer than an acquire can wait
 ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -190,7 +191,13 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
         imageready.require(ctx)
     # Sample outside the lock: the CPU sample sleeps for a second.
     sample = ctx.sampler(ctx, grants)
-    ledger_path, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    try:
+        ledger_path, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    except ProgonError as exc:
+        failure = _disk_admission_refusal(ctx, sample, grants, requested, exc.code,
+                                          "could not verify the Docker image store binding")
+        _note_refusal(ctx, failure, owner, project, requested)
+        raise failure from None
     while True:
         try:
             with store.global_lock(ctx.root):
@@ -325,6 +332,16 @@ def _note_refusal(ctx, exc, owner, project, requested):
             writer.append(line, moment)
     except (history.HistoryUnavailable, OSError, ValueError):
         pass
+
+
+def _disk_admission_refusal(ctx, sample, grants, requested, cause, message):
+    """Admission could not check the disk commitments. It can be retried without a new request key."""
+    reserve = ctx.config.reserve
+    failure = admission.refusal(admission.TRANSIENT_SHORTAGE, message, [],
+                                admission.room(sample, grants, reserve, ctx.now(), ctx.config.cpu_floor),
+                                admission.static_capacity(sample, reserve), requested, grants)
+    failure.details["cause"] = cause
+    return failure
 
 
 def _note_disk_short(ctx, exc, grants, requested):
@@ -481,7 +498,18 @@ def _secure(ctx, gid, requested, sample, grants, path, bound):
     with contextlib.ExitStack() as stack:
         if path is not None:
             store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
-            stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
+            until = ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS
+
+            def wait_left():
+                return max(0, until - ctx.monotonic())
+
+            try:
+                stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False,
+                                                    stop=lambda: "disk_ledger_busy" if not wait_left() else None,
+                                                    sleep=lambda seconds: ctx.sleep(min(seconds, wait_left()))))
+            except imagestore.Stopped as exc:
+                raise _disk_admission_refusal(ctx, sample, grants, requested, exc.reason,
+                                              "the disk ledger is busy; retry admission") from None
         fs = ctx.device(ctx.root)
         # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
         # counted by both, never by neither.

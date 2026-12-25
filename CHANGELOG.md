@@ -17,6 +17,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon stats` keeps reporting when a pooled count exceeds the decimal integer conversion limit. (progon-511)
 - Fixed: `progon top` keeps the partial-day marker when a weekly row only has a quota wait measurement. (progon-510)
 - Fixed: `progon top` marks out-of-range folded grant resources as unavailable and keeps showing other rows. (progon-509)
+- Fixed: the client retries transient poll failures when recovering an image stage after a lost folder upload reply. (progon-523)
 
 ### 0.34.0 - 2026-12-25
 
@@ -560,6 +561,12 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: garbage collection records complete preparation times for grants that finish cleanup during its pass. (progon-532)
+- Fixed: admission returns a retryable capacity refusal when it cannot take the disk ledger lock within two seconds. (progon-529)
+- Fixed: image preflight accounts for other grants' image claims in the eviction pool and requires free space for their remaining reserves. (progon-528)
+- Fixed: a failed Docker binding check makes admission retryable and defers cleanup that needs peer image ownership. (progon-527)
+- Fixed: an image folder upload reports a stop that occurs after receiving the folder and before accepting its transfer counts. (progon-525)
+- Fixed: an image folder upload interrupted by grant cleanup reports that its grant closed, even after cleanup removed the stage record. (progon-524)
 - Fixed: garbage collection recovers retained history rows in months omitted by older grant marks. (progon-533)
 - Fixed: `stats` skips history lines with quota waits outside the range accepted by `report` and keeps valid measurements. (progon-536)
 

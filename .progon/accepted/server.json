@@ -1,6 +1,50 @@
 {
   "entries": [
     {
+      "date": "2026-12-25T17:34:15Z",
+      "digest": "sha256:e8d59ee3c88ea1a8b87996e5e496aa44fe30c03954813ea021a19d7127f97338",
+      "fingerprint": {
+        "file": "progon_server/grants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:4bbc6c43d58f055de51722075f01e4c798108ae6f8744f8b01cadc42028733b0",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                stack.enter_context(imagestore.hold(path / \"ledger.lock\", shared=False,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "                stack.enter_context(imagestore.hold(path / \"ledger.lock\", shared=None,",
+          "scope": "progon_server.grants.x__secure",
+          "tree": "progon_server/grants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/grants.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re8d59ee3c88ea1a8b87996e5e496aa44fe30c03954813ea021a19d7127f97338",
+      "readable": {
+        "file": "progon_server/grants.py",
+        "line": 507,
+        "mutator": "mutmut",
+        "replacement": "                stack.enter_context(imagestore.hold(path / \"ledger.lock\", shared=None,",
+        "source": "                stack.enter_context(imagestore.hold(path / \"ledger.lock\", shared=False,"
+      },
+      "reason": "The shared argument is used only as a boolean in _try_flock. False and None both request the exclusive flock.",
+      "run": "server-mutation-20261225-151551-09b9"
+    },
+    {
       "date": "2026-12-25T10:55:59Z",
       "digest": "sha256:ef253e462d35f0bffdc01bd65b596f38009c33e4b9271e26fad11caa5fc1f8cc",
       "fingerprint": {

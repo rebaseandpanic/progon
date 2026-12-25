@@ -75,17 +75,17 @@ class LineTest(LedgerCase):
                                                        "used_bytes": 0, "marker_path": str(marker)})
         self.write("claims", "x-%s.json" % ("c" * 32), {"grant_id": "c" * 32, "fs": other, "bytes": 2 * GIB,
                                                      "marker_path": str(marker)})
+        self.write("claims", "previous-filesystem.json", {"grant_id": "c" * 32, "fs": self.fs,
+                                                         "bytes": 3 * GIB, "marker_path": str(marker)})
         self.assertEqual(diskledger.line(self.store, self.fs, "a" * 32), FLOOR)
-        self.assertEqual(diskledger.line(self.store, other, "a" * 32), FLOOR + 10 * GIB)
+        self.assertEqual(diskledger.line(self.store, other, "a" * 32), FLOOR + 6 * GIB)
 
-    def test_another_grants_live_claim_is_in_the_line_and_the_own_is_not(self):
+    def test_only_the_unclaimed_part_of_another_grants_reserve_is_in_the_line(self):
         root_a, _ = self.roots
-        marker = store.open_path(root_a, "a" * 32)
-        marker.touch()
-        self.write("claims", "x-%s.json" % ("a" * 32), {"grant_id": "a" * 32, "fs": self.fs, "bytes": 3 * GIB,
-                                                     "marker_path": str(marker)})
+        gid = self.grant(root_a, "a" * 32, 8 * GIB, used=2 * GIB)
+        diskledger.claim(self.store, root_a, gid, self.fs, 3 * GIB)
         self.assertEqual(diskledger.line(self.store, self.fs, "b" * 32), FLOOR + 3 * GIB)
-        self.assertEqual(diskledger.line(self.store, self.fs, "a" * 32), FLOOR)
+        self.assertEqual(diskledger.line(self.store, self.fs, gid), FLOOR)
 
     def test_a_reserve_used_past_its_budget_adds_nothing_and_an_unreadable_record_counts_for_nothing(self):
         root_a, _ = self.roots

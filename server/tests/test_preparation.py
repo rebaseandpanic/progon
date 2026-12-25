@@ -1193,6 +1193,38 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(query["networkmode"], "pg-net")
         self.assertTrue(output)
 
+    def test_build_protects_peer_cache_while_its_binding_query_is_unanswered(self):
+        from progon_server import buildcache, config
+        from progon_server.errors import ProgonError
+        from tests.support import Site
+
+        peer = Site(self, toml=(self.root / "server.toml").read_text())
+        imagestore.bind(config.load(peer.root), peer.docker)
+        cached = image_id("e")
+        peer.docker.images[cached] = {"Id": cached, "Config": {"Labels": {}}}
+        buildcache.write(peer.root, {cached: {"parent": None, "used_at": 0}})
+        self.native.eviction_docker = peer.docker
+        inspect_volume = peer.docker.inspect_volume
+        cache_turns = []
+
+        def during_build():
+            with mock.patch.object(peer.docker, "inspect_volume", wraps=inspect_volume):
+                cache_turns.append(peer.ok(peer.call("gc"))["build_cache"])
+
+        self.native.during_native = during_build
+        with mock.patch.object(peer.docker, "inspect_volume",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            result = preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}),
+                                       native=self.native, caps=lambda: (1.0, 512 * 1024 * 1024),
+                                       network="pg-net", on_output=lambda line: None)
+            peer.ok(peer.call("gc"))
+            self.assertIn(cached, peer.docker.images)
+        self.assertEqual(result["image_id"], image_id("d"))
+        self.assertEqual([turn.get("skipped") for turn in cache_turns], ["builds_running"])
+        self.assertIn(cached, peer.docker.images)
+        peer.ok(peer.call("gc"))
+        self.assertNotIn(cached, peer.docker.images)
+
     def test_a_failed_build_names_its_sanitized_cause_and_releases_the_reservation(self):
         self.native.build_error = "failed to compute cache key:\n  password=hunter2 not found"
         with self.assertRaises(BrokerError) as caught:

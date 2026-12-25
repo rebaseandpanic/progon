@@ -1090,6 +1090,66 @@ class SessionTest(Case):
         self.assertEqual(self.record(grant)["heartbeat"], before)
         self.assertIsNone(imagecontext.read_meta(self.store(), tree))
 
+    def test_a_context_interrupted_by_completed_release_reports_grant_closure(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        data, tree, _ = self.sent["app"]
+        site = self.site
+        release = lambda: site.ok(site.call("release", *site.cred(grant)))
+
+        class Reader(io.BytesIO):
+            def readinto(self, buffer):
+                if self.tell() == 0:
+                    release()
+                return super().readinto(buffer)
+
+        code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=Reader(data))
+        self.assertIsNone(self.record(grant))
+        error = answer["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (4, "image_grant_closed", "grant_closed"))
+        self.assertIsNone(imagecontext.read_meta(self.store(), tree))
+
+    def test_a_stop_after_the_final_receive_heartbeat_prevents_upload_success(self):
+        receive = imagecontext.receive
+        for reason in ("session_lost", "cancelled", "grant_closed"):
+            with self.subTest(reason=reason):
+                grant = self.grant()
+                self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+                data, tree, _ = self.sent["app"]
+
+                def stop_after_receive(*args, **kwargs):
+                    result = receive(*args, **kwargs)
+                    if reason == "session_lost":
+                        self.site.clock.advance(60)
+                    elif reason == "cancelled":
+                        self.ok(grant, "--cancel")
+                    else:
+                        self.site.ok(self.site.call("release", *self.site.cred(grant)))
+                    return result
+
+                with mock.patch.object(imagecontext, "receive", side_effect=stop_after_receive):
+                    code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=data)
+                error = answer.get("error", {})
+                self.assertEqual((code, error.get("code"), error.get("details", {}).get("reason")),
+                                 (4, "image_grant_closed", reason))
+
+    def test_a_successful_context_renews_the_session_when_the_transfer_is_accepted(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        receive = imagecontext.receive
+
+        def finish_after_heartbeat(*args, **kwargs):
+            result = receive(*args, **kwargs)
+            self.site.clock.advance(10)
+            return result
+
+        with mock.patch.object(imagecontext, "receive", side_effect=finish_after_heartbeat):
+            self.send(grant, "app")
+        self.site.clock.advance(55)
+        self.ticks.clear()
+        self.assertEqual(self.poll(grant)["state"], "running")
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
