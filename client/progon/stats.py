@@ -125,9 +125,9 @@ def _finite_number(value):
     return _number(value) and value <= sys.float_info.max
 
 
-def _finite_signed(value):
-    return isinstance(value, numbers.Real) and not isinstance(value, bool) \
-        and -sys.float_info.max <= value <= sys.float_info.max
+def _measurement(value):
+    """A numeric capacity or peak as received, including integers the text formatter cannot show."""
+    return type(value) is int or (isinstance(value, float) and math.isfinite(value))
 
 
 def finite_sum(values):
@@ -268,8 +268,9 @@ def valid_document(document, full=False):
             and _finite_number(document["mine"].get("cpu_hours"))
             and _projects(document.get("projects"))
             and all(_distribution(document.get(name)) for name in ("wait", "preparation", "run"))
-            and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), _finite_signed)
-            and _keys(document.get("peaks"), ("cpu", "memory_mib", "disk_mib"), _finite_number)
+            and _keys(document.get("capacity"), ("cpu", "memory_mib", "disk_mib"), _measurement)
+            and _keys(document.get("peaks"), ("cpu", "memory_mib", "disk_mib"),
+                      lambda value: _measurement(value) and value >= 0)
             and _count(document["peaks"].get("grants"))
             and (not (full or "refusals" in document) or _rows(
                 document, "refusals", lambda row: _keys(row, ("refusal",), lambda kind: isinstance(kind, str))
@@ -858,7 +859,7 @@ def _refusals_text(result, counted):
 
 
 def _number_text(value):
-    if value is None:
+    if value is None or not -sys.float_info.max <= value <= sys.float_info.max:
         return NO_VALUE
     return "%d" % value if float(value).is_integer() else str(round(value, 3))
 

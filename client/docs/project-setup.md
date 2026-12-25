@@ -571,8 +571,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   within the UTC date range. The short output is at most 6 lines with your top projects and repositories. `--full` adds the
   aggregates by project, repository, kind and base and a line per grant (a grant names the `origin` of the
   profile's first source without credentials, or its directory). Counts beyond the decimal integer conversion limit
-  appear as `-` in text and `null` in JSON. Other measurements are still reported. `stats` is a command, so a profile cannot be
-  named `stats.toml` (rename it);
+  appear as `-` in text and `null` in JSON. Capacity and peak values outside the text formatter's numeric range
+  also appear as `-` in `--full`, with other measurements still reported. `stats` is a command, so a profile cannot
+  be named `stats.toml` (rename it);
 - `progon top [--plain] [--json] [--watch [N]]`: the pool now, for a person at a terminal (each VM's load, the runs
   holding it, the runs waiting for quota, the week; a VM's refusal for disk of the last day closes its LOAD line);
   `top` is a command, so a profile cannot be named `top.toml`;
