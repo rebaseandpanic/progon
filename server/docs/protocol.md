@@ -838,6 +838,8 @@ stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lo
 uses the failure of the attempt it observed (`outcome.json`): it ends with that code, message and log and does not
 build the key again. A stage arriving after a failure can build the key. If the waiter finds neither an image nor
 an observed failure, it builds the key itself from the start.
+A pointer left by an earlier success or stop does not keep a waiter from observing the next attempt. An observed
+failure that occurs during the wait is retained for that waiter even if another holder replaces the pointer.
 A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
 A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
 gets what the observed attempt logged so far when it reached a numbered step (`started_steps: true`). Until then,

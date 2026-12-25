@@ -421,6 +421,54 @@ class StopTest(LeadCase):
 
 
 class WaiterTest(LeadCase):
+    def test_a_waiter_observes_the_next_failure_after_a_successful_or_cancelled_attempt(self):
+        self.image(ALPINE)
+        for number, ending in enumerate(("succeeded", "cancelled"), 75):
+            with self.subTest(ending=ending):
+                folders = app(number)
+                self.gate.clear()
+                self.exit_codes["app"] = 0
+                earlier = self.stage(self.site, folders)
+                before = len(self.building)
+                earlier_thread = self.start(earlier)
+                self.until(lambda: len(self.building) > before, "the earlier attempt runs")
+                if ending == "cancelled":
+                    self.cancel(earlier)
+                else:
+                    self.gate.set()
+                self.stops(earlier_thread)
+                if ending == "succeeded":
+                    key = self.outcome(earlier)["images"][0]["key"]
+                    self.site.docker.untag_image(imagestore.image_reference(key))
+                else:
+                    self.assertEqual(self.outcome(earlier)["error"]["details"]["reason"], "cancelled")
+
+                self.gate.clear()
+                self.exit_codes["app"] = 1
+                replacement = self.stage(self.site, folders)
+                waiter = self.stage(self.other, folders)
+                preparing, resume = threading.Event(), threading.Event()
+                fence = imagebuilder._fence
+
+                def hold_preparation(ctx, job, attempt):
+                    preparing.set()
+                    resume.wait(10)
+                    fence(ctx, job, attempt)
+
+                with mock.patch.object(imagebuilder, "_fence", hold_preparation):
+                    try:
+                        replacement_thread = self.start(replacement)
+                        self.assertTrue(preparing.wait(10), "the replacement holds the key before publishing an attempt")
+                        waiter_thread = self.start(waiter, self.other)
+                        self.waiting(waiter, self.other)
+                    finally:
+                        resume.set()
+                        self.gate.set()
+                    self.stops(replacement_thread)
+                    self.stops(waiter_thread)
+                self.assertEqual(self.outcome(waiter, self.other)["error"]["code"], "image_build_failed")
+                self.assertEqual(len(self.building) - before, 2)
+
     def test_a_waiter_uses_the_image_published_after_its_lead_failed(self):
         self.image(ALPINE)
         self.exit_codes["app"] = 1

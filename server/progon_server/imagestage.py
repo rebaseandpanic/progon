@@ -760,9 +760,10 @@ class _Executor:
         return True
 
     def seen_attempt(self, key):
-        """The key's attempt and whether it had ended in a failure, when the wait began."""
+        """The pointer at the start of the wait and whether it can still name an active attempt."""
         attempt = self.store.read_attempt(key)
-        return attempt, attempt is not None and self.store.read_outcome(key, attempt) is not None
+        active = attempt is not None and self.store.read_outcome(key, attempt) is None
+        return attempt, active
 
     def shared_failure(self, item, attempt):
         """After the wait: report the failure of the observed attempt if its outcome is still present."""
@@ -912,17 +913,20 @@ class _Executor:
             self.pause()
         self.at("resolving", item.folder, need=[])
         with contextlib.ExitStack() as held:
-            initial_attempt, had_failed = self.seen_attempt(item.key)
+            initial_attempt, active = self.seen_attempt(item.key)
             waiting = not held.enter_context(self.store.try_key_lock(item.key))
             if waiting:
                 held.close()
-                self.waited = (item.folder, item.key, None if had_failed else initial_attempt)
+                self.waited = (item.folder, item.key, initial_attempt if active else None)
 
                 def stop_waiting():
-                    if self.waited[2] is None:
-                        current_attempt = self.store.read_attempt(item.key)
-                        if current_attempt != initial_attempt:
-                            self.waited = (item.folder, item.key, current_attempt)
+                    observed = self.waited[2]
+                    current_attempt = self.store.read_attempt(item.key)
+                    # A superseded pointer may have been left by a stopped holder. Keep a failure that occurred
+                    # during this wait even when a later holder has already published its own pointer.
+                    if current_attempt is not None and current_attempt not in (initial_attempt, observed) and (
+                            observed is None or self.store.read_outcome(item.key, observed) is None):
+                        self.waited = (item.folder, item.key, current_attempt)
                     return self.stop()
 
                 self.at("waiting", item.folder)
