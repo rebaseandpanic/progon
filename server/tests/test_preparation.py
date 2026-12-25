@@ -694,7 +694,7 @@ class AdmissionEvictionTest(unittest.TestCase):
                 self.native.free_bytes += size
             return done
         self.docker.untag_image = freeing
-        diskledger.publish(self.config, self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
+        diskledger.publish(Path(self.config.image_store), self.root, GID, preparation.Grant.from_record(self.grant).disk_bytes)
         store.open_path(self.root, GID).touch()
         self.SimpleNamespace, self.diskledger, self.store = SimpleNamespace, diskledger, store
 
@@ -714,7 +714,7 @@ class AdmissionEvictionTest(unittest.TestCase):
         other = self.root / "other-root"
         (other / "state" / "grants").mkdir(parents=True, exist_ok=True)
         self.store.open_path(other, "f" * 32).touch()
-        self.diskledger.publish(self.config, other, "f" * 32, budget)
+        self.diskledger.publish(Path(self.config.image_store), other, "f" * 32, budget)
         if fs is not None:
             path = self.diskledger.reserve_path(self.bound.path, other, "f" * 32)
             path.write_text(json.dumps(dict(json.loads(path.read_text()), fs=fs)))

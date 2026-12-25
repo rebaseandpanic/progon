@@ -2089,6 +2089,14 @@ class LoadDiskTest(PolicyCase):
         self.assertEqual(self.keys(), ["progon-image:" + key])
         self.assertEqual(len(self.native.loads), 1)
 
+    def test_load_does_not_evict_from_a_foreign_daemons_store(self):
+        key = self.key(1, 64 * MIB)
+        self.daemon.info["ID"] = "other-daemon"
+        self.native.free_bytes = self.required - 32 * MIB
+        body = CountedBody(oci_archive(["docker.io/library/own:1"]))
+        self.assertEqual(self.refused_load(body).code, "insufficient_disk")
+        self.assertEqual((self.keys(), body.read_bytes, self.native.loads), (["progon-image:" + key], 0, []))
+
     def test_an_archive_beyond_the_grants_budget_is_still_load_too_large(self):
         write_grant(self.root, cpu=self.cpu, memory_mib=self.memory_mib, disk_mib=1)
         blob = ("blobs/sha256/" + "2" * 64, "file", b"\0" * (2 * MIB))

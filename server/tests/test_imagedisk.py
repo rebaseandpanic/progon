@@ -283,13 +283,12 @@ class ProtectionTest(DiskCase):
         other = self.roots[1]
         gid = "b" * 32
         store.open_path(other, gid).touch()
-        config = SimpleNamespace(image_store=str(self.bound.path))
         with contextlib.ExitStack() as held:
             held.enter_context(self.bound.evict_lock(shared=False))
 
             def admitted(_):
                 with self.bound.ledger_lock():
-                    diskledger.publish(config, other, gid, 4000, fs=DOCKER_FS)
+                    diskledger.publish(self.bound.path, other, gid, 4000, fs=DOCKER_FS)
                 held.close()
 
             room = imagedisk.Room(

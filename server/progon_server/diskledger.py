@@ -108,18 +108,29 @@ def ensure_directories(store_dir):
 
 
 def store_path(config):
-    """The image store directory the ledger lives in, or None when there is none to use (no home for the default, or
-    a directory that is not the server user's alone): the root then publishes nothing and reads no reserve."""
+    """The configured ledger for advisory reads that do not ask Docker, or None when its files rule it out."""
     try:
         return imagestore.check_files(config)
     except imagestore.Unusable:
         return None
 
 
-def publish(config, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
+def verified_store(config, docker):
+    """(ledger path, bound image store) for authoritative reads and writes. An unbound store can hold reserves,
+    but only a verified bound store can supply image eviction. Neither is used after a binding conflict."""
+    try:
+        if docker is None:
+            path = store_path(config)
+            return (path, None) if path is not None and not os.path.lexists(path / "anchor.json") else (None, None)
+        path, daemon_id, anchored, _ = imagestore.check_binding(config, docker)
+    except (imagestore.Unusable, ProgonError):
+        return None, None
+    return path, imagestore.Store(path, daemon_id) if anchored else None
+
+
+def publish(path, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
     """Write the grant's reserve (all of it, replacing what was there), the ledger's directories made first. `fs`: the
     filesystem of the root (None: measured here). A failed write raises."""
-    path = store_path(config)
     if path is None:
         return
     ensure_directories(path)
@@ -130,10 +141,9 @@ def publish(config, root, gid, budget_bytes, used_bytes=0, now=None, fs=None):
         "marker_path": str(store.open_path(root, gid))})
 
 
-def refresh(config, root, gid, used_bytes, now=None):
+def refresh(path, root, gid, used_bytes, now=None):
     """After a preparation step: the grant's `used_bytes` now. Only a reserve that is there and still open is
     rewritten; a failed write keeps the previous record (it holds more, never less) and is not the step's failure."""
-    path = store_path(config)
     if path is None:
         return
     target = reserve_path(path, root, gid)
@@ -146,14 +156,10 @@ def refresh(config, root, gid, used_bytes, now=None):
         store.write_json(target, document)
 
 
-def withdraw(config, root, gid):
+def withdraw(path, root, gid):
     """At the grant's cleanup, or when its acquire failed before its record: its reserve, claims and source store
     writes are removed (a removal needs no room). One that cannot be removed holds nothing once the grant's open marker
     is gone."""
-    try:
-        path = store_path(config)
-    except OSError:
-        return
     if path is None:
         return
     writes = []
@@ -425,13 +431,12 @@ def _strict(directory, kind, required):
     return found
 
 
-def strict_entries(config, root, lives=None):
+def strict_entries(path, root, lives=None):
     """Every live record, for a write into the source store: Unavailable unless the ledger is complete (protocol §4
     "Source store room"): the image store is usable, the ledger and its `reserves/` are there, every directory reads,
     every record reads and has its fields, and every live grant of `root` has its reserve, whatever filesystem the
     reserve is on (a root that publishes elsewhere keeps a separate ledger). Which filesystem a record counts on is
     the line's business (line_strict), not the ledger's completeness."""
-    path = store_path(config)
     if path is None:
         raise Unavailable("no_store")
     if not os.path.isdir(path):

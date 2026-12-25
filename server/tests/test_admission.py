@@ -183,8 +183,6 @@ class EvictableRoomTest(unittest.TestCase):
         self.image_store = Path(tempfile.mkdtemp(prefix="progon-admission-store-")).resolve()
         self.addCleanup(shutil.rmtree, self.image_store, True)
         (self.image_store / "format").write_text("%d\n" % imagestore.FORMAT)
-        (self.root / "server.toml").write_text('image_store = "%s"\n%s' % (self.image_store, SERVER_TOML))
-        self.config = config.load(self.root)
         self.fs = os.stat(self.root).st_dev
         self.sample = host_sample(disk_free_mib=100000)
         self.base = admission.room(self.sample, [], RESERVE, NOW, FLOOR)["disk_mib"]  # 94880
@@ -200,7 +198,7 @@ class EvictableRoomTest(unittest.TestCase):
 
     def disk_room(self):
         return admission.room(self.sample, [], RESERVE, NOW, FLOOR,
-                              admission.evictable_mib(self.config, self.root, NOW))["disk_mib"]
+                              admission.evictable_mib(self.image_store, self.root, NOW))["disk_mib"]
 
     def test_the_fresh_evictable_space_of_the_roots_filesystem_alone_is_added(self):
         cases = [
@@ -225,10 +223,10 @@ class EvictableRoomTest(unittest.TestCase):
         self.snapshot(10, [(self.fs, 10 * self.GIB)])
         other = self.root / "other-root"
         self.live(other, "b" * 32)
-        self.diskledger.publish(self.config, other, "b" * 32, 5 * self.GIB, used_bytes=1 * self.GIB)  # 4 GiB unused
+        self.diskledger.publish(self.image_store, other, "b" * 32, 5 * self.GIB, used_bytes=1 * self.GIB)  # 4 GiB unused
         self.live(self.root, "a" * 32)
         self.diskledger.claim(self.image_store, self.root, "a" * 32, self.fs, 3 * self.GIB)
-        self.diskledger.publish(self.config, self.root, "a" * 32, 8 * self.GIB)  # the root's own: not taken off
+        self.diskledger.publish(self.image_store, self.root, "a" * 32, 8 * self.GIB)  # the root's own: not taken off
         self.assertEqual(self.disk_room(), self.base + (10 - 4 - 3) * 1024)
         self.diskledger.claim(self.image_store, other, "b" * 32, self.fs, 9 * self.GIB)
         self.assertEqual(self.disk_room(), self.base)  # 10 − 4 − 3 − 9 < 0: nothing added, nothing taken
@@ -254,32 +252,30 @@ class SourceStoreRoomTest(unittest.TestCase):
 
     def disk_room(self, source):
         return admission.room(self.sample, [], RESERVE, NOW, FLOOR,
-                              admission.evictable_mib(self.config, self.root, NOW, source=source, fs=self.fs,
+                              admission.evictable_mib(self.image_store, self.root, NOW, source=source, fs=self.fs,
                                                       lives=lambda pid, ticks: False))["disk_mib"]
 
     def other_unused(self, unused_gib):
         other = self.root / "other-root"
         self.live(other, "b" * 32)
-        self.diskledger.publish(self.config, other, "b" * 32, (unused_gib + 1) * self.GIB, used_bytes=1 * self.GIB)
+        self.diskledger.publish(self.image_store, other, "b" * 32, (unused_gib + 1) * self.GIB, used_bytes=1 * self.GIB)
 
     def test_without_the_source_store_the_room_is_todays(self):
         self.assertEqual(self.disk_room(self.source(0)), self.base)
         self.snapshot(10, [(self.fs, 10 * self.GIB)])
         self.assertEqual(self.disk_room(self.source(0)), self.base + 10240)
-        self.assertEqual(admission.evictable_mib(self.config, self.root, NOW, source=self.source(0), fs=self.fs),
-                         admission.evictable_mib(self.config, self.root, NOW))
+        self.assertEqual(admission.evictable_mib(self.image_store, self.root, NOW, source=self.source(0), fs=self.fs),
+                         admission.evictable_mib(self.image_store, self.root, NOW))
 
     def test_no_store_no_snapshot_time_or_a_failed_read_counts_nothing_and_one_mib_counts(self):
-        from progon_server import diskledger, imageready
+        from progon_server import imageready
         self.snapshot(10, [(self.fs, 1024 * 1024)])
-        self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 1)
-        self.assertEqual(admission.evictable_mib(self.config, self.root, None, source=self.source(0), fs=self.fs), 0)
-        with mock.patch.object(diskledger, "store_path", return_value=None):
-            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 0)
-            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW, source=self.source(0), fs=self.fs),
-                             0)
+        self.assertEqual(admission.evictable_mib(self.image_store, self.root, NOW), 1)
+        self.assertEqual(admission.evictable_mib(self.image_store, self.root, None, source=self.source(0), fs=self.fs), 0)
+        self.assertEqual(admission.evictable_mib(None, self.root, NOW), 0)
+        self.assertEqual(admission.evictable_mib(None, self.root, NOW, source=self.source(0), fs=self.fs), 0)
         with mock.patch.object(imageready, "evictable", side_effect=OSError("injected")):
-            self.assertEqual(admission.evictable_mib(self.config, self.root, NOW), 0)
+            self.assertEqual(admission.evictable_mib(self.image_store, self.root, NOW), 0)
 
     def test_the_source_store_estimate_is_added_less_its_claims_and_live_writes(self):
         self.assertEqual(self.disk_room(self.source(6 * self.GIB)), self.base + 6144)
@@ -322,7 +318,7 @@ class SourceStoreRoomTest(unittest.TestCase):
         self.other_unused(4)
         self.live(self.root, "a" * 32)
         self.snapshot(10, [(self.fs, 0)])
-        found = admission.evictable_mib(self.config, self.root, NOW, source=self.source(6 * self.GIB), fs=self.fs,
+        found = admission.evictable_mib(self.image_store, self.root, NOW, source=self.source(6 * self.GIB), fs=self.fs,
                                         lives=lambda pid, ticks: False)
         self.assertEqual(found, (6 - 4) * 1024)  # not a byte of images is left to cover them
 
@@ -343,7 +339,7 @@ class SourceStoreRoomTest(unittest.TestCase):
         for estimate, claimed, fits in cases:
             with self.subTest(estimate=estimate, claimed=claimed):
                 self.diskledger.source_claim(self.image_store, self.root, "a" * 32, self.fs, 0, claimed)
-                inodes = admission.evictable_inodes(self.config, self.root, self.source(0, estimate), self.fs)
+                inodes = admission.evictable_inodes(self.image_store, self.root, self.source(0, estimate), self.fs)
                 self.assertEqual(inodes, max(0, estimate - claimed))
                 if fits:
                     admission.admit(sample, [], RESERVE, NOW, requested, FLOOR, 0, inodes)

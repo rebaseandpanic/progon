@@ -1229,7 +1229,9 @@ call, or `insufficient_disk` carries `details{available_bytes, required_bytes, e
 `image_evicted` counts what went (`details{evicted, estimate_bytes, freed_bytes, keys}`). The broker's `load` (§6
 "Loading images") is admitted by that threshold before the first byte of its body is read, and the threshold is
 watched while the body is spooled. A root without a usable
-image store (no home for the default, a directory others may write) publishes and reads nothing. Grants of an older server on the same
+image store (no home for the default, a directory others may write) publishes and reads nothing. A store bound
+to another daemon is excluded at `acquire` and left untouched by grant operations. The Docker-free
+`status` estimate can still reflect that store's snapshot. Grants of an older server on the same
 daemon publish no reserve.
 
 Source store room. The contents of the source store (§2 "Source store") that no pin holds are evictable as the image

@@ -1687,7 +1687,7 @@ class PrivateStoreTest(Case):
         from progon_server import diskledger
         from tests.broker_fakes import GID, MIB
         site_config = config.load(self.site.root)
-        diskledger.publish(site_config, self.site.root, GID, MIB)  # the store does not exist yet: the reserve makes it
+        diskledger.publish(Path(site_config.image_store), self.site.root, GID, MIB)  # the store does not exist yet: the reserve makes it
         self.image(ALPINE)
         answer = self.run_stage(self.grant(), CHAIN, "app")
         self.assertEqual(answer["state"], "succeeded", answer)

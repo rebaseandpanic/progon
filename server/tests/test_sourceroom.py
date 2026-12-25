@@ -197,7 +197,7 @@ class ReserveWriteTest(SourceRoomCase):
     def test_overlapping_writes_leave_the_full_preparation_budget_free(self):
         site, ctx = self.site, self.ctx_a
         preparing = site.grant(key="preparing", disk="8")["grant_id"]
-        diskledger.refresh(ctx.config, site.root, preparing, 7 * MIB)
+        diskledger.refresh(site.image_store, site.root, preparing, 7 * MIB)
         first = self.writer["grant_id"]
         pin = sourcestore.op_name(site.root, first, "op1")
         self.assertEqual(sourcestore.pin(ctx, pin, "op1", self.free), [])
@@ -369,7 +369,7 @@ class LineOfTwoRootsTest(SourceRoomCase):
     def setUp(self):
         self.a = self.make_site()
         self.grant = self.a.grant(key="holder", disk="8")
-        diskledger.refresh(config.load(self.a.root), self.a.root, self.grant["grant_id"], 3 * MIB)  # 5 MiB unused
+        diskledger.refresh(self.a.image_store, self.a.root, self.grant["grant_id"], 3 * MIB)  # 5 MiB unused
         self.make_store(self.a)
         self.b = self.make_site(image_store=self.a.image_store, source_store=self.a.source_store,
                                 filesystem=self.a.filesystem)
@@ -514,7 +514,7 @@ class UploadEntryTest(SourceRoomCase):
         idle = site.grant(key="idle", disk="1")["grant_id"]
         granted = site.grant(key="mine", disk="8")
         mine = granted["grant_id"]
-        diskledger.publish(ctx.config, site.root, mine, 8 * MIB, 3 * MIB, fs=fs)  # 3 MiB of its budget used
+        diskledger.publish(site.image_store, site.root, mine, 8 * MIB, 3 * MIB, fs=fs)  # 3 MiB of its budget used
         diskledger.source_claim(site.image_store, site.root, other, fs, 0, 7)
         diskledger.source_claim(site.image_store, site.root, idle, fs, 0, 0)
         diskledger.source_claim(site.image_store, site.root, mine, fs, 0, 100)  # its own: not the others'
@@ -1092,7 +1092,7 @@ class ImageStepSourceTest(SourceRoomCase):
         self.make_store(site)
         ctx = self.ctx(site)
         gid = site.grant(key="pinner", disk="1")["grant_id"]
-        with mock.patch.object(diskledger, "store_path", return_value=site.root / "no-ledger"):
+        with mock.patch.object(diskledger, "verified_store", return_value=(site.root / "no-ledger", None)):
             with self.assertRaises(sourceroom.Refused) as caught:
                 sourceroom.pin_promised(ctx, gid, "name", "op1", [])
         self.assertEqual((caught.exception.reason, caught.exception.details), (sourceroom.LEDGER, {}))
@@ -1160,7 +1160,7 @@ class ImageStepSourceTest(SourceRoomCase):
         fs = ctx.device(ctx.root)
         gid = site.grant(key="builder", disk="16")["grant_id"]
         other = site.grant(key="other", disk="4")["grant_id"]
-        diskledger.publish(ctx.config, site.root, gid, 16 * MIB, 6 * MIB, fs=fs)  # 10 MiB of its budget unused
+        diskledger.publish(site.image_store, site.root, gid, 16 * MIB, 6 * MIB, fs=fs)  # 10 MiB of its budget unused
         realize = sourceroom.promise_for_image_step(ctx, gid)
         evicting = contextlib.nullcontext
         calls = []

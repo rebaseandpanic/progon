@@ -297,6 +297,21 @@ class EvictableAdmissionTest(unittest.TestCase):
         code, second = self.acquire(self.b, 3072)
         self.assertEqual(code, 0, second)
 
+    def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
+        self.key(1, 8192)
+        self.step("0" * 32, 0)
+        inventory = self.a.image_store / "inventory.json"
+        original = inventory.read_bytes()
+        self.docker.info["ID"] = "other-daemon"
+        self.assertEqual(self.status(self.b)["room"]["disk_mib"], 9216)
+        code, refused = self.acquire(self.b, 2048)
+        self.assertEqual((code, refused.get("error", {}).get("code")), (10, "insufficient_capacity"))
+        code, accepted = self.acquire(self.b, 1024, key="free-only")
+        self.assertEqual(code, 0, accepted)
+        self.assertEqual(inventory.read_bytes(), original)
+        self.assertEqual(list((self.a.image_store / "reserves").glob("*.json")), [])
+        self.assertEqual(self.claims(), {})
+
     def test_one_claim_from_acquire_through_its_step_to_its_release(self):
         self.key(1, 8192)
         self.key(2, 8192)
@@ -1013,18 +1028,17 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertEqual(self.room(site), expected)
 
     def test_a_clean_install_leaves_the_ledger_complete_after_the_first_acquire_and_its_release(self):
-        from progon_server import config, diskledger
+        from progon_server import diskledger
         from tests.support import force_remove
         site = self.make_site(400000)
         force_remove(site.image_store)  # no ledger and no image store bound
         grant = site.grant()
-        conf = config.load(site.root)
-        entries = diskledger.strict_entries(conf, site.root)
+        entries = diskledger.strict_entries(site.image_store, site.root)
         self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
         for directory in diskledger.DIRECTORIES:
             self.assertTrue((site.image_store / directory).is_dir(), directory)
         site.ok(site.call("release", *site.cred(grant)))
-        self.assertEqual(diskledger.strict_entries(conf, site.root).reserves, [])
+        self.assertEqual(diskledger.strict_entries(site.image_store, site.root).reserves, [])
 
 
 class DeadlineTest(unittest.TestCase):
