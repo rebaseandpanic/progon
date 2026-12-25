@@ -2259,29 +2259,38 @@ class GcHistoryTest(unittest.TestCase):
             self.assertEqual(line["preparation_seconds"], {"pull": seconds})
 
     def test_gc_first_publishes_all_preparations_of_a_grant_cleaned_during_the_pass(self):
-        site = Site(self)
-        first, later = sorted((self.unit_grant(site, "request-1"), self.unit_grant(site, "request-2")),
-                              key=lambda grant: grant["grant_id"])
-        later_id = later["grant_id"]
-        started = "2027-01-15T08:00:00+00:00"
-        write_job(site.root, "a" * 24, later_id, state="running", kind="pull", started_at=started)
-        with held_history_lock(site.root):
-            site.ok(site.call("release", *site.cred(first)))
-        inventory = site.docker.labelled_grants
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                site = Site(self)
+                first, later = sorted((self.unit_grant(site, "request-1"), self.unit_grant(site, "request-2")),
+                                      key=lambda grant: grant["grant_id"])
+                later_id = later["grant_id"]
+                started = "2027-01-15T08:00:00+00:00"
+                write_job(site.root, "a" * 24, later_id, state="running", kind="pull", started_at=started)
+                with held_history_lock(site.root):
+                    site.ok(site.call("release", *site.cred(first)))
+                    if expired:
+                        site.clock.advance(901)
+                        with mock.patch.object(site.broker, "cleanup",
+                                               side_effect=ProgonError("docker_unavailable", "cleanup failed")):
+                            self.gc(site)
+                        record = site.stored(later)
+                        self.assertEqual((record["state"], record["cleanup_pending"]), ("expired", True))
+                inventory = site.docker.labelled_grants
 
-        def finish_preparation_and_release(*args):
-            write_job(site.root, "a" * 24, later_id, state="succeeded", kind="pull", started_at=started,
-                      finished_at="2027-01-15T08:00:13+00:00")
-            with held_history_lock(site.root):
-                site.ok(site.call("release", *site.cred(later)))
-            self.assertEqual(history_lines(site.root, later_id), [])
-            return inventory(*args)
+                def finish_preparation_and_release(*args):
+                    write_job(site.root, "a" * 24, later_id, state="succeeded", kind="pull", started_at=started,
+                              finished_at="2027-01-15T08:00:13+00:00")
+                    with held_history_lock(site.root):
+                        site.ok(site.call("release", *site.cred(later)))
+                    self.assertEqual(history_lines(site.root, later_id), [])
+                    return inventory(*args)
 
-        with mock.patch.object(site.docker, "labelled_grants", side_effect=finish_preparation_and_release):
-            self.gc(site)
-        [line] = history_lines(site.root, later_id, "grant")
-        self.assertFalse(line["cleanup_pending"])
-        self.assertEqual(line["preparation_seconds"], {"pull": 13})
+                with mock.patch.object(site.docker, "labelled_grants", side_effect=finish_preparation_and_release):
+                    self.gc(site)
+                [line] = history_lines(site.root, later_id, "grant")
+                self.assertFalse(line["cleanup_pending"])
+                self.assertEqual(line["preparation_seconds"], {"pull": 13})
 
     # ---- a record stays while its facts are not in the history for good --------
 
