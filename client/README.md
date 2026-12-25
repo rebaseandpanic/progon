@@ -352,7 +352,8 @@ up; `!` when the root's admission room for disk is 0 or less), RUNS (its live gr
 `drained` and, while the root's last refusal for disk is younger than a day by the VM's clock, `disk refused <age>
 ago: <code> on <filesystem>` in red; RUNNING NOW, a line per VM, owner, project, kind and repository (`<kind> ×N` for several grants): FOR
 (`prep <time>`, the time since start, `done`, `overdue`; a folded line `2–22 m, 1 done, 2 prep, 1 overdue`), the
-CPU and memory asked for, REPO (the repository's last part) and WHOSE (the agent of the owner: an agent CLI's session
+CPU and memory asked for (`?` for an out-of-range folded total, with unknown CPU sorted last), REPO (the repository's
+last part) and WHOSE (the agent of the owner: an agent CLI's session
 as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITING FOR QUOTA, one line per wait for
 quota a client announced, however many VMs hold it, hidden once the pair has a grant; WEEK, a line per UTC day of
 the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait, its header

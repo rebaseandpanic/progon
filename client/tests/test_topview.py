@@ -230,6 +230,21 @@ class RunningTextTest(unittest.TestCase):
         # a folded sum of fractions that lands a hair below a whole number prints as that number
         self.assertEqual(topview.number(0.9999999999999999), "1")
 
+    def test_out_of_range_folded_resources_keep_other_cells_and_rows(self):
+        for large in (10 ** 308, 1e308):
+            with self.subTest(type=type(large).__name__):
+                lines = self.rows(reply(grants=[
+                    grant("cpu-a", project="large-cpu", cpu=large),
+                    grant("cpu-b", project="large-cpu", cpu=large),
+                    grant("mem-a", project="large-memory", memory=large),
+                    grant("mem-b", project="large-memory", memory=large),
+                    grant("normal", project="healthy"),
+                ]))
+                rows = {line.split()[1]: line.split() for line in lines[1:]}
+                self.assertEqual(rows["large-cpu"][6:9], ["?", "4", "GB"])
+                self.assertEqual(rows["large-memory"][6:8], ["4", "?"])
+                self.assertEqual(rows["healthy"][5:8], ["2", "2", "GB"])
+
     def test_yellow_past_an_hour_and_the_red_mark(self):
         line = self.rows(reply(grants=[grant(started=3700, timeout=4000)]), color=True)[1]
         self.assertIn(YELLOW + "1 h 1 m" + RESET, line)
