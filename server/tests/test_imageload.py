@@ -30,6 +30,14 @@ class ReceiveCase(unittest.TestCase):
 
 
 class ArchiveCheckTest(ReceiveCase):
+    def test_spool_credit_is_only_available_on_the_filesystem_the_archive_occupies(self):
+        archive = self.receive(oci_archive(["docker.io/library/own:1"]))
+        self.addCleanup(archive.discard)
+        allocated = archive.path.stat().st_blocks * 512
+        self.assertGreater(allocated, 0)
+        self.assertEqual(archive.allocated_on(self.root), allocated)
+        self.assertEqual(archive.allocated_on("/proc"), 0)
+
     def test_unsafe_archives_are_refused_before_the_daemon_and_leave_no_spool(self):
         layout = oci_members(["docker.io/library/own:1"])
         cases = [
