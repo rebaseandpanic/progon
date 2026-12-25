@@ -42,7 +42,8 @@ A small, complete example (a Go mutation run with a fixture):
 `meta` always has `run_id`, `project`, `kind`, `adapter`, `selection`,
 `snapshot`, `progon_version` and `seconds`. Once a VM was contacted it also has
 `vm`, `grant_id` and `cleanup` (the grant's final state, or
-`release failed: <code>`). Optional: `targets` (mutation targets), `since_files`
+`release failed: <code>`). `vm` is the run's label, such as `vm1`. When recorded, `vm_host` is the configured
+hostname or IP address without the SSH user. Text output includes it beside the label. Optional: `targets` (mutation targets), `since_files`
 (the files a `--since` change touched), `vm_notes` (the summary lines about
 skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, a split's group summary as
 `WARNING: part <N>: ...`),

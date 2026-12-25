@@ -236,7 +236,7 @@ class AcquireTest(unittest.TestCase):
                                                  "vm2": {"reason": "insufficient_capacity", "kind": "transient_shortage"}})
         self.assertFalse(refusal["never_fits"])
         self.assertEqual(caught.exception.capacity_line,
-                         "vm1: no room now for cpu (requested 2, room 1); vm2: no room now for memory_mib "
+                         "vm1 (h1): no room now for cpu (requested 2, room 1); vm2 (h2): no room now for memory_mib "
                          "(requested 2048, room 1024)")
         self.assertNotIn("acquire", [c for _, c in transport.commands()])
 
@@ -255,8 +255,8 @@ class AcquireTest(unittest.TestCase):
             "vm1": {"reason": "insufficient_capacity", "kind": "measurement_boundary", "capacity": {"cpu": 2}},
             "vm2": {"reason": "insufficient_capacity", "kind": "exceeds_static_cap", "capacity": {"cpu": 1}}})
         self.assertEqual(caught.exception.capacity_line,
-                         "vm1: cpu 2 equals the VM's capacity 2 (total minus reserves), which measured use never "
-                         "leaves free; waiting cannot help; vm2: cpu 2 exceeds the VM's capacity 1 (total minus "
+                         "vm1 (h1): cpu 2 equals the VM's capacity 2 (total minus reserves), which measured use never "
+                         "leaves free; waiting cannot help; vm2 (h2): cpu 2 exceeds the VM's capacity 1 (total minus "
                          "reserves); waiting cannot help")
         self.assertNotIn("acquire", [c for _, c in transport.commands()])
 
@@ -325,7 +325,7 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((chosen.label, grant.grant_id), ("vm1", "g"))
         self.assertEqual(clock.now - 1000.0, 2 * server.QUOTA_POLL_SECONDS)
         self.assertEqual(len(lines), 2)
-        self.assertIn("vm1 did not answer (ssh_failed)", lines[0])
+        self.assertIn("vm1 (h1) did not answer (ssh_failed)", lines[0])
 
     def test_a_vm_the_network_keeps_from_answering_ends_the_wait_only_when_it_expires(self):
         for wait in (25, 0):
@@ -662,9 +662,11 @@ class ImageBuildChoiceTest(unittest.TestCase):
             ("h6", "status"): [status(14, 60000, image_build=builder("unknown"))]})
         with self.assertRaises(Refused) as caught:
             acquire(servers(transport, 6), self.BUILDING, quota_wait_seconds=0)
-        parts = re.split(r"; (?=vm\d: )", caught.exception.capacity_line)
-        lines = {part.split(": ", 1)[0]: part for part in parts}
+        parts = re.split(r"; (?=vm\d \(h\d\): )", caught.exception.capacity_line)
+        lines = {part.split(" ", 1)[0]: part for part in parts}
         self.assertEqual(sorted(lines), ["vm1", "vm2", "vm3", "vm4", "vm5", "vm6"])  # each line names its VM
+        for index in range(1, 7):
+            self.assertTrue(lines[f"vm{index}"].startswith(f"vm{index} (h{index}): "))
         self.assertIn("update it", lines["vm1"])  # an old server
         self.assertIn("(buildkit_image_missing)", lines["vm2"])
         self.assertTrue(lines["vm2"].endswith("; " + self.HINT), lines["vm2"])  # the server's hint
@@ -676,7 +678,7 @@ class ImageBuildChoiceTest(unittest.TestCase):
         self.assertIn("(check_unavailable)", lines["vm4"])
         self.assertTrue(lines["vm4"].endswith("; retry later"), lines["vm4"])
         # without a reason: none named
-        self.assertEqual(lines["vm6"], "vm6: cannot build project images now, a passing reason; retry later")
+        self.assertEqual(lines["vm6"], "vm6 (h6): cannot build project images now, a passing reason; retry later")
 
     def test_a_pool_that_cannot_build_for_good_ends_a_quota_wait_at_once(self):
         transport = FakeTransport({
@@ -722,7 +724,7 @@ class ImageBuildChoiceTest(unittest.TestCase):
         vm1 = refusal["vm_reasons"]["vm1"]
         self.assertEqual((vm1["builder_reason"], vm1["hint"]), ("image_store_not_containerd", "use containerd"))
         line = caught.exception.capacity_line
-        self.assertTrue(line.startswith("vm1: "), line)
+        self.assertTrue(line.startswith("vm1 (h1): "), line)
         self.assertIn("(image_store_not_containerd)", line)
         self.assertTrue(line.endswith("; use containerd"), line)
 
@@ -789,7 +791,7 @@ class DrainTest(unittest.TestCase):
                          ("draining", False, False))
         self.assertEqual(refusal["vm_reasons"], {"vm1": {"reason": "draining", "drain_reason": "docker upgrade"},
                                                  "vm2": {"reason": "draining", "drain_reason": None}})
-        self.assertEqual(caught.exception.capacity_line, "vm1: draining (docker upgrade); vm2: draining")
+        self.assertEqual(caught.exception.capacity_line, "vm1 (h1): draining (docker upgrade); vm2 (h2): draining")
 
     def test_the_quota_wait_waits_through_a_drain_until_the_undrain(self):
         clock = Clock()
@@ -800,7 +802,7 @@ class DrainTest(unittest.TestCase):
         _, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=60, on_wait=lines.append, clock=clock)
         self.assertEqual(grant.grant_id, "g")
         self.assertEqual(len(lines), 2)
-        self.assertIn("vm1: draining (docker upgrade)", lines[0])
+        self.assertIn("vm1 (h1): draining (docker upgrade)", lines[0])
         self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")])
 
     def test_a_wait_that_ends_with_every_vm_drained_is_an_expired_wait(self):

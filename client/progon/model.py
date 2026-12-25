@@ -281,6 +281,11 @@ def mutation_counts(mutants):
     return counts, score
 
 
+def vm_text(label, host=None):
+    """A stable VM label with the host from the run, when recorded."""
+    return "%s (%s)" % (label, host) if label and host else label
+
+
 def new_report(meta):
     return {"schema": SCHEMA, "meta": meta, "stages": [], "results": {"tests": []}, "mutation": None,
             "baseline": None}

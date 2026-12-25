@@ -235,6 +235,9 @@ class RunFlowTest(RunFlowCase):
                          ("vm1", "g-1", "released"))
         state = store.read_state(self.run_dir)  # what `progon status` names the run's VM and grant from
         self.assertEqual((state["vm"], state["grant_id"]), ("vm1", "g-1"))
+        self.assertEqual((state.get("vm_host"), report["meta"].get("vm_host")), ("h1", "h1"))
+        self.assertTrue(any("on vm1 (h1), grant g-1" in line for line in self.lines))
+        self.assertIn("vm1 (h1)", (self.run_dir / "summary.txt").read_text())
 
     def test_results_that_arrived_whole_record_what_they_took_before_they_are_removed(self):
         # (progon-264) the next run of the project and kind asks room for as much (retention.ensure_room)
@@ -1385,7 +1388,7 @@ class NextVmTest(ImageStageCase):
         self.assertEqual(status, EXIT_INFRASTRUCTURE)
         self.assertEqual(fake.on("h1"), ["status", "acquire"])
         reason = self.failed(report)["reason"]
-        self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", reason)
+        self.assertIn("vm1 (h1): no room now for disk_mib (requested 4096, room 1024)", reason)
         self.assertIn("vm2: image_insufficient_disk on docker (free 812 MiB, needed 5632 MiB", reason)
 
     def test_a_status_disk_shortage_is_kept_when_the_next_vm_runs_out_of_image_disk(self):
@@ -1395,7 +1398,7 @@ class NextVmTest(ImageStageCase):
         status, report = self.run_with(fake, self.spec)
         self.assertEqual(status, EXIT_INFRASTRUCTURE)
         self.assertEqual(fake.on("h1"), ["status"])
-        self.assertIn("vm1: no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
+        self.assertIn("vm1 (h1): no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
 
     def test_a_vm_that_recovers_during_the_quota_wait_can_take_the_fallback(self):
         fake = self.pool({"h1": self.green_polls(), "h2": self.failed_stage(SHORT_OF_DISK)})
@@ -1424,7 +1427,7 @@ class NextVmTest(ImageStageCase):
                 status, report = self.run_with(fake, self.spec)
                 self.assertEqual(status, EXIT_GREEN if error is None else EXIT_INFRASTRUCTURE)
                 self.assertEqual(fake.on("h2"), ["status", "status", "acquire"])
-                self.assertIn("vm2: no room now for disk_mib (requested 4096, room 1024), "
+                self.assertIn("vm2 (h2): no room now for disk_mib (requested 4096, room 1024), "
                               "inodes (requested 400, room 100); ran on vm3", report["meta"]["vm_notes"])
 
     def test_a_mixed_disk_refusal_reports_both_shortages_when_no_vm_grants(self):
@@ -1446,7 +1449,7 @@ class NextVmTest(ImageStageCase):
                          acquires={"h1": [grant_reply(1)], "h2": [refused]})
         status, report = self.run_with(fake, self.spec)
         self.assertEqual(status, EXIT_INFRASTRUCTURE)
-        self.assertIn("vm2: no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
+        self.assertIn("vm2 (h2): no room now for disk_mib (requested 4096, room 1024)", self.failed(report)["reason"])
 
     def test_an_exhausted_pool_ends_with_every_vm_and_its_numbers(self):
         second = {"code": "image_insufficient_disk", "message": "short",
@@ -2036,7 +2039,7 @@ class BrokerRefusalTest(RunFlowCase):
         self.assertIn("infrastructure failure: stage=test reason=broker refused unsafe_network 403: POST "
                       "/containers/create: Host networking is forbidden log=%s" % stage["log"], summary)
         self.assertIn("broker refused 1 request(s): unsafe_network 403 ×1", summary)
-        self.assertIn("where: vm1, grant g-1", summary)
+        self.assertIn("where: vm1 (h1), grant g-1", summary)
         # the same refusal in a mutation run: what the tool wrote is still read, its mutants with their fingerprints
         self.setUp()
         (self.run_dir / "src" / "m.py").write_text(BIG)

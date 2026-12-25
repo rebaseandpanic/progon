@@ -422,7 +422,7 @@ class RejectedOutcomeTest(unittest.TestCase):
 
     def test_every_vm_refusing_after_the_deadline_ends_with_the_refusal_of_the_round_before(self):
         refused, lines = self.run_rounds(lambda clock: moving(clock, 1016.0, INVALID))
-        detail = "vm1: draining (docker upgrade); vm2: no room now for cpu (requested 2, room 1)"
+        detail = "vm1 (h1): draining (docker upgrade); vm2 (h2): no room now for cpu (requested 2, room 1)"
         self.assertEqual(refused.refusal, {
             "code": "insufficient_capacity", "quota_wait_expired": True, "never_fits": False, "detail": detail,
             "vm_reasons": {"vm1": {"reason": "draining", "drain_reason": "docker upgrade"},
@@ -432,7 +432,7 @@ class RejectedOutcomeTest(unittest.TestCase):
 
     def test_a_mixed_round_takes_the_inherited_reason_and_the_others(self):
         refused, lines = self.run_rounds(lambda clock: st(1, capacity=dict(CAPACITY, cpu=1)))
-        detail = "vm2: cpu 2 exceeds the VM's capacity 1 (total minus reserves); waiting cannot help"
+        detail = "vm2 (h2): cpu 2 exceeds the VM's capacity 1 (total minus reserves); waiting cannot help"
         self.assertEqual(refused.refusal, {
             "code": "insufficient_capacity", "quota_wait_expired": True, "never_fits": False, "detail": detail,
             "vm_reasons": {"vm1": {"reason": "draining", "drain_reason": "docker upgrade"},
@@ -447,7 +447,7 @@ class RejectedOutcomeTest(unittest.TestCase):
             acquire(servers(pool, 1), REQUEST, 15, clock=clock, announcer=announcer(clock))
         self.assertEqual(caught.exception.refusal, {
             "code": "insufficient_capacity", "quota_wait_expired": True, "never_fits": False,
-            "detail": "vm1: no room now for cpu (requested 2, room 1)",
+            "detail": "vm1 (h1): no room now for cpu (requested 2, room 1)",
             "vm_reasons": {"vm1": {"reason": "insufficient_capacity", "kind": "transient_shortage"}}})
 
 

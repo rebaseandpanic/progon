@@ -641,8 +641,9 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             announcer.withdraw()
             reclaims = _start_reclaims(choice, request, log, hold)
             outcome["vm"], outcome["grant_id"] = chosen.label, grant.grant_id
-            emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.label, grant.grant_id))
-            writes.spare(store.update_state, run_dir, vm=chosen.label, grant_id=grant.grant_id)
+            outcome["vm_host"] = chosen.hostname
+            emit("run %s: on %s, grant %s" % (plan["run_id"], chosen.display_label, grant.grant_id))
+            writes.spare(store.update_state, run_dir, vm=chosen.label, vm_host=chosen.hostname, grant_id=grant.grant_id)
             printer.activity = "grant ready; preparing the runner (image, sources)"
             outcome["broker"] = bool(spec["runner"].get("broker"))
             _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc,
@@ -1471,7 +1472,8 @@ def _waiting_state(run_dir, activity, writes):
     try:
         info = os.stat(path)
         if len(data) > info.st_blocks * 512:  # more than its blocks hold: the line alone, without the previews
-            data = (json.dumps({key: state.get(key) for key in ("updated", "phase", "activity", "vm", "grant_id")},
+            data = (json.dumps({key: state.get(key) for key in ("updated", "phase", "activity", "vm", "vm_host",
+                                                               "grant_id")},
                                indent=1, sort_keys=True) + "\n").encode()
         if len(data) > info.st_blocks * 512:  # still more: the write would need a new block
             raise OSError(errno.ENOSPC, "no room in place")
@@ -1504,6 +1506,7 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
     writes.spare(store.write_json, run_dir / LIVE_STATE, {"updated": time.strftime("%H:%M:%S", time.gmtime()),
                                                           "phase": None, "activity": printer.activity,
                                                           "failures": [], "survivors": [], "vm": outcome["vm"],
+                                                          "vm_host": outcome.get("vm_host"),
                                                           "grant_id": outcome["grant_id"], "idle_seconds": 0})
     next_diagnostics = clock.monotonic()
     ask_diagnostics = True
@@ -1557,7 +1560,8 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             printer.update(files)
             printer.quiet = outcome["quiet_seconds"] = int(quiet.see(files, clock.monotonic()))
             live = live_state(files, time.strftime("%H:%M:%S", time.gmtime()))
-            live.update({"vm": outcome["vm"], "grant_id": outcome["grant_id"], "idle_seconds": printer.quiet})
+            live.update({"vm": outcome["vm"], "vm_host": outcome.get("vm_host"), "grant_id": outcome["grant_id"],
+                         "idle_seconds": printer.quiet})
             # a phase the tool logs nothing in: named where `no progress` would be, and no stall
             printer.quiet_phase = adapter.quiet_phase(live["activity"], printer.quiet_phase)
             if printer.quiet_phase:
@@ -1918,6 +1922,8 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if any(s["status"] == "fail" for s in stages):
         return  # failed before any VM contact
     report["meta"]["vm"] = outcome["vm"]
+    if outcome.get("vm_host"):
+        report["meta"]["vm_host"] = outcome["vm_host"]
     report["meta"]["grant_id"] = outcome["grant_id"]
     report["meta"]["cleanup"] = outcome["cleanup"]
     if outcome.get("release_debt"):

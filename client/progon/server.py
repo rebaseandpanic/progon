@@ -29,7 +29,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait as wait_futures
 
-from . import VERSION, reach
+from . import VERSION, model, reach
 from .errors import ProgonError
 
 PROTOCOL = 1
@@ -416,6 +416,14 @@ class Server:
     @property
     def client_path(self):
         return "%s/%s" % (self.root, CLIENT_PYZ)
+
+    @property
+    def hostname(self):
+        return self.host.rpartition("@")[2]
+
+    @property
+    def display_label(self):
+        return model.vm_text(self.label, self.hostname)
 
     def call(self, command, args=(), stdin=None, stdout=None, interrupt=None, timeout=None, remember=True,
              journal=True):
@@ -1212,9 +1220,10 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         reasons = {label: dict(reason) for label, reason in failed.items()}
         lines = []
 
-        def record_capacity(label, details):
+        def record_capacity(srv, details):
+            label = srv.label
             reasons[label] = _capacity_reason(details)
-            line = capacity_text(label, details)
+            line = capacity_text(srv.display_label, details)
             if "disk_mib" in (details.get("resources") or ()):
                 choice.disk_refusals[label] = line
             else:
@@ -1250,7 +1259,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
             choice.skipped[srv.label] = record
             reasons[srv.label] = {"reason": UNREACHABLE, "since": record["since"], "next_probe": record["next_probe"]}
             unknown = True
-            unreached.append(reach.skipped_text(srv.label, record))
+            unreached.append(reach.skipped_text(srv.display_label, record))
         wait_futures([future for _, future in asked])
         pending = []
         for probe in probed:
@@ -1282,7 +1291,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                     reasons[srv.label] = {"reason": status.code}
                     unknown = True
                     if reach.counts(status, "status"):
-                        unreached.append("%s did not answer (%s)" % (srv.label, status.code))
+                        unreached.append("%s did not answer (%s)" % (srv.display_label, status.code))
                     elif _lasting(status):
                         failed[srv.label] = reasons[srv.label]
                     continue
@@ -1303,14 +1312,14 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                 if builder is not None:
                     # never asked: its acquire would be refused, or an old server would make a grant without a build
                     reasons[srv.label] = builder
-                    lines.append(builder_text(srv.label, builder))
+                    lines.append(builder_text(srv.display_label, builder))
                     continue
                 details = _shortage(status, room, request)
                 drained = _draining(status)
                 if details["kind"] == TRANSIENT_SHORTAGE and drained is not None:
                     # Drained: no room until the undrain. A budget it can never grant still says so.
                     reasons[srv.label] = draining_reason(drained)
-                    lines.append(draining_text(srv.label, reasons[srv.label]))
+                    lines.append(draining_text(srv.display_label, reasons[srv.label]))
                 elif details["kind"] == TRANSIENT_SHORTAGE and (_fits(room, request)
                                                                 or _may_fit(status, room, request)):
                     fits = _fits(room, request)
@@ -1318,12 +1327,12 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         provisional_shortages[srv.label] = details
                     (provisional if wait_for_probes and not fits else candidates).append((fits, room, srv))
                 else:
-                    record_capacity(srv.label, details)
+                    record_capacity(srv, details)
             candidates.sort(key=lambda item: (not item[0], -item[1]["memory_mib"], -item[1]["cpu"]))
             for srv in replays + [srv for _, _, srv in candidates]:
                 if not before_deadline():
                     if srv.label in provisional_shortages:
-                        record_capacity(srv.label, provisional_shortages[srv.label])
+                        record_capacity(srv, provisional_shortages[srv.label])
                     continue
                 sent = choice.now()
                 try:
@@ -1346,15 +1355,15 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         choice.silent.pop(srv.label, None)
                     if exc.code == DRAINING:  # drained after its status was read
                         reasons[srv.label] = draining_reason(exc.details)
-                        lines.append(draining_text(srv.label, reasons[srv.label]))
+                        lines.append(draining_text(srv.display_label, reasons[srv.label]))
                         continue
                     if exc.code == IMAGE_BUILDER_UNAVAILABLE:  # the server's own check after a ready status
                         reasons[srv.label] = builder_refusal(exc.details)
-                        lines.append(builder_text(srv.label, reasons[srv.label]))
+                        lines.append(builder_text(srv.display_label, reasons[srv.label]))
                         continue
                     if exc.code != INSUFFICIENT_CAPACITY:
                         raise
-                    record_capacity(srv.label, exc.details)
+                    record_capacity(srv, exc.details)
                     continue
                 choice.silent.pop(srv.label, None)
                 choice.disk_refusals.pop(srv.label, None)

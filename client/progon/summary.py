@@ -293,7 +293,7 @@ def summary_lines(report):
     if meta.get("selection"):
         details.append(meta["selection"])
     if meta.get("vm"):
-        details.append(meta["vm"])
+        details.append(model.vm_text(meta["vm"], meta.get("vm_host")))
     if meta.get("seconds") is not None:
         details.append("%ds" % meta["seconds"])
     if details:
@@ -407,7 +407,8 @@ def summary_lines(report):
         if broker:
             lines.append(broker)
         if meta.get("grant_id"):
-            lines.append("where: %s, grant %s" % (meta.get("vm") or "?", meta["grant_id"]))
+            lines.append("where: %s, grant %s" % (model.vm_text(meta.get("vm"), meta.get("vm_host")) or "?",
+                                                 meta["grant_id"]))
     if code != EXIT_GREEN:
         views = ["--failed"] if failures or not failed_stages else []
         if failed_stages:
@@ -443,7 +444,8 @@ def stage_tail(stage, count, drop_reason=True):
 def infra_lines(report):
     """`show --infra`: where the run ran, each failed stage with its log tail, and the grant diagnostics digest."""
     meta = report["meta"]
-    lines = ["run %s: %s, grant %s" % (meta["run_id"], meta.get("vm") or "no VM", meta.get("grant_id") or "none")]
+    vm = model.vm_text(meta.get("vm"), meta.get("vm_host"))
+    lines = ["run %s: %s, grant %s" % (meta["run_id"], vm or "no VM", meta.get("grant_id") or "none")]
     if meta.get("cleanup"):
         lines[0] += ", cleanup %s" % meta["cleanup"]
     failed = [stage for stage in report["stages"] if stage["status"] == "fail"]

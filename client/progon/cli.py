@@ -588,7 +588,8 @@ def _show_running(config, run_dir, selector, as_json):
         from .live import status_text
         run_state = store.read_state(run_dir)
         if as_json:
-            _emit(json.dumps({"running": True, "vm": run_state.get("vm"), "grant_id": run_state.get("grant_id"),
+            _emit(json.dumps({"running": True, "vm": run_state.get("vm"), "vm_host": run_state.get("vm_host"),
+                              "grant_id": run_state.get("grant_id"),
                               "live": state}, indent=1, ensure_ascii=False))
             return 0
         _emit("run %s is still running%s; stage logs and the grant diagnostics export come when it ends"
@@ -1033,7 +1034,8 @@ def _infra_object(report):
     from .summary import mutation_view
     meta = report["meta"]
     completeness, reason, _, _ = mutation_view(report.get("mutation"))
-    return {"vm": meta.get("vm"), "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
+    return {"vm": meta.get("vm"), **({"vm_host": meta["vm_host"]} if "vm_host" in meta else {}),
+            "grant_id": meta.get("grant_id"), "cleanup": meta.get("cleanup"),
             "stages": [s for s in report["stages"] if s["status"] == "fail"],
             "broker": meta.get("broker"), "death": meta.get("death"),
             "completeness": completeness, "incomplete_reason": reason,
@@ -1951,7 +1953,8 @@ def _where_text(state):
     """` on vm1, grant <id>` once the run has a grant (recorded in its state), else ""."""
     if not state.get("vm"):
         return ""
-    return " on %s" % state["vm"] + (", grant %s" % state["grant_id"] if state.get("grant_id") else "")
+    vm = model.vm_text(state["vm"], state.get("vm_host"))
+    return " on %s" % vm + (", grant %s" % state["grant_id"] if state.get("grant_id") else "")
 
 
 def _source_line(run_dir):

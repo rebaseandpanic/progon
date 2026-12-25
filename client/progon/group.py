@@ -209,7 +209,7 @@ def summary_lines(group, parts):
         details = [_shorten(part.selection_text)] if part.selection_text else []
         meta = (part.report or {}).get("meta", {})
         if meta.get("vm"):
-            details.append(meta["vm"])
+            details.append(model.vm_text(meta["vm"], meta.get("vm_host")))
         if meta.get("seconds") is not None:
             details.append("%ds" % meta["seconds"])
         lines.append("  part %d %s: %s%s" % (part.number, part.run_id, part.label,
@@ -325,6 +325,9 @@ def status_lines(group, parts):
             live = status_text(part.live())
             if live:
                 text += "; " + live
+        vm = model.vm_text(part.state.get("vm"), part.state.get("vm_host"))
+        if vm:
+            text += " on " + vm
         lines.append("  part %d %s: %s" % (part.number, part.run_id, text))
     return lines
 
@@ -409,7 +412,7 @@ def previous_group(config, group):
 
 def part_rows(parts):
     return [{"part": p.number, "run_id": p.run_id, "selection": p.selection_text, "status": p.status,
-             "exit": p.code} for p in parts]
+             "exit": p.code, **{key: p.state[key] for key in ("vm", "vm_host") if key in p.state}} for p in parts]
 
 
 def survivors(parts):
