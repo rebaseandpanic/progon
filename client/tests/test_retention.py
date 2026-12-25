@@ -124,6 +124,8 @@ class TiersTest(RetentionCase):
 
         archive = self.config.runs_dir.parent / "estimates.json"
         sample = {"run": "old", "key": ["demo", "mutation", "lines"], "at": NOW, "rate": 2}
+        store.write_json(archive, [sample])
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (2, 1))
         cases = (0, {"run": 1}, {"key": ["demo", "lines"]}, {"key": ["demo", "mutation", 1]},
                  {"at": "yesterday"}, {"at": float("inf")}, {"rate": True}, {"rate": 0})
         for invalid in cases:
@@ -410,6 +412,32 @@ class TiersTest(RetentionCase):
         real = self.clean()
         self.assertEqual((dry.runs, dry.raw, dry.bytes), (real.runs, real.raw, real.bytes))
         self.assertEqual((real.runs, real.raw), (1, 5))
+
+    def test_cleanup_counts_bytes_from_every_retired_run_and_group(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 0.1, kind="mutation", raw=False)
+        old = self.cache.run("old", 20, kind="mutation")
+        part = self.cache.run("split-p1", 25, kind="mutation", group="split")
+        group = self.cache.group("split", [part.name])
+        expected = sum(retention.dir_bytes(path) for path in (old, part, group))
+        dry = self.clean(dry_run=True)
+        self.assertEqual((dry.runs, dry.groups, dry.bytes), (1, 1, expected))
+        self.assertTrue(all(path.exists() for path in (old, part, group)))
+        applied = self.clean()
+        self.assertEqual((applied.runs, applied.groups), (1, 1))
+        self.assertGreaterEqual(applied.bytes, expected)
+        self.assertFalse(any(path.exists() for path in (old, part, group)))
+
+    def test_raw_cleanup_does_not_count_bytes_still_held_by_a_hard_link(self):
+        run = self.cache.run("aged", 3, raw=False)
+        shared = self.root / "shared.log"
+        data = b"x" * 8192
+        shared.write_bytes(data)
+        os.link(shared, run / "server")
+        result = self.clean()
+        self.assertEqual((result.raw, result.bytes), (1, 0))
+        self.assertFalse((run / "server").exists())
+        self.assertEqual(shared.read_bytes(), data)
 
     def test_a_directory_left_by_a_run_never_prepared_goes_by_its_own_age(self):
         young = self.config.runs_dir / "being-made"
