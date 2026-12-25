@@ -187,20 +187,24 @@ def bind(config, docker, info=None):
     directory. Docker's own failures (`docker_unavailable`, `docker_error`) are the caller's: they say nothing about
     the store.
     """
-    # Everything that is there is checked before anything is written: a bind that refuses changes nothing, and a
-    # store the daemon's roots do not share is never stamped as this daemon's.
-    path, daemon_id, anchored, volume = check_binding(config, docker, info)
-    # The writes, in their order: format, the volume, the anchor.
+    path, daemon_id, _, _ = check_binding(config, docker, info)
     _prepare_directory(path)
-    _check_format(path)
-    if volume is None:
-        docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
-        # a concurrent first bind keeps its own labels: check what won
-        _check_volume_labels(docker.inspect_volume(VOLUME), path, daemon_id)
-    if not anchored:
-        anchor = {"daemon_id": daemon_id, "path": str(path)}
-        _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
-        _check_anchor(path, daemon_id)  # a concurrent first bind may have won: check what is there
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        _check_directory(path, os.fstat(fd))
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        anchored, volume = _check_path_binding(path, docker, daemon_id)
+        if volume is None:
+            docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
+            # Binds at different paths contend for this name on the same daemon.
+            _check_volume_labels(docker.inspect_volume(VOLUME), path, daemon_id)
+        _check_format(path)
+        if not anchored:
+            anchor = {"daemon_id": daemon_id, "path": str(path)}
+            _write_once(path / "anchor.json", json.dumps(anchor, sort_keys=True).encode() + b"\n", path)
+            _check_anchor(path, daemon_id)
+    finally:
+        os.close(fd)
     return Store(path, daemon_id)
 
 
@@ -210,14 +214,19 @@ def check_binding(config, docker, info=None):
     the daemon, and the daemon's volume (None when absent) against the path. `info` is as in `bind`."""
     path = Path(os.path.realpath(configured_path(config)))
     daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
-    check_files(config)  # the directory, its format and the anchor's path, when they are there
+    anchored, volume = _check_path_binding(path, docker, daemon_id)
+    return path, daemon_id, anchored, volume
+
+
+def _check_path_binding(path, docker, daemon_id):
+    _check_files(path)
     anchored = os.path.lexists(path / "anchor.json")
     if anchored:
         _check_anchor(path, daemon_id)
     volume = docker.inspect_volume(VOLUME)
     if volume is not None:
         _check_volume_labels(volume, path, daemon_id)
-    return path, daemon_id, anchored, volume
+    return anchored, volume
 
 
 def check_files(config):
@@ -228,10 +237,15 @@ def check_files(config):
     be read now.
     """
     path = Path(os.path.realpath(configured_path(config)))
+    _check_files(path)
+    return path
+
+
+def _check_files(path):
     try:
         info = os.lstat(path)
     except FileNotFoundError:
-        return path
+        return
     _check_directory(path, info)
     data = _read_existing(path / "format", 64)
     if data is not None and data.strip() != b"%d" % FORMAT:
@@ -249,7 +263,6 @@ def check_files(config):
         if found["path"] != str(path):
             raise _conflict(path, "anchor_path", "the image store was made at another path",
                             anchor_path=found["path"][:500])
-    return path
 
 
 def _read_existing(path, limit):

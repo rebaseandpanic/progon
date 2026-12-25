@@ -137,6 +137,22 @@ class BindingTest(StoreCase):
         self.assert_refused("image_store_conflict", "anchor_daemon")
         self.assertEqual((self.site.image_store / "anchor.json").read_bytes(), anchor)
 
+    def test_a_daemon_losing_the_first_bind_can_bind_another_store(self):
+        other = self.second_root()
+        other.docker.info["ID"] = "daemon-" + "e" * 12
+        inspect = self.docker.inspect_volume
+
+        def finish_other_bind(name):
+            volume = inspect(name)
+            imagestore.bind(self.site_config(other), other.docker)
+            return volume
+
+        with mock.patch.object(self.docker, "inspect_volume", side_effect=finish_other_bind):
+            self.assert_refused("image_store_conflict", "anchor_daemon")
+        self.assertIsNone(self.docker.inspect_volume(imagestore.VOLUME))
+        new = Site(self)
+        self.assertEqual(self.bind(new).path, new.image_store)
+
     def test_a_daemon_whose_roots_share_another_store_is_a_conflict(self):
         self.docker.add_volume("progon-image-store", {"progon.image-store.path": "/srv/other-image-store",
                                                       "progon.image-store.daemon": self.docker.info["ID"]})

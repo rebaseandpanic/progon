@@ -277,8 +277,9 @@ same directory.
 Binding. The daemon marks the directory its roots share with a volume `progon-image-store` labelled
 `progon.image-store.path=<path>` and `progon.image-store.daemon=<daemon_id>`. A bind (each `acquire --image-build`,
 §3) first checks what is there, writing nothing: the directory, `format`, `anchor.json`, the volume's labels. Only then
-does the first one make the directory and write `format`, then the volume, then `anchor.json`, each only when absent
-(an existing one is kept), and check what won against a concurrent first bind.
+does the first one make the directory. Binders lock the directory and repeat the checks. The first bind creates and
+verifies the volume before writing `format` and `anchor.json` when absent. Binders at different paths on the same
+daemon contend for the volume name. The winner writes its store metadata, and the other path can be left empty.
 The store cannot serve, and the root does not build project images, when:
 
 | Reason | Cause (`details.cause`) |
@@ -632,9 +633,9 @@ missing from the VM is no reason: the image stage pulls it as a run with `buildk
 the daemon (`GET /info`) whether it keeps images in containerd, checks the image store as a bind does before it
 writes (§2: the directory, `format`, `anchor.json` against the daemon, the volume's labels; a store that cannot serve
 is refused for that, as `image_store_conflict` even when the daemon's store is classic, and left unchanged), records
-the answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`; a store not made
-yet is not made for it) and refuses a classic one before any binding, then binds the image store with the daemon (the
-volume, `anchor.json`; every later acquire checks the daemon against the anchor). A classic answer is written again
+the classic answer in `daemon.json` of an existing store (`{image_store: containerd|classic, checked_at}`; a store not
+made yet is not made for it) and refuses it before any binding. With containerd it binds the image store with the
+daemon before writing the answer to `daemon.json`. A classic answer is written again
 at each such acquire, so `status` names it for the 600 s after the latest; a containerd answer over an unchanged
 containerd record keeps the record as it is. The 600 s expiry clears only `image_store_not_containerd`: every other
 reason of the table is checked as before. It does so outside the root's locks and before a grant is made.

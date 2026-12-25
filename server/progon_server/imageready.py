@@ -101,13 +101,12 @@ def require(ctx):
     try:
         info = ctx.docker.daemon_info()
         containerd = imagestore.containerd_image_store(info)
-        # what is there is checked whole, writing nothing, before the record is written: a store that cannot serve
-        # this daemon is refused for that and left as it is
-        path = imagestore.check_binding(ctx.config, ctx.docker, info)[0]
-        _record_image_store(ctx, path, containerd)
         if not containerd:
+            path = imagestore.check_binding(ctx.config, ctx.docker, info)[0]
+            _record_image_store(ctx, path, containerd=False)
             raise refusal("image_store_not_containerd")
         bound = imagestore.bind(ctx.config, ctx.docker, info)
+        _record_image_store(ctx, bound.path, containerd=True)
     except imagestore.Unusable as exc:
         raise refusal(exc.reason, exc.details)
     except OSError:  # the store's files could not be read now
@@ -126,9 +125,8 @@ def require(ctx):
 
 
 def _record_image_store(ctx, path, containerd):
-    """Record in the existing store at `path`, which `imagestore.check_binding` found able to serve this daemon, which
-    image store the daemon has, so that `status` can say it without Docker. A store not made yet is not made for it.
-    An OSError is raised."""
+    """Record the daemon's image store for `status` after confirming the binding (or checking it for a classic daemon).
+    A store not made yet is not made for this record. An OSError is raised."""
     if not os.path.isdir(path):
         return
     value = "containerd" if containerd else "classic"

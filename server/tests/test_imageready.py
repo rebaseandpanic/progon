@@ -321,6 +321,18 @@ class StoreOrderTest(ReadyCase):
         self.assert_refused_reason("image_store_conflict")
         self.assertFalse((self.store_path() / "anchor.json").exists())
 
+    def test_the_first_acquire_losing_the_volume_leaves_no_store_metadata(self):
+        docker = self.site.docker
+
+        def create(name, labels):
+            docker.add_volume(name, {**labels, imagestore.LABEL_PATH: "/srv/other-image-store"})
+            return name
+
+        with mock.patch.object(docker, "create_volume", side_effect=create):
+            self.assert_refused_reason("image_store_conflict")
+        metadata = {"format", "anchor.json", "daemon.json"}
+        self.assertTrue(metadata.isdisjoint(path.name for path in self.store_path().iterdir()))
+
     def assert_refused_reason(self, reason):
         code, document = self.acquire()
         self.assertEqual((code, document["error"]["details"]["reason"]), (10, reason))
