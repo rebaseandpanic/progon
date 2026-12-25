@@ -107,6 +107,1046 @@
       "run": "client-mutation-20261225-103712-0098-p4"
     },
     {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:5955b4c3533dd1c858ae6fd91b1e818fb817e28ad7043781bcc7325be48168b1",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(\"estimate archive is not a regular file\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5955b4c3533dd1c858ae6fd91b1e818fb817e28ad7043781bcc7325be48168b1",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(\"estimate archive is not a regular file\", self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:8a5b8b4d66282096e8b864dc51012363fc474ab3eb19126d062b406e1d5e8479",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, \"ESTIMATE ARCHIVE IS NOT A REGULAR FILE\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8a5b8b4d66282096e8b864dc51012363fc474ab3eb19126d062b406e1d5e8479",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, \"ESTIMATE ARCHIVE IS NOT A REGULAR FILE\", self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:8ecfaf49c12a730d1e32518d9244cddb6e8c48ab8c8b67abf57de3db5102fdd7",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", None)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ecfaf49c12a730d1e32518d9244cddb6e8c48ab8c8b67abf57de3db5102fdd7",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", None)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:8fe8355f804be8a8412582a48f871c9f4bd074609ad0008b6275cd645259ce65",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, \"XXestimate archive is not a regular fileXX\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8fe8355f804be8a8412582a48f871c9f4bd074609ad0008b6275cd645259ce65",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, \"XXestimate archive is not a regular fileXX\", self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:bc85154629698977721341db2b2170df77b2934db56b3a17ffaa5b25dc63309d",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, None, self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbc85154629698977721341db2b2170df77b2934db56b3a17ffaa5b25dc63309d",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, None, self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:d48a1af4770534c131b274587d4f830c0f5ba9a300554bb728d957c8d9887ec7",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(None, \"estimate archive is not a regular file\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd48a1af4770534c131b274587d4f830c0f5ba9a300554bb728d957c8d9887ec7",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(None, \"estimate archive is not a regular file\", self.path)",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:18Z",
+      "digest": "sha256:eeda290eb88b1a57fb277fda700be64eba38c12f4246366855e44b51eedbe7a9",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", )",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "reeda290eb88b1a57fb277fda700be64eba38c12f4246366855e44b51eedbe7a9",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 137,
+        "mutator": "mutmut",
+        "replacement": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", )",
+        "source": "                    raise OSError(errno.EINVAL, \"estimate archive is not a regular file\", self.path)"
+      },
+      "reason": "Every variant still raises OSError for a non-regular estimates archive. Both callers handle the class and never read errno, filename or message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:20Z",
+      "digest": "sha256:9034ed4ca8d8686c8a6dd78ade2ce06830baffd708d14cef03ee54b61c6df09a",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"invalid run estimate archive\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(None)",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9034ed4ca8d8686c8a6dd78ade2ce06830baffd708d14cef03ee54b61c6df09a",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 148,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(None)",
+        "source": "                raise ValueError(\"invalid run estimate archive\")"
+      },
+      "reason": "Every variant still raises ValueError for invalid archive contents. The timing readers handle the type and never read the message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:20Z",
+      "digest": "sha256:9547bf10fc620c92bf6ac3b07988dc8f55d856bddba8b8f182cbfc550fa7c958",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"invalid run estimate archive\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"XXinvalid run estimate archiveXX\")",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9547bf10fc620c92bf6ac3b07988dc8f55d856bddba8b8f182cbfc550fa7c958",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 148,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"XXinvalid run estimate archiveXX\")",
+        "source": "                raise ValueError(\"invalid run estimate archive\")"
+      },
+      "reason": "Every variant still raises ValueError for invalid archive contents. The timing readers handle the type and never read the message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:20Z",
+      "digest": "sha256:c8999ed1c711c900f2177029edcbc02e05290d7066ed105bef691030ba33033d",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2002d8e67f7bd572e579e07e318b0032e0720984258cdfb769903fc62d88dca9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"invalid run estimate archive\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"INVALID RUN ESTIMATE ARCHIVE\")",
+          "scope": "progon.estimate.xǁArchiveǁread",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc8999ed1c711c900f2177029edcbc02e05290d7066ed105bef691030ba33033d",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 148,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"INVALID RUN ESTIMATE ARCHIVE\")",
+        "source": "                raise ValueError(\"invalid run estimate archive\")"
+      },
+      "reason": "Every variant still raises ValueError for invalid archive contents. The timing readers handle the type and never read the message.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:21Z",
+      "digest": "sha256:4aaa57aa976cf98db26dea7381e4dc99083fbb686a7b84ce5ba24608977973ad",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "    def keep(self, paths, checkpoint, dry_run=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "    def keep(self, paths, checkpoint, dry_run=True):",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4aaa57aa976cf98db26dea7381e4dc99083fbb686a7b84ce5ba24608977973ad",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 152,
+        "mutator": "mutmut",
+        "replacement": "    def keep(self, paths, checkpoint, dry_run=True):",
+        "source": "    def keep(self, paths, checkpoint, dry_run=False):"
+      },
+      "reason": "The CLI passes dry_run explicitly to retention.clean, and retention passes it explicitly to Archive.keep. Neither default affects a supported command.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:033dee2993f8e3426f6476a8d7afa847cd0d48cb6de235a899454af8c501546e",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r033dee2993f8e3426f6476a8d7afa847cd0d48cb6de235a899454af8c501546e",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:398840b4915c45d9794aa4ce7107714828067767c8f892426b47d52e06d4822d",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", None)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r398840b4915c45d9794aa4ce7107714828067767c8f892426b47d52e06d4822d",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", None)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:3f3306a35c20db45646f2c7e059cc7925e21fab992f5c19aa9f64351b6b76891",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, None, self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3f3306a35c20db45646f2c7e059cc7925e21fab992f5c19aa9f64351b6b76891",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, None, self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:43b545285ad59a245b91e3766143dfb0c764df36205ea8915959ea7953b71a9f",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(\"cannot replace the estimate archive\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r43b545285ad59a245b91e3766143dfb0c764df36205ea8915959ea7953b71a9f",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(\"cannot replace the estimate archive\", self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:4d7c7fb994ec1585d88b22a3aeb052aee68a529890fc9ff53fbf588ab3453454",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, \"XXcannot replace the estimate archiveXX\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4d7c7fb994ec1585d88b22a3aeb052aee68a529890fc9ff53fbf588ab3453454",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, \"XXcannot replace the estimate archiveXX\", self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:5a85508b127ab6744a3ee32ebe3e6ed2e40a20c3a26d81fec590627d9664f19f",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, \"CANNOT REPLACE THE ESTIMATE ARCHIVE\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5a85508b127ab6744a3ee32ebe3e6ed2e40a20c3a26d81fec590627d9664f19f",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, \"CANNOT REPLACE THE ESTIMATE ARCHIVE\", self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:92e69db8486584fcdeb023309c905665e6a3f4384725cc4bf9d9d106b409e762",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(None, \"cannot replace the estimate archive\", self.path)",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r92e69db8486584fcdeb023309c905665e6a3f4384725cc4bf9d9d106b409e762",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(None, \"cannot replace the estimate archive\", self.path)",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:19Z",
+      "digest": "sha256:aa9d111ad0170dd123ac68019fb65d6ad1828a91ec89e946e0e48bdc20b00cf3",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:16e3395e1aa0ba1768df855334ea26a24563a3095094893ec89beda93ca40ea4",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Archive"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", )",
+          "scope": "progon.estimate.xǁArchiveǁkeep",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "raa9d111ad0170dd123ac68019fb65d6ad1828a91ec89e946e0e48bdc20b00cf3",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 175,
+        "mutator": "mutmut",
+        "replacement": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", )",
+        "source": "                raise PermissionError(errno.EACCES, \"cannot replace the estimate archive\", self.path)"
+      },
+      "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
       "date": "2026-12-08T17:13:16Z",
       "digest": "sha256:37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
       "fingerprint": {
@@ -459,6 +1499,270 @@
       "run": "client-mutation-20261225-103712-0098-p2"
     },
     {
+      "date": "2026-12-25T15:47:22Z",
+      "digest": "sha256:272f5d78a88960b59e72b76bb42c1953906e770938ea1cbdd9920373a6ba6e9d",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5b6f15a180b5c7fb5d892ccb42ef1116bf04c16340535ec37c9de6908eee345",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 37,
+            "whole_lines": true
+          },
+          "replacement": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=None)",
+          "scope": "progon.retention.x__remove_raw_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r272f5d78a88960b59e72b76bb42c1953906e770938ea1cbdd9920373a6ba6e9d",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 637,
+        "mutator": "mutmut",
+        "replacement": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=None)",
+        "source": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)"
+      },
+      "reason": "The comparison cleanup disables preserve_files. In that branch remove_raw ignores the adapter, and None is as false as False.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:22Z",
+      "digest": "sha256:952302283a3af67d00df94a8b621895599a606ce15a7e37225325efba1fcfe59",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5b6f15a180b5c7fb5d892ccb42ef1116bf04c16340535ec37c9de6908eee345",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 37,
+            "whole_lines": true
+          },
+          "replacement": "                    held, gone = remove_raw(path, None, None, names, out_of_time, preserve_files=False)",
+          "scope": "progon.retention.x__remove_raw_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r952302283a3af67d00df94a8b621895599a606ce15a7e37225325efba1fcfe59",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 637,
+        "mutator": "mutmut",
+        "replacement": "                    held, gone = remove_raw(path, None, None, names, out_of_time, preserve_files=False)",
+        "source": "                    held, gone = remove_raw(path, adapter, None, names, out_of_time, preserve_files=False)"
+      },
+      "reason": "The comparison cleanup disables preserve_files. In that branch remove_raw ignores the adapter, and None is as false as False.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:25Z",
+      "digest": "sha256:a92a90650cd7f25283f4e6c545a661d95656c38ca1a38f105606c1df6f355937",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:42ab373556188e2d823ebad01ee650e2bf02c6f0afaf3f564990db8285ee3a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            result.complete = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 11,
+            "whole_lines": true
+          },
+          "replacement": "            result.complete = None",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra92a90650cd7f25283f4e6c545a661d95656c38ca1a38f105606c1df6f355937",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 666,
+        "mutator": "mutmut",
+        "replacement": "            result.complete = None",
+        "source": "            result.complete = False"
+      },
+      "reason": "All consumers use the truth value of Result.complete. None and False both mean an interrupted pass, and the value is never serialized.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:26Z",
+      "digest": "sha256:f73882ddb62c509f67064293a05203e42e137f194be09ff114380599b22b8e79",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:42ab373556188e2d823ebad01ee650e2bf02c6f0afaf3f564990db8285ee3a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf73882ddb62c509f67064293a05203e42e137f194be09ff114380599b22b8e79",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 671,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "Result.bytes is initialized to zero and no code changes it before adding the trash bytes, so assignment and addition produce the same result.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:27Z",
+      "digest": "sha256:5dd40f7eb598d1327d0f624e8f9a3830cbb7db2759246016668c966bd834d8d5",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:42ab373556188e2d823ebad01ee650e2bf02c6f0afaf3f564990db8285ee3a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5dd40f7eb598d1327d0f624e8f9a3830cbb7db2759246016668c966bd834d8d5",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 673,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "Result.failed is initialized to zero and no code changes it before adding the number of pending retirements, so assignment and addition are identical.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-25T15:47:24Z",
+      "digest": "sha256:adea1b19524bf5c7fe3dbc639b4198f3282c857931acbe3e657ff072a24be3bc",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:42ab373556188e2d823ebad01ee650e2bf02c6f0afaf3f564990db8285ee3a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            _remove_raw_units(raw, set(), result, dry_run, out_of_time)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 25,
+            "whole_lines": true
+          },
+          "replacement": "            _remove_raw_units(raw, set(), result, None, out_of_time)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "radea1b19524bf5c7fe3dbc639b4198f3282c857931acbe3e657ff072a24be3bc",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 680,
+        "mutator": "mutmut",
+        "replacement": "            _remove_raw_units(raw, set(), result, None, out_of_time)",
+        "source": "            _remove_raw_units(raw, set(), result, dry_run, out_of_time)"
+      },
+      "reason": "A bounded cleanup pass comes from automatic(), which always runs with dry_run false. The manual dry run has no deadline and never reaches this early phase.",
+      "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
       "date": "2026-12-25T12:43:41Z",
       "digest": "sha256:70a8202a7edf000cde5f3ce7cb6d7d0dc1a0dc4f89966b5dcc2ba70ba5f47df6",
       "fingerprint": {
@@ -545,6 +1849,50 @@
       },
       "reason": "remove_raw only checks the truth value of preserve_files. Both False and None select the same path and execute the same deletions.",
       "run": "client-mutation-20261225-103712-0098-p2"
+    },
+    {
+      "date": "2026-12-25T15:47:21Z",
+      "digest": "sha256:d4911826226283e484538788aac5416629576abd201c42d4ddd26aa5bf6acbff",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:36f35af6b23c9d7a262c7ba743bcf0874e21978def48bb254c5b73c03962620a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "def clean(config, days=None, dry_run=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "def clean(config, days=None, dry_run=True):",
+          "scope": "progon.retention.x_clean",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd4911826226283e484538788aac5416629576abd201c42d4ddd26aa5bf6acbff",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 767,
+        "mutator": "mutmut",
+        "replacement": "def clean(config, days=None, dry_run=True):",
+        "source": "def clean(config, days=None, dry_run=False):"
+      },
+      "reason": "The CLI passes dry_run explicitly to retention.clean, and retention passes it explicitly to Archive.keep. Neither default affects a supported command.",
+      "run": "client-mutation-20261225-151953-6faf"
     },
     {
       "date": "2026-12-08T17:13:14Z",
