@@ -152,21 +152,47 @@ class ClassifyTest(unittest.TestCase):
                 result, _ = self.classify(ok(**vm_document(mine=mine(1, 0, value))))
                 self.assertEqual((result.status, result.code), (stats.FAILED, server.BAD_REPLY))
 
+    def test_pool_usage_remains_unknown_when_individually_valid_totals_overflow(self):
+        healthy = ok(**full_document(ended=1, mine=mine(1, 0, 1e308)))
+        transport = Transport({("u@h1", "stats"): healthy, ("u@h2", "stats"): healthy})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+        code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+        document = json.loads(out[0])
+        self.assertEqual(code, 0)
+        self.assertEqual(document["pool"]["ended"], 2)
+        self.assertIsNone(document["pool"]["mine"]["cpu_hours"])
+        self.assertEqual([vm["mine"]["cpu_hours"] for vm in document["by_vm"]], [1e308, 1e308])
+
     def test_a_malformed_full_reply_leaves_the_other_vm_in_the_pool(self):
-        healthy = full_document(ended=1)
+        grant = grant_record("g-1", "2026-12-01T10:02:00Z", "GREEN", 0)
+        healthy = full_document(
+            ended=1, grants=[grant], days=[{"day": "2026-12-01", "grants": 1}],
+            verdicts_by_project=[{"project": "demo", "started": cell(green=1), "not_started": cell()}],
+            verdicts_by_kind=[{"run_kind": "unit", "started": cell(green=1), "not_started": cell()}],
+            expired_by_project=[{"project": "demo", "activation": 0, "lease": 0}],
+            expired_by_kind=[{"run_kind": "unit", "activation": 0, "lease": 0}])
         coverage = dict(healthy["coverage"], refusals={"incomplete_months": ["2026-12"]})
         cases = [{"coverage": coverage}, {"days": [{"day": [], "grants": 1}]},
-                 {"grants": [{"waited_seconds": 3, "outcome": "GREEN"}]},
+                 {"days": [{"day": "2026-12-01", "grants": -1}]},
+                 {"grants": [42]}, {"grants": [dict(grant, grant_id=[])]},
+                 {"grants": [dict(grant, outcome="GREEN")]},
+                 {"expired_by_kind": [{"run_kind": "unit", "activation": [], "lease": 0}]},
                  {"verdicts_by_project": [{"project": "demo", "started": {"verdicts": []}}]}]
+        cases.extend({"grants": [dict(grant, **{field: "unknown"})]}
+                     for field in ("cpu", "memory_mib", "disk_mib"))
+        cases.extend({"grants": [dict(grant, outcome={"verdict": "GREEN", "waited_seconds": seconds})]}
+                     for seconds in ("3", -1, 1 << 63))
         for overrides in cases:
-            with self.subTest(section=next(iter(overrides))):
+            with self.subTest(overrides=overrides):
                 transport = Transport({("u@h1", "stats"): ok(**full_document(ended=2, **overrides)),
                                        ("u@h2", "stats"): ok(**healthy)})
                 polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
                 self.assertEqual((polls[0].status, polls[0].code), (stats.FAILED, server.BAD_REPLY))
                 code, out, _ = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
                 self.assertEqual(code, 0)
-                self.assertEqual(json.loads(out[0])["pool"]["ended"], 1)
+                document = json.loads(out[0])
+                self.assertEqual(document["pool"]["ended"], 1)
+                self.assertEqual([(row["vm"], row["grant_id"]) for row in document["grants"]], [("vm2", "g-1")])
 
     def test_every_outcome_of_a_vm_is_one_class(self):
         daemons = []
