@@ -165,17 +165,21 @@ class ClassifyTest(unittest.TestCase):
 
     def test_a_malformed_full_reply_leaves_the_other_vm_in_the_pool(self):
         grant = grant_record("g-1", "2026-12-01T10:02:00Z", "GREEN", 0)
+        coverage = dict(vm_document()["coverage"], history={"enabled_at": None, "since": None},
+                        incomplete=[{"month": "2026-12", "source": "history", "reason": "missing"}])
         healthy = full_document(
-            ended=1, grants=[grant], days=[{"day": "2026-12-01", "grants": 1}],
+            ended=1, grants=[grant], days=[{"day": "2026-12-01", "grants": 1}], coverage=coverage,
+            refusals=[{"refusal": "transient_shortage", "count": 1}],
             verdicts_by_project=[{"project": "demo", "started": cell(green=1), "not_started": cell()}],
             verdicts_by_kind=[{"run_kind": "unit", "started": cell(green=1), "not_started": cell()}],
             expired_by_project=[{"project": "demo", "activation": 0, "lease": 0}],
             expired_by_kind=[{"run_kind": "unit", "activation": 0, "lease": 0}])
-        coverage = dict(healthy["coverage"], refusals={"incomplete_months": ["2026-12"]})
-        cases = [{"coverage": coverage}, {"days": [{"day": [], "grants": 1}]},
+        malformed_coverage = dict(coverage, refusals={"incomplete_months": ["2026-12"]})
+        cases = [{"coverage": malformed_coverage}, {"days": [{"day": [], "grants": 1}]},
                  {"days": [{"day": "2026-12-01", "grants": -1}]},
                  {"grants": [42]}, {"grants": [dict(grant, grant_id=[])]},
                  {"grants": [dict(grant, outcome="GREEN")]},
+                 {"refusals": [{"refusal": "transient_shortage", "count": -1}]},
                  {"expired_by_kind": [{"run_kind": "unit", "activation": [], "lease": 0}]},
                  {"verdicts_by_project": [{"project": "demo", "started": {"verdicts": []}}]}]
         cases.extend({"grants": [dict(grant, **{field: "unknown"})]}

@@ -2401,6 +2401,7 @@ class ShowGrantInfraTest(ShowSurvivedCase):
         document = self.document(run_id, "--infra")
         self.assertIs(document["running"], True)
         self.assertEqual((document["vm"], document["vm_host"], document["grant_id"]), ("vm2", "host2", "grant-1"))
+        self.assertTrue(any("vm2 (host2)" in line and "grant-1" in line for line in self.lines(run_id, "--infra")))
 
 
 class ShowSurvivedLiveTest(ShowSurvivedCase):
