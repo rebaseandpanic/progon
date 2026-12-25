@@ -9,6 +9,8 @@ import os
 import threading
 import time
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from progon_server import admission, config, history, stats, store
 from progon_server.errors import ProgonError
@@ -93,6 +95,23 @@ class SourcesTest(unittest.TestCase):
         ctx.sampler = dynamic_sample
         document = stats.build(ctx, site.clock() - DAY, None, False)
         self.assertEqual(document["capacity"], admission.static_capacity(site.sample, ctx.config.reserve))
+
+    def test_stats_reads_static_cpu_memory_and_filesystem_totals(self):
+        site = StatsSite(self)
+        ctx = site.ctx()
+        ctx.capacity_sampler = admission.sample_capacity
+
+        def statvfs(path):
+            self.assertEqual(path, site.root)
+            return SimpleNamespace(f_blocks=65536, f_frsize=4096, f_bavail=8192)
+
+        ctx.statvfs = statvfs
+        for cores, expected in ((8, 8), (None, 1)):
+            with self.subTest(cores=cores), mock.patch.object(admission.os, "cpu_count", return_value=cores), \
+                    mock.patch.object(admission, "_meminfo", return_value={"MemTotal": 16 * 1024 * 1024}):
+                document = stats.build(ctx, site.clock() - DAY, None, False)
+                totals = admission.HostCapacity(expected, 16 * 1024, 256)
+                self.assertEqual(document["capacity"], admission.static_capacity(totals, ctx.config.reserve))
 
     def test_a_grant_moved_and_deleted_between_the_records_and_the_history_is_counted_once_and_latest(self):
         site = StatsSite(self)
@@ -348,15 +367,25 @@ class CoverageTest(unittest.TestCase):
 
     def test_stats_skips_parseable_rows_with_invalid_fields(self):
         good, bad = GID % 1, GID % 2
+        fields = (("owner", []), ("project", []), ("repository", []), ("run_kind", []), ("end", []),
+                  ("acquired_at", "invalid"), ("started_at", "invalid"), ("finished_at", "invalid"),
+                  ("ended_at", "invalid"), ("cpu", -1), ("memory_mib", True), ("disk_mib", 1 << 63),
+                  ("oom_total", -1), ("broker_refusals", -1), ("started", 1), ("oom", 1),
+                  ("cleanup_pending", 1), ("broker_refusals_incomplete", 1),
+                  ("preparation_seconds", {"pull": -1}), ("exit_code", True), ("outcome", []), ("fseq", 0))
+        refused_at = "2027-01-10T10:00:00Z"
+        outcome = outcome_line(good, "2027-01-10T10:02:00Z", 1, "GREEN")
+        bad_outcomes = (("oseq", 0), ("verdict", {}), ("base", []), ("base_cut", -1),
+                        ("waited_seconds", -1), ("passed", -1), ("failed", -1), ("skipped", -1), ("other", -1))
+        invalid = [grant_line(bad, **{key: value}) for key, value in fields]
+        invalid += [dict(outcome, **{key: value}) for key, value in bad_outcomes]
+        invalid += [dict(refusal_line(refused_at), refusal=[]), refusal_line("invalid"),
+                    grant_line([], fseq=1), update_line(bad, 2, preparation_seconds=[])]
         self.site.meta("2027-01-01T00:00:00Z", ["2027-01"])
-        self.site.write_month("2027-01", [
-            grant_line(good, future_field={"x": 1}),
-            grant_line(bad, project=["wrong shape"]),
-            outcome_line(good, "2027-01-10T10:02:00Z", 1, {"wrong": "shape"}),
-        ])
+        self.site.write_month("2027-01", [grant_line(good, future_field={"x": 1}), *invalid])
         result = self.site.ok(self.site.call("stats", "--since", "2027-01-01T00:00:00Z", "--full"))
         self.assertEqual([row["grant_id"] for row in result["grants"]], [good])
-        self.assertEqual(result["coverage"]["skipped_lines"], 2)
+        self.assertEqual(result["coverage"]["skipped_lines"], len(invalid))
         self.assertEqual(result["with_outcome"], 0)
 
 
