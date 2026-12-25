@@ -375,10 +375,13 @@ def pool(polls):
 # ---- the short output (US-1): at most 6 lines -------------------------------------------------------
 
 def percent(part, whole):
-    """`41%`, `1.8%`, `<0.1%` for a share that is not zero but would print as one; `-` without a whole."""
+    """`41%`, `1.8%`, `<0.1%` for a positive share that would print as zero; `-` for an unavailable share."""
     if not whole:
         return NO_VALUE
-    value = 100.0 * part / whole
+    try:
+        value = (100 * part) / whole
+    except OverflowError:
+        return NO_VALUE
     if value >= 10:
         text = "%d" % round(value)
     elif part and value < 0.05:

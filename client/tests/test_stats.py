@@ -464,6 +464,19 @@ class ShortOutputTest(unittest.TestCase):
         self.assertEqual([stats.percent(part, 2000) for part in (209, 200, 37, 1)], ["10%", "10%", "1.9%", "0.1%"])
         self.assertEqual([stats.hours(value) for value in (10.4, 10, 2.25, 0.3, 0)], ["10", "10", "2.2", "0.3", "0"])
 
+    def test_text_shares_keep_large_counters_and_other_measurements(self):
+        scale = 10 ** 400
+        cases = ((2 * scale, "20%"), (1, "<0.1%"), (scale * scale, "-"))
+        for oom, expected in cases:
+            with self.subTest(expected=expected):
+                polls = [answer("vm1", ended=4 * scale, oom=oom), answer("vm2", ended=6 * scale)]
+
+                code, lines = stats.short_lines(polls, "7d", "team")
+
+                self.assertEqual(code, 0)
+                self.assertIn("vm1 40% vm2 60%", lines[0])
+                self.assertIn("OOM " + expected + " expired 0%", lines[2])
+
     def test_pool_percentiles_come_from_the_merged_distributions(self):
         first, second = [1, 2, 3], [100, 100, 100, 100, 130]
         merged = stats.merge_distributions([distribution(first), distribution(second)])
