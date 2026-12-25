@@ -792,6 +792,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         record = self.live_write(site, writer["grant_id"], 2 * MIB, 0)
         dead = diskledger.source_write_begin(Path(os.path.realpath(site.image_store)), site.root, writer["grant_id"],
                                              "op2", os.stat(site.root).st_dev, 50 * MIB, 0, self.LIVE_PID, "1")
+        self.assertEqual(self.room(site), 1)  # 3 MiB free less the live write's 2 MiB
         self.refusal(site.acquire(key="second", disk="2"), ["disk_mib"])  # 3 MiB free less the write's 2
         code, document = site.acquire(key="one", disk="1")  # the 1 MiB left; a write whose writer is gone holds none
         self.assertEqual(code, 0, document)
@@ -1039,6 +1040,17 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             self.assertTrue((site.image_store / directory).is_dir(), directory)
         site.ok(site.call("release", *site.cred(grant)))
         self.assertEqual(diskledger.strict_entries(site.image_store, site.root).reserves, [])
+
+    def test_an_existing_bound_ledger_offers_the_source_store_only_to_its_daemon(self):
+        for matches in (True, False):
+            with self.subTest(matches=matches):
+                site = self.make_site(6144)
+                self.bind(site)
+                if not matches:
+                    site.docker.info["ID"] = "other-daemon"
+                code, grant = site.acquire(disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertEqual("source_store" in grant["features"], matches)
 
 
 class DeadlineTest(unittest.TestCase):
