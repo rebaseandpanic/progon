@@ -19,6 +19,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: long image folder uploads keep the client session alive, and lost begin and context replies are retried within the session. (progon-209)
 - Fixed: the client rejects late SSH replies and keeps image-stage polls after cancellation within their shared deadline. (progon-211)
 - Fixed: cancellation preserves completed and partial build logs when the client resumes log collection. (progon-212)
+- Fixed: quoted shell text containing `<<` is read as literal text by the Dockerfile parser, and real heredocs keep their full delimiters. (progon-193)
 
 ### 0.33.4 - 2026-12-24
 
@@ -515,6 +516,8 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ## Server
 
 ### Unreleased
+
+- Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 
 - Fixed: image cleanup deferred by a classic build rechecks peer ownership before removing tags or adopting images. (progon-485)
 - Fixed: deferred cleanup of old builds resumes when peer ownership records become readable. (progon-486)

@@ -51,7 +51,7 @@ INSTRUCTIONS = frozenset({"ADD", "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXP
 HEREDOC_INSTRUCTIONS = frozenset({"RUN", "COPY", "ADD"})
 
 _DIRECTIVE = re.compile(r"#\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*?)\s*$")
-_HEREDOC = re.compile(r"<<(-?)(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+_HEREDOC = re.compile(r"[0-9]*<<(-?)\s*([^<]*)")
 _VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+])([^}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))")
 _STAGE_NAME = re.compile(r"[a-z][a-z0-9_.-]*")
 
@@ -313,11 +313,58 @@ def _instructions(lines, index, escape):
                 index += 1  # comments and empty lines inside a continuation are dropped
             if index >= count:
                 break
-        if _carries_heredocs(logical.text):
-            for match in _HEREDOC.finditer(logical.text):
-                index, body = _skip_heredoc(lines, index, match.group(3), match.group(1) == "-", start_line + 1)
+        header = logical.text
+        if "<<" in header and _carries_heredocs(header):
+            for terminator, strip_tabs in _heredoc_markers(header):
+                index, body = _skip_heredoc(lines, index, terminator, strip_tabs, start_line + 1)
                 logical.heredocs.append(body)
         yield logical
+
+
+def _heredoc_markers(text):
+    """BuildKit matches a heredoc at the start of a quote-preserving shell word.
+
+    Keep the raw word to recognize the operator, and remove quoting and escapes for its delimiter.
+    """
+    markers = []
+    start = position = 0
+    quote = None
+    word = []
+
+    def finish(end):
+        match = _HEREDOC.fullmatch(text[start:end])
+        if match:
+            delimiter = "".join(word)[match.start(2):]
+            if delimiter:
+                markers.append((delimiter, match.group(1) == "-"))
+
+    while position < len(text):
+        char = text[position]
+        position += 1
+        if quote is None and char.isspace():
+            finish(position - 1)
+            word.clear()
+            start = position
+        elif char == quote:
+            quote = None
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        elif char == "\\" and quote != "'" and position < len(text) and (
+                quote is None or text[position] in ('"', "\\", "$")):
+            word.append(text[position])
+            position += 1
+        elif char == "<" and quote is None and text.startswith("<", position):
+            operator_start = position - 1
+            position += 1
+            while position < len(text) and text[position] in " \t":
+                position += 1
+            word.append(text[operator_start:position])
+        else:
+            word.append(char)
+    if quote is not None:
+        return []  # the frontend does not take heredoc words from an unclosed shell quote
+    finish(position)
+    return markers
 
 
 def _carries_heredocs(text):
