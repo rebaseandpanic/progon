@@ -64,7 +64,7 @@ class Result:
         self.complete = True  # False when the time budget ended the pass before it went through everything due
 
     def __bool__(self):
-        return bool(self.runs or self.groups or self.raw or self.trash or self.failed)
+        return bool(self.runs or self.groups or self.raw or self.bytes or self.failed)
 
     def text(self):
         """`3 runs, 1 group and the raw results of 56 runs: 5.6 GiB`."""
@@ -77,6 +77,8 @@ class Result:
             items.append("the raw results of %d run%s" % (self.raw, "" if self.raw == 1 else "s"))
         if self.trash:
             items.append("what an earlier cleanup left in its trash")
+        if self.bytes and not items:
+            items.append("part of a run's raw files")
         text = "nothing"
         if items:
             listed = items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
@@ -110,20 +112,32 @@ def _mtime(path):
         return None
 
 
-def _directories(parent):
+class _BudgetExpired(Exception):
+    pass
+
+
+def _no_deadline():
+    return False
+
+
+def _checkpoint(out_of_time):
+    if out_of_time():
+        raise _BudgetExpired
+
+
+def _directories(parent, out_of_time=_no_deadline):
     """The real directories right under `parent` (not a link, not a file), sorted."""
     found = []
     try:
-        entries = sorted(os.scandir(parent), key=lambda e: e.name)
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                _checkpoint(out_of_time)
+                with contextlib.suppress(OSError):
+                    if entry.is_dir(follow_symlinks=False):
+                        found.append(Path(entry.path))
     except OSError:
-        return found
-    for entry in entries:
-        try:
-            if entry.is_dir(follow_symlinks=False):
-                found.append(Path(entry.path))
-        except OSError:
-            continue
-    return found
+        pass
+    return sorted(found)
 
 
 def run_ended(run_dir):
@@ -156,40 +170,51 @@ def _key(info):
     return (project, kind) if isinstance(project, str) and isinstance(kind, str) else None
 
 
-def units(config):
+def units(config, out_of_time=_no_deadline):
     """Every run and group of the cache as a Unit; a run that is a part of a group present is in the group's only.
 
     A group's parts are those its group.json names and every run whose plan names the group (a group still being
     made has parts and no group.json yet)."""
     from .group import GROUP_FILE
     runs_dir, groups_dir = Path(config.runs_dir), Path(config.groups_dir)
-    runs = _directories(runs_dir)
-    plans = {path.name: _json_object(path / "plan.json") for path in runs}
-    groups = _directories(groups_dir)
+    runs = _directories(runs_dir, out_of_time)
+    plans = {}
+    for path in runs:
+        _checkpoint(out_of_time)
+        plans[path.name] = _json_object(path / "plan.json")
+    groups = _directories(groups_dir, out_of_time)
     members = {path.name: set() for path in groups}
     infos = {}
     for path in groups:
+        _checkpoint(out_of_time)
         info = _json_object(path / GROUP_FILE)
         infos[path.name] = info
         parts = (info or {}).get("parts")
         for part in parts if isinstance(parts, list) else ():
+            _checkpoint(out_of_time)
             # only a run directory that is there: a name the file holds is never made a path of its own
             if isinstance(part, dict) and isinstance(part.get("run_id"), str) and part["run_id"] in plans:
                 members[path.name].add(part["run_id"])
     for name, plan in plans.items():
+        _checkpoint(out_of_time)
         group = (plan or {}).get("group")
         if isinstance(group, dict) and isinstance(group.get("id"), str) and group["id"] in members:
             members[group["id"]].add(name)
     found = []
     claimed = set()
     for path in groups:
+        _checkpoint(out_of_time)
         paths = [runs_dir / name for name in sorted(members[path.name])]
         claimed.update(members[path.name])
-        times = [run_ended(p) for p in paths]
+        times = []
+        for part in paths:
+            _checkpoint(out_of_time)
+            times.append(run_ended(part))
         own = _mtime(path)
         ended = None if None in times or own is None else max(times + [own])
         found.append(Unit("group", path, paths, ended, _key(infos[path.name])))
     for path in runs:
+        _checkpoint(out_of_time)
         if path.name not in claimed:
             found.append(Unit("run", path, [path], run_ended(path), _key(plans[path.name])))
     return found
@@ -212,65 +237,99 @@ def _usage(path):
     return total
 
 
-def _remove(path):
-    """Remove a file or a directory tree; a link is removed, never followed. True when nothing is left of it."""
-    if os.path.islink(path) or (os.path.lexists(path) and not os.path.isdir(path)):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(path)
-    else:
-        store.remove_tree(path)
-    return not os.path.lexists(path)
+def _discard(path, out_of_time, parent=None):
+    """Unlink what fits in the pass, returning (bytes removed, whether the path is gone). Never follow a link."""
+    freed = 0
+    if out_of_time():
+        return freed, False
+    try:
+        info = os.stat(path, dir_fd=parent, follow_symlinks=False)
+        if not stat.S_ISDIR(info.st_mode):
+            os.unlink(path, dir_fd=parent)
+            return info.st_blocks * 512 if info.st_nlink == 1 else 0, True
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    if out_of_time():
+                        return freed, False
+                    removed, _ = _discard(entry.name, out_of_time, fd)
+                    freed += removed
+        finally:
+            os.close(fd)
+        if out_of_time():
+            return freed, False
+        os.rmdir(path, dir_fd=parent)
+        return freed + info.st_blocks * 512, True
+    except FileNotFoundError:
+        return freed, True
+    except OSError:
+        return freed, False
 
 
-def _retire(home, path):
+def _retire(home, path, out_of_time):
     """Remove a run or group directory whole: first moved out of the cache in one step (<home>/trash, the same file
     system), so a reader sees all of it or nothing, never a directory half deleted; then deleted. One that cannot be
-    moved stays as it is. (gone from the cache, bytes of it the deletion left in the trash: the next pass deletes
-    them)."""
+    moved stays as it is. Returns (gone from the cache, bytes removed). An interrupted deletion resumes in trash."""
     trash = Path(home) / TRASH
     try:
         trash.mkdir(exist_ok=True)
         holder = Path(tempfile.mkdtemp(dir=trash))
     except OSError:
         return False, 0
+    if out_of_time():
+        with contextlib.suppress(OSError):
+            holder.rmdir()
+        return False, 0
     try:
         os.rename(path, holder / Path(path).name)
     except FileNotFoundError:
-        _remove(holder)
+        with contextlib.suppress(OSError):
+            holder.rmdir()
         return not os.path.lexists(path), 0  # nothing there to remove (a part already gone)
     except OSError:
-        _remove(holder)
+        with contextlib.suppress(OSError):
+            holder.rmdir()
         return False, 0
-    return True, 0 if _remove(holder) else _usage(holder)
+    removed, gone = _discard(holder / Path(path).name, out_of_time)
+    if gone and not out_of_time():
+        with contextlib.suppress(OSError):
+            holder.rmdir()
+    return True, removed
 
 
-def _empty_trash(home, out_of_time=lambda: False):
+def _empty_trash(home, out_of_time):
     """Delete what an earlier pass left in the trash (cut off between moving a run or group out of the cache and
     deleting it, or a deletion that failed): the bytes this freed. Stops, before an entry, once `out_of_time()`."""
     trash = Path(home) / TRASH
     freed = 0
-    for entry in _entries(trash):
-        if out_of_time():
-            break
-        held = _usage(trash / entry)
-        if out_of_time():
-            break  # sizing it took the rest of the time
-        freed += held if _remove(trash / entry) else held - _usage(trash / entry)
+    try:
+        for entry in _entries(trash, out_of_time):
+            if out_of_time():
+                break
+            freed += _discard(trash / entry, out_of_time)[0]
+    except _BudgetExpired:
+        pass
     return freed
 
 
-def _entries(directory):
+def _entries(directory, out_of_time=_no_deadline):
     try:
-        return sorted(os.listdir(directory))
+        names = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                _checkpoint(out_of_time)
+                names.append(entry.name)
+        return sorted(names)
     except OSError:
         return []
 
 
-def _kept_only(run_dir, adapter_name):
+def _kept_only(run_dir, adapter_name, out_of_time=_no_deadline):
     """Whether results/ holds nothing but results/<adapter>/files: what a raw cleanup leaves when it keeps the
     project's files (or files the run wrote there itself, kept too: nothing is removed that might be the former)."""
-    return bool(adapter_name) and _entries(run_dir / "results") == [adapter_name] \
-        and _entries(run_dir / "results" / adapter_name) == [files.DIR]
+    return bool(adapter_name) and _entries(run_dir / "results", out_of_time) == [adapter_name] \
+        and _entries(run_dir / "results" / adapter_name, out_of_time) == [files.DIR]
 
 
 def _adapter_of(run_dir):
@@ -278,12 +337,12 @@ def _adapter_of(run_dir):
     return plan.get("adapter") if isinstance(plan.get("adapter"), str) else None
 
 
-def raw_present(run_dir, adapter_name=None):
+def raw_present(run_dir, adapter_name=None, out_of_time=_no_deadline):
     """Whether the run still has raw files to remove (a results/ that holds only the kept files has none)."""
     for name in RAW:
         if not os.path.lexists(run_dir / name):
             continue
-        if name == "results" and _kept_only(run_dir, adapter_name or _adapter_of(run_dir)):
+        if name == "results" and _kept_only(run_dir, adapter_name or _adapter_of(run_dir), out_of_time):
             continue
         return True
     return False
@@ -327,7 +386,7 @@ def _declared(run_dir, adapter_name, files_meta):
         return None
 
 
-def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False):
+def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False, out_of_time=_no_deadline):
     """(paths, blocked): the paths a raw cleanup of `names` removes, each that is there, but for the project's files
     (_declared: then the rest of results/ around them); `blocked` when results/ stays because files moved aside
     cannot be put back (_aside_blocked): the cleanup of the run is then not complete. `restored`: files aside were
@@ -342,23 +401,29 @@ def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False):
     for name in names:
         if name == "results" and kept is not None:
             for parent, stays in ((run_dir / "results", adapter_name), (run_dir / "results" / adapter_name, files.DIR)):
-                paths += [parent / entry for entry in _entries(parent) if entry != stays]
+                paths += [parent / entry for entry in _entries(parent, out_of_time) if entry != stays]
         elif os.path.lexists(run_dir / name):
             paths.append(run_dir / name)
     return paths, blocked
 
 
-def remove_raw(run_dir, adapter_name, files_meta, names=RAW):
+def remove_raw(run_dir, adapter_name, files_meta, names=RAW, out_of_time=_no_deadline):
     """Remove `names` of a run's raw files; results/<adapter>/files, when the run put the project's files the profile
     names there (`files_meta`, the report's meta.files), stays in its place. Returns (bytes the removed paths held,
     whether everything due is gone)."""
     run_dir = Path(run_dir)
     restored = "results" in names and _restore_aside(run_dir, adapter_name)
-    paths, blocked = _raw_paths(run_dir, adapter_name, files_meta, names, restored)
+    try:
+        paths, blocked = _raw_paths(run_dir, adapter_name, files_meta, names, restored, out_of_time)
+    except _BudgetExpired:
+        return 0, False
     held, gone = 0, not blocked
     for path in paths:
-        held += _usage(path)
-        gone = _remove(path) and gone
+        if out_of_time():
+            return held, False
+        removed, complete = _discard(path, out_of_time)
+        held += removed
+        gone = gone and complete
     return held, gone
 
 
@@ -403,13 +468,12 @@ def _evidence_kept(config, unit, dry_run=False, groups=None):
 
 
 def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
-    """Remove what is due (dry: only count it): a Result. `deadline` (on `clock`) stops the removals once passed.
+    """Remove what is due (dry: only count it): a Result. `deadline` bounds inventory and removals.
     Only what is gone is counted; a run or group that could not be removed (all or part of it) is `failed`: the next
     pass tries it again."""
     now = time.time() if now is None else now
     keep_days = config.keep_days if keep_days is None else keep_days
     keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
-    whole, raw = due(units(config), now, keep_days, keep_results_days)
     result = Result()
 
     def out_of_time():
@@ -421,61 +485,73 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
     if not dry_run:
         result.trash = _empty_trash(config.home, out_of_time)
         result.bytes += result.trash
+    try:
+        _checkpoint(out_of_time)
+        whole, raw = due(units(config, out_of_time), now, keep_days, keep_results_days)
+    except _BudgetExpired:
+        return result
     groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
     for unit in whole:
         if out_of_time():
             return result
-        parts_held = {p: _usage(p) for p in unit.paths} if unit.kind == "group" else {}
-        held = _usage(unit.path) + sum(parts_held.values())
         if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
             result.failed += 1
             raw.insert(0, unit)
             continue
-        left = 0  # bytes of it not freed: its deletion left them in the trash, or a part of it stayed
-        if not dry_run and out_of_time():
-            return result  # sizing it and keeping its evidence took the rest of the time: nothing of it is removed
+        if out_of_time():
+            return result
         if dry_run:
             gone = True
+            result.bytes += _usage(unit.path)
+            if unit.kind == "group":
+                result.bytes += sum(_usage(path) for path in unit.paths)
         elif unit.kind == "group":
             # the group first: parts it leaves behind are runs of their own, removed by their own age (a part that
             # stays counts apart); a group that stays keeps its parts
-            gone, left = _retire(config.home, unit.path)
-            for index, path in enumerate(unit.paths if gone else ()):
+            gone, removed = _retire(config.home, unit.path, out_of_time)
+            result.bytes += removed
+            for path in unit.paths if gone else ():
                 if out_of_time():
-                    # the parts left are runs of their own now: the next pass removes them; they are not counted
-                    left += sum(parts_held[p] for p in unit.paths[index:])
                     break
-                part_gone, part_left = _retire(config.home, path)
-                left += part_left if part_gone else parts_held[path]
-                result.failed += 0 if part_gone else 1
+                part_gone, removed = _retire(config.home, path, out_of_time)
+                result.bytes += removed
+                result.failed += 0 if part_gone or not result.complete else 1
         else:
-            gone, left = _retire(config.home, unit.path)
+            gone, removed = _retire(config.home, unit.path, out_of_time)
+            result.bytes += removed
         if not gone:
-            result.failed += 1
+            if result.complete:
+                result.failed += 1
             continue
-        result.bytes += max(held - left, 0)
         if unit.kind == "group":
             result.groups += 1
         else:
             result.runs += 1
     for unit in raw:
         for path in unit.paths:
-            adapter = _adapter_of(path)
-            if not raw_present(path, adapter):
-                continue
             if out_of_time():
+                return result
+            adapter = _adapter_of(path)
+            try:
+                if not raw_present(path, adapter, out_of_time):
+                    continue
+            except _BudgetExpired:
                 return result
             if dry_run:
                 held, gone = _raw_dry(path, adapter)
             else:
-                held, gone = remove_raw(path, adapter, _meta_files(path))
+                held, gone = remove_raw(path, adapter, _meta_files(path), out_of_time=out_of_time)
+                result.bytes += held
+            if not result.complete:
+                return result
             if not gone:
                 result.failed += 1
                 continue
             result.raw += 1
-            result.bytes += held
+            if dry_run:
+                result.bytes += held
     return result
 
 

@@ -582,7 +582,8 @@ group with such a part. A run directory still being made counts from its own las
 
 **When.** `progon <project> <kind>` makes a pass before it prepares the run, at most once an hour
 (`<home>/clean.stamp`); a pass another progon is making is not waited for (`<home>/clean.lock`). A pass
-spends at most about 10 s; what it did not reach is left to the next run. When it removed something it says
+spends at most about 10 s across inventory and deletion. An interrupted deletion resumes on the next pass,
+and only a complete pass advances the hourly timestamp. When it removed something it says
 so on stderr: `progon: run cache: removed 3 runs, 1 group and the raw results of 56 runs: 5.6 GiB
 (keep_days, keep_results_days: progon help configuration)`, with `; 2 could not be removed` when a run or
 group it is due to remove stays (its permissions, for example: the next pass tries again); a pass that fails

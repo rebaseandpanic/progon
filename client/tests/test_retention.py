@@ -332,15 +332,14 @@ class TrashTest(RetentionCase):
         for n in range(5):
             self.cache.run("newer-%d" % n, 0.1)
         old = self.cache.run("old", 30)
-        real = store.remove_tree
+        real = os.unlink
 
-        def deleted(path):
+        def deleted(path, **kwargs):
             # what a reader of the cache sees while the files go: nothing of the run
             self.assertFalse(old.exists())
-            self.assertNotEqual(Path(path).parent, self.config.runs_dir)
-            real(path)
+            real(path, **kwargs)
 
-        with mock.patch.object(store, "remove_tree", side_effect=deleted) as remove:
+        with mock.patch.object(os, "unlink", side_effect=deleted) as remove:
             result = self.clean()
         self.assertTrue(remove.called)
         self.assertEqual(result.runs, 1)
@@ -361,7 +360,7 @@ class TrashTest(RetentionCase):
             self.cache.run("newer-%d" % n, 0.1)
         old = self.cache.run("old", 30)
         held = retention._usage(old)
-        with mock.patch.object(store, "remove_tree", lambda path: None):
+        with mock.patch.object(os, "unlink", side_effect=OSError("cannot unlink")):
             first = self.clean()
         self.assertEqual((first.runs, first.bytes), (1, 0))  # gone from the cache, not yet from the disk
         self.assertFalse(old.exists())
@@ -418,14 +417,31 @@ class AutomaticTest(RetentionCase):
         self.assertEqual(retention.automatic(self.config, now=NOW + 3601).runs, 1)
 
     def test_a_pass_the_time_budget_cut_leaves_the_rest_to_the_next_run(self):
-        ticks = iter([0, 0, 0, 100] + [100] * 50)  # the start, the check before the unit and before its removal
-        cut = retention.automatic(self.config, now=NOW, clock=lambda: next(ticks))
+        oldest = self.config.runs_dir / "unit-5"
+        cut = retention.automatic(self.config, now=NOW, clock=lambda: 0 if oldest.exists() else 100)
         self.assertFalse(cut.complete)
         self.assertEqual(cut.runs, 1)
         self.assertFalse((self.config.home / retention.STAMP).exists())
+        self.assertTrue(any((self.config.home / retention.TRASH).iterdir()))
         rest = retention.automatic(self.config, now=NOW + 60)
         self.assertTrue(rest.complete)
         self.assertEqual(rest.raw, 5)
+
+    def test_inventory_stops_reading_plans_after_its_budget(self):
+        read = retention._json_object
+        plans = []
+
+        def reading(path):
+            if path.name == "plan.json":
+                plans.append(path)
+            return read(path)
+
+        with mock.patch.object(retention, "_json_object", side_effect=reading):
+            cut = retention.automatic(self.config, now=NOW, clock=lambda: 100 if plans else 0)
+        self.assertFalse(cut.complete)
+        self.assertEqual(len(plans), 1)
+        self.assertEqual(cut.runs, 0)
+        self.assertFalse((self.config.home / retention.STAMP).exists())
 
     def test_no_second_pass_when_another_went_through_while_this_one_waited_for_the_lock(self):
         @contextlib.contextmanager
@@ -571,17 +587,18 @@ class RoomTest(RetentionCase):
         self.assertEqual(len(list((self.config.home / retention.TRASH).iterdir())), 2)  # left to the next pass
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
-    def test_the_forced_pass_does_not_start_a_removal_once_sizing_took_its_time(self):
-        # (progon-264) the time can run out while a run is sized: the removal it would start is not started
+    def test_the_forced_pass_does_not_start_a_removal_once_keeping_evidence_took_its_time(self):
+        from progon import acceptance
+
         self.cache.run("old", 400)  # due whole: the newest runs of its project and kind are kept
         for n in range(retention.KEEP_NEWEST):
             self.cache.run("new-%d" % n, 0.1)
         now = [0]
 
-        def sizing(path, real=retention._usage):
+        def keeping(*args, **kwargs):
             now[0] = retention.ROOM_PASS_SECONDS + 1
-            return real(path)
-        with mock.patch.object(retention, "_usage", side_effect=sizing):
+            return True
+        with mock.patch.object(acceptance, "keep_evidence", side_effect=keeping):
             result = retention.automatic(self.config, now=NOW, clock=lambda: now[0], force=True)
         self.assertFalse(result.complete)
         self.assertEqual(result.runs, 0)
