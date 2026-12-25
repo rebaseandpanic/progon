@@ -43,7 +43,7 @@ class Image:
     """A `GET /images/get` archive of one image, written to `directory`."""
 
     def __init__(self, directory, name, layers, extra_platform=False, platform=("linux", "amd64"),
-                 config_digest=None):
+                 config_digest=None, descriptor_digest=None):
         self.blobs = {}
         self.layers = [self._blob(layer) for layer in layers]
         config = {"rootfs": {"type": "layers", "diff_ids": [descriptor["digest"] for descriptor in self.layers]}}
@@ -58,6 +58,8 @@ class Image:
         self.manifest = self._blob(manifest)
         self.digests = set(self.blobs)
         top = dict(self.manifest, mediaType=OCI_MANIFEST)
+        if descriptor_digest is not None:
+            top["digest"] = descriptor_digest
         if extra_platform:  # a registry's index whose other platform the archive does not hold
             arm = _json({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": {}, "layers": []})
             platforms = _json({"schemaVersion": 2, "mediaType": OCI_INDEX, "manifests": [
@@ -167,6 +169,15 @@ class AddTest(LayoutCase):
                 with self.assertRaises(imageoci.LayoutError):  # chosen from the archive's index
                     self.add(image)
                 self.assertEqual(imageoci.roots(self.store), {})
+
+    def test_an_archive_descriptor_with_a_non_string_digest_is_refused(self):
+        for nested in (False, True):
+            for digest in ({"algorithm": "sha256"}, ["sha256:" + "0" * 64]):
+                with self.subTest(nested=nested, digest=digest):
+                    image = self.image("invalid-digest", extra_platform=nested, descriptor_digest=digest)
+                    with self.assertRaises(imageoci.LayoutError):
+                        self.add(image)
+                    self.assertEqual(imageoci.roots(self.store), {})
 
     def test_a_root_already_there_is_kept(self):
         image = self.image("alpha")

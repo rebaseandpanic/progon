@@ -461,13 +461,14 @@ def _platform_images(tar, members, descriptor):
     """linux/amd64 image manifests a descriptor of the archive's index leads to (an index: its present children)."""
     media_type = descriptor.get("mediaType")
     digest = descriptor.get("digest")
+    if not isinstance(digest, str) or DIGEST_PATTERN.fullmatch(digest) is None:
+        raise LayoutError("an archive index descriptor has no sha256 digest")
     if media_type in INDEX_MEDIA_TYPES:
         document = _archive_document(tar, members, digest)
         found = []
         for child in (document or {}).get("manifests") or ():
             platform = child.get("platform") or {}
-            if (platform.get("os"), platform.get("architecture")) == (PLATFORM["os"], PLATFORM["architecture"]) \
-                    and child.get("digest") in members:
+            if (platform.get("os"), platform.get("architecture")) == (PLATFORM["os"], PLATFORM["architecture"]):
                 found.extend(_platform_images(tar, members, child))
         return found
     if media_type in MANIFEST_MEDIA_TYPES and digest in members:
