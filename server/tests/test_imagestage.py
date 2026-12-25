@@ -1070,6 +1070,26 @@ class SessionTest(Case):
         self.assertEqual(self.record(grant)["heartbeat"], before)
         self.assertIsNone(imagecontext.read_meta(self.store(), tree))
 
+    def test_a_context_interrupted_by_completed_release_reports_grant_closure(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        data, tree, _ = self.sent["app"]
+        site = self.site
+        release = lambda: site.ok(site.call("release", *site.cred(grant)))
+
+        class Reader(io.BytesIO):
+            def readinto(self, buffer):
+                if self.tell() == 0:
+                    release()
+                return super().readinto(buffer)
+
+        code, answer, _ = self.command(grant, "--context", "--tree", tree, stdin=Reader(data))
+        self.assertIsNone(self.record(grant))
+        error = answer["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (4, "image_grant_closed", "grant_closed"))
+        self.assertIsNone(imagecontext.read_meta(self.store(), tree))
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):

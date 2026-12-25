@@ -593,11 +593,13 @@ def _floor_bytes(ctx):
 def _closed_reason(ctx, gid, *, check_expiry=False):
     """Why a step of the stage stops (cancel, a closing grant), or None: what `--context` and the executor share."""
     record = read_record(ctx.root, gid)
-    if record is None or record.get("cancel"):
+    if record is not None and record.get("cancel"):
         return "cancelled"
     grant = store.read_grant(ctx.root, gid)
     if grant is None or grants.is_terminal(grant) or store.is_closing(ctx.root, grant):
         return "grant_closed"
+    if record is None:
+        return "cancelled"
     if record["state"] == FAILED and (record.get("outcome") or {}).get("error", {}).get("details", {}).get("reason") \
             == "session_lost":
         return "session_lost"

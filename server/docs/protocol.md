@@ -762,7 +762,8 @@ credentials.
   remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
   An upload stopped by expiry of the session, cancellation or grant closure returns `image_grant_closed` (exit 4)
   with `details.reason` `session_lost`, `cancelled` or `grant_closed`, including while waiting for the upload lock
-  or receiving bytes. A stopped upload does not renew the session.
+  or receiving bytes. If grant cleanup has removed the stage, the interrupted upload still reports `grant_closed`.
+  A stopped upload does not renew the session.
   A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
   `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
