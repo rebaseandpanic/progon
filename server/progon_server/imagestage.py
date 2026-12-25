@@ -833,18 +833,20 @@ class _Executor:
         self.at("resolving", item.folder, need=[])
         with contextlib.ExitStack() as held:
             seen = self.seen_attempt(item.key)
-            if not held.enter_context(self.store.try_key_lock(item.key)):
+            waiting = not held.enter_context(self.store.try_key_lock(item.key))
+            if waiting:
                 held.close()
                 self.at("waiting", item.folder)
                 self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
                 self.waited = (item.folder, item.key)
                 held.enter_context(self.store.key_lock(item.key, stop=self.stop, sleep=self.ctx.sleep))
                 self.waited = None
-                image_id = self.store.ready_image(item.key, self.ctx.docker)
-                if image_id is not None:
-                    found = self.present(item, image_id, "waited", started, locked=True, pin=needed)
-                    if found is not None:
-                        return found
+            image_id = self.store.ready_image(item.key, self.ctx.docker)
+            if image_id is not None:
+                found = self.present(item, image_id, "waited" if waiting else "present", started, locked=True, pin=needed)
+                if found is not None:
+                    return found
+            if waiting:
                 self.shared_failure(item, seen)
                 self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
                 self.at("resolving", item.folder)

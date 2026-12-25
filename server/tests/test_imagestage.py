@@ -1111,6 +1111,28 @@ class FailedParentTest(Case):
 class KeyTest(Case):
     """The key of the final folder over two stages: equal when nothing it reaches moved, else different."""
 
+    def test_a_key_published_before_an_immediate_lock_is_reused(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        published = "sha256:" + "a" * 64
+        lock = imagestore.Store.try_key_lock
+
+        @contextlib.contextmanager
+        def lock_after_publication(bound, key):
+            self.site.docker.images[imagestore.image_reference(key)] = {"Id": published, "Config": {"Env": []}}
+            bound.write_record(key, {"key": key, "image_id": published, "projects": [["other", "app"]],
+                                     "built_at": store.iso(self.site.clock()), "used_at": store.iso(self.site.clock())})
+            with lock(bound, key) as held:
+                yield held
+
+        with mock.patch.object(imagestore.Store, "try_key_lock", lock_after_publication):
+            self.execute(grant)
+        answer = self.poll(grant)
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertEqual(answer["outcome"]["image_id"], published)
+        self.assertEqual(answer["outcome"]["images"][0]["result"], "present")
+        self.assertEqual(self.builder.jobs, [])
+
     def key_of(self, folders, final="app"):
         grant = self.grant()
         answer = self.run_stage(grant, folders, final)
