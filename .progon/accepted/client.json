@@ -1,6 +1,112 @@
 {
   "entries": [
     {
+      "date": "2026-12-25T12:39:20Z",
+      "digest": "sha256:95d0e57687fcdcef63a622c65f0e3d3baf248605aaa9331a6581295702e7c16c",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a15ee4414a4bbca189d89eb63b9477cbe0583ac968b07473f7a117917ac8f77a",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return super().work_basis(selection, profile, explicit, since, files)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        return super().work_basis(selection, profile, explicit, since, None)",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁwork_basis",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r95d0e57687fcdcef63a622c65f0e3d3baf248605aaa9331a6581295702e7c16c",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 142,
+        "mutator": "mutmut",
+        "replacement": "        return super().work_basis(selection, profile, explicit, since, None)",
+        "source": "        return super().work_basis(selection, profile, explicit, since, files)"
+      },
+      "reason": "MutationAdapter.work_basis never reads profile or files. It computes the basis only from explicit, since, selection's line flag and self.explicit_basis, all unchanged here.",
+      "run": "client-mutation-20261225-103712-0098-p4"
+    },
+    {
+      "date": "2026-12-25T12:39:20Z",
+      "digest": "sha256:99b008f17343aaf82ab68a6c1a70b8db83c21592c2dae8e4b1a2ff9d14f14892",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a15ee4414a4bbca189d89eb63b9477cbe0583ac968b07473f7a117917ac8f77a",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        return super().work_basis(selection, profile, explicit, since, files)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        return super().work_basis(selection, None, explicit, since, files)",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁwork_basis",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r99b008f17343aaf82ab68a6c1a70b8db83c21592c2dae8e4b1a2ff9d14f14892",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 142,
+        "mutator": "mutmut",
+        "replacement": "        return super().work_basis(selection, None, explicit, since, files)",
+        "source": "        return super().work_basis(selection, profile, explicit, since, files)"
+      },
+      "reason": "MutationAdapter.work_basis never reads profile or files. It computes the basis only from explicit, since, selection's line flag and self.explicit_basis, all unchanged here.",
+      "run": "client-mutation-20261225-103712-0098-p4"
+    },
+    {
       "date": "2026-12-08T17:13:16Z",
       "digest": "sha256:37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
       "fingerprint": {
@@ -219,6 +325,226 @@
       },
       "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-25T12:39:18Z",
+      "digest": "sha256:15bab4128c2cb13a374a41f4502a8e6d2734ea5efc09738364a62238f4b2e058",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7d9b4cdf9a681e7573619a69e478e165fda24d8b6ee051daf2fce21ffe3cc4d4",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            report_dir = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 39,
+            "whole_lines": true
+          },
+          "replacement": "            report_dir = \"\"",
+          "scope": "progon.orchestrate.x__finalize",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r15bab4128c2cb13a374a41f4502a8e6d2734ea5efc09738364a62238f4b2e058",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1857,
+        "mutator": "mutmut",
+        "replacement": "            report_dir = \"\"",
+        "source": "            report_dir = None"
+      },
+      "reason": "This branch assigns a sentinel for unavailable results. Both None and the empty string make the immediately following directory guard false, so the adapter receives None in either case.",
+      "run": "client-mutation-20261225-103712-0098-p1"
+    },
+    {
+      "date": "2026-12-25T12:43:38Z",
+      "digest": "sha256:25d44309e2b114efd90e3ac7a807252cb063a14a57d5d5276e7a7a0b2cea7330",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:45a61a487b227f1917a9a5793363031e3e316ab21120890a60e21e08ea6c5cb2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r25d44309e2b114efd90e3ac7a807252cb063a14a57d5d5276e7a7a0b2cea7330",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 607,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "Result.bytes starts at zero and the preceding trash scan only assigns Result.trash. Accumulating its bytes and assigning them produce the same initial byte total.",
+      "run": "client-mutation-20261225-103712-0098-p2"
+    },
+    {
+      "date": "2026-12-25T12:43:39Z",
+      "digest": "sha256:1ab944c9d4c0911f3f5e332994e9bd5a3152f6dd04dbc7e9cec4a93ec3f7b0a6",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:45a61a487b227f1917a9a5793363031e3e316ab21120890a60e21e08ea6c5cb2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1ab944c9d4c0911f3f5e332994e9bd5a3152f6dd04dbc7e9cec4a93ec3f7b0a6",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 609,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "Result.failed starts at zero. No operation before this line changes it, so assigning the pending count and adding that count have the same effect.",
+      "run": "client-mutation-20261225-103712-0098-p2"
+    },
+    {
+      "date": "2026-12-25T12:43:41Z",
+      "digest": "sha256:70a8202a7edf000cde5f3ce7cb6d7d0dc1a0dc4f89966b5dcc2ba70ba5f47df6",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:45a61a487b227f1917a9a5793363031e3e316ab21120890a60e21e08ea6c5cb2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=False)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 93,
+            "whole_lines": true
+          },
+          "replacement": "                        held, gone = remove_raw(path, None, None, COMPARISON_RAW, out_of_time, preserve_files=False)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r70a8202a7edf000cde5f3ce7cb6d7d0dc1a0dc4f89966b5dcc2ba70ba5f47df6",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 684,
+        "mutator": "mutmut",
+        "replacement": "                        held, gone = remove_raw(path, None, None, COMPARISON_RAW, out_of_time, preserve_files=False)",
+        "source": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=False)"
+      },
+      "reason": "With preserve_files false, remove_raw builds paths directly from names and does not read adapter_name. Passing None leaves every path and result unchanged.",
+      "run": "client-mutation-20261225-103712-0098-p2"
+    },
+    {
+      "date": "2026-12-25T12:43:45Z",
+      "digest": "sha256:e49a9813eb06fcdd8647cf3b41275e504421243402d19e3708a8f7b69bd4f733",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:45a61a487b227f1917a9a5793363031e3e316ab21120890a60e21e08ea6c5cb2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=False)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 93,
+            "whole_lines": true
+          },
+          "replacement": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=None)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re49a9813eb06fcdd8647cf3b41275e504421243402d19e3708a8f7b69bd4f733",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 684,
+        "mutator": "mutmut",
+        "replacement": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=None)",
+        "source": "                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=False)"
+      },
+      "reason": "remove_raw only checks the truth value of preserve_files. Both False and None select the same path and execute the same deletions.",
+      "run": "client-mutation-20261225-103712-0098-p2"
     },
     {
       "date": "2026-12-08T17:13:14Z",
@@ -479,6 +805,50 @@
       },
       "reason": "equivalent for every caller: the only callers of Grant.report (orchestrate._send_outcome) and Server.stats (stats.ask) pass no interrupt, so it is None either way",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-25T12:39:19Z",
+      "digest": "sha256:f91f22355db6497af1c304d9ed1639578c1da1a7a0c2a4449fdc5b9badfcdb2c",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:760395bc15e1c34dda1b4b853e3326d12364a98dc72db7380b2b150e6ef57f09",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        digits = match.group(1).lstrip(\"0\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "        digits = match.group(1).lstrip(\"XX0XX\")",
+          "scope": "progon.stats.x_window_start",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf91f22355db6497af1c304d9ed1639578c1da1a7a0c2a4449fdc5b9badfcdb2c",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 41,
+        "mutator": "mutmut",
+        "replacement": "        digits = match.group(1).lstrip(\"XX0XX\")",
+        "source": "        digits = match.group(1).lstrip(\"0\")"
+      },
+      "reason": "The matched duration prefix contains only ASCII digits. Adding X to the characters stripped cannot change that prefix; both expressions strip exactly its leading zeroes.",
+      "run": "client-mutation-20261225-103712-0098-p3"
     },
     {
       "date": "2026-12-08T17:13:08Z",
@@ -1755,6 +2125,50 @@
       },
       "reason": "equivalent: json.dumps treats ensure_ascii=None as false, the same as ensure_ascii=False",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-25T12:39:22Z",
+      "digest": "sha256:619a2aab5c263a618aca9b0996a5fe73a7c9b404418841f82d41fd911e377e45",
+      "fingerprint": {
+        "file": "progon/targets.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:6c7e57406ada8e8b54cc99a53b458db221988e0f61b597311daa1b4c97e10ca6",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                              if not ordered_exclusions or position > index)]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 78,
+            "whole_lines": true
+          },
+          "replacement": "                                              if not ordered_exclusions or position >= index)]",
+          "scope": "progon.targets.x_check_file_globs",
+          "tree": "progon/targets.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/targets.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r619a2aab5c263a618aca9b0996a5fe73a7c9b404418841f82d41fd911e377e45",
+      "readable": {
+        "file": "progon/targets.py",
+        "line": 305,
+        "mutator": "mutmut",
+        "replacement": "                                              if not ordered_exclusions or position >= index)]",
+        "source": "                                              if not ordered_exclusions or position > index)]"
+      },
+      "reason": "An exclusion and the positive pattern it is compared with have distinct indices in the same enumeration. No pair can have position equal to index, so the strict and inclusive comparisons select the same exclusions.",
+      "run": "client-mutation-20261225-103712-0098-p4"
     }
   ],
   "format": 1

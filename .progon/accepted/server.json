@@ -1,0 +1,49 @@
+{
+  "entries": [
+    {
+      "date": "2026-12-25T12:44:58Z",
+      "digest": "sha256:5d1d0ce7b72b9013392051db8ee0113ee7be7e0a3e9019d4e45acf7a4b3c421a",
+      "fingerprint": {
+        "file": "progon_server/release.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f52884f4caf9974963de8c8f6f6d851fbaf0d075d8fb73b960fa7152f63f9613",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                history.sync(ctx, gid, wait=False, jobs=jobs)  # a held history lock: the record waits for the next pass",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "                history.sync(ctx, gid, wait=None, jobs=jobs)  # a held history lock: the record waits for the next pass",
+          "scope": "progon_server.release.x__delete_after_history",
+          "tree": "progon_server/release.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/release.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5d1d0ce7b72b9013392051db8ee0113ee7be7e0a3e9019d4e45acf7a4b3c421a",
+      "readable": {
+        "file": "progon_server/release.py",
+        "line": 1220,
+        "mutator": "mutmut",
+        "replacement": "                history.sync(ctx, gid, wait=None, jobs=jobs)  # a held history lock: the record waits for the next pass",
+        "source": "                history.sync(ctx, gid, wait=False, jobs=jobs)  # a held history lock: the record waits for the next pass"
+      },
+      "reason": "The wait argument is passed through to the history lock and is used only as a Boolean condition. Both None and False take the non-blocking lock branch.",
+      "run": "server-mutation-20261225-103709-028a"
+    }
+  ],
+  "format": 1
+}
