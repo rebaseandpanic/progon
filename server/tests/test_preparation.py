@@ -1217,6 +1217,8 @@ class BuildTest(unittest.TestCase):
             result = preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}),
                                        native=self.native, caps=lambda: (1.0, 512 * 1024 * 1024),
                                        network="pg-net", on_output=lambda line: None)
+            peer.ok(peer.call("gc"))
+            self.assertIn(cached, peer.docker.images)
         self.assertEqual(result["image_id"], image_id("d"))
         self.assertEqual([turn.get("skipped") for turn in cache_turns], ["builds_running"])
         self.assertIn(cached, peer.docker.images)

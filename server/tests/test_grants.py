@@ -1080,19 +1080,27 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         from progon_server import diskledger
         for operation in ("daemon_info", "inspect_volume"):
             with self.subTest(operation=operation):
-                site = self.make_site(6144)
+                site = self.make_site(6656)
                 self.bind(site)
+                existing = site.grant(key="existing", disk="512")
                 with mock.patch.object(site.docker, operation,
                                        side_effect=ProgonError("docker_unavailable", "daemon query failed")):
                     result = site.acquire(key="retry-binding", disk="512")
                 self.assertEqual(result[0], 10)
                 self.refusal(result, [])
-                self.assertEqual(result[1]["error"]["details"]["cause"], "docker_unavailable")
+                details = result[1]["error"]["details"]
+                self.assertEqual(details["cause"], "docker_unavailable")
+                self.assertEqual(details["room"]["disk_mib"], 1024)
+                self.assertEqual(details["capacity"]["disk_mib"], 494880)
+                self.assertEqual([holder["grant_id"] for holder in details["holders"]], [existing["grant_id"]])
+                [event] = refusal_lines(site.root)
+                self.assertEqual((event["owner"], event["project"]), ("alice", "demo"))
                 code, grant = site.acquire(key="retry-binding", disk="512")
                 self.assertEqual(code, 0, grant)
                 self.assertFalse(grant["replayed"])
                 entries = diskledger.strict_entries(site.image_store, site.root)
-                self.assertEqual([document["grant_id"] for document in entries.reserves], [grant["grant_id"]])
+                self.assertEqual({document["grant_id"] for document in entries.reserves},
+                                 {existing["grant_id"], grant["grant_id"]})
 
 
 class DeadlineTest(unittest.TestCase):
