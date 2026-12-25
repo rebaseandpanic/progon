@@ -7,6 +7,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -253,6 +254,7 @@ class ClassifyTest(unittest.TestCase):
         for broken in ({"format": 2}, {"ended": -1}, {"verdicts": dict(whole["verdicts"], green="1")},
                        {"wait": dict(whole["wait"], n=None)}, {"wait": dict(whole["wait"], exact=[[1, 2, 3]])},
                        {"wait": dict(whole["wait"], exact=[[1, -1]])}, {"capacity": dict(whole["capacity"], cpu="14")},
+                       {"peaks": dict(whole["peaks"], memory_mib=-1)},
                        {"coverage": dict(whole["coverage"], history="2026-11-01")},
                        {"coverage": dict(whole["coverage"], skipped_lines=-1)},
                        {"coverage": dict(whole["coverage"], refusals=[])},
@@ -867,6 +869,66 @@ class FullAndJsonTest(unittest.TestCase):
     POLLS = [stats.Poll("vm1", stats.VALID, document=VM1_FULL), stats.Poll("vm2", stats.VALID, document=VM2_FULL),
              stats.Poll("vm3", stats.UNREACHABLE)]
 
+    def test_out_of_range_capacity_and_peaks_keep_the_vm_and_other_measurements(self):
+        large = 10 ** 400
+        limit = int(sys.float_info.max)
+        for value, shown_capacity, shown_peak in ((large, "-", "-"), (limit, str(-limit), str(limit))):
+            with self.subTest(value=value):
+                document = full_document(ended=2, with_outcome=2, verdicts=verdicts(green=2),
+                                         capacity={"cpu": -value, "memory_mib": 61440, "disk_mib": 100000},
+                                         peaks={"cpu": 3, "memory_mib": value, "disk_mib": 1024, "grants": 2})
+                transport = Transport({("u@h1", "stats"): ok(**document)})
+                polls = stats.poll(vms(transport, 1), NOW - 86400, "team", True)
+
+                code, out, err = stats.output(polls, stats.parse_args(["--full"], NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                lines_by_resource = {line.split(":")[0].strip(): line.strip() for line in out}
+                self.assertTrue(lines_by_resource["cpu"].startswith("cpu: capacity %s, peak requested 3 " % shown_capacity))
+                self.assertTrue(lines_by_resource["memory"].startswith(
+                    "memory: capacity 61440 MiB, peak requested %s MiB " % shown_peak))
+                self.assertIn("pool 7d: 2 runs  vm1 100%  now: 0 running", out)
+
+                code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                vm = json.loads(out[0])["vms"][0]
+                self.assertEqual((vm["capacity"]["cpu"], vm["peaks"]["memory_mib"]), (-value, value))
+
+    def test_out_of_range_pool_counts_leave_other_counts_and_shares_available(self):
+        limit = sys.int_info.str_digits_check_threshold
+        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+        sys.set_int_max_str_digits(limit)
+        large = 6 * 10 ** (limit - 1)
+        document = full_document(ended=large, live=1, mine=mine(large, 0, 1.5),
+                                 repositories={
+                                     "items": [{"repository": "alpha", "grants": large // 2},
+                                               {"repository": "beta", "grants": large // 4}],
+                                     "rest": large // 4, "truncated": True,
+                                 },
+                                 days=[{"day": "2026-12-01", "grants": large}])
+        transport = Transport({("u@h1", "stats"): ok(**document), ("u@h2", "stats"): ok(**document)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+
+        for switches in ([], ["--full"], ["--json"]):
+            with self.subTest(switches=switches):
+                code, out, err = stats.output(polls, stats.parse_args(switches, NOW), "team")
+                self.assertEqual((code, err), (0, []))
+                if switches == ["--json"]:
+                    result = json.loads(out[0])
+                    self.assertIsNone(result["pool"]["ended"])
+                    self.assertEqual(result["pool"]["live"], 2)
+                    self.assertEqual(result["pool"]["vms"][0]["ended"],
+                                     {"numerator": large, "denominator": None})
+                    self.assertEqual(result["pool"]["days"], [{"day": "2026-12-01", "grants": None}])
+                    self.assertEqual(result["pool"]["mine"]["cpu_hours"], 3)
+                    self.assertEqual([vm["ended"] for vm in result["by_vm"]], [large, large])
+                else:
+                    self.assertIn("pool 7d: - runs  vm1 50% vm2 50%  now: 2 running", out)
+                    self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%; "
+                                  "top repositories: alpha ~50%, beta ~25%, others ~25%", out)
+                    if switches:
+                        self.assertIn("grants a day: 2026-12-01 -", out)
+                        self.assertIn("your repositories (of - confirmed): alpha ~50%, beta ~25%, others ~25%", out)
+
     def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
         polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
                  answer("vm2", ended=3, mine=mine(inferred=1, cpu_hours=1e308))]
@@ -1290,6 +1352,28 @@ class FullAndJsonTest(unittest.TestCase):
         self.assertEqual(pooled["expired_by_repository"], [{"repository": repository, "activation": 3, "lease": 4}])
         self.assertEqual(pooled["usage"]["by_repository"], [
             {"repository": repository, "cpu_hours": 4.75, "gib_hours": 5.25}])
+
+    def test_pooled_json_orders_repositories_and_empty_usage_base(self):
+        first = full_document(mine=mine(6, 0, 0), repositories={
+            "items": [{"repository": "beta", "grants": 2}, {"repository": "zulu", "grants": 4}],
+            "rest": 0, "truncated": False,
+        }, usage={"by_base": [{"base": "0", "belonging": "inferred", "cpu_hours": 1}]})
+        second = full_document(mine=mine(3, 0, 0), repositories={
+            "items": [{"repository": "alpha", "grants": 2}, {"repository": "zulu", "grants": 1}],
+            "rest": 0, "truncated": False,
+        }, usage={"by_base": [{"base": None, "belonging": "unknown", "cpu_hours": 1},
+                              {"base": "", "belonging": "inferred", "cpu_hours": 1}]})
+        transport = Transport({("u@h1", "stats"): ok(**first), ("u@h2", "stats"): ok(**second)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+
+        code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        pooled = json.loads(out[0])["pool"]
+        repositories = pooled["mine"]["repositories"]
+        self.assertEqual([(row["repository"], row["grants"]["numerator"]) for row in repositories],
+                         [("zulu", 5), ("alpha", 2), ("beta", 2)])
+        self.assertEqual([row["base"] for row in pooled["usage"]["by_base"]], ["", "0", None])
 
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]

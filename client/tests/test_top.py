@@ -835,6 +835,20 @@ class WeekViewTest(unittest.TestCase):
 
                 self.assertEqual(week["capacity_cpu"], limit)
 
+    def test_week_capacity_and_bars_survive_signed_intermediate_overflow(self):
+        for capacities in ((1e308, 1e308, -1e308), (1e308, -1e308, 1e308), (-1e308, 1e308, 1e308)):
+            with self.subTest(capacities=capacities):
+                vms = [Vm("vm%d" % index, week=week_reply(capacity=capacity, days=days))
+                       for index, (capacity, days) in enumerate(zip(capacities, ({7: day(TODAY, 1e308)}, {}, {})), 1)]
+                frame = top.cycle(vms, top.WeekCache(), Clock())
+                self.assertEqual(top.document(frame, "/r")["week"]["capacity_cpu"], 1e308)
+                self.assertEqual(topview.week_lines(frame)[8].split()[1], "█" + "░" * 19)
+
+    def test_week_keeps_a_whole_capacity_beyond_float_precision(self):
+        vms = [Vm("vm1", week=week_reply(capacity=2 ** 53)), Vm("vm2", week=week_reply(capacity=1))]
+        frame = top.cycle(vms, top.WeekCache(), Clock())
+        self.assertEqual(top.document(frame, "/r")["week"]["capacity_cpu"], 2 ** 53 + 1)
+
     def test_week_overflow_leaves_other_measurements_available(self):
         for capacity, hours, total_capacity, total_hours in (
                 (8, 1e308, 16, None),
@@ -882,6 +896,20 @@ class TopViewTest(unittest.TestCase):
                                                        {"project": "zeta", "cpu_hours": 3}])
                 self.assertTrue(ranking["incomplete"])
                 self.assertEqual([vm["vm"] for vm in ranking["vms"]], ["vm1", "vm2"])
+
+    def test_exact_contributions_at_the_display_limit_keep_the_project_ranked(self):
+        half_limit_seconds = int(sys.float_info.max) * 1800
+        weeks = [week_reply(projects=[("boundary", 1), ("normal", 10)]),
+                 week_reply(projects=[("boundary", 1)])]
+        for answer in weeks:
+            answer["week"]["top"]["projects"][0]["cpu_seconds"] = str(half_limit_seconds)
+        frame = top.cycle([Vm("vm1", week=weeks[0]), Vm("vm2", week=weeks[1])], top.WeekCache(), Clock())
+
+        ranking = top.document(frame, "/r")["top"]
+
+        self.assertEqual(ranking["projects"], [{"project": "boundary", "cpu_hours": sys.float_info.max},
+                                               {"project": "normal", "cpu_hours": 10}])
+        self.assertFalse(ranking["incomplete"])
 
     def test_exact_contributions_preserve_ties_and_tiny_projects(self):
         first = week_reply(projects=[("zeta", 1.000556), ("alpha", 2.001111), ("tiny", 0.0)])

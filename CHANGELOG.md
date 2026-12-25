@@ -11,6 +11,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon clean --dry-run` accounts for a blocked timing archive and leaves the cache untouched. (progon-538)
 - Fixed: cache cleanup rebuilds invalid split timing history so eligible runs can be retired. (progon-531)
 - Fixed: automatic cache cleanup reclaims expired raw results before reading comparison reports that could exhaust its time budget. (progon-530)
+- Fixed: the backoff progress log and quota-wait acquire diagnostics include the configured VM host. (progon-537)
+- Fixed: `progon top` keeps weekly capacity and its bars when large signed VM contributions sum to a finite total. (progon-515)
+- Fixed: `progon stats --full` marks out-of-range VM capacity or peak values as unavailable while keeping other measurements. (progon-512)
+- Fixed: `progon stats` keeps reporting when a pooled count exceeds the decimal integer conversion limit. (progon-511)
+- Fixed: `progon top` keeps the partial-day marker when a weekly row only has a quota wait measurement. (progon-510)
+- Fixed: `progon top` marks out-of-range folded grant resources as unavailable and keeps showing other rows. (progon-509)
 
 ### 0.34.0 - 2026-12-25
 
@@ -551,6 +557,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: garbage collection recovers retained history rows in months omitted by older grant marks. (progon-533)
+- Fixed: `stats` skips history lines with quota waits outside the range accepted by `report` and keeps valid measurements. (progon-536)
 
 ### 0.22.1 - 2026-12-25
 

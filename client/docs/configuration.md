@@ -258,7 +258,8 @@ fresh token (the earlier token stops working), a changed request is refused with
 
 With a quota wait (`quota_wait_seconds`, `--quota-wait`; 0 for a single run
 unless set, 900 s for a split run) progon asks again every 10 seconds until a VM
-grants or the wait ends; the progress line says what each VM lacks. It waits
+grants or the wait ends; the progress line says what each VM lacks and names a VM whose acquire did not answer by
+its label and configured host. It waits
 while some VM refused for capacity or is drained, or did not answer because of
 the network: a connection reset or refused, timed out, a host that is down (as
 sshd's `MaxStartups` resets connections when many start at once). Such a VM is
@@ -366,7 +367,8 @@ host's `<hash>.lock`, so progon processes running at once share it safely.
   minutes). Calls that were already under way when the first of them failed count
   as one failure.
 - A backed-off host is not asked `status` (when a run chooses its VM) or `hello`
-  (auto-update). Once its delay has passed, it is probed with a 20 s limit, in
+  (auto-update). The run's skip diagnostic shows its VM label and configured host. Once its delay has passed, it is
+  probed with a 20 s limit, in
   parallel with the others. A VM with measured room can grant the run while a probe
   is pending. A candidate that needs estimated disk room waits for the probes
   so a VM with enough measured room can go first. In later quota rounds the remaining

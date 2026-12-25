@@ -388,6 +388,26 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(result["coverage"]["skipped_lines"], len(invalid))
         self.assertEqual(result["with_outcome"], 0)
 
+    def test_stats_skips_history_outcomes_above_the_report_wait_limit(self):
+        limit = 30 * 86400
+        good, bad = GID % 1, GID % 2
+        ended = "2027-01-10T10:00:00Z"
+        accepted = {"at": ended, "oseq": 1, "verdict": "GREEN", "waited_seconds": limit, "base": "alice"}
+        invalid = dict(outcome_line(good, ended, 2, "FAILED"), waited_seconds=10 ** 400)
+        self.site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        self.site.write_month("2027-01", [
+            grant_line(good, ended_at=ended, outcome=accepted),
+            grant_line(bad, ended_at=ended, outcome=dict(accepted, waited_seconds=limit + 1)),
+            invalid,
+        ])
+
+        result = self.site.ok(self.site.call("stats", "--since", "2027-01-01T00:00:00Z", "--full"))
+
+        self.assertEqual(result["coverage"]["skipped_lines"], 2)
+        self.assertEqual((result["wait"]["n"], result["wait"]["max"]), (1, limit))
+        [retained] = result["grants"]
+        self.assertEqual((retained["grant_id"], retained["outcome"]["verdict"]), (good, "GREEN"))
+
 
 class BelongingTest(unittest.TestCase):
     """"You": the grants of the caller's base, confirmed by a client outcome or inferred from the owner (INV-3,

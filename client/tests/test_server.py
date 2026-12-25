@@ -354,9 +354,13 @@ class AcquireTest(unittest.TestCase):
         transport = FakeTransport({("h1", "status"): status(8, 16384),
                                    ("h1", "acquire"): [RESET, RESET, ok(grant_id="g1", token="t", replayed=True)]})
         choice = server.Choice()
-        chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock, choice=choice)
+        lines = []
+        chosen, grant = acquire(servers(transport, 1), REQUEST, quota_wait_seconds=600, clock=clock, choice=choice,
+                                on_wait=lines.append)
         self.assertEqual((chosen.label, grant.grant_id, choice.silent), ("vm1", "g1", {}))
         self.assertEqual([c for c in transport.commands() if c[1] == "acquire"], [("h1", "acquire")] * 3)
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0].partition("; ")[2], "vm1 (h1) did not answer its acquire (ssh_failed)")
 
     def keys(self, transport):
         argv = [a for _, a, _ in transport.calls if a[2] == "acquire"]

@@ -463,8 +463,8 @@ def fold(entries):
     return {"vm": first["vm"], "owner": first["owner"], "whose": first["whose"], "project": first["project"],
             "kind": first["kind"], "repository": first["repository"],
             "repo": short_repository(first["repository"]), "count": len(entries),
-            "cpu": sum(entry["cpu"] for entry in entries),
-            "memory_mib": sum(entry["memory_mib"] for entry in entries),
+            "cpu": stats.finite_sum(entry["cpu"] for entry in entries),
+            "memory_mib": stats.finite_sum(entry["memory_mib"] for entry in entries),
             "started": _span(started), "done": sum(1 for entry in entries if entry["state"] == "done"),
             "prep": len(prep), "prep_seconds": _span(prep),
             "overdue": sum(1 for entry in entries if entry["state"] == OVERDUE),
@@ -478,7 +478,7 @@ def _order_text(value):
 
 def running(statuses):
     """RUNNING NOW: `{rows, incomplete}`. `rows` the grants folded by (VM, owner, project, kind, repository): CPU
-    the most first, then the VM in config order, then the longest duration of the row (a grant in preparation since
+    the most first (unknown CPU last), then the VM in config order, then the longest duration of the row (a grant in preparation since
     its acquisition) the most first, rows of overdue grants alone last, then project, kind, repository and owner;
     None when no VM gave good grants. `incomplete`: [(label, part)] of the VMs that answered with grants not good."""
     order = {vm.label: index for index, vm in enumerate(statuses)}
@@ -495,7 +495,8 @@ def running(statuses):
     def order_key(row):
         durations = [second for span in (row["started"], row["prep_seconds"]) if span for second in span]
         timed = bool(durations)
-        return (-row["cpu"], order[row["vm"]], not timed, -max(durations) if timed else 0,
+        cpu = row["cpu"]
+        return (cpu is None, -(cpu or 0), order[row["vm"]], not timed, -max(durations) if timed else 0,
                 row["project"], _order_text(row["kind"]), _order_text(row["repository"]), row["owner"])
     return {"rows": sorted(rows, key=order_key), "incomplete": incomplete}
 

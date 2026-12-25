@@ -251,9 +251,10 @@ HANG_GUARD_SECONDS = 600
 
 
 class ChoiceTest(MemoryCase):
-    def servers(self, transport, count=2):
+    def servers(self, transport, count=2, log=None):
         self.recorder = RecordingMemory(self.home, now=self.now, rand=lambda low, high: 1.0)
-        return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, memory=self.recorder) for n in range(1, count + 1)]
+        return [Server(transport, "h%d" % n, ROOT, "vm%d" % n, log=log, memory=self.recorder)
+                for n in range(1, count + 1)]
 
     def test_a_status_reply_survives_a_busy_reachability_lock_and_a_later_reply_updates_it(self):
         memory = self.memory()
@@ -306,10 +307,12 @@ class ChoiceTest(MemoryCase):
         self.memory().failed("h2", self.now(), "timeout")
         transport = FakeTransport({("h1", "status"): status(8, 16384), ("h1", "acquire"): ok(grant_id="g", token="t")})
         choice = Choice()
-        chosen, _ = acquire(self.servers(transport), REQUEST, choice=choice)
+        log = []
+        chosen, _ = acquire(self.servers(transport, log=log.append), REQUEST, choice=choice)
         self.assertEqual(chosen.label, "vm1")
         self.assertEqual(transport.commands("h2"), [])
         self.assertEqual(list(choice.skipped), ["vm2"])
+        self.assertIn("vm2 (h2) skipped: unreachable since 00:16, next probe 00:17 UTC", log)
         self.assertEqual(reach.skipped_text("vm2", choice.skipped["vm2"]),
                          "vm2 skipped: unreachable since 00:16, next probe 00:17 UTC")
 

@@ -45,6 +45,318 @@
       "run": "server-mutation-20261225-102909-ac06"
     },
     {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:3f3a4421525ad09916921a1e383b2b3d6727dad609a2f23a02058144a390a4d3",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", None)",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3f3a4421525ad09916921a1e383b2b3d6727dad609a2f23a02058144a390a4d3",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 385,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", None)",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:8747a7c06b927347f10e90a454bd135c909462175e07a8a5173187c9ca644ec7",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", )",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8747a7c06b927347f10e90a454bd135c909462175e07a8a5173187c9ca644ec7",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 385,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", )",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:d3421a9d10dfdee37488e4dcddfaa2d30ce8b7fcb322423589f7a5d628bdd184",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", \"XXno history row for %s in %sXX\" % (gid, month))",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd3421a9d10dfdee37488e4dcddfaa2d30ce8b7fcb322423589f7a5d628bdd184",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 385,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", \"XXno history row for %s in %sXX\" % (gid, month))",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"no history row for %s in %s\" % (gid, month))"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:04f515d411267bb2aed572dfcb73567042e2ed23473ebb0fd0dbdc04a290b5dc",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 20,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", \"XXincomplete marked history for %sXX\" % gid)",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r04f515d411267bb2aed572dfcb73567042e2ed23473ebb0fd0dbdc04a290b5dc",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", \"XXincomplete marked history for %sXX\" % gid)",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:718eb5a6ba3698d5d9f2ac6e5164c16a4a9ddab52bc775f9829e7346645eab5f",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 20,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", )",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r718eb5a6ba3698d5d9f2ac6e5164c16a4a9ddab52bc775f9829e7346645eab5f",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", )",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
+      "date": "2026-12-25T15:18:49Z",
+      "digest": "sha256:d0180f7400e2260ccdfdb95684ab66299d951296de994b21ec4b00cb2fd7b070",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:035c7d63542f3e0bbbde1eeb7170ca46d3953a6d1b9cbd3d1a2c2234ed9d7fd9",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 20,
+            "whole_lines": true
+          },
+          "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", None)",
+          "scope": "progon_server.history.xǁDurabilityCheckǁverify",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd0180f7400e2260ccdfdb95684ab66299d951296de994b21ec4b00cb2fd7b070",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "                raise HistoryUnavailable(\"history_fsync_failed\", None)",
+        "source": "                raise HistoryUnavailable(\"history_fsync_failed\", \"incomplete marked history for %s\" % gid)"
+      },
+      "reason": "These changes only alter the exception explanation. Garbage collection handles these exceptions by reading only the unchanged history_fsync_failed code, and neither prints nor stores the explanation.",
+      "run": "server-mutation-20261225-151004-57d3"
+    },
+    {
       "date": "2026-12-25T11:14:11Z",
       "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
       "fingerprint": {

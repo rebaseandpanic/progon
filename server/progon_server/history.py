@@ -368,6 +368,11 @@ class DurabilityCheck:
         self.indexes[month] = version, by_grant
         return by_grant
 
+    def _unmarked_months(self, months):
+        on_disk = {name[:-len(SUFFIX)] for name in os.listdir(history_dir(self.root)) if is_month_name(name)}
+        return sorted(month for month in on_disk.difference(months)
+                      if not month_expired(month, self.now, self.retention_months))
+
     def verify(self, grant):
         gid = grant["grant_id"]
         mark = grant["history_mark"]
@@ -379,18 +384,27 @@ class DurabilityCheck:
             if not found:
                 raise HistoryUnavailable("history_fsync_failed", "no history row for %s in %s" % (gid, month))
             rows.extend(found)
-        if len(retained) == len(months):
-            sequences = {row["fseq"] for row in rows
-                         if row.get("kind") in ("grant", "update") and _whole(row.get("fseq"))}
-            outcomes = [row.get("outcome") if row["kind"] == "grant" else row
-                        for row in rows if row["kind"] in ("grant", "outcome")]
-            if (not any(row["kind"] == "grant" for row in rows)
-                    or len([seq for seq in sequences if 1 <= seq <= mark["fseq"]]) != mark["fseq"]
-                    or (mark["outcome_oseq"] is not None and not any(
-                        isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"]
-                        for outcome in outcomes))):
+        if not _marked_rows_complete(mark, rows):
+            # Older writers could recover a sequence after a failed mark write without recording its month.
+            has_expired_month = len(retained) != len(months)
+            for month in self._unmarked_months(months):
+                found = self._index(month).get(gid)
+                if found:
+                    rows.extend(found)
+                    retained.append(month)
+            if not has_expired_month and not _marked_rows_complete(mark, rows):
                 raise HistoryUnavailable("history_fsync_failed", "incomplete marked history for %s" % gid)
         make_durable(self.root, retained)
+
+
+def _marked_rows_complete(mark, rows):
+    sequences = {row["fseq"] for row in rows
+                 if row["kind"] in ("grant", "update") and _whole(row.get("fseq")) and 1 <= row["fseq"] <= mark["fseq"]}
+    outcomes = [row.get("outcome") if row["kind"] == "grant" else row
+                for row in rows if row["kind"] in ("grant", "outcome")]
+    return (any(row["kind"] == "grant" for row in rows) and len(sequences) == mark["fseq"]
+            and (mark["outcome_oseq"] is None or any(
+                isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"] for outcome in outcomes)))
 
 
 # ---- facts of a grant -------------------------------------------------------

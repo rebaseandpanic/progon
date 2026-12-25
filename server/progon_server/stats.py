@@ -127,8 +127,10 @@ def _valid_outcome(fields):
     return (isinstance(fields, dict) and moment_of(fields.get("at")) is not None
             and _counter(fields.get("oseq")) and fields["oseq"] > 0
             and isinstance(fields.get("verdict"), str)
-            and all(_counter(fields[key]) for key in ("waited_seconds", "base_cut", "passed", "failed", "skipped",
-                                                      "other") if key in fields)
+            and ("waited_seconds" not in fields or (_counter(fields["waited_seconds"])
+                                                   and fields["waited_seconds"] <= grants_module.WAITED_LIMIT))
+            and all(_counter(fields[key]) for key in ("base_cut", "passed", "failed", "skipped", "other")
+                    if key in fields)
             and ("base" not in fields or isinstance(fields["base"], str)))
 
 

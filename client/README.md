@@ -352,13 +352,15 @@ up; `!` when the root's admission room for disk is 0 or less), RUNS (its live gr
 `drained` and, while the root's last refusal for disk is younger than a day by the VM's clock, `disk refused <age>
 ago: <code> on <filesystem>` in red; RUNNING NOW, a line per VM, owner, project, kind and repository (`<kind> ×N` for several grants): FOR
 (`prep <time>`, the time since start, `done`, `overdue`; a folded line `2–22 m, 1 done, 2 prep, 1 overdue`), the
-CPU and memory asked for, REPO (the repository's last part) and WHOSE (the agent of the owner: an agent CLI's session
+CPU and memory asked for (`?` for an out-of-range folded total, with unknown CPU sorted last), REPO (the repository's
+last part) and WHOSE (the agent of the owner: an agent CLI's session
 as its first 8 characters and `(<label>)`, a `run.owner_env` value whole); WAITING FOR QUOTA, one line per wait for
 quota a client announced, however many VMs hold it, hidden once the pair has a grant; WEEK, a line per UTC day of
 the last 8: a bar of the CPU·h asked for against the capacity, the CPU·h and the p95 of the quota wait, its header
 saying `(N of M VMs, oldest data <age> old; <vm> <why>, ...)` when not every VM is counted or the data are 5 minutes
-old or more. An out-of-range daily CPU·h total is shown as `?`, with its quota wait still shown. An out-of-range
-capacity leaves the bars blank. TOP 7 DAYS,
+old or more. An out-of-range daily CPU·h total is shown as `?`, with its quota wait still shown and the `~` marker
+kept on partial days with a wait measurement. The pooled capacity is checked after adding signed VM contributions.
+An out-of-range capacity leaves the bars blank. TOP 7 DAYS,
 the five projects with the most CPU·h, ties by name. The pool ranks projects before rounding, using exact
 CPU-seconds from servers that provide them and reported CPU·h from older servers. A project whose pool total
 exceeds the finite range is omitted and the ranking is marked incomplete. Colours: green below 70 %,

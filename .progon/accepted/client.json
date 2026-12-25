@@ -2155,6 +2155,358 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-25T16:13:56Z",
+      "digest": "sha256:c4aa3388f97881984bbd7fd76fad33823c0f4c9210dd9e2608cca45b6dd6abcc",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        first = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 70,
+            "whole_lines": true
+          },
+          "replacement": "        first = None",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc4aa3388f97881984bbd7fd76fad33823c0f4c9210dd9e2608cca45b6dd6abcc",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1219,
+        "mutator": "mutmut",
+        "replacement": "        first = None",
+        "source": "        first = False"
+      },
+      "reason": "After the first round, first is used only for truthiness and as the left operand in a boolean guard ending in a comparison. None and False take the same paths and produce the same guards.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:4dfd73a3a3ccf7f7910fd9a38c09a160a3568c18cc933da6ce2d38937cd09571",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    rejected += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 136,
+            "whole_lines": true
+          },
+          "replacement": "                    rejected -= 1",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4dfd73a3a3ccf7f7910fd9a38c09a160a3568c18cc933da6ce2d38937cd09571",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1285,
+        "mutator": "mutmut",
+        "replacement": "                    rejected -= 1",
+        "source": "                    rejected += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:a17caa38c06787fcf3fae048762f1b281daca3224044dd5d9b37eed11a019f2b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    rejected += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 136,
+            "whole_lines": true
+          },
+          "replacement": "                    rejected += 2",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra17caa38c06787fcf3fae048762f1b281daca3224044dd5d9b37eed11a019f2b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1285,
+        "mutator": "mutmut",
+        "replacement": "                    rejected += 2",
+        "source": "                    rejected += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:d0c9ecbda1deb8c380cc3e686f2d072cae45f21ccbd42003801660299df96b34",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    rejected += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 136,
+            "whole_lines": true
+          },
+          "replacement": "                    rejected = 1",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd0c9ecbda1deb8c380cc3e686f2d072cae45f21ccbd42003801660299df96b34",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1285,
+        "mutator": "mutmut",
+        "replacement": "                    rejected = 1",
+        "source": "                    rejected += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:6059584fed4eea08bb5b794038bfc0a3b9ea2bd951c0a6a11a33c0d5d90d49c8",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                polled += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 138,
+            "whole_lines": true
+          },
+          "replacement": "                polled = 1",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6059584fed4eea08bb5b794038bfc0a3b9ea2bd951c0a6a11a33c0d5d90d49c8",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1287,
+        "mutator": "mutmut",
+        "replacement": "                polled = 1",
+        "source": "                polled += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:8ec8a57dcfe7325abbe0e15993456194deb36397752ccccdd20557f204e5b661",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                polled += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 138,
+            "whole_lines": true
+          },
+          "replacement": "                polled -= 1",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ec8a57dcfe7325abbe0e15993456194deb36397752ccccdd20557f204e5b661",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1287,
+        "mutator": "mutmut",
+        "replacement": "                polled -= 1",
+        "source": "                polled += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:57Z",
+      "digest": "sha256:b5f5e4021b24c92275ccb3591f291e5a3aa419afe5293d01ff60587b229b4444",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                polled += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 138,
+            "whole_lines": true
+          },
+          "replacement": "                polled += 2",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb5f5e4021b24c92275ccb3591f291e5a3aa419afe5293d01ff60587b229b4444",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1287,
+        "mutator": "mutmut",
+        "replacement": "                polled += 2",
+        "source": "                polled += 1"
+      },
+      "reason": "The round-local polled and rejected counters start at zero and are used only for truthiness. Each replacement still makes the counter nonzero on the first observation and keeps it nonzero on later observations.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-25T16:13:58Z",
+      "digest": "sha256:0dad2c1d4414b76894e7b9ddae3f2cbb74b9b797f3702d003d51d56d4df35090",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        refusal = {\"code\": code, \"vm_reasons\": reasons, \"quota_wait_expired\": False, \"never_fits\": never_fits}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 236,
+            "whole_lines": true
+          },
+          "replacement": "        refusal = {\"code\": code, \"vm_reasons\": reasons, \"quota_wait_expired\": True, \"never_fits\": never_fits}",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0dad2c1d4414b76894e7b9ddae3f2cbb74b9b797f3702d003d51d56d4df35090",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1385,
+        "mutator": "mutmut",
+        "replacement": "        refusal = {\"code\": code, \"vm_reasons\": reasons, \"quota_wait_expired\": True, \"never_fits\": never_fits}",
+        "source": "        refusal = {\"code\": code, \"vm_reasons\": reasons, \"quota_wait_expired\": False, \"never_fits\": never_fits}"
+      },
+      "reason": "The initial quota_wait_expired field is never observed. The refusal is constructed with the computed expired value on either path that publishes it; the direct silent error does not publish that refusal.",
+      "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
       "date": "2026-12-25T12:39:19Z",
       "digest": "sha256:f91f22355db6497af1c304d9ed1639578c1da1a7a0c2a4449fdc5b9badfcdb2c",
       "fingerprint": {
@@ -2681,6 +3033,50 @@
       },
       "reason": "equivalent for every caller: no caller passes a clock to ask_pool (cli.cmd_stats takes its default), and its default and poll's are both the time module",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-25T16:13:48Z",
+      "digest": "sha256:1ce8e524c02311ec40558de7bf3c66d16bc1cdeabb2fc8a7fe4cbabb54fb3bc1",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f281e9529cefa2e1f02b61a06396b7fcdf802ff00bce6065e0b2a644e6595ffc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "def valid_document(document, full=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "def valid_document(document, full=True):",
+          "scope": "progon.stats.x_valid_document",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1ce8e524c02311ec40558de7bf3c66d16bc1cdeabb2fc8a7fe4cbabb54fb3bc1",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 257,
+        "mutator": "mutmut",
+        "replacement": "def valid_document(document, full=True):",
+        "source": "def valid_document(document, full=False):"
+      },
+      "reason": "The only production caller of valid_document always passes the full argument explicitly, so changing the unused default cannot change any stats request.",
+      "run": "client-mutation-20261225-151116-db64-p2"
     },
     {
       "date": "2026-12-08T17:12:55Z",
@@ -3827,6 +4223,94 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-25T16:13:49Z",
+      "digest": "sha256:52e44284b72c3fc0e96d3bd8550b9b2bc7462f8645383113762a093853f75531",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:806dc8b863a4911fe11657e1539bf9f014f6139caec2539eaba1cc15659e48af",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            serialized = json.dumps(document, ensure_ascii=False, sort_keys=True)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "            serialized = json.dumps(document, ensure_ascii=None, sort_keys=True)",
+          "scope": "progon.stats.x_output",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r52e44284b72c3fc0e96d3bd8550b9b2bc7462f8645383113762a093853f75531",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 899,
+        "mutator": "mutmut",
+        "replacement": "            serialized = json.dumps(document, ensure_ascii=None, sort_keys=True)",
+        "source": "            serialized = json.dumps(document, ensure_ascii=False, sort_keys=True)"
+      },
+      "reason": "The JSON encoder tests ensure_ascii for truthiness. Both False and None are false, producing identical UTF-8 output on the normal and fallback paths.",
+      "run": "client-mutation-20261225-151116-db64-p2"
+    },
+    {
+      "date": "2026-12-25T16:13:49Z",
+      "digest": "sha256:cf1c697e96495be3ae84388671a9ba99354e89dd6e17901c84a74f20416d15fb",
+      "fingerprint": {
+        "file": "progon/stats.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:806dc8b863a4911fe11657e1539bf9f014f6139caec2539eaba1cc15659e48af",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=False, sort_keys=True)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=None, sort_keys=True)",
+          "scope": "progon.stats.x_output",
+          "tree": "progon/stats.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/stats.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcf1c697e96495be3ae84388671a9ba99354e89dd6e17901c84a74f20416d15fb",
+      "readable": {
+        "file": "progon/stats.py",
+        "line": 901,
+        "mutator": "mutmut",
+        "replacement": "            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=None, sort_keys=True)",
+        "source": "            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=False, sort_keys=True)"
+      },
+      "reason": "The JSON encoder tests ensure_ascii for truthiness. Both False and None are false, producing identical UTF-8 output on the normal and fallback paths.",
+      "run": "client-mutation-20261225-151116-db64-p2"
+    },
+    {
       "date": "2026-12-25T12:39:22Z",
       "digest": "sha256:619a2aab5c263a618aca9b0996a5fe73a7c9b404418841f82d41fd911e377e45",
       "fingerprint": {
@@ -3869,6 +4353,94 @@
       },
       "reason": "An exclusion and the positive pattern it is compared with have distinct indices in the same enumeration. No pair can have position equal to index, so the strict and inclusive comparisons select the same exclusions.",
       "run": "client-mutation-20261225-103712-0098-p4"
+    },
+    {
+      "date": "2026-12-25T16:13:51Z",
+      "digest": "sha256:40b5ed934b5db815fe68f3c505f541da31d1662e40d5edd2eca81de6eecaa78d",
+      "fingerprint": {
+        "file": "progon/top.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:6869d7f8900eb63794b8bd48a5cf44ad86b428c5e5bf9fa5ee57fb411f518daa",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 20,
+            "whole_lines": true
+          },
+          "replacement": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 1,",
+          "scope": "progon.top.x_running",
+          "tree": "progon/top.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/top.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r40b5ed934b5db815fe68f3c505f541da31d1662e40d5edd2eca81de6eecaa78d",
+      "readable": {
+        "file": "progon/top.py",
+        "line": 499,
+        "mutator": "mutmut",
+        "replacement": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 1,",
+        "source": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,"
+      },
+      "reason": "The duration constant changes only for untimed rows, for which it has the same value across all peers. The preceding timed-status key already separates them from timed rows.",
+      "run": "client-mutation-20261225-151116-db64-p2"
+    },
+    {
+      "date": "2026-12-25T16:13:50Z",
+      "digest": "sha256:67720106d2a571a91a5e1a44b89f18abced8b8d08e86e86fb8eb59cd85c5cc6b",
+      "fingerprint": {
+        "file": "progon/top.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:6869d7f8900eb63794b8bd48a5cf44ad86b428c5e5bf9fa5ee57fb411f518daa",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 20,
+            "whole_lines": true
+          },
+          "replacement": "        return (cpu is None, -(cpu or 1), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,",
+          "scope": "progon.top.x_running",
+          "tree": "progon/top.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/top.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r67720106d2a571a91a5e1a44b89f18abced8b8d08e86e86fb8eb59cd85c5cc6b",
+      "readable": {
+        "file": "progon/top.py",
+        "line": 499,
+        "mutator": "mutmut",
+        "replacement": "        return (cpu is None, -(cpu or 1), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,",
+        "source": "        return (cpu is None, -(cpu or 0), order[row[\"vm\"]], not timed, -max(durations) if timed else 0,"
+      },
+      "reason": "Validated grants have strictly positive CPU. The fallback changes only the constant applied to every unknown-CPU row, and the preceding unknown-CPU key already separates those rows from numeric totals.",
+      "run": "client-mutation-20261225-151116-db64-p2"
     },
     {
       "date": "2026-12-25T08:41:34Z",
@@ -3957,6 +4529,50 @@
       },
       "reason": "Equivalent: the date is a ten-character UTC date, so extending the end of the last two characters slice past the string changes nothing.",
       "run": "client-mutation-20261225-081943-89b9-p2"
+    },
+    {
+      "date": "2026-12-25T16:13:52Z",
+      "digest": "sha256:b9f883f89181adcdf22f9ba7204fd334570ec563c66f1a83a0e8c8bf384ef6a6",
+      "fingerprint": {
+        "file": "progon/topview.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f229d6b3893d5afe28ebed6e13f976cf8cb5d77f612f3eb70bfc242dd368a2be",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    date = \"%s.%s\" % (entry[\"date\"][8:10], entry[\"date\"][5:7])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    date = \"%s.%s\" % (entry[\"date\"][8:11], entry[\"date\"][5:7])",
+          "scope": "progon.topview.x_day_line",
+          "tree": "progon/topview.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/topview.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb9f883f89181adcdf22f9ba7204fd334570ec563c66f1a83a0e8c8bf384ef6a6",
+      "readable": {
+        "file": "progon/topview.py",
+        "line": 266,
+        "mutator": "mutmut",
+        "replacement": "    date = \"%s.%s\" % (entry[\"date\"][8:11], entry[\"date\"][5:7])",
+        "source": "    date = \"%s.%s\" % (entry[\"date\"][8:10], entry[\"date\"][5:7])"
+      },
+      "reason": "Every week date is generated as a ten-character ISO date. Extending an already end-of-string slice by one produces the same day text.",
+      "run": "client-mutation-20261225-151116-db64-p2"
     }
   ],
   "format": 1

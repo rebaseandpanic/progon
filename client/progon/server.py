@@ -1255,7 +1255,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
         choice.skipped = {}
         for srv, record in skipped.items():
             if srv.label not in choice.skipped and srv.log:
-                srv.log(reach.skipped_text(srv.label, record))
+                srv.log(reach.skipped_text(srv.display_label, record))
             choice.skipped[srv.label] = record
             reasons[srv.label] = {"reason": UNREACHABLE, "since": record["since"], "next_probe": record["next_probe"]}
             unknown = True
@@ -1346,7 +1346,7 @@ def acquire(servers, request, quota_wait_seconds=0, on_wait=None, interrupted=No
                         unknown = True
                         silent_error = exc
                         if reach.counts(exc, "acquire"):
-                            unreached.append("%s did not answer its acquire (%s)" % (srv.label, exc.code))
+                            unreached.append("%s did not answer its acquire (%s)" % (srv.display_label, exc.code))
                         elif _lasting(exc):
                             failed[srv.label] = reasons[srv.label]
                         continue

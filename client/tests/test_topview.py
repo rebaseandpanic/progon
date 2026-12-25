@@ -230,6 +230,22 @@ class RunningTextTest(unittest.TestCase):
         # a folded sum of fractions that lands a hair below a whole number prints as that number
         self.assertEqual(topview.number(0.9999999999999999), "1")
 
+    def test_out_of_range_folded_resources_keep_other_cells_and_rows(self):
+        for large in (10 ** 308, 1e308):
+            with self.subTest(type=type(large).__name__):
+                lines = self.rows(reply(grants=[
+                    grant("cpu-a", project="large-cpu", cpu=large),
+                    grant("cpu-b", project="large-cpu", cpu=large),
+                    grant("mem-a", project="large-memory", memory=large),
+                    grant("mem-b", project="large-memory", memory=large),
+                    grant("normal", project="healthy"),
+                ]))
+                rows = {line.split()[1]: line.split() for line in lines[1:]}
+                self.assertEqual(list(rows), ["large-memory", "healthy", "large-cpu"])
+                self.assertEqual(rows["large-cpu"][6:9], ["?", "4", "GB"])
+                self.assertEqual(rows["large-memory"][6:8], ["4", "?"])
+                self.assertEqual(rows["healthy"][5:8], ["2", "2", "GB"])
+
     def test_yellow_past_an_hour_and_the_red_mark(self):
         line = self.rows(reply(grants=[grant(started=3700, timeout=4000)]), color=True)[1]
         self.assertIn(YELLOW + "1 h 1 m" + RESET, line)
@@ -303,6 +319,12 @@ class WeekTextTest(unittest.TestCase):
         self.assertEqual(days[7].split(), ["15.12", "40", "—"])
         days = self.days(self.week(Vm("vm1", week=week_reply(capacity=1, days={7: day(DATES[7], 12)}))))
         self.assertEqual(days[7].split(), ["15.12", "█" * 10 + "░" * 10, "12", "—"])
+
+    def test_partial_day_keeps_its_marker_when_only_wait_can_be_shown(self):
+        days = {7: day(DATES[7], 1e308, wait=distribution([[7, 1]]))}
+        partial = {7: day(DATES[7], 1e308, state="partial", reasons=["skipped_lines"])}
+        lines = self.week(Vm("vm1", week=week_reply(days=days)), Vm("vm2", week=week_reply(days=partial)))
+        self.assertEqual(self.days(lines)[7].split(), ["15.12", "?~", "7", "s"])
 
     def test_the_header_names_the_vms_left_out(self):
         lines = self.week(Vm("vm1"), Vm("vm2", error("ssh_failed")), Vm("vm3", week=error("ssh_failed")),
