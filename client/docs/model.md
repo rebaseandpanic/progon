@@ -50,7 +50,8 @@ skipped or silent VMs), `warnings` (lines the summary prints as `WARNING: ...`, 
 its image stage gave an outcome: `final`, the kind's folder; `state` `succeeded` or `failed`; `seconds`, the whole
 stage; `images`, the reported folders of the chain in neighbours-first order, with
 `{folder, key, result, seconds, image_id, registry_checked}` and `result` `built`, `present` (the VM had it) or
-`waited` (another run on the VM built it). A final-key cache hit can omit ancestors and report only the final folder;
+`waited` (another run on the VM built it). An absent or unrecognized result is null and appears as `unknown`
+in the summary. A final-key cache hit can omit ancestors and report only the final folder;
 `error` of a failed stage, else null, `{code, message, folder, step, mode, tail}` with at most 20 lines of at most 200
 characters. Registry errors may also include `ref` and `registry_message` from the server. The text view
 `progon show <run> --infra` displays that diagnostic. `logs`, `{folder, size, kept, complete}` of each folder's build log read into `image/<folder>.log` of the

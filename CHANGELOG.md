@@ -15,6 +15,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: build logs that could only be partly saved to the local disk are marked incomplete. (progon-202)
 - Fixed: the client observes the image-stage deadline during folder uploads and reports the VM's stage outcome when a transfer outlasts it. (progon-203)
 - Fixed: `progon status` shows the image stage before the first request and while collecting logs, including when a cached image is ready on the first poll. (progon-204)
+- Fixed: the summary labels missing or unrecognized image build results as `unknown`. (progon-207)
 
 ### 0.33.4 - 2026-12-24
 

@@ -1059,6 +1059,13 @@ class ImageBuildSummaryTest(unittest.TestCase):
         self.assertEqual(lines, ["image base: built aaaaaaaaaaaa in 600s", "image tools: waited bbbbbbbbbbbb 42s",
                                  "image ci: present cccccccccccc, registry not checked"])
 
+    def test_a_missing_or_unrecognized_folder_result_is_unknown(self):
+        stage = {"state": "succeeded", "images": [
+            {"folder": "base", "key": "a" * 64},
+            {"folder": "ci", "key": "c" * 64, "result": "other"}]}
+        lines = [line for line in self.lines(stage) if line.startswith("image ")]
+        self.assertEqual(lines, ["image base: unknown aaaaaaaaaaaa", "image ci: unknown cccccccccccc"])
+
     def test_a_failed_build_names_the_folder_the_step_and_at_most_20_lines_of_its_output(self):
         stage = {"state": "failed", "error": {"code": "image_build_failed", "message": "step 3 exited 1",
                                               "details": {"folder": "base", "step": 3,
