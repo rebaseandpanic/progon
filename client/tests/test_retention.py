@@ -246,6 +246,29 @@ class TiersTest(RetentionCase):
         self.assertEqual((dry.runs, dry.failed), (0, 1))
         self.assertTrue((old / "results").exists())
 
+    def test_dry_run_keeps_a_run_when_the_evidence_directory_cannot_be_created(self):
+        from progon import acceptance
+
+        for n in range(5):
+            self.cache.run("newer-%d" % n, 0.1, kind="mutation")
+        old = self.cache.run("old", 30, kind="mutation")
+        report = model.read_report(old / "report.json")
+        report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Survived", 1)],
+                                                model.COMPLETE, "final")
+        model.write_report(old / "report.json", report)
+        destination = acceptance.evidence_path(self.config.home, "demo", "mutation")
+        destination.parent.parent.mkdir()
+        destination.parent.write_text("a file blocks the evidence directory")
+
+        dry = self.clean(dry_run=True)
+        self.assertTrue((old / "results").is_dir())
+        applied = self.clean()
+
+        self.assertEqual((dry.runs, dry.failed, dry.raw), (0, 1, 1))
+        self.assertEqual((applied.runs, applied.failed, applied.raw), (0, 1, 1))
+        self.assertTrue(old.exists())
+        self.assertFalse((old / "results").exists())
+
     def test_a_cleanup_that_cannot_read_a_report_of_the_history_goes_on(self):
         old = self.cache.run("old", 30)
         for n in range(5):

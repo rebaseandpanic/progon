@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import time
 from collections import Counter, namedtuple
 from pathlib import Path, PurePosixPath
@@ -636,6 +637,22 @@ def evidence_path(home, project, kind):
     return Path(home) / EVIDENCE_DIR / project / ("%s.json" % kind)
 
 
+def _can_create_evidence(path):
+    """Check permissions on the existing ancestor that must accept a new directory or temporary file."""
+    for parent in path.parents:
+        try:
+            mode = parent.stat().st_mode
+        except FileNotFoundError:
+            if parent.is_symlink():  # mkdir cannot replace a dangling link
+                return False
+            continue
+        except OSError:
+            return False
+        return stat.S_ISDIR(mode) and os.access(parent, os.W_OK | os.X_OK,
+                                               effective_ids=os.access in os.supports_effective_ids)
+    return False
+
+
 def _compact(evidence):
     """The record of one Evidence: what `history` reads of it."""
     statuses = {}  # one per fingerprint, as `history` reads a run: Killed before Timeout
@@ -776,9 +793,10 @@ def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
     if _store_of(merged, project, kind) is None:
         # what it would write is not of the store's form (a report's field of another type): the store stays readable
         raise ValueError("%s: a report not of its form: its evidence is not of the evidence file's" % path)
-    if not dry_run:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        store.write_json(target, merged)
+    if dry_run:
+        return _can_create_evidence(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    store.write_json(target, merged)
     return True
 
 

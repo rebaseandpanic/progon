@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon clean --dry-run` keeps runs whose evidence destination has a detectable permission or path problem. (progon-162)
 - Fixed: run progress, quota messages, summaries, show and status display the configured VM host beside its label. (progon-160)
 - Fixed: cache cleanup preserves split timing history and the groups needed for survivor comparisons when newer runs displace them. (progon-155)
 - Fixed: the automatic run-cache cleanup checks its time budget while reading the inventory and removing files. (progon-154)
