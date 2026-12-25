@@ -16,6 +16,7 @@ builder prints is given back with the original references (`restore`), so no syn
 """
 
 import re
+import shutil
 from pathlib import Path
 
 from . import dockerfile, imageoci, store
@@ -88,14 +89,18 @@ def digests_of(image_store, resolved, neighbours):
     return found
 
 
-def write(image_store, key, attempt, inputs):
-    """The rewritten Dockerfile and the policy of one attempt: {dockerfile_dir, policy}."""
+def write(image_store, key, attempt, inputs, context_dir):
+    """Write the rewritten Dockerfile, its optional ignore file, and the policy of one attempt."""
     directory = Path(image_store.path) / "attempts" / key / attempt
-    store.make_private_dirs(directory / "df")
-    (directory / "df" / "Dockerfile").write_text(inputs.dockerfile, encoding="utf-8")
+    dockerfile_dir = directory / "df"
+    store.make_private_dirs(dockerfile_dir)
+    (dockerfile_dir / "Dockerfile").write_text(inputs.dockerfile, encoding="utf-8")
+    ignore = context_dir / "Dockerfile.dockerignore"
+    if ignore.is_file():
+        shutil.copyfile(ignore, dockerfile_dir / ignore.name)
     policy = directory / "policy.json"
     store.write_json(policy, POLICY)
-    return {"dockerfile_dir": directory / "df", "policy": policy}
+    return {"dockerfile_dir": dockerfile_dir, "policy": policy}
 
 
 def _written(ref):

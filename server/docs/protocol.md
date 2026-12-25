@@ -1515,13 +1515,14 @@ built, before the key that depends on it. Refused as `image_build_invalid`:
 | any rule of the Dockerfile's own | a trigger the parser refuses, with `details{base, stage}` |
 
 The key of a folder's image is the hex sha256 of the compact JSON (sorted keys, no spaces, ASCII) of
-`{format: 1, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
+`{format: 2, builder: <id of buildkit.runner_image>, platform: "linux/amd64", tree, refs: {<normalized reference>:
 <manifest digest>}, neighbours: {<folder>: <key>}}`: `refs` every external image the build reaches (the frontend and
 the references of its bases' triggers included), `neighbours` every neighbour folder it reaches. Keys are computed
 from the bottom of the chain up, from the trees, the registry's metadata and `keymeta`, without a folder's content
 or an ancestor's image; a neighbour's triggers are its keymeta's, or before its first build the ONBUILD instructions
 of its last stage. A folder edited changes its key and the keys of the folders that reach it, and only those; one
-folder used by two projects has one key.
+folder used by two projects has one key. Format 2 changes the build input semantics to include the Dockerfile-specific
+ignore file. Images recorded under format 1 remain eligible for ordinary eviction once unused.
 
 ### Building a folder
 
@@ -1535,7 +1536,8 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
 
 - Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
   `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
-  is not changed. Each image the build reaches is a named context of the image store's layout,
+  is not changed. The folder's `Dockerfile.dockerignore`, when present, is copied beside it so BuildKit applies it
+  before the context's `.dockerignore`. Each image the build reaches is a named context of the image store's layout,
   `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
   root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's
   ONBUILD trigger is named as the trigger writes it, unless a stage has that name. The source policy

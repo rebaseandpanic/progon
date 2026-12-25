@@ -16,7 +16,7 @@ import json
 from . import dockerfile, imagegraph
 from .errors import ProgonError
 
-FORMAT = 1
+FORMAT = 2
 PLATFORM = "linux/amd64"
 
 

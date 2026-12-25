@@ -10,7 +10,7 @@ with a new file in the profile's `nonce` folder each set so the image's key is o
 - `image-build-run`: the run of an image (`checks/run.sh`, with `vol/repo.txt` under a VOLUME and `tools/e2e-env-tool`
   in a directory a prepare step names through `$PROGON_ENV`), the broker in glibc and musl images, BuildKit, a fixture,
   `network = "none"`;
-- `image-build-mode`: a file of mode 0600 (`checks/mode.sh`);
+- `image-build-mode`: a file of mode 0600 and `Dockerfile.dockerignore` taking precedence over `.dockerignore` (`checks/mode.sh`);
 - `image-build-chain`: a chain of two folders edited between runs on one VM (`checks/chain.sh`);
 - `image-build-fail`: a build that fails (`checks/unreached.sh` never runs);
 - `image-build-roots`: one folder with a long step, the row of two roots of one VM (`checks/roots.sh`);

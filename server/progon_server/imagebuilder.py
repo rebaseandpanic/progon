@@ -94,7 +94,7 @@ def build(ctx, job):
         job.before_build()
         job.log(b"the builder starts\n")
         inputs = _inputs(job)
-        written = imageinputs.write(job.store, job.key, attempt, inputs)
+        written = imageinputs.write(job.store, job.key, attempt, inputs, imagecontext.content_path(job.store, job.tree))
         out = directory / "out"
         store.make_private_dir(out)
         cid = _start(ctx, job, attempt, written, out, made)

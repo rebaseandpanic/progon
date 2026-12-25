@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import imagecontext, imagedisk, imageoci, imagestage, imagestore, store
+from progon_server import imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
 
@@ -77,10 +77,11 @@ class DiskCase(unittest.TestCase):
 
     # what the store and the daemon hold -----------------------------------------------------------------------------
 
-    def key(self, n, size, used_at, projects=((PROJECT, "app"),), shared=0):
+    def key(self, n, size, used_at, projects=((PROJECT, "app"),), shared=0, key=None):
         """A key image `progon-image:<key>` of `size` bytes (`shared` of them shared with another image) and its
         record."""
-        key, image_id = key_of(n), "sha256:" + ("%x" % (n + 1)) * 64 if n < 15 else "sha256:" + "%064x" % (n + 1)
+        key = key if key is not None else key_of(n)
+        image_id = "sha256:" + ("%x" % (n + 1)) * 64 if n < 15 else "sha256:" + "%064x" % (n + 1)
         self.docker.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": size, "SharedSize": shared,
                                                                "Config": {"Labels": {}}}
         self.bound.write_record(key, {"key": key, "image_id": image_id, "used_at": store.iso(used_at),
@@ -259,6 +260,16 @@ class OrderTest(DiskCase):
 
 
 class ProtectionTest(DiskCase):
+    def test_disk_pressure_evicts_an_unused_image_from_the_previous_key_format(self):
+        tree, builder = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        previous = imagekey.key_of(tree, builder, {}, {}, format=1)
+        current = imagekey.key_of(tree, builder, {}, {})
+        self.key(1, 4000, 100, key=previous)
+        self.key(2, 4000, 200, key=current)
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual(report["keys"], [previous])
+        self.assertEqual(self.keys_left(), [current])
+
     def test_eviction_stops_waiting_for_a_held_oci_lock(self):
         digest = self.external("held", 0)
         sleeps = []

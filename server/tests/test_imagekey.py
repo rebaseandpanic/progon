@@ -53,7 +53,7 @@ class KeyInputsTest(unittest.TestCase):
                 ("a reference more", key(refs={ALPINE: digest("1"), BUSYBOX: digest("2"), "x.io/y:1": digest("3")})),
                 ("a neighbour's key", key(neighbours={"base": "e" * 64, "tools": "d" * 64})),
                 ("the builder image", key(builder="sha256:" + "f" * 64)),
-                ("the key format", key(format=imagekey.FORMAT + 1)),
+                ("the previous key format", key(format=1)),
                 ("the platform", key(platform="linux/arm64"))):
             with self.subTest(name):
                 self.assertNotEqual(changed, key())

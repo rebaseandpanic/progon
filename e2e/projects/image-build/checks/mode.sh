@@ -7,3 +7,7 @@ if [ "$got" != 600 ]; then
   echo "/opt/e2e/key.txt has mode '$got', not 600"
   exit 1
 fi
+if [ -e /opt/e2e/ignored.txt ]; then
+  echo "Dockerfile.dockerignore should exclude /opt/e2e/ignored.txt"
+  exit 1
+fi

@@ -310,6 +310,7 @@ without a `Dockerfile` at its top, or the folders of one image together past 128
 once toward the content limits. Each file is read once, before any VM is asked: a
 file changed afterwards waits for the next command. The folder's identity (`tree`) is its paths, file contents and modes
 (directories' too), never times or owners. `.progon/images/` is in no snapshot of the sources and no `--since` diff.
+`Dockerfile.dockerignore`, when present beside the Dockerfile, takes precedence over `.dockerignore` in the build.
 
 A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
 written as a literal, without a tag or digest; that folder is built first and goes with this one. A chain reaches no

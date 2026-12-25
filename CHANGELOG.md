@@ -528,6 +528,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: pinned indexes select the baseline amd64 image even when Docker also has higher variants available. (progon-187)
 - Fixed: malformed Docker image inspection and export data return a structured error. (progon-188)
 - Fixed: differently named image folders can share the same content tree and upload. (progon-189)
+- Fixed: image builds honor `Dockerfile.dockerignore` beside the Dockerfile. (progon-190)
+
+#### Upgrade notes
+
+- Project images rebuild once on first use after upgrading because the image key format changed. Unused images with old keys remain eligible for eviction. (progon-190)
 
 ### 0.21.1 - 2026-12-24
 

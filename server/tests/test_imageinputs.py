@@ -148,13 +148,16 @@ class AttemptTest(unittest.TestCase):
         folder.mkdir()
         original = "FROM alpine:3.20\nRUN true\n"
         (folder / "Dockerfile").write_text(original)
+        (folder / ".dockerignore").write_bytes(b"default.txt\n")
+        (folder / "Dockerfile.dockerignore").write_bytes(b"specific.txt\r\n")
         _, inputs, _ = inputs_of(original)
 
         class Bound:
             path = directory / "store"
-        written = imageinputs.write(Bound, "a" * 64, "attempt-1", inputs)
+        written = imageinputs.write(Bound, "a" * 64, "attempt-1", inputs, folder)
         self.assertEqual(written["dockerfile_dir"], directory / "store" / "attempts" / ("a" * 64) / "attempt-1" / "df")
         self.assertEqual((written["dockerfile_dir"] / "Dockerfile").read_text(), inputs.dockerfile)
+        self.assertEqual((written["dockerfile_dir"] / "Dockerfile.dockerignore").read_bytes(), b"specific.txt\r\n")
         self.assertEqual(json.loads(written["policy"].read_text()), {"rules": [
             {"action": "DENY", "selector": {"identifier": "docker-image://*", "matchType": "WILDCARD"}}]})
         self.assertEqual((folder / "Dockerfile").read_text(), original)
