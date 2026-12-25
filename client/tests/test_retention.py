@@ -221,14 +221,15 @@ class TiersTest(RetentionCase):
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
 
+        compact_part = self.cache.run("old-p0", 30, kind="mutation", group="old", raw=False)
         old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
-        previous = self.cache.group("old", [old_part.name])
+        previous = self.cache.group("old", [compact_part.name, old_part.name])
         recent_part = self.cache.run("recent-p1", 24, kind="mutation", group="recent")
         recent = self.cache.group("recent", [recent_part.name])
         info = group.load(recent)
         store.write_json(recent / group.GROUP_FILE, dict(info, created=NOW - 24 * DAY))
         record = self.cache.run("timed", 25, kind="mutation")
-        for path in (old_part, recent_part, record):
+        for path in (compact_part, old_part, recent_part, record):
             report = model.read_report(path / "report.json")
             report["meta"]["seconds"] = 60
             report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Survived", 1)],
@@ -239,11 +240,17 @@ class TiersTest(RetentionCase):
         for path in (old_part, previous, record):
             (path / "images").mkdir()
             (path / "images" / "large").write_bytes(b"image data")
+        (previous / "progress.log").write_text("progress\n")
+        kept_files = old_part / "results" / "go" / "files"
+        kept_files.mkdir()
+        (kept_files / "coverage.out").write_text("coverage\n")
         os.utime(previous, (NOW - 30 * DAY, NOW - 30 * DAY))
         for number in range(5):
             self.cache.run("new-%d" % number, 0.1, kind="mutation")
 
-        self.clean()
+        dry = self.clean(dry_run=True)
+        self.assertTrue(kept_files.is_dir())
+        applied = self.clean()
 
         found = group.previous_group(self.config, group.load(recent))
         self.assertIsNotNone(found)
@@ -251,8 +258,12 @@ class TiersTest(RetentionCase):
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (3, 1))
         self.assertFalse(record.exists())
         self.assertFalse((previous / "images").exists())
+        self.assertFalse((previous / "progress.log").exists())
         self.assertFalse((old_part / "images").exists())
         self.assertFalse((old_part / "results").exists())
+        self.assertEqual((dry.runs, dry.raw, dry.raw_groups), (1, 1, 1))
+        self.assertEqual((applied.runs, applied.raw, applied.raw_groups), (1, 1, 1))
+        self.assertEqual(dry.bytes, applied.bytes)
 
     def test_build_logs_and_image_archives_follow_raw_retention_even_without_test_results(self):
         for days in (1, 3):
