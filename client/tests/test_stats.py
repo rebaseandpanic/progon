@@ -899,6 +899,11 @@ class FullAndJsonTest(unittest.TestCase):
         sys.set_int_max_str_digits(limit)
         large = 6 * 10 ** (limit - 1)
         document = full_document(ended=large, live=1, mine=mine(large, 0, 1.5),
+                                 repositories={
+                                     "items": [{"repository": "alpha", "grants": large // 2},
+                                               {"repository": "beta", "grants": large // 4}],
+                                     "rest": large // 4, "truncated": True,
+                                 },
                                  days=[{"day": "2026-12-01", "grants": large}])
         transport = Transport({("u@h1", "stats"): ok(**document), ("u@h2", "stats"): ok(**document)})
         polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
@@ -918,9 +923,11 @@ class FullAndJsonTest(unittest.TestCase):
                     self.assertEqual([vm["ended"] for vm in result["by_vm"]], [large, large])
                 else:
                     self.assertIn("pool 7d: - runs  vm1 50% vm2 50%  now: 2 running", out)
-                    self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%", out)
+                    self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%; "
+                                  "top repositories: alpha ~50%, beta ~25%, others ~25%", out)
                     if switches:
                         self.assertIn("grants a day: 2026-12-01 -", out)
+                        self.assertIn("your repositories (of - confirmed): alpha ~50%, beta ~25%, others ~25%", out)
 
     def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
         polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
