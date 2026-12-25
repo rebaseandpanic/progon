@@ -67,18 +67,22 @@ class Ref:
     """One image reference. `kind` is STAGE (`target`: the stage's index), EXTERNAL (`name`: the normalized
     reference) or LOCAL (`name`: the neighbour folder). `stage` is the index of the stage it is written in (None for
     `syntax`); `line`, `start`, `end` place its text (1-based line, 0-based columns, end excluded; None for a
-    trigger)."""
+    trigger). For a split reference these describe its first piece, and the optional `spans` lists every piece."""
 
-    __slots__ = ("instruction", "kind", "name", "target", "stage", "text", "line", "start", "end")
+    __slots__ = ("instruction", "kind", "name", "target", "stage", "text", "line", "start", "end", "spans")
 
     def __init__(self, instruction, kind, name=None, target=None, stage=None, text="", line=None, start=None,
-                 end=None):
+                 end=None, spans=None):
         self.instruction, self.kind, self.name, self.target, self.stage = instruction, kind, name, target, stage
         self.text, self.line, self.start, self.end = text, line, start, end
+        self.spans = spans
 
     def document(self):
-        return {"instruction": self.instruction, "kind": self.kind, "name": self.name, "target": self.target,
-                "stage": self.stage, "text": self.text, "line": self.line, "start": self.start, "end": self.end}
+        document = {"instruction": self.instruction, "kind": self.kind, "name": self.name, "target": self.target,
+                    "stage": self.stage, "text": self.text, "line": self.line, "start": self.start, "end": self.end}
+        if self.spans is not None:
+            document["spans"] = self.spans
+        return document
 
     @classmethod
     def from_document(cls, document):
@@ -282,12 +286,18 @@ class _Logical:
     def line(self):
         return self.places[0][0] if self.places else None
 
-    def place(self, start, end):
-        """(line, start column, end column) of the logical span [start, end), on one physical line."""
+    def spans(self, start, end):
+        """[line, start column, end column] for each physical piece of a logical span."""
         first, last = self.places[start], self.places[end - 1]
-        if first[0] != last[0]:
-            raise invalid("dockerfile_syntax", first[0], "an image reference is split across lines")
-        return first[0], first[1], last[1] + 1
+        if first[0] == last[0]:
+            return [[first[0], first[1], last[1] + 1]]
+        spans = [[first[0], first[1], first[1] + 1]]
+        for line, column in self.places[start + 1:end]:
+            if line == spans[-1][0]:
+                spans[-1][2] = column + 1
+            else:
+                spans.append([line, column, column + 1])
+        return spans
 
 
 def _instructions(lines, index, escape):
@@ -597,8 +607,14 @@ class _Parser:
         lowered = value.lower()
         if lowered in names:
             return self.stage_ref(instruction, names.index(lowered), index, value, logical)
-        line, start, end = (None, None, None) if self.trigger is not None else logical.place(offset, offset + len(raw))
-        return self.external(instruction, value, line, start, end, index, literal=not used, line=logical.line)
+        if self.trigger is not None:
+            return self.external(instruction, value, None, None, None, index, literal=not used, line=logical.line)
+        spans = logical.spans(offset, offset + len(raw))
+        line, start, end = spans[0]
+        ref = self.external(instruction, value, line, start, end, index, literal=not used, line=logical.line)
+        if len(spans) > 1:
+            ref.spans = spans
+        return ref
 
     def stage_ref(self, instruction, target, index, value, logical):
         if target == index:

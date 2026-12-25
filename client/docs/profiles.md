@@ -314,6 +314,7 @@ file changed afterwards waits for the next command. The folder's identity (`tree
 
 A Dockerfile may name another folder as `progon.local/<name>` in `FROM`, `COPY --from` and `RUN --mount ...,from=`:
 written as a literal, without a tag or digest; a folder the build reaches is built first and goes with this one.
+Image references split by Dockerfile line continuations need a VM whose server supports them.
 The client follows references from the final stage, including triggers inherited from stages of the same Dockerfile.
 If a reachable stage inherits from another image or folder, that base's ONBUILD triggers can reach more stages.
 The client then still collects the Dockerfile's local references from all stages, and the VM resolves which are used.

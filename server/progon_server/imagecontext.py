@@ -99,10 +99,13 @@ def meta_path(image_store, tree):
 def read_meta(image_store, tree):
     """The syntactic graph of a received folder (dockerfile.Graph), or None when its meta is missing or unreadable."""
     document = imagestore.read_json(meta_path(image_store, tree))
-    if not isinstance(document, dict) or document.get("tree") != tree or not isinstance(document.get("graph"), dict):
+    if not isinstance(document, dict) or document.get("tree") != tree:
+        return None
+    graph = document.get("graph_with_spans", document.get("graph"))
+    if not isinstance(graph, dict):
         return None
     try:
-        return dockerfile.Graph.from_document(document["graph"])
+        return dockerfile.Graph.from_document(graph)
     except (KeyError, TypeError):
         return None
 
@@ -142,7 +145,9 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
                 raise
             stored = False  # another receiver stored the same folder first
         if read_meta(image_store, tree) is None:
-            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document()})
+            # Older servers treat split-reference metadata as a miss, so they cannot rewrite just its first piece.
+            graph_field = "graph_with_spans" if any(ref.spans for ref in graph.refs) else "graph"
+            store.write_json(meta_path(image_store, tree), {"tree": tree, graph_field: graph.document()})
     finally:
         if incoming.exists():
             _remove(incoming)

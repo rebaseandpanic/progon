@@ -312,7 +312,14 @@
     "refuse-onbuild-maintainer.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-onbuild-unknown.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
     "refuse-onbuild-empty.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 2}},
-    "refuse-reference-split.Dockerfile": {"refusal": {"rule": "dockerfile_syntax", "line": 1}},
+    "reference-split.Dockerfile": {
+      "stages": [{"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []}],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 8, "spans": [[1, 5, 8], [3, 0, 3]]},
+        {"instruction": "copy", "kind": "external", "name": "docker.io/library/nginx:latest", "target": null, "stage": 0, "text": "nginx", "line": 4, "start": 12, "end": 15, "spans": [[4, 12, 15], [5, 0, 2]]},
+        {"instruction": "mount", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 0, "text": "busybox", "line": 6, "start": 27, "end": 31, "spans": [[6, 27, 31], [7, 0, 3]]}
+      ]
+    },
     "refuse-stage-self.Dockerfile": {"refusal": {"rule": "stage_cycle", "line": 2}},
     "refuse-syntax-local.Dockerfile": {"refusal": {"rule": "local_reference", "line": 1}},
     "refuse-reference-continued.Dockerfile": {"refusal": {"rule": "local_reference", "line": 2}},

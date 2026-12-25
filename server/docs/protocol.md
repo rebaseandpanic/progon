@@ -1485,7 +1485,9 @@ times nor owners are: two folders with the same files, names and modes have one 
 
 A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
 mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
-`contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
+`contexts/meta/<hex of tree>.json` `{tree, graph}`, or `{tree, graph_with_spans}` when an image reference is split
+by continuations. Older servers treat the latter as a cache miss. A folder already there is kept as it is
+(`stored: false`). While
 the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
 What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base
@@ -1523,9 +1525,10 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   while that file names `<a>`, so a late output of an earlier attempt is never published. The attempt's log is also
   `attempts/<key>/<a>/build.*`, which its waiters read.
 
-- Inputs. The Dockerfile, rewritten so that each image it names, on its own line, is a synthetic name
+- Inputs. The Dockerfile, rewritten in place so that each image it names is a synthetic name
   `progon.invalid/x<n>` (no stage can be named so), goes to `attempts/<key>/<a>/df/Dockerfile`; the folder's own file
-  is not changed. Each image the build reaches is a named context of the image store's layout,
+  is not changed. A continued reference is rewritten across its physical spans with its continuations kept.
+  Each image the build reaches is a named context of the image store's layout,
   `context:<name>=oci-layout://store@<manifest digest>`: an external image as stored in `oci/`, a neighbour as the
   root `key:<key>` exported from the daemon (`progon-image:<key>`), never an attempt's output; a reference of a base's
   ONBUILD trigger is named as the trigger writes it, unless a stage has that name. The source policy
