@@ -1901,7 +1901,7 @@ class HistoryLinesTest(unittest.TestCase):
 
     # ---- later facts: one `update` -------------------------------------------
 
-    def test_an_oom_a_later_cleanup_counts_and_its_end_make_one_update_line(self):
+    def test_facts_found_in_later_cleanup_make_one_update_line(self):
         site = Site(self)
         grant = self.unit_grant(site)
         gid = grant["grant_id"]
@@ -1914,14 +1914,17 @@ class HistoryLinesTest(unittest.TestCase):
         first = history_lines(site.root, gid)
         self.assertEqual([(line["kind"], line["cleanup_pending"], line["oom"]) for line in first],
                          [("grant", True, False)])
+        self.assertEqual(first[0]["preparation_seconds"], {})
         site.docker.containers[fixture]["State"]["OOMKilled"] = True
+        write_job(site.root, "a" * 24, gid, state="succeeded", kind="pull",
+                  started_at=store.iso(site.clock() - 3), finished_at=store.iso(site.clock()))
         site.ok(site.call("gc"))
         lines = history_lines(site.root, gid)
         self.assertEqual(len(lines), 2)
         update = lines[1]
         self.assertEqual(update["kind"], "update")
         self.assertEqual({key: update[key] for key in set(update) - LINE_KEYS},
-                         {"cleanup_pending": False, "oom": True, "oom_total": 1})
+                         {"cleanup_pending": False, "oom": True, "oom_total": 1, "preparation_seconds": {"pull": 3}})
         self.assertEqual(update["fseq"], 2)
         stored = site.stored(grant)
         self.assertEqual(stored["history_mark"],
