@@ -553,6 +553,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: `stats` skips history lines with quota waits outside the range accepted by `report` and keeps valid measurements. (progon-536)
 - Fixed: history reuses finalized preparation totals and stats reads static capacity without sampling active containers or workdirs. (progon-150)
 - Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)
 - Fixed: deferred history records use the grant's terminal month and keep outcomes reported after release on their own lines. (progon-146)
