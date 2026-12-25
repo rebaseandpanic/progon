@@ -927,7 +927,7 @@ IMAGE_LOG_DIR = "image"  # in the run directory: `<folder>.log`, the full build 
 IMAGE_STAGE_LOG = "server/image-stage.log"  # the stage's own log, as `image-build --poll` gives it
 IMAGE_STAGE_SLACK = 120  # past the stage's own limit, the seconds the client waits for its outcome before cancelling
 # The stage's session (protocol §3): the server stops a stage 60 s after its last heartbeat. A poll that fails for want
-# of a connection is tried again every IMAGE_RETRY_SECONDS, and no call goes past IMAGE_SESSION_SECONDS from the last
+# of a connection is tried again every IMAGE_RETRY_SECONDS, and ordinary polls stop IMAGE_SESSION_SECONDS from the last
 # answer: then the client gives the stage up and releases the grant, before the server's own boundary.
 IMAGE_RETRY_SECONDS = 5
 IMAGE_SESSION_SECONDS = 50
@@ -1053,6 +1053,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         folders.setdefault(folder["tree"], folder["name"])
     stored = Path(wanted["dir"])
     state_path = run_dir / LIVE_STATE
+    probe_after_upload = False
     emit("stage: image")
     printer.phase = "image"
 
@@ -1064,7 +1065,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
 
     def setup_call(action, call, *, upload=False):
         """Replay a begin or context while the session is live. A streaming call sends its own heartbeats."""
-        nonlocal answered
+        nonlocal answered, probe_after_upload
         while True:
             if interrupted():
                 raise server.Interrupted()
@@ -1086,6 +1087,11 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                     return None
                 if not exc.transport:
                     raise
+                if upload and now + IMAGE_RETRY_SECONDS >= session_end:
+                    # The transfer may have renewed the server session even though its reply was lost.
+                    log("image stage %s: %s; checking the stage" % (action, exc.line()))
+                    probe_after_upload = True
+                    return None
                 left = min(build_end, session_end) - now
                 if left > 0:
                     log("image stage %s: %s; trying again" % (action, exc.line()))
@@ -1120,12 +1126,20 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
         send(begun.get("need"))
 
     def poll():
-        """One answer of `--poll`; a call that gets none is tried again every IMAGE_RETRY_SECONDS, never past
-        IMAGE_SESSION_SECONDS from the last answer (its network timeout ends there too): _SessionLost then."""
+        """Follow the last confirmed session window, with one short probe after an ambiguous long upload."""
         while True:
             now = clock.monotonic()
             if now >= deadline:
                 return None
+            if probe_after_upload:
+                try:
+                    return grant.image_build_poll(0, follow["offset"], interrupt=interrupted,
+                                                  timeout=min(IMAGE_CALL_SECONDS, deadline - now))
+                except server.ServerError as exc:
+                    if not exc.transport:
+                        raise
+                    log("image stage poll after context: %s" % exc.line())
+                    raise _SessionLost() from exc
             session_end = answered + IMAGE_SESSION_SECONDS
             if now >= session_end:
                 raise _SessionLost()
@@ -1151,6 +1165,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
                                       % (IMAGE_STAGE_SLACK, timeout))
             return None
         answered = clock.monotonic()
+        probe_after_upload = False
         follow["offset"] = _append_stage_log(run_dir, reply, follow["offset"])
         current = reply.get("current")
         if isinstance(reply.get("outcome"), dict):

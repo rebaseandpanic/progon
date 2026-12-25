@@ -65,6 +65,7 @@ HEREDOC_INSTRUCTIONS = frozenset({"RUN", "COPY", "ADD"})
 
 _DIRECTIVE = re.compile(r"#\s*([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*?)\s*$")
 _HEREDOC = re.compile(r"[0-9]*<<(-?)\s*([^<]*)")
+_SHELL_PARAMETER = re.compile(r"\d+|[@*#?$!\-]|[^\W\d]\w*")
 _VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-+])([^}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))")
 _STAGE_NAME = re.compile(r"[a-z][a-z0-9_.-]*")
 
@@ -298,11 +299,61 @@ def _instructions(lines, index, escape):
         yield logical
 
 
+def _heredoc_words_valid(text):
+    """Check parameter substitutions as BuildKit's quote-preserving word lexer does with an empty environment."""
+    position = 0
+    quote = None
+    substitutions = []  # (outer quote, current closing character)
+    while position < len(text):
+        char = text[position]
+        position += 1
+        if char == quote:
+            quote = None
+        elif quote == "'":
+            continue
+        elif char == "\\" and position < len(text) and (quote is None or text[position] in ('"', "\\", "$")):
+            position += 1
+        elif quote is None and char in ("'", '"'):
+            quote = char
+        elif quote is None and substitutions and char == substitutions[-1][1]:
+            outer_quote, closing = substitutions.pop()
+            if closing == "/":
+                substitutions.append((outer_quote, "}"))
+            else:
+                quote = outer_quote
+        elif char == "$":
+            braced = text.startswith("{", position)
+            position += braced
+            name = _SHELL_PARAMETER.match(text, position)
+            if name is not None:
+                position = name.end()
+            if not braced:
+                continue
+            modifier = text[position:position + 1]
+            position += 1
+            if modifier == "}" and name is not None:
+                continue
+            if modifier == ":" and name is not None:
+                modifier = text[position:position + 1]
+                position += 1
+                if modifier not in ("+", "-", "?"):
+                    return False
+            elif modifier not in ("+", "-", "?", "#", "%", "/"):
+                return False
+            if modifier == "/" and text.startswith("/", position):
+                position += 1
+            substitutions.append((quote, "/" if modifier == "/" else "}"))
+            quote = None
+    return quote is None and not substitutions
+
+
 def _heredoc_markers(text):
     """BuildKit matches a heredoc at the start of a quote-preserving shell word.
 
     Keep the raw word to recognize the operator, and remove quoting and escapes for its delimiter.
     """
+    if "${" in text and not _heredoc_words_valid(text):
+        return []  # BuildKit gets no words after a lexer error; still parse and validate the instruction itself.
     markers = []
     start = position = 0
     quote = None

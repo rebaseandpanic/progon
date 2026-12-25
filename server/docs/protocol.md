@@ -757,6 +757,9 @@ credentials.
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
   a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
   remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
+  An upload stopped by expiry of the session, cancellation or grant closure returns `image_grant_closed` (exit 4)
+  with `details.reason` `session_lost`, `cancelled` or `grant_closed`, including while waiting for the upload lock
+  or receiving bytes. A stopped upload does not renew the session.
   A context refused because the stage has ended returns `invalid_arguments` with `details.state` set to
   `succeeded` or `failed`. The client polls for the stage outcome and reads its logs.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
@@ -775,6 +778,8 @@ credentials.
   end); `complete` once the folder is done or the stage has ended, `size` then final.
 - `--cancel` → `stage_id, state, cancelled`: the executor stops within a second.
   The builder image pull and derivation observe cancellation, grant close, the stage deadline and session expiry.
+  A stopped builder pull kills and waits for its Docker CLI within a bounded interval, then closes its output pipes
+  without waiting for other writers to release them.
   Cancellation and grant close checked before the terminal stage result is written take precedence over success.
 - `outcome` on success: `images[{folder, key, image_id, result: built|present|waited, seconds, registry_checked,
   evicted{count, bytes, estimate_bytes, keys[]}}]` (the folders of the chain, neighbours first; `evicted` is what
@@ -802,6 +807,8 @@ outcome was recorded is accounted for in its own `image_evicted` event.
 The session: `--begin`, a `--context` while it reads (at least every 10 s) and the entry and the answer of `--poll`
 are its heartbeats. The client can replay the same begin and retry a context with the original archive after a
 lost reply. An answered context refreshes the client's session window, including after a long transfer.
+If the transport fails near or beyond that window during a context transfer, the client tries one immediate poll
+with a bounded network timeout. A reply lets it follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
 deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
 grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
@@ -831,15 +838,17 @@ exported. The final image is handed out under `evict.lock` (shared): its key che
 key checked again; it stays protected until the grant is released. Record, logs and outcome stay until then.
 
 One build of a key at a time on a daemon, from any of its roots: the holder of `keys/<key>.lock` builds it, every other
-stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock finds the key's image (`waited`,
-its `used_at` written); or the failure of the attempt that ran while it waited (its `outcome.json`): it ends with
-that code and message and that attempt's log in its folder's log, and does not build the key again (a failure is not
-remembered: a stage that comes later builds it); or neither, when the holder left without an outcome (`--cancel`, a
-closed grant, a lost session, its time limit, a dead executor): then the waiter builds the key itself, from the start.
+stage of the key waits for the lock (`mode: waiting`). A waiter that gets the lock uses the key's ready image first
+(`waited`, its `used_at` written), including when a later attempt made it ready. Without a ready image, the waiter
+uses the failure of the attempt it observed (`outcome.json`): it ends with that code, message and log and does not
+build the key again. A stage arriving after a failure can build the key. If the waiter finds neither an image nor
+an observed failure, it builds the key itself from the start.
+A pointer left by an earlier success or stop does not keep a waiter from observing the next attempt. An observed
+failure that occurs during the wait is retained for that waiter even if another holder replaces the pointer.
 A waiter's own leaving (its cancel, its grant closed, its time limit) never stops or restarts the build it waits for.
 A waiter whose `timeout_seconds` pass ends at once with `image_build_timeout`, `details.mode: wait`: its folder's log
-gets what the attempt it waits for has logged so far (`started_steps: true`), or, before any attempt runs (the holder
-resolves or stores its bases), the message says that the build had not started its steps.
+gets what the observed attempt logged so far when it reached a numbered step (`started_steps: true`). Until then,
+the message says that the build had not started its steps, including when the holder is resolving or storing bases.
 
 Codes of a project image's stage, with their exit classes: `image_build_invalid` (2), `image_base_not_found`,
 `image_build_failed`, `image_build_timeout`, `image_grant_closed`, `image_unusable` (4), `image_registry_unavailable`,

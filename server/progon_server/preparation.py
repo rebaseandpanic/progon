@@ -78,6 +78,7 @@ WAIT_SECONDS = 45
 REQUEST_WAIT_SECONDS = 900
 GRANT_CHECK_SECONDS = 2
 PULL_SECONDS = 900
+PULL_REAP_SECONDS = 0.5  # after SIGKILL, within the image stage's stop window
 # An `unknown` job (a pull stopped past its deadline) blocks preparation on the VM for at least this long after it
 # became unknown, and while its process lives; then recovery ends it as failed (`unknown_expired`).
 UNKNOWN_SETTLE_SECONDS = PULL_SECONDS
@@ -1168,6 +1169,18 @@ def _cached(root, grant, native, reference):
     return {"image_id": image_object.get("Id"), "pulled": False, "object": image_object}
 
 
+def _kill_pull(process):
+    """Stop and reap the Docker CLI without waiting for other writers to close its output pipes."""
+    process.kill()
+    try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=PULL_REAP_SECONDS)
+    finally:
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
+
+
 def _wait_pull(process, timeout, stop=None):
     """`_wait_process` for a pull: (exit code or None, stderr tail, stdout tail), stdout for the digest it reports."""
     deadline = time.monotonic() + timeout
@@ -1186,16 +1199,15 @@ def _wait_pull(process, timeout, stop=None):
                 imagestore.check_stop(stop)
             return process.returncode, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
     except imagestore.Stopped:
-        process.kill()
-        process.communicate()
+        _kill_pull(process)
         raise
     except subprocess.TimeoutExpired:
         process.terminate()
         try:
             stdout, stderr = process.communicate(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            stdout, stderr = process.communicate()
+        except subprocess.TimeoutExpired as exc:
+            _kill_pull(process)
+            stdout, stderr = exc.stdout, exc.stderr
         return None, (stderr or b"")[-STDERR_TAIL_BYTES:], (stdout or b"")[-STDERR_TAIL_BYTES:]
 
 

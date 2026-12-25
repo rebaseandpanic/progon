@@ -13,6 +13,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `progon stats` shows unavailable pooled caller CPU-hours while keeping the caller's counts and per-VM usage. (progon-456)
 - Fixed: `progon stats` displays shares for very large counters and marks an out-of-range percentage as unavailable. (progon-457)
 - Fixed: `progon stats` preserves healthy usage rows when a pooled row with mixed integer and decimal contributions overflows. (progon-458)
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
+- Fixed: the client checks whether an image stage is still live after losing the reply to a long folder upload. (progon-502)
 
 ### 0.33.6 - 2026-12-25
 
@@ -533,6 +535,11 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 - Fixed: cleanup retries the tags and build steps below a stacked image after a peer root stops holding it. (progon-495)
 - Fixed: a cleaned peer grant's preparation history no longer delays removing the last namespace tag. (progon-497)
+- Fixed: stopping a builder image pull no longer waits for other processes to close the Docker CLI's output pipes. (progon-508)
+- Fixed: interrupted image folder uploads report whether the session expired, the stage was cancelled or the grant closed. (progon-507)
+- Fixed: stale attempt pointers no longer hide a later image build from waiting stages. (progon-506)
+- Fixed: a stage waiting on an image build uses the ready image if a retry published it before the wait ended. (progon-505)
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
 
 ### 0.22.0 - 2026-12-25
 

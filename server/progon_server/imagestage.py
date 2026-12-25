@@ -78,6 +78,9 @@ START_LIMIT = 3  # executors started for one stage: a stage whose executor keeps
 MODES = ("resolving", "waiting", "building", "evicting", "materializing", "awaiting_context", "present")
 RUNNING, SUCCEEDED, FAILED = "running", "succeeded", "failed"
 SESSION_LOST_MESSAGE = "the client's session of the image stage was lost"
+CLOSED_STAGE_MESSAGES = {"cancelled": "the image stage was cancelled",
+                         "grant_closed": "the grant was closed during the image stage",
+                         "session_lost": SESSION_LOST_MESSAGE}
 STOP_CODES = {"cancelled": "image_grant_closed", "grant_closed": "image_grant_closed",
               "session_lost": "image_grant_closed", "timeout": "image_build_timeout",
               imagedisk.DISK_FULL: "image_disk_full"}
@@ -176,13 +179,21 @@ def begin(ctx, gid, token, stdin):
 def context(ctx, gid, token, tree, stdin):
     """`--context --tree T`: one folder of the stage (gzip tar on stdin), counted against the limits of its chain."""
     _open_stage_grant(ctx, gid, token)
-    with imagestore.hold(_context_lock_path(ctx.root, gid), shared=False, stop=lambda: _closed_reason(ctx, gid),
-                         sleep=ctx.sleep):
-        return _receive_context(ctx, gid, tree, stdin)
+
+    def stop():
+        return _closed_reason(ctx, gid, check_expiry=True)
+
+    try:
+        with imagestore.hold(_context_lock_path(ctx.root, gid), shared=False, stop=stop, sleep=ctx.sleep):
+            return _receive_context(ctx, gid, tree, stdin, stop)
+    except imagestore.Stopped as exc:
+        raise ProgonError("image_grant_closed", CLOSED_STAGE_MESSAGES[exc.reason], {"reason": exc.reason}) from None
 
 
-def _receive_context(ctx, gid, tree, stdin):
+def _receive_context(ctx, gid, tree, stdin, stop):
     with grants.locked_grant(ctx, gid) as grant:
+        if store.is_closing(ctx.root, grant):
+            raise imagestore.Stopped("grant_closed")
         grants.require_state(grant, "offered")
         record = _require_record(ctx, gid)
         trees = [folder["tree"] for folder in record["request"]["folders"]]
@@ -190,21 +201,23 @@ def _receive_context(ctx, gid, tree, stdin):
             raise ProgonError("invalid_arguments", "the tree is none of the stage's folders", {"field": "tree"})
         if record["state"] != RUNNING:
             raise ProgonError("invalid_arguments", "the image stage has ended", {"state": record["state"]})
+        if record.get("cancel"):
+            raise imagestore.Stopped("cancelled")
         renewed = _renew_session(ctx, grant, record)
     if not renewed:
-        raise ProgonError("image_grant_closed", SESSION_LOST_MESSAGE, {"reason": "session_lost"})
+        raise imagestore.Stopped("session_lost")
     counts = {}
     bound = _bind(ctx)
     limits = _remaining_context_limits(bound, record, receiving=tree)
-    room = _room(ctx, bound, gid, record["project"], lambda: _closed_reason(ctx, gid), track_evictions=True)
+    room = _room(ctx, bound, gid, record["project"], stop, track_evictions=True)
     result = imagecontext.receive(
         bound, stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
-        stop=lambda: _closed_reason(ctx, gid), clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
+        stop=stop, clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
         counts=counts, room=room)
     with grants.locked_grant(ctx, gid) as grant:
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
-        if record["state"] == RUNNING and not _session_expired(ctx, record):
+        if record["state"] == RUNNING and not stop():
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
     return result
@@ -283,6 +296,8 @@ def cancel(ctx, gid, token):
 def heartbeat(ctx, gid):
     """A heartbeat of the stage's session, outside the commands that already hold the grant lock."""
     with grants.locked_grant(ctx, gid) as grant:
+        if reason := _closed_reason(ctx, gid):
+            raise imagestore.Stopped(reason)
         record = read_record(ctx.root, gid)
         if record is not None and record["state"] == RUNNING:
             renewed = _renew_session(ctx, grant, record)
@@ -576,7 +591,7 @@ def _floor_bytes(ctx):
     return ctx.config.reserve.disk_mib * 1024 * 1024
 
 
-def _closed_reason(ctx, gid):
+def _closed_reason(ctx, gid, *, check_expiry=False):
     """Why a step of the stage stops (cancel, a closing grant), or None: what `--context` and the executor share."""
     record = read_record(ctx.root, gid)
     if record is None or record.get("cancel"):
@@ -586,6 +601,8 @@ def _closed_reason(ctx, gid):
         return "grant_closed"
     if record["state"] == FAILED and (record.get("outcome") or {}).get("error", {}).get("details", {}).get("reason") \
             == "session_lost":
+        return "session_lost"
+    if check_expiry and record["state"] == RUNNING and _session_expired(ctx, record):
         return "session_lost"
     return None
 
@@ -723,10 +740,8 @@ class _Executor:
             return self.failed(failure.code, failure.message, dict(failure.details, reason=reason,
                                                                    step=current["step"]))
         else:
-            message = {"cancelled": "the image stage was cancelled",
-                       "grant_closed": "the grant was closed during the image stage",
-                       "session_lost": SESSION_LOST_MESSAGE,
-                       imagedisk.DISK_FULL: "a filesystem the image stage writes fell below its line"}[reason]
+            message = ("a filesystem the image stage writes fell below its line" if reason == imagedisk.DISK_FULL
+                       else CLOSED_STAGE_MESSAGES[reason])
             details = {"reason": reason}
         return self.failed(STOP_CODES[reason], message, dict(details, folder=folder, step=current["step"]))
 
@@ -760,9 +775,10 @@ class _Executor:
         return True
 
     def seen_attempt(self, key):
-        """The key's attempt and whether it had ended in a failure, when the wait began."""
+        """The pointer at the start of the wait and whether it can still name an active attempt."""
         attempt = self.store.read_attempt(key)
-        return attempt, attempt is not None and self.store.read_outcome(key, attempt) is not None
+        active = attempt is not None and self.store.read_outcome(key, attempt) is None
+        return attempt, active
 
     def shared_failure(self, item, attempt):
         """After the wait: report the failure of the observed attempt if its outcome is still present."""
@@ -912,17 +928,20 @@ class _Executor:
             self.pause()
         self.at("resolving", item.folder, need=[])
         with contextlib.ExitStack() as held:
-            initial_attempt, had_failed = self.seen_attempt(item.key)
+            initial_attempt, active = self.seen_attempt(item.key)
             waiting = not held.enter_context(self.store.try_key_lock(item.key))
             if waiting:
                 held.close()
-                self.waited = (item.folder, item.key, None if had_failed else initial_attempt)
+                self.waited = (item.folder, item.key, initial_attempt if active else None)
 
                 def stop_waiting():
-                    if self.waited[2] is None:
-                        current_attempt = self.store.read_attempt(item.key)
-                        if current_attempt != initial_attempt:
-                            self.waited = (item.folder, item.key, current_attempt)
+                    observed = self.waited[2]
+                    current_attempt = self.store.read_attempt(item.key)
+                    # A superseded pointer may have been left by a stopped holder. Keep a failure that occurred
+                    # during this wait even when a later holder has already published its own pointer.
+                    if current_attempt is not None and current_attempt not in (initial_attempt, observed) and (
+                            observed is None or self.store.read_outcome(item.key, observed) is None):
+                        self.waited = (item.folder, item.key, current_attempt)
                     return self.stop()
 
                 self.at("waiting", item.folder)
@@ -930,13 +949,13 @@ class _Executor:
                 held.enter_context(self.store.key_lock(item.key, stop=stop_waiting, sleep=self.ctx.sleep))
                 observed = self.waited[2]
                 self.waited = None
-                self.shared_failure(item, observed)
             image_id = self.store.ready_image(item.key, self.ctx.docker)
             if image_id is not None:
                 found = self.present(item, image_id, "waited" if waiting else "present", started, locked=True, pin=needed)
                 if found is not None:
                     return found
             if waiting:
+                self.shared_failure(item, observed)
                 self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
                 self.at("resolving", item.folder)
             for name in item.refs:
