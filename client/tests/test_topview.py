@@ -241,6 +241,7 @@ class RunningTextTest(unittest.TestCase):
                     grant("normal", project="healthy"),
                 ]))
                 rows = {line.split()[1]: line.split() for line in lines[1:]}
+                self.assertEqual(list(rows), ["large-memory", "healthy", "large-cpu"])
                 self.assertEqual(rows["large-cpu"][6:9], ["?", "4", "GB"])
                 self.assertEqual(rows["large-memory"][6:8], ["4", "?"])
                 self.assertEqual(rows["healthy"][5:8], ["2", "2", "GB"])
