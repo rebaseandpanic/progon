@@ -67,14 +67,15 @@ class Cache:
             (run_dir / "src" / "main.go").write_text("package main\n")
         return run_dir
 
-    def group(self, group_id, parts, project="demo", kind="mutation"):
+    def group(self, group_id, parts, project="demo", kind="mutation", days_ago=30):
         group_dir = self.config.groups_dir / group_id
         group_dir.mkdir()
         store.write_json(group_dir / "group.json", {
             "group_id": group_id, "project": project, "kind": kind, "adapter": "go",
             "parts": [{"part": n, "run_id": run_id, "selection_text": ""} for n, run_id in enumerate(parts, 1)],
-            "created": NOW - 30 * DAY})
-        os.utime(group_dir, (NOW - 30 * DAY, NOW - 30 * DAY))
+            "created": NOW - days_ago * DAY})
+        os.utime(group_dir / "group.json", (NOW - days_ago * DAY, NOW - days_ago * DAY))
+        os.utime(group_dir, (NOW - days_ago * DAY, NOW - days_ago * DAY))
         return group_dir
 
 
@@ -93,6 +94,20 @@ class RetentionCase(unittest.TestCase):
 
 
 class TiersTest(RetentionCase):
+    def test_build_logs_and_image_archives_follow_raw_retention_even_without_test_results(self):
+        for days in (1, 3):
+            run = self.cache.run("image-run-%d" % days, days, raw=False)
+            for name in ("image/ci.log", "images/ci.tar.gz"):
+                artifact = run / name
+                artifact.parent.mkdir()
+                artifact.write_bytes(b"fixture")
+        self.assertEqual(self.clean(dry_run=True).raw, 1)
+        self.assertEqual(self.clean().raw, 1)
+        recent, aged = (self.config.runs_dir / ("image-run-%d" % days) for days in (1, 3))
+        self.assertTrue((recent / "image" / "ci.log").is_file())
+        self.assertTrue((recent / "images" / "ci.tar.gz").is_file())
+        self.assertEqual(self.names(aged), sorted(COMPACT))
+
     def test_raw_results_go_after_keep_results_days_and_whole_runs_after_keep_days(self):
         # the five newest of the kind stay whatever their age: other kinds fill them here
         for n in range(5):
@@ -288,10 +303,26 @@ class LiveRunsTest(RetentionCase):
 
 
 class GroupsTest(RetentionCase):
+    def test_a_groups_shared_archives_are_cleaned_and_its_age_stays_the_same(self):
+        part = self.cache.run("g1-p1", 3, group="g1", raw=False)
+        group = self.cache.group("g1", [part.name])
+        images = group / "images"
+        images.mkdir()
+        (images / "ci.tar.gz").write_bytes(b"fixture")
+        os.utime(group, (NOW - 3 * DAY, NOW - 3 * DAY))
+        dry = self.clean(dry_run=True)
+        self.assertTrue(images.is_dir())
+        real = self.clean()
+        self.assertFalse(images.exists())
+        self.assertEqual((dry.bytes, dry.text()), (real.bytes, real.text()))
+        self.assertGreater(real.bytes, 0)
+        self.assertTrue((group / "group.json").is_file())
+        [unit] = retention.units(self.config)
+        self.assertEqual(unit.ended, NOW - 3 * DAY)
+
     def test_an_ended_group_goes_with_its_parts_as_one(self):
         for n in range(5):
-            self.cache.group("new-%d" % n, [])
-            os.utime(self.config.groups_dir / ("new-%d" % n), (NOW - 0.1 * DAY, NOW - 0.1 * DAY))
+            self.cache.group("new-%d" % n, [], days_ago=0.1)
         self.cache.run("g1-p1", 30, group="g1")
         self.cache.run("g1-p2", 20, group="g1")
         self.cache.group("g1", ["g1-p1", "g1-p2"])
@@ -373,8 +404,7 @@ class TrashTest(RetentionCase):
 
     def test_a_group_whose_part_cannot_be_moved_out_is_removed_and_the_part_stays_a_run_of_its_own(self):
         for n in range(5):
-            self.cache.group("new-%d" % n, [])
-            os.utime(self.config.groups_dir / ("new-%d" % n), (NOW - 0.1 * DAY, NOW - 0.1 * DAY))
+            self.cache.group("new-%d" % n, [], days_ago=0.1)
         self.cache.run("g1-p1", 30, group="g1")
         stuck = self.cache.run("g1-p2", 20, group="g1")
         self.cache.group("g1", ["g1-p1", "g1-p2"])

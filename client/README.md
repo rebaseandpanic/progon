@@ -231,7 +231,8 @@ A run command also says on stderr, once per command, each agent session variable
    recorded state of the grant's containers; a group's, part by part. `--json` gives any view as JSON.
    `--build-log` (text only) prints the build log of each folder of a kind with `image_build`, as the run kept it
    in `image/<folder>.log`, or why there is none: nothing built (the VM had the image, or another run built it),
-   a build that had not started its steps, a log that did not arrive; a group's, part by part.
+   a build that had not started its steps, a log that did not arrive, or `(not on disk)` for a previously saved log
+   the run directory no longer holds; a group's, part by part.
    `progon show <run>` of a finished run or of a part ends, after the summary, with the way its sources reached
    the VM, as its `state.json` recorded it: `upload: source store, <N> files, <k> sent (<size>)` (the files of the
    manifest, and the contents the operation that published the tree received, by its publishing `source-ask` and its

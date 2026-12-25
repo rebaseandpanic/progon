@@ -1,8 +1,9 @@
 """The run cache's retention: what of `<home>/runs/` and `<home>/groups/` is removed, and when.
 
 Two tiers (client/docs/configuration.md, "Run cache"):
-- the raw files of an ended run (RAW: results/, server/, run.json, and a source snapshot a run left behind) go once it
-  ended more than `keep_results_days` ago; the project's files the profile names stay, as after a green run;
+- the raw files of an ended run (RAW), including image archives and build logs, go once it ended more than
+  `keep_results_days` ago; so do an ended group's shared image archives. The project's files the profile names
+  stay, as after a green run;
 - the whole directory of a run, or of a split run's group with every part, goes once it ended more than `keep_days`
   ago, but for the KEEP_NEWEST newest ended runs or groups of each project and kind, which stay whatever their age:
   `show --new` and the time estimate read them.
@@ -29,12 +30,12 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
-from . import files, store
+from . import files, images, store
 from .errors import ProgonError
 
 DAY = 86400
 KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
-RAW = ("results", "server", "run.json", "src")  # what the raw tier removes of a run
+RAW = ("results", "server", "run.json", "src", images.STORE, "image")  # what the raw tier removes of a run
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
 TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)
 STAMP = "clean.stamp"  # its change time: when the last automatic pass went through everything
@@ -59,12 +60,13 @@ class Result:
 
     def __init__(self):
         self.runs = self.groups = self.raw = self.bytes = 0
+        self.raw_groups = 0  # groups whose shared image archives were removed
         self.trash = 0  # bytes of what an earlier pass left in the trash that this one deleted (also in `bytes`)
         self.failed = 0  # runs or groups due that could not be removed (all or part of them)
         self.complete = True  # False when the time budget ended the pass before it went through everything due
 
     def __bool__(self):
-        return bool(self.runs or self.groups or self.raw or self.trash or self.failed)
+        return bool(self.runs or self.groups or self.raw or self.raw_groups or self.trash or self.failed)
 
     def text(self):
         """`3 runs, 1 group and the raw results of 56 runs: 5.6 GiB`."""
@@ -75,6 +77,8 @@ class Result:
             items.append("%d group%s" % (self.groups, "" if self.groups == 1 else "s"))
         if self.raw:
             items.append("the raw results of %d run%s" % (self.raw, "" if self.raw == 1 else "s"))
+        if self.raw_groups:
+            items.append("the image archives of %d group%s" % (self.raw_groups, "" if self.raw_groups == 1 else "s"))
         if self.trash:
             items.append("what an earlier cleanup left in its trash")
         text = "nothing"
@@ -186,7 +190,12 @@ def units(config):
         paths = [runs_dir / name for name in sorted(members[path.name])]
         claimed.update(members[path.name])
         times = [run_ended(p) for p in paths]
-        own = _mtime(path)
+        # Removing the shared image archives changes the directory's mtime. A prepared group ages by its
+        # manifest, its final summary (if kept) and its parts.
+        own = _mtime(path / GROUP_FILE) if infos[path.name] is not None else _mtime(path)
+        summary = _mtime(path / "summary.txt")
+        if own is not None and summary is not None:
+            own = max(own, summary)
         ended = None if None in times or own is None else max(times + [own])
         found.append(Unit("group", path, paths, ended, _key(infos[path.name])))
     for path in runs:
@@ -461,6 +470,17 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         else:
             result.runs += 1
     for unit in raw:
+        if unit.kind == "group":
+            archive_dir = unit.path / images.STORE
+            if os.path.lexists(archive_dir):
+                if out_of_time():
+                    return result
+                held = _usage(archive_dir)
+                if dry_run or _remove(archive_dir):
+                    result.raw_groups += 1
+                    result.bytes += held
+                else:
+                    result.failed += 1
         for path in unit.paths:
             adapter = _adapter_of(path)
             if not raw_present(path, adapter):
