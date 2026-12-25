@@ -1341,6 +1341,28 @@ class FullAndJsonTest(unittest.TestCase):
         self.assertEqual(pooled["usage"]["by_repository"], [
             {"repository": repository, "cpu_hours": 4.75, "gib_hours": 5.25}])
 
+    def test_pooled_json_orders_repositories_and_empty_usage_base(self):
+        first = full_document(mine=mine(6, 0, 0), repositories={
+            "items": [{"repository": "beta", "grants": 2}, {"repository": "zulu", "grants": 4}],
+            "rest": 0, "truncated": False,
+        }, usage={"by_base": [{"base": "0", "belonging": "inferred", "cpu_hours": 1}]})
+        second = full_document(mine=mine(3, 0, 0), repositories={
+            "items": [{"repository": "alpha", "grants": 2}, {"repository": "zulu", "grants": 1}],
+            "rest": 0, "truncated": False,
+        }, usage={"by_base": [{"base": None, "belonging": "unknown", "cpu_hours": 1},
+                              {"base": "", "belonging": "inferred", "cpu_hours": 1}]})
+        transport = Transport({("u@h1", "stats"): ok(**first), ("u@h2", "stats"): ok(**second)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", True)
+
+        code, out, err = stats.output(polls, stats.parse_args(["--json"], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        pooled = json.loads(out[0])["pool"]
+        repositories = pooled["mine"]["repositories"]
+        self.assertEqual([(row["repository"], row["grants"]["numerator"]) for row in repositories],
+                         [("zulu", 5), ("alpha", 2), ("beta", 2)])
+        self.assertEqual([row["base"] for row in pooled["usage"]["by_base"]], ["", "0", None])
+
     def test_full_prints_a_measured_zero_of_refusals_only_over_a_covered_window(self):
         coverage = vm_document()["coverage"]
         polls = [stats.Poll("vm1", stats.VALID, document=full_document()),
