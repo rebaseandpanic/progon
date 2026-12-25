@@ -337,7 +337,7 @@ class ChoiceTest(MemoryCase):
         self.assertEqual(chosen.label, "vm1")
         self.assertEqual(clock.value, server.QUOTA_POLL_SECONDS)
         self.assertEqual(len(lines), 1)
-        self.assertIn("vm1 (h1) did not answer (ssh_failed)", lines[0])
+        self.assertEqual(lines[0].partition("; ")[2], "vm1 (h1) did not answer (ssh_failed)")
 
     def test_a_skipped_host_is_a_reason_and_no_never_fits_is_concluded_without_it(self):
         self.memory().failed("h2", self.now(), "timeout")
