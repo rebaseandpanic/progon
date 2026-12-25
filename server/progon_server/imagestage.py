@@ -627,7 +627,7 @@ class _Executor:
         self.room = None
         self.started = ctx.monotonic()
         self.waiting = False
-        self.waited = None  # (folder, key) while the stage waits for another stage's build of the key
+        self.waited = None  # (folder, key, observed attempt) while the stage waits for another build of the key
 
     # the outcome
 
@@ -703,8 +703,7 @@ class _Executor:
         has (an attempt that runs and has written)."""
         if self.waited is None:
             return False
-        folder, key = self.waited
-        attempt = self.store.read_attempt(key)
+        folder, key, attempt = self.waited
         if attempt is None or self.store.read_outcome(key, attempt) is not None:
             return False
         data, _ = attempt_log(self.store, key, attempt).read_view(0, LOG_LIMIT)
@@ -719,11 +718,9 @@ class _Executor:
         attempt = self.store.read_attempt(key)
         return attempt, attempt is not None and self.store.read_outcome(key, attempt) is not None
 
-    def shared_failure(self, item, seen):
-        """After the wait: the failure of the attempt that ran during it, ended with as that attempt's own (its code,
-        its message, its log); None when the holder left without an outcome and this stage builds the key."""
-        attempt = self.store.read_attempt(item.key)
-        if attempt is None or (attempt, True) == seen:
+    def shared_failure(self, item, attempt):
+        """After the wait: report the failure of the observed attempt if its outcome is still present."""
+        if attempt is None:
             return
         error = self.store.read_outcome(item.key, attempt)
         if error is None:
@@ -867,22 +864,31 @@ class _Executor:
             self.pause()
         self.at("resolving", item.folder, need=[])
         with contextlib.ExitStack() as held:
-            seen = self.seen_attempt(item.key)
+            initial_attempt, had_failed = self.seen_attempt(item.key)
             waiting = not held.enter_context(self.store.try_key_lock(item.key))
             if waiting:
                 held.close()
+                self.waited = (item.folder, item.key, None if had_failed else initial_attempt)
+
+                def stop_waiting():
+                    if self.waited[2] is None:
+                        current_attempt = self.store.read_attempt(item.key)
+                        if current_attempt != initial_attempt:
+                            self.waited = (item.folder, item.key, current_attempt)
+                    return self.stop()
+
                 self.at("waiting", item.folder)
                 self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
-                self.waited = (item.folder, item.key)
-                held.enter_context(self.store.key_lock(item.key, stop=self.stop, sleep=self.ctx.sleep))
+                held.enter_context(self.store.key_lock(item.key, stop=stop_waiting, sleep=self.ctx.sleep))
+                observed = self.waited[2]
                 self.waited = None
+                self.shared_failure(item, observed)
             image_id = self.store.ready_image(item.key, self.ctx.docker)
             if image_id is not None:
                 found = self.present(item, image_id, "waited" if waiting else "present", started, locked=True, pin=needed)
                 if found is not None:
                     return found
             if waiting:
-                self.shared_failure(item, seen)
                 self.logs[item.folder].write(b"the run that built this image left: this run builds it\n")
                 self.at("resolving", item.folder)
             for name in item.refs:

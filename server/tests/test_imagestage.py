@@ -1096,6 +1096,30 @@ class StageLogTest(Case):
 
 
 class ProgressTest(Case):
+    def test_a_waiter_reads_the_outcome_of_the_attempt_it_observed(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app")
+        original_settle = imagestage._Executor.settle
+        first, later = "a" * 16, "b" * 16
+
+        def settle(executor, item, builder):
+            executor.store.write_attempt(item.key, first)
+            return original_settle(executor, item, builder)
+
+        def lock_after_both_attempts_end(bound, key, **_):
+            bound.write_outcome(key, first, {"code": "image_build_failed", "message": "first build failed",
+                                             "details": {"step": 2}})
+            bound.write_attempt(key, later)
+            bound.write_outcome(key, later, {"code": "docker_error", "message": "later build failed", "details": {}})
+            return contextlib.nullcontext()
+
+        with mock.patch.object(imagestage._Executor, "settle", settle), \
+                mock.patch.object(imagestore.Store, "try_key_lock", lambda bound, key: _busy()), \
+                mock.patch.object(imagestore.Store, "key_lock", lock_after_both_attempts_end):
+            self.execute(grant)
+        error = self.poll(grant)["outcome"]["error"]
+        self.assertEqual((error["code"], error["details"]["step"]), ("image_build_failed", 2))
+
     def test_poll_names_the_mode_and_the_folder_of_the_chain_where_the_stage_is(self):
         self.image(ALPINE)
         grant = self.grant()

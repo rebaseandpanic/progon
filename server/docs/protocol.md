@@ -1587,7 +1587,8 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
 However an attempt ends, its container, network and directory are removed (what cannot be removed carries the
 grant's labels and goes with the grant), except that a failed attempt still the key's (`keys/<key>.attempt`) keeps
 its directory with `outcome.json` and its log `build.*`, nothing else, until gc: the stages that waited for it read
-them. One that failed or was stopped leaves no image under the key, no record, no keymeta and no temporary name.
+them by the attempt id they observed, even if a later attempt became current. One that failed or was stopped leaves
+no image under the key, no record, no keymeta and no temporary name.
 The key record is committed under the grant lock after a stop check. A stop after an attempt committed may end
 the stage while leaving that completed image available for reuse.
 

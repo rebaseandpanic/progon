@@ -537,6 +537,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: the image stage must finish before the grant can start its run. (progon-198)
 - Fixed: the detached image stage executor can read its record immediately after startup. (progon-199)
 - Fixed: failed image stages report the folders they finished and their elapsed time. (progon-206)
+- Fixed: an image build waiter reads the failure of the attempt it observed when that outcome is still available. (progon-208)
 
 #### Upgrade notes
 
