@@ -1378,6 +1378,17 @@ class SourceLineTest(unittest.TestCase):
             status = "part %s %s: running" % (index, run_dir.name)
             host = "vm%d (host%d)" % (index, index)
             self.assertTrue(any(status in line and host in line for line in lines), lines)
+        document = json.loads("\n".join(self.command("status", group_dir.name, "--json")))
+        self.assertEqual([(row["vm"], row["vm_host"]) for row in document["parts"]],
+                         [("vm1", "host1"), ("vm2", "host2")])
+
+    def test_completed_group_summary_names_the_hosts_of_its_parts(self):
+        group_dir, parts = self.group()
+        for path in parts:
+            self.finish_green(path)
+        lines = self.command("show", group_dir.name)
+        for path in parts:
+            self.assertTrue(any(path.name in line and "vm1 (h1)" in line for line in lines), lines)
 
     def test_a_group_whose_parts_differ_says_each(self):
         from progon import group
@@ -2381,6 +2392,7 @@ class ShowGrantInfraTest(ShowSurvivedCase):
         report["meta"]["vm_host"] = "host2"
         model.write_report(path, report)
         self.assertEqual(self.document(run_id, "--infra"), dict(legacy, vm_host="host2"))
+        self.assertTrue(any("vm2 (host2)" in line and "grant-1" in line for line in self.lines(run_id, "--infra")))
 
     def test_running_infrastructure_reports_the_granted_host(self):
         run_id = "demo-running"

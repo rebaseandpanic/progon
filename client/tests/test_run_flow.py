@@ -4614,7 +4614,10 @@ class ClientDiskFullTest(RunFlowCase):
     def test_results_that_find_the_disk_full_wait_on_the_vm_and_are_collected_once_it_has_room(self):
         disk = {"full": False}
         seen = []
+        seen_states = []
+        live_path = self.run_dir / "live-state.json"
         real_unpack, real_write, real_pause = archive.unpack, store.write_json, orchestrate.server.pause
+        real_stat = os.stat
 
         def unpack(tar, dest):
             if disk["full"]:
@@ -4622,13 +4625,23 @@ class ClientDiskFullTest(RunFlowCase):
             return real_unpack(tar, dest)
 
         def write_json(path, data):
-            if disk["full"] and Path(path).name == "live-state.json":
-                raise NO_SPACE  # no new file on a full disk: the waiting line goes over the old live state
+            if Path(path) == live_path:
+                if disk["full"]:
+                    raise NO_SPACE  # the waiting line goes over the old live state
+                data = dict(data, failures=[{"reason": "old result " * 64}])
             return real_write(path, data)
+
+        def stat(path, **kwargs):
+            info = real_stat(path, **kwargs)
+            if disk["full"] and isinstance(path, (str, Path)) and Path(path) == live_path:
+                fields = {name: getattr(info, name) for name in dir(info) if name.startswith("st_")}
+                return SimpleNamespace(**dict(fields, st_blocks=1))
+            return info
 
         def pause(seconds, interrupted, clock):
             # `progon status` while the results wait, then the disk gets room again
             seen.append(cli_status_text(self.run_dir))
+            seen_states.append(store.read_live(live_path))
             disk["full"] = False
             free["bytes"] = 50 * 1024 * 1024
             return real_pause(seconds, interrupted, clock)
@@ -4638,12 +4651,16 @@ class ClientDiskFullTest(RunFlowCase):
         with mock.patch.object(orchestrate.archive, "unpack", side_effect=unpack), \
                 mock.patch.object(orchestrate.store, "write_json", side_effect=write_json), \
                 mock.patch.object(orchestrate.server, "pause", side_effect=pause), \
+                mock.patch.object(os, "stat", side_effect=stat), \
                 mock.patch.object(orchestrate.retention, "free_bytes", side_effect=lambda path: free["bytes"]):
             code, report = self.run_with(fake)
         self.assertEqual(code, EXIT_GREEN, report["stages"])
         self.assertEqual([c for c in fake.commands() if c in ("results", "release")], ["results", "results", "release"])
         self.assertEqual(model.totals(report["results"]["tests"])[1]["passed"], 1)
         self.assertEqual(len(seen), 1)
+        [waiting] = seen_states
+        self.assertEqual((waiting["vm"], waiting["vm_host"], waiting["grant_id"]), ("vm1", "h1", "g-1"))
+        self.assertNotIn("failures", waiting)
         self.assertIn("stage test; waiting for room on the client's disk (0 KiB free on %s; they need more than "
                       % self.run_dir, seen[0])
         self.assertIn("progon cancel demo-unit-1 gives them up", seen[0])
