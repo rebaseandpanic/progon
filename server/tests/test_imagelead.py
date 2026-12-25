@@ -17,7 +17,7 @@ from unittest import mock
 from progon_server import config, imagebuilder, imagedisk, imagestage, imagestore, preparation, store
 from progon_server.errors import ProgonError
 from tests.support import Site
-from tests.test_imagebuilder import Builder
+from tests.test_imagebuilder import SUCCESS, Builder
 from tests.test_imagestage import ALPINE, CHAIN
 
 STOPS_WITHIN = 2  # seconds of real time from a stop to the end of the stage
@@ -423,6 +423,13 @@ class StopTest(LeadCase):
 class WaiterTest(LeadCase):
     def test_a_waiter_past_its_limit_ends_at_once_with_the_build_so_far_and_the_build_goes_on(self):
         self.image(ALPINE)
+        # Play the captured start of the first numbered step before letting buildctl wait.
+        lines = SUCCESS.splitlines(keepends=True)
+        end = next(i + 1 for i, line in enumerate(lines)
+                   if any(vertex["name"].startswith("[prep 1/2]") and vertex.get("started")
+                          for vertex in json.loads(line).get("vertexes", ())))
+        self.early_stream["app"] = b"".join(lines[:end])
+        self.stream["app"] = b"".join(lines[end:])
         lead = self.stage(self.site, app(70))
         short = self.stage(self.other, app(70), timeout=60)
         patient = self.stage(self.site, app(70))
@@ -441,7 +448,9 @@ class WaiterTest(LeadCase):
                          ("image_build_timeout", "wait", True))
         with self.on(self.other):
             log = self.ok(short, "--log", "--folder", "app", "--offset", "0", "--max-bytes", str(1 << 20))
-        self.assertIn(b"the build it waits for, so far:", base64.b64decode(log["data_b64"]))
+        snapshot = base64.b64decode(log["data_b64"])
+        self.assertIn(b"the build it waits for, so far:", snapshot)
+        self.assertIn(b"[prep 1/2] RUN echo prep", snapshot)
         self.beat((lead, self.site), (patient, self.site))
         self.gate.set()
         lead_thread.join(10)

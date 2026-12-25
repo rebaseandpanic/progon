@@ -91,6 +91,7 @@ class Builder(StageCase):
         self.site.docker.exec_handler = self.buildctl
         self.attempts = []  # what each `docker exec buildctl` saw
         self.stream = {}  # folder → the bytes buildctl prints (default: the successful build of the spike)
+        self.early_stream = {}  # folder → bytes printed before the optional pause in buildctl
         self.exit_codes = {}  # folder → buildctl's exit code (default 0)
         self.layers = {}  # folder → the layers of the image it writes (default: one marker layer of the folder)
         self.architecture = {}  # folder → the architecture of the image it writes
@@ -111,6 +112,8 @@ class Builder(StageCase):
                    "contexts": [command[index + 1][len("context:"):] for index, word in enumerate(command)
                                 if word == "--opt" and command[index + 1].startswith("context:")]}
         self.attempts.append(attempt)
+        if folder in self.early_stream:
+            output(self.early_stream[folder])
         if self.during is not None:
             code = self.during(attempt, stopped)
             if stopped():
@@ -151,7 +154,7 @@ class Builder(StageCase):
             self.assertEqual(len(left), 1, left)  # the failed attempt's directory
             names = {item.name for item in left[0].iterdir()}
             self.assertLessEqual({"outcome.json", "build.head"}, names)  # its outcome and its log ...
-            self.assertLessEqual(names, {"outcome.json", "build.head", "build.tail", "build.dropped"})  # ... only
+            self.assertLessEqual(names, {"outcome.json", "steps.json", "build.head", "build.tail", "build.dropped"})
         self.assert_no_attempt_objects()
 
     def assert_no_attempt_objects(self):

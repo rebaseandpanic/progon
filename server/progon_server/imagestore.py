@@ -424,6 +424,9 @@ class Store:
     def write_outcome(self, key, attempt, error):
         store.write_json(self.attempt_dir(key, attempt) / "outcome.json", {"error": error})
 
+    def attempt_steps_path(self, key, attempt):
+        return self.attempt_dir(key, attempt) / "steps.json"
+
     # records -------------------------------------------------------------------------------------------------------
 
     def read_record(self, key):

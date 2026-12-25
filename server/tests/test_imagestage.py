@@ -1020,6 +1020,39 @@ class LimitTest(Case):
         self.assertEqual((error["code"], error["details"]["mode"]), ("image_build_timeout", "wait"))
         self.assertFalse(error["details"]["started_steps"])
 
+    def test_waiter_timeout_uses_the_observed_attempts_recorded_steps(self):
+        cases = (("banner", False, False, False), ("completed attempt", True, True, True),
+                 ("dead attempt with no outcome", True, False, False))
+        for index, (label, recorded, ended, started) in enumerate(cases):
+            with self.subTest(label=label):
+                grant = self.grant()
+                self.begin(grant, {"app": "FROM scratch\n"}, "app", timeout=60)
+                attempt = "%016x" % index
+                original_settle = imagestage._Executor.settle
+
+                def settle(executor, item, builder):
+                    bound = executor.store
+                    bound.write_attempt(item.key, attempt)
+                    imagestage.attempt_log(bound, item.key, attempt).write(b"attempt banner\n")
+                    if recorded:
+                        store.write_json(bound.attempt_dir(item.key, attempt) / "steps.json",
+                                         {"pid": os.getpid(), "pid_start_ticks": "0"})
+                    return original_settle(executor, item, builder)
+
+                def time_out(bound, key, stop, **_):
+                    if ended:
+                        bound.write_outcome(key, attempt, {"code": "image_build_failed", "message": "failed",
+                                                          "details": {"step": 1}})
+                    self.site.clock.advance(60)
+                    raise imagestore.Stopped(stop())
+
+                with mock.patch.object(imagestage._Executor, "settle", settle), \
+                        mock.patch.object(imagestore.Store, "try_key_lock", lambda bound, key: _busy()), \
+                        mock.patch.object(imagestore.Store, "key_lock", time_out):
+                    self.execute(grant)
+                error = self.poll(grant)["outcome"]["error"]
+                self.assertEqual((error["code"], error["details"]["started_steps"]), ("image_build_timeout", started))
+
 
 class LogTest(unittest.TestCase):
     def setUp(self):

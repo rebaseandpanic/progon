@@ -699,18 +699,22 @@ class _Executor:
         return {"code": code, "message": message, "details": details}
 
     def snapshot(self):
-        """At a waiter's time limit: what the build it waits for has logged so far, in the folder's log; whether it
-        has (an attempt that runs and has written)."""
+        """At a waiter's time limit, report whether the observed attempt reached its numbered steps."""
         if self.waited is None:
             return False
         folder, key, attempt = self.waited
-        if attempt is None or self.store.read_outcome(key, attempt) is not None:
+        if attempt is None:
+            return False
+        progress = imagestore.read_json(self.store.attempt_steps_path(key, attempt))
+        if not isinstance(progress, dict) or not isinstance(progress.get("pid_start_ticks"), str):
+            return False
+        if self.store.read_outcome(key, attempt) is None \
+                and _process_start_ticks(progress.get("pid")) != progress["pid_start_ticks"]:
             return False
         data, _ = attempt_log(self.store, key, attempt).read_view(0, LOG_LIMIT)
-        if not data:
-            return False
-        self.logs[folder].write(b"the build it waits for, so far:\n" + data
-                                + (b"" if data.endswith(b"\n") else b"\n"))
+        if data:
+            self.logs[folder].write(b"the build it waits for, so far:\n" + data
+                                    + (b"" if data.endswith(b"\n") else b"\n"))
         return True
 
     def seen_attempt(self, key):

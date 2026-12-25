@@ -100,7 +100,7 @@ def build(ctx, job):
         store.make_private_dir(out)
         cid = _start(ctx, job, attempt, inputs, written, out, made)
         temporary = "%s:%s" % (ATTEMPT_REPOSITORY, attempt)
-        _run(ctx, job, cid, inputs, temporary)
+        _run(ctx, job, cid, inputs, temporary, attempt)
         return _import(ctx, job, out / ARCHIVE, temporary, started, attempt)
     except ProgonError as exc:
         failure = exc
@@ -150,7 +150,7 @@ def _end_attempt(job, attempt, directory, failure):
         job.store.write_outcome(job.key, attempt, {"code": failure.code, "message": failure.message,
                                                    "details": dict(failure.details)})
         for item in directory.iterdir():
-            if item.name != "outcome.json" and not item.name.startswith(imagestage.ATTEMPT_LOG + "."):
+            if item.name not in ("outcome.json", "steps.json") and not item.name.startswith(imagestage.ATTEMPT_LOG + "."):
                 if item.is_dir():
                     shutil.rmtree(item, ignore_errors=True)
                 else:
@@ -331,8 +331,19 @@ def buildctl_command(inputs, temporary):
             "--output", "type=docker,dest=%s/%s,name=%s" % (OUT_DIR, ARCHIVE, temporary)]
 
 
-def _run(ctx, job, cid, inputs, temporary):
-    stream = Stream(inputs.restore, job.log, job.progress)
+def _run(ctx, job, cid, inputs, temporary, attempt):
+    started_steps = False
+
+    def progress(step, steps):
+        nonlocal started_steps
+        if not started_steps:
+            pid = os.getpid()
+            store.write_json(job.store.attempt_steps_path(job.key, attempt),
+                             {"pid": pid, "pid_start_ticks": imagestage._process_start_ticks(pid)})
+            started_steps = True
+        job.progress(step, steps)
+
+    stream = Stream(inputs.restore, job.log, progress)
     reasons = []
 
     def stopped():
