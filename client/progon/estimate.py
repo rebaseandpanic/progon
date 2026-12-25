@@ -30,7 +30,7 @@ history.
 import math
 from pathlib import Path
 
-from . import model, store
+from . import model, store, targets
 
 HISTORY = 5            # finished runs the speed is taken from: the slowest of them
 AUTO_FILL = 0.6        # `--split auto` aims each part at this share of timeout_seconds; the rest is margin
@@ -55,15 +55,23 @@ def known(units):
 
 
 def weight_of(units, covers=None):
-    """The weight of a run of these units: each item the units cover counted once, the others' own weights."""
+    """Count each covered item once; for a file with line ranges, count the union of the covered lines."""
     covers = covers or {}
     items = {}
+    ranges = {}
     total = 0
     for unit, weight in units:
-        if unit in covers:
-            items.update(covers[unit])
-        else:
+        if unit not in covers:
             total += weight
+            continue
+        for item, coverage in covers[unit].items():
+            if isinstance(coverage, int):  # whole item (for a file, every line)
+                items[item] = coverage
+            else:
+                ranges.setdefault(item, []).extend(coverage)
+    for path, spans in ranges.items():
+        if path not in items:
+            total += sum(last - first + 1 for first, last in targets.merge_ranges(spans))
     return total + sum(items.values())
 
 

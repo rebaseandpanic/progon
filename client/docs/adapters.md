@@ -56,6 +56,9 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `shared_target(target)` | mutation adapters, `--split` | whether a target belongs to every part (an exclusion) |
 | `part_selection(selection, targets)` | mutation adapters, `--split` | the selection of one part |
 
+For file coverage with ranges, a coverage entry can hold inclusive line intervals instead of a whole-file
+line count. The estimate counts their union within each run or part.
+
 Class attributes: `name`, `kind` (`"test"` or `"mutation"`), `console_file` (below)
 and `go_modules` (the test stage runs the go command: with `netrc = true` the runner
 also sets `GONOSUMDB`).

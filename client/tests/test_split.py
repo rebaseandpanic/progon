@@ -312,25 +312,30 @@ class OtherAdaptersUnitsTest(unittest.TestCase):
             "src/App/obj/O.cs": "x;\n" * 50, "src/App/notes.txt": "x\n" * 7,
             "src/App.Tests/App.Tests.csproj": "<Project/>\n", "src/App.Tests/T.cs": "x;\n" * 5})
         selection = {"targets": ["src/**/*.cs", "!src/App/Gen/**", "src/App/Calc.cs", "src/App/Calc.cs{0..5}",
+                                 "src/App/Calc.cs{3..8}",
                                  "src/App.Tests/*.cs"], "since": None}
         units, unknown, covers = estimate.known(
             StrykerNetAdapter().split_units(selection, Profile("src/App.Tests"), True, None, files))
         # the span covers lines 1 and 2 of 3-character lines; only test files: not known
         self.assertEqual(units, [("src/**/*.cs", 10), ("src/App/Calc.cs", 10), ("src/App/Calc.cs{0..5}", 2),
+                                 ("src/App/Calc.cs{3..8}", 2),
                                  ("src/App.Tests/*.cs", 1)])
         self.assertEqual(unknown, {"src/App.Tests/*.cs"})
-        self.assertEqual(estimate.work_of(units[:3], "file-lines", unknown, covers),
-                         {"weight": 12, "basis": "file-lines"})
+        self.assertEqual(estimate.work_of(units[:-1], "file-lines", unknown, covers)["weight"], 10)
+        self.assertEqual(estimate.work_of(units[2:4], "file-lines", unknown, covers)["weight"], 3)
 
     def test_stryker_js_patterns_weigh_the_lines_of_the_source_files_they_take(self):
         files = write_files(temp_dir(self), {
             "web/src/a.ts": "a\n" * 4, "web/src/b.ts": "b\n" * 2, "web/src/gen.ts": "g\n" * 5,
             "web/src/notes.md": "n\n" * 9, "web/package.json": "{}\n"})
-        selection = {"targets": ["src/**", "!src/gen.ts", "src/a.ts", "src/b.ts:1-1"], "since": None}
+        selection = {"targets": ["src/**", "!src/gen.ts", "src/a.ts", "src/b.ts:1-1",
+                                 "src/b.ts:1-2"], "since": None}
         units, unknown, covers = estimate.known(
             StrykerJsAdapter().split_units(selection, Profile("web"), True, None, files))
-        self.assertEqual((units, unknown), ([("src/**", 6), ("src/a.ts", 4), ("src/b.ts:1-1", 1)], set()))
-        self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers), {"weight": 7, "basis": "file-lines"})
+        self.assertEqual((units, unknown), ([("src/**", 6), ("src/a.ts", 4), ("src/b.ts:1-1", 1),
+                                            ("src/b.ts:1-2", 2)], set()))
+        self.assertEqual(estimate.work_of(units, "file-lines", unknown, covers)["weight"], 6)
+        self.assertEqual(estimate.work_of(units[2:], "file-lines", unknown, covers)["weight"], 2)
 
     def test_named_targets_have_a_basis_of_their_own(self):
         # weights of lines are not comparable with the 1 per target earlier runs recorded as `explicit`

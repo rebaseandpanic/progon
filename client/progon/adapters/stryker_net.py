@@ -1540,10 +1540,11 @@ def _target_weights(targets, profile, files):
         if CHARACTER_SPAN_RE.search(target):
             path = _target_path(target)
             try:
-                weight = span_lines(Path(files[path]).read_bytes(), _pattern_spans(target)) if path in files else None
+                lines = span_lines(Path(files[path]).read_bytes(), _pattern_spans(target)) if path in files else []
             except (OSError, ValueError):
-                weight = None
-            units.append((target, weight or None))
+                lines = []
+            weight = sum(last - first + 1 for first, last in lines)
+            units.append((target, weight, {path: lines}) if lines else (target, None))
             continue
         covers = {}
         for name in names:
@@ -1558,7 +1559,7 @@ def _target_weights(targets, profile, files):
 
 
 def span_lines(data, spans):
-    """How many lines of a file's bytes `data` the Stryker.NET character spans [(start, end)] overlap, counted as
+    """The inclusive line ranges of a file's bytes `data` that Stryker.NET spans [(start, end)] overlap, counted as
     `character_spans` counts positions (UTF-16 code units, each line with its `\\n`). ValueError when the file is not
     text Stryker.NET reads the same way."""
     mark, encoding = next(((m, name) for m, name in BYTE_ORDER_MARKS if data.startswith(m)), (b"", "utf-8"))
@@ -1566,11 +1567,14 @@ def span_lines(data, spans):
     lines = text.split("\n")
     if lines[-1] == "":
         lines.pop()
-    taken, begin = 0, 0
-    for line in lines:
+    taken, begin = [], 0
+    for number, line in enumerate(lines, 1):
         stop = begin + _utf16_units(line) + 1
         if any(start < stop and end > begin for start, end in spans):
-            taken += 1
+            if taken and taken[-1][1] == number - 1:
+                taken[-1][1] = number
+            else:
+                taken.append([number, number])
         begin = stop
     return taken
 

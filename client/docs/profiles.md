@@ -2018,8 +2018,9 @@ used for mutmut, gomutants, Stryker.NET or StrykerJS; named gomutants packages w
 and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`) that had no
 failed stage, measured at least one mutant and has complete
 mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
-The weight of one run counts each function its mutmut patterns take once, and each package or file its gomutants,
-Stryker.NET or StrykerJS targets take once; `--split auto` counts the parts by each
+The weight of one run counts each function its mutmut patterns take once, each package its gomutants targets take once,
+and each covered line of a Stryker.NET or StrykerJS file once, including overlaps between ranges and whole-file targets.
+`--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
 (`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
 did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:

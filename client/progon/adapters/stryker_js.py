@@ -98,8 +98,10 @@ def _target_weights(targets, profile, files):
     units = []
     for target in dict.fromkeys(t for t in targets if not t.startswith("!")):
         core, span = targets_module.split_span(target)
-        if targets_module.LINE_RANGE_RE.fullmatch(span):
-            units.append((target, _range_lines(target)))
+        line_range = targets_module.LINE_RANGE_RE.fullmatch(span)
+        if line_range:
+            first, last = map(int, line_range.groups())
+            units.append((target, last - first + 1, {core: [(first, last)]}))
             continue
         covers = {}
         for name in names:
