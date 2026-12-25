@@ -1114,6 +1114,22 @@ class SessionTest(Case):
                 self.assertEqual((code, error.get("code"), error.get("details", {}).get("reason")),
                                  (4, "image_grant_closed", reason))
 
+    def test_a_successful_context_renews_the_session_when_the_transfer_is_accepted(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        receive = imagecontext.receive
+
+        def finish_after_heartbeat(*args, **kwargs):
+            result = receive(*args, **kwargs)
+            self.site.clock.advance(10)
+            return result
+
+        with mock.patch.object(imagecontext, "receive", side_effect=finish_after_heartbeat):
+            self.send(grant, "app")
+        self.site.clock.advance(55)
+        self.ticks.clear()
+        self.assertEqual(self.poll(grant)["state"], "running")
+
 
 class ActivationTest(Case):
     def test_a_heartbeat_moves_the_activation_to_activation_seconds_when_that_is_later(self):
