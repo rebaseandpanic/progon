@@ -38,6 +38,7 @@ FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "poo
 MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1
+ADMISSION_LEDGER_WAIT_SECONDS = 2  # an eviction can hold the ledger much longer than an acquire can wait
 ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -497,7 +498,18 @@ def _secure(ctx, gid, requested, sample, grants, path, bound):
     with contextlib.ExitStack() as stack:
         if path is not None:
             store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
-            stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False, sleep=ctx.sleep))
+            until = ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS
+
+            def wait_left():
+                return max(0, until - ctx.monotonic())
+
+            try:
+                stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False,
+                                                    stop=lambda: "disk_ledger_busy" if not wait_left() else None,
+                                                    sleep=lambda seconds: ctx.sleep(min(seconds, wait_left()))))
+            except imagestore.Stopped as exc:
+                raise _disk_admission_refusal(ctx, sample, grants, requested, exc.reason,
+                                              "the disk ledger is busy; retry admission") from None
         fs = ctx.device(ctx.root)
         # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
         # counted by both, never by neither.

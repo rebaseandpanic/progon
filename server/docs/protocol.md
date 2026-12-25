@@ -1209,7 +1209,9 @@ Disk reserves. Every grant of every root on the Docker daemon, with or without `
 budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<gid>.json` {grant_id, root, fs,
 budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its root's filesystem; `used_bytes` (what
 its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
-record (an acquire that fails before its record removes it too; a replay writes none). A record whose `marker_path`
+record (an acquire that fails before its record removes it too; a replay writes none). A new acquire waits up to 2 s
+for `ledger.lock` before returning `insufficient_capacity` (`transient_shortage`, empty `resources`,
+`details.cause: disk_ledger_busy`). A record whose `marker_path`
 (the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused

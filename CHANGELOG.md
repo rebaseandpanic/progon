@@ -549,6 +549,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: admission returns a retryable capacity refusal when it cannot take the disk ledger lock within two seconds. (progon-529)
 - Fixed: image preflight leaves other grants' image claims backed by evictable data and requires free space for their remaining reserves. (progon-528)
 - Fixed: a failed Docker binding check makes admission retryable and defers cleanup that needs peer image ownership. (progon-527)
 - Fixed: an image folder upload reports a stop that occurs after receiving the folder and before accepting its transfer counts. (progon-525)
