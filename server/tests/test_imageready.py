@@ -101,7 +101,8 @@ class StatusReasonsTest(ReadyCase):
         self.assert_not_ready(field, "unknown", "check_unavailable")
 
     def test_a_failed_builder_start_holds_for_600_seconds(self):
-        cases = [(599, "unknown", "builder_failed"), (601, "ready", None)]
+        cases = [(-1, "ready", None), (0, "unknown", "builder_failed"),
+                 (599, "unknown", "builder_failed"), (600, "ready", None)]
         for seconds_ago, state, reason in cases:
             with self.subTest(seconds_ago=seconds_ago):
                 self.write_health(False, seconds_ago)
@@ -386,6 +387,12 @@ class ContainerdImageStoreTest(ReadyCase):
         # the operator switches the daemon to containerd; no acquire comes, since status is what picks a VM
         self.site.docker.info["DriverStatus"] = [["driver-type", "io.containerd.snapshotter.v1"]]
         self.site.clock.advance(1)
+        self.assertEqual(self.field()["state"], "ready")
+
+    def test_a_future_dated_classic_record_does_not_make_status_unavailable(self):
+        self.use_classic_store()
+        self.acquire()
+        self.site.clock.advance(-1)
         self.assertEqual(self.field()["state"], "ready")
 
     def test_an_acquire_that_still_sees_classic_records_it_again(self):

@@ -640,6 +640,7 @@ daemon before writing the answer to `daemon.json`. A classic answer is written a
 at each such acquire, so `status` names it for the 600 s after the latest; a containerd answer over an unchanged
 containerd record keeps the record as it is. The 600 s expiry clears only `image_store_not_containerd`: every other
 reason of the table is checked as before. It does so outside the root's locks and before a grant is made.
+Readiness ignores classic and builder failure records with timestamps in the future.
 A refusal is `image_builder_unavailable` (exit 10, `details{reason, hint}`, with `cause` and `path` for a store reason)
 and makes no grant; the reasons are those of the table. A replay of a request that has a grant is not checked: it
 answers as that grant does (its token, `idempotency_conflict`, or the grant's own end), whatever readiness is now. A

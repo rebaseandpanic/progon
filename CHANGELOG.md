@@ -515,6 +515,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: concurrent first binds leave a Docker daemon that loses the image store directory free to bind a different one. (progon-174)
 - Fixed: the OCI index is persisted only after the directory entries for its image blobs are durable. (progon-175)
 - Fixed: OCI archive indexes with malformed image digests are rejected before publication. (progon-176)
+- Fixed: future-dated builder readiness records are ignored after a VM clock correction. (progon-177)
 
 ### 0.21.1 - 2026-12-24
 

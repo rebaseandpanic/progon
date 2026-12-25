@@ -144,7 +144,7 @@ def recorded_classic(path, now):
     if not isinstance(found, dict) or found.get("image_store") != "classic":
         return False
     checked_at = _moment(found.get("checked_at"))
-    return checked_at is not None and now - checked_at < CLASSIC_RECORD_SECONDS
+    return checked_at is not None and 0 <= now - checked_at < CLASSIC_RECORD_SECONDS
 
 
 def refusal(reason, details=None):
@@ -170,7 +170,7 @@ def builder_failed(path, now):
     if not isinstance(builder, dict) or builder.get("ok") is not False:
         return False
     at = _moment(builder.get("at"))
-    return at is not None and now - at < BUILDER_FAILED_SECONDS
+    return at is not None and 0 <= now - at < BUILDER_FAILED_SECONDS
 
 
 def evictable(path, root, now):
