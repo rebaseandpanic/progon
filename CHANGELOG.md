@@ -531,6 +531,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image builds honor `Dockerfile.dockerignore` beside the Dockerfile. (progon-190)
 - Fixed: the first image build on a fresh store can run without OCI inputs. (progon-191)
 - Fixed: an image stage reuses a key published by another build while the stage was receiving its folder. (progon-192)
+- Fixed: failed image imports roll back tags and records even when Docker applied a request before the reply was lost. (progon-194)
 
 #### Upgrade notes
 

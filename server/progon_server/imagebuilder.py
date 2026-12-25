@@ -40,6 +40,7 @@ and that log and do not build it again. A stopped one leaves nothing: the next h
 """
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -505,14 +506,14 @@ def _import(ctx, job, archive, temporary, started, attempt):
     root, config_digest, config = _archive_image(archive, job.folder)
     daemon = ctx.image_daemon or imageexternal.Daemon()
     reference = imagestore.image_reference(job.key)
-    loaded = tagged = False
-    try:
+    with contextlib.ExitStack() as rollback:
         job.before_import()  # reclaim on any filesystem the import's watch checks, before loading
         job.check_active()
         _check_attempt(job, attempt)
         job.log(b"importing the image\n")
+        # Docker can apply a load or tag before the caller sees a stop or loses the reply.
+        rollback.callback(_remove_import_tag, daemon, temporary)
         daemon.load(str(archive), job.watch())
-        loaded = True
         image_id = daemon.image_id(temporary)
         if image_id != root:
             raise ProgonError("docker_error", "the loaded image is %s, not the image the build wrote (%s)"
@@ -521,31 +522,29 @@ def _import(ctx, job, archive, temporary, started, attempt):
         job.after_import()  # the line on the daemon's and the image store's filesystems, or image_disk_full: it goes
         job.check_active()
         _check_attempt(job, attempt)
+        rollback.callback(_remove_import_tag, daemon, reference)
         daemon.tag(image_id, reference)
-        tagged = True
+        job.check_active()
         daemon.remove(temporary)
-        loaded = False
         now = store.iso(ctx.now())
+        rollback.callback(_discard, job.store.keymeta_path(job.key))
         job.store.write_keymeta(job.key, {
             "key": job.key, "config_digest": config_digest, "onbuild": _triggers(config), "tree": job.tree,
             "refs": dict(job.refs), "neighbours": dict(job.neighbours), "builder": job.builder})
-        try:
-            job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
-                                             "projects": [[job.project, job.folder]], "built_at": now,
-                                             "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
-        except BaseException:
-            _discard(job.store.keymeta_path(job.key))
-            raise
-    except BaseException:
-        for done, name_of in ((tagged, reference), (loaded, temporary)):
-            if done:
-                try:
-                    daemon.remove(name_of)
-                except ProgonError:
-                    pass
-        raise
-    job.log(("built: %s as %s\n" % (job.key, image_id)).encode())
+        job.check_active()
+        # A directory sync can fail after the record has been renamed into place.
+        rollback.callback(_discard, job.store.record_path(job.key))
+        job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
+                                         "projects": [[job.project, job.folder]], "built_at": now,
+                                         "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
+        job.log(("built: %s as %s\n" % (job.key, image_id)).encode())
+        rollback.pop_all()
     return image_id
+
+
+def _remove_import_tag(daemon, reference):
+    with contextlib.suppress(ProgonError):
+        daemon.remove(reference)
 
 
 def _archive_image(archive, folder):

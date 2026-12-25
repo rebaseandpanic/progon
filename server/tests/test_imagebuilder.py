@@ -4,6 +4,7 @@ stage runs as in test_imagestage, with the real builder; `docker exec buildctl` 
 on the VMs (`fixtures/buildctl/`) and writes the image archive in the form it writes (`type=docker`)."""
 
 import base64
+import errno
 import hashlib
 import io
 import json
@@ -12,8 +13,9 @@ import shutil
 import tarfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from progon_server import imagebuilder, imagecontext, imagedisk, imageinputs, imageoci, imagestore, store
+from progon_server import imagebuilder, imagecontext, imagedisk, imageinputs, imageoci, imagestage, imagestore, store
 from progon_server.errors import ProgonError
 from tests.test_imageexternal import OCI_INDEX, OCI_MANIFEST
 from tests.test_imagestage import ALPINE, CHAIN, NONE_LEFT, PLENTY, Case as StageCase
@@ -394,7 +396,7 @@ class FailureTest(Builder):
 
     FOLDERS = {"app": "FROM %s\nRUN true\n" % ALPINE}
 
-    def fail(self, **setup):
+    def build_failure(self, **setup):
         self.image(ALPINE)
         for name, value in setup.items():
             getattr(self, name)["app"] = value
@@ -404,24 +406,24 @@ class FailureTest(Builder):
         return answer["outcome"]["error"]
 
     def test_a_failed_step(self):
-        error = self.fail(stream=FAILED_STEP, exit_codes=1)
+        error = self.build_failure(stream=FAILED_STEP, exit_codes=1)
         self.assertEqual(error["code"], "image_build_failed")
         self.assertEqual((error["details"]["step"], error["details"]["steps"]), (2, 4))
         self.assertEqual(error["details"]["folder"], "app")
 
     def test_a_source_the_policy_denies_is_an_invalid_description_naming_the_reference(self):
-        error = self.fail(stream=DENY, exit_codes=1)
+        error = self.build_failure(stream=DENY, exit_codes=1)
         self.assertEqual(error["code"], "image_build_invalid")
         self.assertEqual((error["details"]["rule"], error["details"]["ref"], error["details"]["folder"]),
                          ("source_denied", "docker.io/library/alpine:3.20", "app"))
 
     def test_a_refusal_of_the_frontend_before_any_step(self):
-        error = self.fail(stream=FRONTEND_REFUSED, exit_codes=1)
+        error = self.build_failure(stream=FRONTEND_REFUSED, exit_codes=1)
         self.assertEqual(error["code"], "image_build_invalid")
         self.assertEqual(error["details"]["rule"], "frontend_refused")
 
     def test_an_image_for_another_platform(self):
-        error = self.fail(architecture="arm64")
+        error = self.build_failure(architecture="arm64")
         self.assertEqual(error["code"], "image_build_failed")
         self.assertEqual((error["details"]["reason"], error["details"]["platform"]), ("platform", "linux/arm64"))
         self.assertNotIn(("load",), [call[:1] for call in self.daemon.calls])
@@ -442,12 +444,64 @@ class FailureTest(Builder):
 
     def test_an_import_the_daemon_refuses(self):
         self.daemon.load_error = ProgonError("docker_error", "the daemon refused the image", {"command": "images/load"})
-        error = self.fail()
+        error = self.build_failure()
         self.assertEqual(error["code"], "docker_error")
+
+    def test_a_completed_load_followed_by_a_stop_removes_the_temporary_tag(self):
+        load = self.daemon.load
+
+        def stop_after_load(*args):
+            load(*args)
+            raise imagestore.Stopped("cancelled")
+
+        self.daemon.load = stop_after_load
+        self.image(ALPINE)
+        _, answer = self.build(self.FOLDERS)
+        self.assertEqual(answer["outcome"]["error"]["details"]["reason"], "cancelled")
+        self.assert_nothing_under(self.attempts[-1]["key"])
+
+    def test_a_tag_written_before_a_lost_reply_is_removed(self):
+        tag = self.daemon.tag
+
+        def lost_reply(*args):
+            tag(*args)
+            raise ProgonError("docker_unavailable", "lost tag reply", {})
+
+        self.daemon.tag = lost_reply
+        self.assertEqual(self.build_failure()["code"], "docker_unavailable")
+
+    def test_a_renamed_key_record_is_removed_if_its_directory_sync_fails(self):
+        sync_directory = store.sync_directory
+
+        def fail_after_record_rename(path):
+            if self.attempts and self.store().record_path(self.attempts[-1]["key"]).is_file() \
+                    and Path(path) == self.store().record_path(self.attempts[-1]["key"]).parent:
+                raise OSError(errno.ENOSPC, "disk full")
+            sync_directory(path)
+
+        self.image(ALPINE)
+        with mock.patch.object(store, "sync_directory", side_effect=fail_after_record_rename):
+            _, answer = self.build(self.FOLDERS)
+        self.assertEqual(answer["state"], "failed")
+        self.assert_nothing_under(self.attempts[-1]["key"])
+
+    def test_the_final_log_failing_does_not_leave_a_ready_key(self):
+        write = imagestage.Log.write
+
+        def fail_final_log(log, data):
+            if data.startswith(b"built: "):
+                raise OSError(errno.ENOSPC, "disk full")
+            write(log, data)
+
+        self.image(ALPINE)
+        with mock.patch.object(imagestage.Log, "write", fail_final_log):
+            _, answer = self.build(self.FOLDERS)
+        self.assertEqual(answer["state"], "failed")
+        self.assert_nothing_under(self.attempts[-1]["key"])
 
     def test_a_loaded_image_that_is_not_the_archives_root_is_never_tagged(self):
         self.daemon.loaded_id = "sha256:" + "e" * 64
-        error = self.fail()
+        error = self.build_failure()
         self.assertEqual((error["code"], error["details"]["reason"]), ("docker_error", "image_mismatch"))
         self.assertNotIn("tag", [call[0] for call in self.daemon.calls])
 
@@ -457,7 +511,7 @@ class FailureTest(Builder):
         long_line = rawjson_log(failing, "x" * 500 + "\n")
         lines = FAILED_STEP.split(b"\n")
         stream = SUCCESS + b"\n".join(lines[:3]) + b"\n" + long_line + b"\n".join(lines[3:])
-        error = self.fail(stream=stream, exit_codes=1)
+        error = self.build_failure(stream=stream, exit_codes=1)
         tail = error["details"]["tail"]
         self.assertLessEqual(len(tail), 20)
         self.assertTrue(all(len(line) <= 200 for line in tail))
