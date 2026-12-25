@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.33.5 - 2026-12-25
 
 - Fixed: a failed Cosmic Ray baseline leaves previously saved incremental state in place without an export warning. (progon-483)
 - Fixed: a VM probe cut short by the quota deadline no longer extends the host's backoff. (progon-489)
@@ -506,7 +506,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.21.2 - 2026-12-25
 
 - Fixed: image cleanup deferred by a classic build rechecks peer ownership before removing tags or adopting images. (progon-485)
 - Fixed: deferred cleanup of old builds resumes when peer ownership records become readable. (progon-486)
