@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
 - Fixed: the client checks whether an image stage is still live after losing the reply to a long folder upload. (progon-502)
 - Fixed: image folder limits count identical content only once, even when it is used under multiple names. (progon-189)
 - Fixed: project image preparation skips folders referenced only by Dockerfile stages that cannot be reached. (progon-200)
@@ -524,6 +525,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: shell substitutions that BuildKit leaves to the shell no longer cause false Dockerfile heredoc errors. (progon-503)
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)
 - Fixed: Dockerfile image references split by line continuations are classified and rewritten as one reference. (progon-179)
 - Fixed: Dockerfile `COPY` and `ADD` are parsed consistently with the frontend for `--`, JSON arguments and inherited heredocs. (progon-185)

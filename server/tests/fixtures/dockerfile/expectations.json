@@ -202,6 +202,16 @@
         {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 3, "start": 5, "end": 12}
       ]
     },
+    "heredoc-shell-substitutions.Dockerfile": {
+      "stages": [
+        {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
+        {"index": 1, "name": null, "base": 1, "line": 7, "onbuild": []}
+      ],
+      "refs": [
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/alpine:latest", "target": null, "stage": 0, "text": "alpine", "line": 1, "start": 5, "end": 11},
+        {"instruction": "from", "kind": "external", "name": "docker.io/library/busybox:latest", "target": null, "stage": 1, "text": "busybox", "line": 7, "start": 5, "end": 12}
+      ]
+    },
     "quoted-heredoc-text.Dockerfile": {
       "stages": [
         {"index": 0, "name": null, "base": 0, "line": 1, "onbuild": []},
@@ -352,6 +362,7 @@
     "refuse-local-digest.Dockerfile": {"refusal": {"rule": "local_reference", "line": 1}},
     "refuse-local-variable.Dockerfile": {"refusal": {"rule": "local_reference_variable", "line": 2}},
     "refuse-platform.Dockerfile": {"refusal": {"rule": "platform", "line": 1}},
+    "refuse-after-heredoc-lex-error.Dockerfile": {"refusal": {"rule": "network_host", "line": 3}},
     "refuse-network-host.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
     "refuse-security-insecure.Dockerfile": {"refusal": {"rule": "security_insecure", "line": 2}},
     "refuse-network-host-after-mount.Dockerfile": {"refusal": {"rule": "network_host", "line": 2}},
