@@ -2066,9 +2066,18 @@ class LoadDiskTest(PolicyCase):
         self.assertEqual(eviction["details"]["keys"], [key])
 
     def test_below_the_threshold_eviction_finishes_before_the_body_and_both_loads_go_on_in_the_same_call(self):
+        from progon_server import diskledger
+        file = self.root / "server.toml"
+        file.write_text('docker_image_dir = %s\n%s' % (json.dumps(str(self.root)), file.read_text()))
+        self.daemon.info["DockerRootDir"] = "/proc"  # the configured image directory is on the root's filesystem
+        fs = os.stat(self.root).st_dev
+        store.open_path(self.root, GID).touch(exist_ok=True)
+        diskledger.ensure_directories(self.bound.path)
+        claim = diskledger.claim_path(self.bound.path, self.root, GID)
         for label, target in (("docker load", "/v1.51/images/load?quiet=0"), ("buildx --load", "/v1.51/images/load")):
             with self.subTest(label):
                 key = self.key(1, 64 * MIB)
+                diskledger.claim(self.bound.path, self.root, GID, fs, 32 * MIB)
                 self.native.free_bytes = self.required - 32 * MIB
                 seen = []
                 body = CountedBody(oci_archive(["docker.io/library/own:1"]),
@@ -2080,6 +2089,7 @@ class LoadDiskTest(PolicyCase):
                 self.assertEqual(lines, [{"stream": "Loaded image: own:1\n"}])
                 self.assertEqual(len(self.native.loads), loads + 1)
                 self.assertEqual(self.spooled(), [])
+                self.assertFalse(claim.exists())
 
     def test_with_room_enough_nothing_is_evicted(self):
         key = self.key(1, 64 * MIB)
