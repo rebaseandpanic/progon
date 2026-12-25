@@ -327,8 +327,8 @@ def _remove_images(ctx, grant, label):
     without a listing filtered by label, which a daemon answers by reading every image it holds (one with thousands
     of images takes longer than the command's time). A build that left no complete record of its steps (a server
     before it, a quiet build, a walk the daemon did not answer) is walked down from its result before the untag, and
-    the dangling heads with the grant's label are listed as well, excluding images recorded by another root. That
-    listing is the only call whose cost is the daemon's; a failure is recorded as a diagnostics event
+    the dangling heads with the grant's label are listed as well. Peer-owned images and their ancestors are held
+    back during removal. The listing's cost depends on the daemon's inventory; a failure is recorded as a diagnostics event
     (`image_list_failed`) and does not leave the grant pending.
 
     Children go before their parents: an image is removed only once no other image of the grant still has it as its

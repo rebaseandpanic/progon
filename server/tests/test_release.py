@@ -914,8 +914,6 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIn(step, self.site.docker.images)
 
                 peer.ok(peer.call("release", *peer.cred(peer_grant)))
-                # The peer's preparation no longer claims the result, regardless of record retention.
-                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[])
                 for _ in range(2):  # the cache can come before the grant's adoption turn
                     self.site.ok(self.site.call("gc"))
                 self.assertEqual(lower in self.site.docker.images, external_name)

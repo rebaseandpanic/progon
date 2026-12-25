@@ -1871,9 +1871,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   ownership was incomplete. For such grants and old records without the flag, every GC turn checks peer ownership
   again under the classic build fence before it removes a tag or adopts an image. If that check fails, the turn
   leaves the pending work for GC to retry. Optional `tag_plan` records each pending tag, its
-  image id and ancestors at release. Old records without it build the plan on retry. The optional `retry` object
-  saves the image names checked so far or the rechecked tag order, cursor and ancestors blocked by a refused
-  child. Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
+  image id and ancestors at release. Old records without it build the plan on retry. Optional `parents` retains
+  links through inspected images, including peer-held descendants that have already lost the releasing grant's
+  tag. The optional `retry` object saves checked names, the rechecked tag order, the cursor and ancestors blocked
+  by a refusal or a peer hold. A change to the relevant peer holds invalidates the saved retry checks and order.
+  Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
   when that turn spent the remaining budget without removing an image.
