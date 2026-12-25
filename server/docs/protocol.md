@@ -498,6 +498,7 @@ what a short write left. The month is recorded in `meta.months` before its first
 written. Readers take only lines that end in `\n` (a line still being written is not seen) and bound no line's
 length; they skip and count exactly three kinds of line: a torn one, one whose `v` they do not know, and one that is
 not a JSON object. A line with a field they do not know is read.
+`stats` also counts a known line with invalid field types in `skipped_lines` and excludes it from aggregation.
 
 gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
 passed for the last moment of M.

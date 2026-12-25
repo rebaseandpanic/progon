@@ -122,6 +122,51 @@ def _outcome(fields, owner):
     return outcome
 
 
+def _quantity(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= (1 << 63) - 1
+
+
+def _counter(value):
+    return type(value) is int and value >= 0
+
+
+def _valid_outcome(fields):
+    return (isinstance(fields, dict) and moment_of(fields.get("at")) is not None
+            and _counter(fields.get("oseq")) and fields["oseq"] > 0
+            and isinstance(fields.get("verdict"), str)
+            and all(_counter(fields[key]) for key in ("waited_seconds", "base_cut", "passed", "failed", "skipped",
+                                                      "other") if key in fields)
+            and ("base" not in fields or isinstance(fields["base"], str)))
+
+
+def _valid_history_line(line):
+    """Check fields used by stats, including partial updates and all version-1 additions readers may ignore."""
+    kind = line.get("kind")
+    if kind == "refusal":
+        return moment_of(line.get("at")) is not None and isinstance(line.get("refusal"), str)
+    if kind not in ("grant", "update", "outcome"):
+        return isinstance(kind, str)
+    if not isinstance(line.get("grant_id"), str):
+        return False
+    if kind == "outcome":
+        return _valid_outcome(line)
+    if not _counter(line.get("fseq")) or line["fseq"] == 0:
+        return False
+    text = ("owner", "project", "repository", "run_kind", "end")
+    moments = ("acquired_at", "started_at", "finished_at", "ended_at")
+    counters = ("oom_total", "broker_refusals")
+    flags = ("started", "oom", "cleanup_pending", "broker_refusals_incomplete")
+    prep = line.get("preparation_seconds", {})
+    return (all(line.get(key) is None or isinstance(line[key], str) for key in text)
+            and all(line.get(key) is None or moment_of(line[key]) is not None for key in moments)
+            and all(line.get(key) is None or _quantity(line[key]) for key, _ in RESOURCES)
+            and all(_counter(line[key]) for key in counters if key in line)
+            and all(isinstance(line[key], bool) for key in flags if key in line)
+            and (line.get("exit_code") is None or type(line["exit_code"]) is int)
+            and isinstance(prep, dict) and all(_counter(seconds) for seconds in prep.values())
+            and ("outcome" not in line or _valid_outcome(line["outcome"])))
+
+
 def merge(root, records, lines):
     """The grants of `records` and history `lines`, one per id: [{grant_id, live, **facts, outcome}]."""
     parts = {}
@@ -226,6 +271,9 @@ def collect(ctx, since, caller_base, now=None):
         first = max(since, history.retention_start(now, ctx.config.history_months))
         lines, skipped, missing, unreadable = history.read_months(ctx.root, history.month_of(first),
                                                                   history.month_of(now))
+        valid = [line for line in lines if _valid_history_line(line)]
+        skipped += len(lines) - len(valid)
+        lines = valid
     grants = merge(ctx.root, records, lines)
     for grant in grants:
         outcome = grant["outcome"]

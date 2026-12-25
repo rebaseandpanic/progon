@@ -528,6 +528,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: stats counts parseable history rows with malformed fields as skipped and aggregates the remaining rows. (progon-147)
 - Fixed: deferred history records use the grant's terminal month and keep outcomes reported after release on their own lines. (progon-146)
 - Fixed: garbage collection keeps the grant record if retained history has lost its marked rows. (progon-145)
 - Fixed: Dockerfile heredocs are recognized at shell word boundaries and use the full delimiter. (progon-193)

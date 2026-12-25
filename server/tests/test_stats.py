@@ -335,6 +335,19 @@ class CoverageTest(unittest.TestCase):
         result, cover = self.coverage(at("2027-01-01T00:00:00Z"))
         self.assertEqual((len(result["grants"]), cover["skipped_lines"]), (1, 2))
 
+    def test_stats_skips_parseable_rows_with_invalid_fields(self):
+        good, bad = GID % 1, GID % 2
+        self.site.meta("2027-01-01T00:00:00Z", ["2027-01"])
+        self.site.write_month("2027-01", [
+            grant_line(good, future_field={"x": 1}),
+            grant_line(bad, project=["wrong shape"]),
+            outcome_line(good, "2027-01-10T10:02:00Z", 1, {"wrong": "shape"}),
+        ])
+        result = self.site.ok(self.site.call("stats", "--since", "2027-01-01T00:00:00Z", "--full"))
+        self.assertEqual([row["grant_id"] for row in result["grants"]], [good])
+        self.assertEqual(result["coverage"]["skipped_lines"], 2)
+        self.assertEqual(result["with_outcome"], 0)
+
 
 class BelongingTest(unittest.TestCase):
     """"You": the grants of the caller's base, confirmed by a client outcome or inferred from the owner (INV-3,
