@@ -367,7 +367,8 @@ class PortionTest(FillCase):
         for label, step, expected in (("between", "has", [both, both]), ("during", "fill_open", [both, file, directory])):
             with self.subTest(label):
                 self.setUp()
-                self.make_store(self.site)
+                # The first copy must create its prefix. Priming and evicting an object can leave that directory.
+                self.assertEqual(sourcestore.create(self.ctx(self.site)), self.site.source_store)
                 portions, _, patches = self.reserving()
                 calls = []
 
