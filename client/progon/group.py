@@ -171,8 +171,13 @@ def source_lines(parts):
     return ["part %d: %s" % (number, source_line(snapshot)) for number, snapshot in known]
 
 
-def parts_of(config, group):
-    return [Part(info, Path(config.runs_dir) / info["run_id"]) for info in group["parts"]]
+def parts_of(config, group, checkpoint=None):
+    parts = []
+    for info in group["parts"]:
+        if checkpoint is not None:
+            checkpoint()
+        parts.append(Part(info, Path(config.runs_dir) / info["run_id"]))
+    return parts
 
 
 def result(parts):
@@ -366,6 +371,11 @@ def merged_mutation(parts):
             "completeness": counts(parts)["completeness"]}
 
 
+def comparison_parts(parts):
+    return all(part.done for part in parts) and any(
+        ((part.report or {}).get("mutation") or {}).get("mutants") for part in parts)
+
+
 def previous_group(config, group):
     """(group id, parts) of the newest group of the same project and kind created before `group` whose parts have all
     ended, or None. A group whose group.json or parts cannot be read is not one."""
@@ -389,11 +399,11 @@ def previous_group(config, group):
             parts = parts_of(config, other)
         except (OSError, ValueError, KeyError, TypeError):
             continue  # parts this client cannot read: that group cannot be compared with
-        if all(p.done for p in parts):
+        if comparison_parts(parts):
             found.append((created, other["group_id"], parts))
     if not found:
         return None
-    _, group_id, parts = max(found, key=lambda item: item[0])
+    _, group_id, parts = max(found, key=lambda item: (item[0], item[1]))
     return group_id, parts
 
 

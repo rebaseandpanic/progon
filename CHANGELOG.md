@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: cache cleanup preserves split timing history and the groups needed for survivor comparisons when newer runs displace them. (progon-155)
 - Fixed: the automatic run-cache cleanup checks its time budget while reading the inventory and removing files. (progon-154)
 - Fixed: `progon stats --since` accepts dates before 1970 and durations with leading zeroes, and reports unrepresentable durations as usage errors. (progon-149)
 - Fixed: malformed stats replies are rejected per VM so healthy VMs still appear in the pool output. (progon-148)

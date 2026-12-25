@@ -28,6 +28,7 @@ history.
 """
 
 import math
+import sys
 from pathlib import Path
 
 from . import model, store, targets
@@ -84,26 +85,18 @@ def work_of(units, basis, unknown=(), covers=None):
     return work
 
 
-def speed(runs_dir, project, kind, basis):
-    """(seconds per unit of weight, runs used) from the last finished runs, or (None, 0)."""
-    runs_dir = Path(runs_dir)
-    if not runs_dir.is_dir():
-        return None, 0
-    rows = []
-    for path in runs_dir.iterdir():
-        plan_path, report_path = path / "plan.json", path / "report.json"
-        if not plan_path.is_file() or not report_path.is_file():
-            continue
-        try:
-            plan = store.read_json(plan_path)
-            work = plan.get("work") or {}
-            if plan.get("project") != project or plan.get("kind") != kind or work.get("basis") != basis \
-                    or not work.get("weight") or work.get("comparable") is False:
-                continue
-            report = model.read_report(report_path)
-            ended = plan_path.stat().st_mtime  # in the try: the run cache's cleanup may have removed the run since
-        except (OSError, ValueError, KeyError):
-            continue
+def _sample(path, key=None):
+    """A comparable run's project, kind, basis, date and rate, or None."""
+    plan_path, report_path = path / "plan.json", path / "report.json"
+    try:
+        plan = store.read_json(plan_path)
+        work = plan.get("work") or {}
+        scope = (plan.get("project"), plan.get("kind"), work.get("basis"))
+        if (key is not None and scope != key) or not all(isinstance(part, str) for part in scope) \
+                or not work.get("weight") or work.get("comparable") is False:
+            return None
+        report = model.read_report(report_path)
+        ended = plan_path.stat().st_mtime
         seconds = report["meta"].get("seconds")
         mutation = report.get("mutation") or {}
         mutants = mutation.get("mutants") or []
@@ -114,10 +107,80 @@ def speed(runs_dir, project, kind, basis):
                 or model.completeness(mutation) != model.COMPLETE \
                 or mutation.get("unbound_oom") or mutation.get("unbound_signal") \
                 or mutation.get("work_comparable") is False:
-            continue  # a run that did not measure anything says nothing about the speed
-        rows.append((ended, seconds / work["weight"]))
-    recent = sorted(rows, reverse=True)[:HISTORY]
-    return (max(rate for _, rate in recent), len(recent)) if recent else (None, 0)
+            return None
+        rate = seconds / work["weight"]
+        if rate > 0 and math.isfinite(rate):
+            return {"run": path.name, "key": list(scope), "at": ended, "rate": rate}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
+        pass  # the cache can change while it is being read, or contain an unreadable old run
+    return None
+
+
+def _recent(samples):
+    return sorted(samples, key=lambda row: (row["at"], row["rate"], row["run"]), reverse=True)[:HISTORY]
+
+
+class Archive:
+    """Keep the last comparable timings whose run directories the cache retires."""
+
+    def __init__(self, runs_dir):
+        self.path = Path(runs_dir).parent / "estimates.json"
+        self.samples = None
+
+    def read(self):
+        if self.samples is None:
+            try:
+                rows = store.read_json(self.path)
+            except FileNotFoundError:
+                rows = []
+            if not isinstance(rows, list) or not all(
+                    isinstance(row, dict) and isinstance(row.get("run"), str)
+                    and isinstance(row.get("key"), list) and len(row["key"]) == 3
+                    and all(isinstance(part, str) for part in row["key"])
+                    and all(type(row.get(field)) in (int, float) and abs(row[field]) <= sys.float_info.max
+                            for field in ("at", "rate"))
+                    and row["rate"] > 0 for row in rows):
+                raise ValueError("invalid run estimate archive")
+            self.samples = rows
+        return self.samples
+
+    def keep(self, paths, checkpoint):
+        candidates = []
+        for path in paths:
+            checkpoint()
+            sample = _sample(path)
+            if sample:
+                candidates.append(sample)
+        if not candidates:
+            return
+        by_key = {}
+        for row in self.read() + candidates:
+            by_key.setdefault(tuple(row["key"]), {})[row["run"]] = row
+        kept = [row for key, runs in sorted(by_key.items()) for row in _recent(runs.values())]
+        if kept != self.samples:
+            checkpoint()
+            store.write_json(self.path, kept)
+            self.samples = kept
+
+
+def speed(runs_dir, project, kind, basis):
+    """(seconds per unit of weight, runs used) from the last finished runs, or (None, 0)."""
+    runs_dir = Path(runs_dir)
+    key = (project, kind, basis)
+    rows = {}
+    for path in runs_dir.iterdir() if runs_dir.is_dir() else ():
+        sample = _sample(path, key)
+        if sample:
+            rows[sample["run"]] = sample
+    try:
+        archived = Archive(runs_dir).read()
+    except (OSError, ValueError):
+        archived = []
+    for sample in archived:
+        if tuple(sample["key"]) == key:
+            rows.setdefault(sample["run"], sample)
+    recent = _recent(rows.values())
+    return (max(row["rate"] for row in recent), len(recent)) if recent else (None, 0)
 
 
 def duration(seconds):

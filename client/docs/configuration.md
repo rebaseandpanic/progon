@@ -569,8 +569,11 @@ in one container, for example), and progon removes what is old there itself, in 
   `(not on disk)`;
 - the whole directory of a run, or of a split run's group with all its parts, once it ended more than
   `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever
-  their age: `show --new` compares with the previous one, and `--split auto` takes the speed from the last
-  runs.
+  their age. The cache keeps the previous comparable group for `show --new` and the most recent group for the next
+  split run even if they fall outside those five. Older groups kept for comparison retain their summaries and metadata.
+  Their raw results, project files and image directories go when the groups would otherwise expire. The cache also
+  keeps up to five comparable timings per project, kind and weight basis in `estimates.json` for `--split auto`
+  after their run directories go.
 
 A group and its parts are one: it ended when its last part did. Before a run or group is removed whole,
 what the history marks of accepted mutants (`killed <run>`, `history unverifiable`: [model.md](model.md)) read of

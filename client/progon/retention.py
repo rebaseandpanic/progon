@@ -29,12 +29,13 @@ import time
 from collections import namedtuple
 from pathlib import Path
 
-from . import files, store
+from . import estimate, files, store
 from .errors import ProgonError
 
 DAY = 86400
 KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
 RAW = ("results", "server", "run.json", "src")  # what the raw tier removes of a run
+COMPARISON_RAW = RAW + ("images", "image", "progress.log", "snapshot-files.json", "live-state.json", files.ASIDE)
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
 TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)
 STAMP = "clean.stamp"  # its change time: when the last automatic pass went through everything
@@ -407,16 +408,19 @@ def _raw_paths(run_dir, adapter_name, files_meta, names, restored=False, out_of_
     return paths, blocked
 
 
-def remove_raw(run_dir, adapter_name, files_meta, names=RAW, out_of_time=_no_deadline):
+def remove_raw(run_dir, adapter_name, files_meta, names=RAW, out_of_time=_no_deadline, preserve_files=True):
     """Remove `names` of a run's raw files; results/<adapter>/files, when the run put the project's files the profile
     names there (`files_meta`, the report's meta.files), stays in its place. Returns (bytes the removed paths held,
     whether everything due is gone)."""
     run_dir = Path(run_dir)
-    restored = "results" in names and _restore_aside(run_dir, adapter_name)
-    try:
-        paths, blocked = _raw_paths(run_dir, adapter_name, files_meta, names, restored, out_of_time)
-    except _BudgetExpired:
-        return 0, False
+    if preserve_files:
+        restored = "results" in names and _restore_aside(run_dir, adapter_name)
+        try:
+            paths, blocked = _raw_paths(run_dir, adapter_name, files_meta, names, restored, out_of_time)
+        except _BudgetExpired:
+            return 0, False
+    else:
+        paths, blocked = [run_dir / name for name in names], False
     held, gone = 0, not blocked
     for path in paths:
         if out_of_time():
@@ -457,6 +461,45 @@ def due(found, now, keep_days, keep_results_days):
     return whole, raw
 
 
+def _comparison_groups(config, found, whole, out_of_time):
+    """Keep useful older groups that a retained group or the next split run can compare with."""
+    from .group import GROUP_FILE, comparison_parts, parts_of
+    retiring = {unit.path for unit in whole if unit.kind == "group"}
+    if not retiring:
+        return set()
+    by_kind = {}
+    for unit in found:
+        _checkpoint(out_of_time)
+        if unit.kind != "group" or unit.key is None or unit.ended is None:
+            continue
+        info = _json_object(unit.path / GROUP_FILE) or {}
+        created = info.get("created")
+        if type(created) not in (int, float):
+            continue
+        present = {part.name for part in unit.paths}
+        try:
+            if not all(part["run_id"] in present for part in info["parts"]):
+                continue
+            useful = comparison_parts(parts_of(config, info, checkpoint=lambda: _checkpoint(out_of_time)))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if useful:
+            by_kind.setdefault(unit.key, []).append((created, unit.path))
+    protected = set()
+    for groups in by_kind.values():
+        ordered = sorted(groups)
+        previous, current = None, None
+        for created, path in ordered:
+            _checkpoint(out_of_time)
+            if current is None or created > current[0]:
+                previous = current
+            current = (created, path)
+            if previous is not None and (path not in retiring or path == ordered[-1][1]):
+                protected.add(previous[1])
+        protected.add(ordered[-1][1])
+    return protected & retiring
+
+
 def _evidence_kept(config, unit, dry_run=False, groups=None):
     """Keep what accepted mutants' history (acceptance.history) reads of a run or group about to be removed whole
     (`dry_run`: only whether it could be)."""
@@ -487,13 +530,28 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         result.bytes += result.trash
     try:
         _checkpoint(out_of_time)
-        whole, raw = due(units(config, out_of_time), now, keep_days, keep_results_days)
+        found = units(config, out_of_time)
+        whole, raw = due(found, now, keep_days, keep_results_days)
+        comparisons = _comparison_groups(config, found, whole, out_of_time)
     except _BudgetExpired:
         return result
+    raw.extend(unit for unit in whole if unit.path in comparisons)
+    archive = estimate.Archive(config.runs_dir)
     groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
     for unit in whole:
         if out_of_time():
             return result
+        if unit.path in comparisons:
+            continue
+        if not dry_run:
+            try:
+                archive.keep(unit.paths, lambda: _checkpoint(out_of_time))
+            except _BudgetExpired:
+                return result
+            except (OSError, ValueError):
+                result.failed += 1
+                raw.insert(0, unit)
+                continue
         if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
@@ -530,16 +588,32 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         else:
             result.runs += 1
     for unit in raw:
-        for path in unit.paths:
+        comparison_only = unit.path in comparisons
+        paths = unit.paths + [unit.path] if comparison_only else unit.paths
+        for path in paths:
             if out_of_time():
                 return result
             adapter = _adapter_of(path)
             try:
-                if not raw_present(path, adapter, out_of_time):
+                if comparison_only:
+                    if not any(os.path.lexists(path / name) for name in COMPARISON_RAW):
+                        continue
+                elif not raw_present(path, adapter, out_of_time):
                     continue
             except _BudgetExpired:
                 return result
-            if dry_run:
+            if comparison_only:
+                if dry_run:
+                    held, gone = sum(_usage(path / name) for name in COMPARISON_RAW), True
+                else:
+                    original = path.stat() if path == unit.path else None
+                    try:
+                        held, gone = remove_raw(path, adapter, None, COMPARISON_RAW, out_of_time, preserve_files=False)
+                    finally:
+                        if original is not None:
+                            os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+                    result.bytes += held
+            elif dry_run:
                 held, gone = _raw_dry(path, adapter)
             else:
                 held, gone = remove_raw(path, adapter, _meta_files(path), out_of_time=out_of_time)
@@ -549,7 +623,8 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             if not gone:
                 result.failed += 1
                 continue
-            result.raw += 1
+            if not (comparison_only and path == unit.path):
+                result.raw += 1
             if dry_run:
                 result.bytes += held
     return result

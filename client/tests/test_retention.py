@@ -93,6 +93,42 @@ class RetentionCase(unittest.TestCase):
 
 
 class TiersTest(RetentionCase):
+    def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
+        from progon import estimate, group
+
+        old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
+        previous = self.cache.group("old", [old_part.name])
+        recent_part = self.cache.run("recent-p1", 3, kind="mutation", group="recent")
+        recent = self.cache.group("recent", [recent_part.name])
+        info = group.load(recent)
+        store.write_json(recent / group.GROUP_FILE, dict(info, created=NOW - 3 * DAY))
+        record = self.cache.run("timed", 25, kind="mutation")
+        for path in (old_part, recent_part, record):
+            report = model.read_report(path / "report.json")
+            report["meta"]["seconds"] = 60
+            report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Survived", 1)],
+                                                    model.COMPLETE, "final")
+            model.write_report(path / "report.json", report)
+        plan = store.read_json(record / "plan.json")
+        store.write_json(record / "plan.json", dict(plan, work={"basis": "lines", "weight": 20}))
+        for path in (old_part, previous, record):
+            (path / "images").mkdir()
+            (path / "images" / "large").write_bytes(b"image data")
+        os.utime(previous, (NOW - 30 * DAY, NOW - 30 * DAY))
+        for number in range(5):
+            self.cache.run("new-%d" % number, 0.1, kind="mutation")
+
+        self.clean()
+
+        found = group.previous_group(self.config, group.load(recent))
+        self.assertIsNotNone(found)
+        self.assertEqual(found[0], "old")
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (3, 1))
+        self.assertFalse(record.exists())
+        self.assertFalse((previous / "images").exists())
+        self.assertFalse((old_part / "images").exists())
+        self.assertFalse((old_part / "results").exists())
+
     def test_raw_results_go_after_keep_results_days_and_whole_runs_after_keep_days(self):
         # the five newest of the kind stay whatever their age: other kinds fill them here
         for n in range(5):
