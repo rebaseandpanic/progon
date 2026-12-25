@@ -1547,8 +1547,9 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   of the grant whose stage builds (memory without swap), on its own network `pg-<12>-imgbuild`, labelled
   `progon.grant`, `progon.owner`, `progon.role=image-build`, `progon.image.attempt=<a>` and
   `progon.image.keyhash=<sha256 of the key>`. buildkitd listens on the container's loopback, TCP 1234. Mounted:
-  the folder (`contexts/<x>/`), the Dockerfile's directory, the policy and `oci/` read-only, `attempts/<key>/<a>/out/`
-  writable; nothing else of the host (no registry credentials, no other network). A start that fails within 30 s is
+  the folder (`contexts/<x>/`), the Dockerfile's directory and the policy read-only, `attempts/<key>/<a>/out/`
+  writable. A build with named image contexts also mounts `oci/` read-only and passes `--oci-layout` to buildctl.
+  Nothing else of the host is mounted. A start that fails within 30 s is
   `image_builder_unavailable` (exit 10, `details.reason` `builder_failed`) and is recorded in `health.json`, so
   `status` says `builder_failed`; the next start that succeeds records that it did.
 - The build: `buildctl build --frontend dockerfile.v0` with `--opt platform=linux/amd64` and

@@ -223,6 +223,22 @@ class StreamTest(unittest.TestCase):
 
 
 class AttemptTest(Builder):
+    def test_a_fresh_store_can_build_without_any_oci_inputs(self):
+        create = self.site.docker.create_container
+
+        def create_with_bind_checks(args):
+            for index, option in enumerate(args):
+                if option == "--mount":
+                    source = next(part[4:] for part in args[index + 1].split(",") if part.startswith("src="))
+                    if not Path(source).exists():
+                        raise ProgonError("docker_error", "bind source is absent", {})
+            return create(args)
+
+        self.site.docker.create_container = create_with_bind_checks
+        _, answer = self.build({"app": "FROM scratch\n"})
+        self.assertEqual(answer["state"], "succeeded", answer)
+        self.assertNotIn("--oci-layout", self.attempts[0]["command"])
+
     def test_a_rebuilt_neighbour_replaces_the_export_left_by_docker_disk_eviction(self):
         self.image(ALPINE)
         first, initial = self.build(CHAIN)

@@ -97,7 +97,7 @@ def build(ctx, job):
         written = imageinputs.write(job.store, job.key, attempt, inputs, imagecontext.content_path(job.store, job.tree))
         out = directory / "out"
         store.make_private_dir(out)
-        cid = _start(ctx, job, attempt, written, out, made)
+        cid = _start(ctx, job, attempt, inputs, written, out, made)
         temporary = "%s:%s" % (ATTEMPT_REPOSITORY, attempt)
         _run(ctx, job, cid, inputs, temporary)
         return _import(ctx, job, out / ARCHIVE, temporary, started, attempt)
@@ -212,15 +212,16 @@ def container_arguments(ctx, grant, builder, attempt, key, mounts):
     return arguments + [builder, "--addr", ADDRESS]
 
 
-def _start(ctx, job, attempt, written, out, made):
+def _start(ctx, job, attempt, inputs, written, out, made):
     """The id of the attempt's running container, buildkitd listening in it; its start recorded in `health.json`."""
     grant = job.grant
     gid = grant["grant_id"]
     mounts = [(imagecontext.content_path(job.store, job.tree), CONTEXT_DIR, True),
               (written["dockerfile_dir"], DOCKERFILE_DIR, True),
-              (written["policy"], POLICY_FILE, True),
-              (imageoci.layout_path(job.store), LAYOUT_DIR, True),
-              (out, OUT_DIR, False)]
+              (written["policy"], POLICY_FILE, True)]
+    if inputs.contexts:
+        mounts.append((imageoci.layout_path(job.store), LAYOUT_DIR, True))
+    mounts.append((out, OUT_DIR, False))
     try:
         # created under the grant lock, which a release holds while it closes the grant and removes its objects:
         # they are made before that release (and removed by it) or not at all
@@ -318,9 +319,10 @@ def _check_stop(job):
 # ---- the build -------------------------------------------------------------------------------------------------------
 
 def buildctl_command(inputs, temporary):
+    oci_layout = ["--oci-layout", "%s=%s" % (imageinputs.LAYOUT, LAYOUT_DIR)] if inputs.contexts else []
     return ["buildctl", "--addr", ADDRESS, "build", "--frontend", "dockerfile.v0",
             "--local", "context=" + CONTEXT_DIR, "--local", "dockerfile=" + DOCKERFILE_DIR,
-            "--oci-layout", "%s=%s" % (imageinputs.LAYOUT, LAYOUT_DIR),
+            *oci_layout,
             "--source-policy-file", POLICY_FILE,
             "--opt", "platform=" + PLATFORM, "--opt", "label:" + FORMAT_LABEL,
             *inputs.options(),
