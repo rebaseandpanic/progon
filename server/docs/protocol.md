@@ -748,7 +748,8 @@ A grant acquired with `--image-build` builds the project images of its run befor
   outcome comes from `--poll`); another request → `idempotency_conflict` (exit 4). `need`: the folders whose syntactic graph the server lacks.
 - `--context --tree T`, stdin one folder as gzip tar (§5 "Image folders"), `T` one of the stage's trees → `tree,
   stored`. Folder names identify build inputs and can share one content tree. The limits of §5 count each tree once:
-  a tree sent again replaces its own count.
+  a tree sent again replaces its own transfer count. Uploads are serialized per grant while heartbeats and cancellation
+  remain available. Unpacked bytes and entries of other trees include verified counts from the shared image store.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
@@ -1497,7 +1498,10 @@ times nor owners are: two folders with the same files, names and modes have one 
 
 A folder received is kept as `contexts/<hex of tree>/`: its files and its directories that hold files, each with its
 mode, mtime 0 and the server user as owner; and its syntactic graph (stages and classified image references) as
-`contexts/meta/<hex of tree>.json` `{tree, graph}`. A folder already there is kept as it is (`stored: false`). While
+`contexts/meta/<hex of tree>.json` `{tree, graph, counts:{unpacked, entries}}`. A stage checks the limits against
+the distinct trees' recorded counts before building. Older graphs without counts stay usable. The next upload of
+such a tree, for example after eviction when a build needs its contents, records its verified counts.
+A folder already there is kept as it is (`stored: false`). While
 the folder streams, the stage's session gets a heartbeat at least every 10 s.
 
 What a build reads is what its last stage reaches once the ONBUILD triggers of the bases are unfolded: a stage's base

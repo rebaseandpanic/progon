@@ -103,13 +103,30 @@ def meta_path(image_store, tree):
 
 def read_meta(image_store, tree):
     """The syntactic graph of a received folder (dockerfile.Graph), or None when its meta is missing or unreadable."""
-    document = imagestore.read_json(meta_path(image_store, tree))
-    if not isinstance(document, dict) or document.get("tree") != tree or not isinstance(document.get("graph"), dict):
+    document = _metadata(image_store, tree)
+    if document is None:
         return None
     try:
         return dockerfile.Graph.from_document(document["graph"])
     except (KeyError, TypeError):
         return None
+
+
+def read_counts(image_store, tree):
+    """Validated content counts of a stored tree, or None for a missing or older graph."""
+    document = _metadata(image_store, tree)
+    counts = document.get("counts") if document is not None else None
+    if not isinstance(counts, dict) or not all(type(counts.get(field)) is int and counts[field] >= 0
+                                               for field in ("unpacked", "entries")):
+        return None
+    return counts
+
+
+def _metadata(image_store, tree):
+    document = imagestore.read_json(meta_path(image_store, tree))
+    if isinstance(document, dict) and document.get("tree") == tree and isinstance(document.get("graph"), dict):
+        return document
+    return None
 
 
 # ---- receiving ------------------------------------------------------------------------------------------------------
@@ -136,13 +153,14 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
             raise ProgonError("image_build_invalid", "the folder's tree is not the one declared",
                               {"rule": "tree_mismatch", "declared": tree, "received": received})
         graph = dockerfile.parse(_read_dockerfile(incoming))
+        validated = {"unpacked": unpacked, "entries": len(files) + len(directories)}
         pulse.check()
         _finish(incoming, directories)
         target = content_path(image_store, tree)
         # A graph can outlive its context after eviction. Publish it first so a failed metadata write never
         # leaves new content without a graph, and a retried upload can reuse a graph already published.
-        if read_meta(image_store, tree) is None:
-            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document()})
+        if read_counts(image_store, tree) is None or read_meta(image_store, tree) is None:
+            store.write_json(meta_path(image_store, tree), {"tree": tree, "graph": graph.document(), "counts": validated})
         try:
             os.rename(incoming, target)
             stored = True
@@ -167,7 +185,7 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
             room.publish()  # the step's snapshot, once for the folder (an eviction on the way wrote its own)
     pulse.beat()
     if counts is not None:
-        counts.update(sent=reader.count, unpacked=unpacked, entries=len(files) + len(directories))
+        counts.update(validated, sent=reader.count)
     return {"tree": tree, "stored": stored}
 
 
@@ -198,7 +216,7 @@ class _Reader:
 
     def read(self, size=-1):
         size = CHUNK if size is None or size < 0 else min(size, CHUNK)
-        data = self.stream.read(min(size, self.limit - self.count + 1))
+        data = self.stream.read(min(size, max(0, self.limit - self.count + 1)))
         self.count += len(data)
         if self.count > self.limit:
             raise invalid("transfer_limit", message="the folders are larger than %d bytes sent" % self.limit)

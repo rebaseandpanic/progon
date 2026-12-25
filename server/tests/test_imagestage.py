@@ -1309,6 +1309,46 @@ class SumLimitTest(Case):
         return [{"name": "f%d" % index, "tree": "sha256:%064x" % (index + 1), "bytes": 1, "entries": 1,
                  field: size} for index, size in enumerate(sizes)]
 
+    def _count_cached_tree(self, legacy):
+        first = self.grant()
+        self.begin(first, {"one": "FROM scratch\n"}, "one")
+        _, tree, _ = self.sent["one"]
+        if legacy:
+            path = imagecontext.meta_path(self.store(), tree)
+            graph = imagecontext.read_meta(self.store(), tree)
+            store.write_json(path, {"tree": tree, "graph": graph.document()})
+            shutil.rmtree(imagecontext.content_path(self.store(), tree))
+            self.send(first, "one")
+
+        second = self.grant()
+        self.begin(second, {"one": "FROM scratch\n", "two": "FROM progon.local/one\n"}, "two", send=False)
+        data, other_tree, _ = self.sent["two"]
+        unpacked = len("FROM scratch\nFROM progon.local/one\n")
+        with mock.patch.object(imagecontext, "LIMITS", (10 ** 6, unpacked - 1, 100)):
+            code, answer, _ = self.command(second, "--context", "--tree", other_tree, stdin=data)
+        self.assertEqual((code, answer.get("error", {}).get("details", {}).get("rule")), (2, "unpacked_limit"))
+
+    def test_another_grants_cached_tree_counts_toward_the_context_limit(self):
+        self._count_cached_tree(legacy=False)
+
+    def test_reupload_after_eviction_adds_counts_to_a_legacy_graph(self):
+        self._count_cached_tree(legacy=True)
+
+    def test_a_ready_key_with_a_legacy_graph_does_not_need_an_upload(self):
+        folders = {"app": "FROM scratch\n"}
+        first = self.run_stage(self.grant(), folders, "app")
+        self.assertEqual(first["state"], "succeeded")
+        _, tree, _ = self.sent["app"]
+        graph = imagecontext.read_meta(self.store(), tree)
+        store.write_json(imagecontext.meta_path(self.store(), tree), {"tree": tree, "graph": graph.document()})
+        shutil.rmtree(imagecontext.content_path(self.store(), tree))
+
+        second = self.grant()
+        with mock.patch.object(imagecontext, "LIMITS", (10 ** 6, 1, 100)):
+            self.assertEqual(self.begin(second, folders, "app", send=False)["need"], [])
+            self.execute(second)
+        self.assertEqual(self.poll(second)["outcome"]["images"][0]["result"], "present")
+
     def test_two_folder_names_with_one_tree_offer_one_upload_at_the_limit(self):
         data, tree, entries = folder_archive("FROM scratch\n", {})
         folders = [{"name": name, "tree": tree, "bytes": len(data), "entries": entries} for name in ("a", "b")]

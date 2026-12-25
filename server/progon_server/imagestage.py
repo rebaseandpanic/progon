@@ -100,6 +100,10 @@ def _run_lock_path(root, gid):
     return stages_dir(root) / (gid + ".run")
 
 
+def _context_lock_path(root, gid):
+    return stages_dir(root) / (gid + ".context")
+
+
 def root_hash(root):
     """The root's part of the names in `uses/`, `claims/` and `reserves/`: the same root, the same name."""
     return hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:16]
@@ -161,6 +165,12 @@ def begin(ctx, gid, token, stdin):
 def context(ctx, gid, token, tree, stdin):
     """`--context --tree T`: one folder of the stage (gzip tar on stdin), counted against the limits of its chain."""
     grants.open_grant(ctx, gid, token)
+    with imagestore.hold(_context_lock_path(ctx.root, gid), shared=False, stop=lambda: _closed_reason(ctx, gid),
+                         sleep=ctx.sleep):
+        return _receive_context(ctx, gid, tree, stdin)
+
+
+def _receive_context(ctx, gid, tree, stdin):
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         record = _require_record(ctx, gid)
@@ -171,11 +181,9 @@ def context(ctx, gid, token, tree, stdin):
             raise ProgonError("invalid_arguments", "the image stage has ended", {"state": record["state"]})
         _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
-    others = [counts for name, counts in record["received"].items() if name != tree]
-    limits = tuple(limit - sum(counts[field] for counts in others)
-                   for limit, field in zip(imagecontext.LIMITS, ("sent", "unpacked", "entries")))
     counts = {}
     bound = _bind(ctx)
+    limits = _remaining_context_limits(bound, record, receiving=tree)
     room = _room(ctx, bound, gid, record["project"], lambda: _closed_reason(ctx, gid), track_evictions=True)
     result = imagecontext.receive(
         bound, stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
@@ -188,6 +196,19 @@ def context(ctx, gid, token, tree, stdin):
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
     return result
+
+
+def _remaining_context_limits(bound, record, receiving=None):
+    sent, unpacked, entries = imagecontext.LIMITS
+    for tree in dict.fromkeys(folder["tree"] for folder in record["request"]["folders"]):
+        if tree == receiving:
+            continue
+        accepted = record["received"].get(tree, {})
+        cached = imagecontext.read_counts(bound, tree) or {}
+        sent -= accepted.get("sent", 0)
+        unpacked -= max(accepted.get("unpacked", 0), cached.get("unpacked", 0))
+        entries -= max(accepted.get("entries", 0), cached.get("entries", 0))
+    return sent, unpacked, entries
 
 
 def poll(ctx, gid, token, seconds, log_offset):
@@ -300,7 +321,7 @@ def stage_grant_ids(root):
         return []
     found = set()
     for name in names:
-        for suffix in (".json", ".run", ""):
+        for suffix in (".json", ".run", ".context", ""):
             if name.endswith(suffix) and store.valid_grant_id(name[:len(name) - len(suffix)]):
                 found.add(name[:len(name) - len(suffix)])
     return sorted(found)
@@ -341,7 +362,7 @@ def forget(ctx, gid):
         for item in logs.iterdir():
             item.unlink()
         logs.rmdir()
-    for item in (record_path(ctx.root, gid), _run_lock_path(ctx.root, gid)):
+    for item in (record_path(ctx.root, gid), _run_lock_path(ctx.root, gid), _context_lock_path(ctx.root, gid)):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(item)
 
@@ -747,6 +768,11 @@ class _Executor:
             graphs = {name: imagecontext.read_meta(self.store, tree) for name, tree in self.folders.items()}
             missing = [name for name, graph in graphs.items() if graph is None]
             if not missing:
+                _, unpacked, entries = _remaining_context_limits(self.store, _require_record(self.ctx, self.gid))
+                if unpacked < 0:
+                    raise imagecontext.invalid("unpacked_limit", message="the image chain exceeds the unpacked limit")
+                if entries < 0:
+                    raise imagecontext.invalid("member_count_limit", message="the image chain exceeds the entry limit")
                 for tree in self.folders.values():  # each folder's use: its graph's time (imagedisk)
                     imagedisk.touch(imagecontext.meta_path(self.store, tree), self.ctx.now())
                 return graphs
