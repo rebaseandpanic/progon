@@ -3091,6 +3091,7 @@ class QuietRunTest(RunFlowCase):
         self.assertNotIn("stalled", stage)
         self.assertTrue(stage["reason"].startswith("run exceeded timeout_seconds=1800; last activity: "))
         self.assertEqual({s["idle_seconds"] for s in states}, {0})
+        self.assertEqual({(s["vm"], s["vm_host"], s["grant_id"]) for s in states}, {("vm1", "h1", "g-1")})
 
     def test_without_a_stall_timeout_the_timeout_says_how_long_the_run_had_made_no_progress(self):
         code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], timeout=1800)

@@ -1367,6 +1367,18 @@ class SourceLineTest(unittest.TestCase):
         lines = self.command("status", group_dir.name)
         self.assertEqual(self.source_lines(lines), ["source: %s" % self.head(self.repo)])
 
+    def test_group_status_names_the_host_of_each_running_part(self):
+        group_dir, parts = self.group()
+        pid = os.getpid()
+        for index, run_dir in enumerate(parts, 1):
+            store.update_state(run_dir, status="running", pid=pid, pid_identity=store.process_identity(pid),
+                               vm="vm%d" % index, vm_host="host%d" % index)
+        lines = self.command("status", group_dir.name)
+        for index, run_dir in enumerate(parts, 1):
+            status = "part %s %s: running" % (index, run_dir.name)
+            host = "vm%d (host%d)" % (index, index)
+            self.assertTrue(any(status in line and host in line for line in lines), lines)
+
     def test_a_group_whose_parts_differ_says_each(self):
         from progon import group
         first = self.head(self.repo)
@@ -2352,6 +2364,31 @@ class ShowSurvivedPartTest(ShowSurvivedCase):
         self.assertEqual(document["mutants"][1]["acceptance"]["handle"], twin)
         twin_row = document["mutants"][1]
         self.assertEqual((twin_row["status"], twin_row["file"]), ("Survived", "calc/core.py"))
+
+
+class ShowGrantInfraTest(ShowSurvivedCase):
+    def test_completed_infrastructure_preserves_vm_identity_from_old_and_new_reports(self):
+        run_id = "demo-completed"
+        self.add_run(run_id, status="finished")
+        path = self.runs.config.runs_dir / run_id / "report.json"
+        report = model.read_report(path)
+        cleanup = {"state": "released"}
+        report["meta"].update(vm="vm2", grant_id="grant-1", cleanup=cleanup)
+        model.write_report(path, report)
+        legacy = self.document(run_id, "--infra")
+        self.assertEqual((legacy["vm"], legacy["grant_id"], legacy["cleanup"]), ("vm2", "grant-1", cleanup))
+        self.assertNotIn("vm_host", legacy)
+        report["meta"]["vm_host"] = "host2"
+        model.write_report(path, report)
+        self.assertEqual(self.document(run_id, "--infra"), dict(legacy, vm_host="host2"))
+
+    def test_running_infrastructure_reports_the_granted_host(self):
+        run_id = "demo-running"
+        self.add_run(run_id, status="running")
+        store.update_state(self.runs.config.runs_dir / run_id, vm="vm2", vm_host="host2", grant_id="grant-1")
+        document = self.document(run_id, "--infra")
+        self.assertIs(document["running"], True)
+        self.assertEqual((document["vm"], document["vm_host"], document["grant_id"]), ("vm2", "host2", "grant-1"))
 
 
 class ShowSurvivedLiveTest(ShowSurvivedCase):
