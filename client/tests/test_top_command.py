@@ -52,6 +52,10 @@ class Transport:
         return [(host, command) for host, command, _, _ in self.calls]
 
 
+class WatchStopped(KeyboardInterrupt):
+    """The test clock's simulated Ctrl-C."""
+
+
 class Clock:
     """The client's clocks: `sleep` moves both; Ctrl-C comes once `stop` seconds have passed."""
 
@@ -75,7 +79,7 @@ class Clock:
     def sleep(self, seconds):
         self.advance(seconds)
         if self.stop is not None and self.mono >= self.stop:
-            raise KeyboardInterrupt
+            raise WatchStopped
 
 
 class Terminal(io.StringIO):
@@ -117,7 +121,10 @@ class Environment(unittest.TestCase):
         out = out if out is not None else io.StringIO()
         err = io.StringIO()
         clock = clock or Clock()
-        code = top.run(load_config(), transport, options, out, err, clock, environ or {})
+        try:
+            code = top.run(load_config(), transport, options, out, err, clock, environ or {})
+        except WatchStopped:
+            self.fail("top --watch must return an exit code after the simulated Ctrl-C")
         return code, out.getvalue(), err.getvalue(), transport
 
 
