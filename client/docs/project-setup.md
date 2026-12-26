@@ -79,8 +79,11 @@ image folder archives. The summary has a line per folder (`image <folder>: built
 <key> in <N>s`, `present <key>`, `waited <key> <N>s`), and for a failed build the folder, the step and its last
 lines (a timeout says whether the build or the wait for another run's build ran out; Ctrl-C or `progon cancel`
 cancels the stage, keeps its logs, releases; 50 s without an answer of the VM gives the stage up); a log that did not arrive whole is said in the summary (`the full build log did not arrive (K of N bytes
-kept)`) and listed in `meta.image_build.log_incomplete`; `report.json` keeps the stage in `meta.image_build`; the
-tests' `timeout_seconds` is not shortened by it. `progon check <project> <kind>` checks all of it
+kept)`) and listed in `meta.image_build.log_incomplete`. In `report.json`, `meta.image_build` records the build outcome
+when the VM provides one. A failed entry in `stages` has `cause: "image_session_lost"` if the session window
+expires, or `cause: "image_context_recovery_timeout"` if the client cannot recover after a lost folder upload reply
+([report fields](model.md#stages)). The tests' `timeout_seconds` is not shortened by the image build.
+`progon check <project> <kind>` checks all of it
 before any VM (`image_build_invalid`, the rule, the place, a hint). Such a kind runs only on a VM that can build
 project images: none ready is `image_builder_unavailable` with each VM's reason (an older progon-server, a builder
 not set up, a passing reason). A stage that fails for its VM's builder or disk (`image_builder_unavailable`,
