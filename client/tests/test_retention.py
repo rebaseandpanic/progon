@@ -220,6 +220,8 @@ class TiersTest(RetentionCase):
         for n in range(5):
             self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
         standalone = self.timed_run("standalone", 31, "lines", 10, raw=True)
+        eligible = self.cache.run("eligible", 32, kind="mutation")
+        raw_due = self.cache.run("raw-due", 3)
         group_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
         self.cache.group("old", [group_part.name])
         (self.config.home / "estimates.json").mkdir()
@@ -233,10 +235,20 @@ class TiersTest(RetentionCase):
             return read_report(path)
 
         with mock.patch.object(model, "read_report", side_effect=slow_comparison):
-            cut = self.clean(deadline=1, clock=lambda: elapsed)
+            dry = self.clean(dry_run=True, deadline=1, clock=lambda: elapsed)
+            self.assertIs(dry.complete, False)
+            self.assertEqual((dry.runs, dry.groups, dry.raw, dry.failed), (1, 0, 2, 1))
+            for path in (standalone, eligible, raw_due, group_part):
+                self.assertTrue((path / "results" / "go" / "stream.log").is_file())
+            self.assertFalse((self.config.home / retention.TRASH).exists())
 
-        self.assertFalse(cut.complete)
-        self.assertEqual((cut.runs, cut.groups, cut.raw, cut.failed), (0, 0, 1, 1))
+            elapsed = 0
+            applied = self.clean(deadline=1, clock=lambda: elapsed)
+
+        self.assertIs(applied.complete, False)
+        self.assertEqual((applied.runs, applied.groups, applied.raw, applied.failed), (1, 0, 2, 1))
+        self.assertFalse(eligible.exists())
+        self.assertEqual(self.names(raw_due), sorted(COMPACT))
         self.assertEqual(self.names(standalone), sorted(COMPACT))
         self.assertTrue((group_part / "report.json").is_file())
         self.assertTrue((group_part / "results").is_dir())
@@ -991,15 +1003,14 @@ class TrashTest(RetentionCase):
 
         failures = [self.cache.group("blocked-%d" % age, [], days_ago=age) for age in (34, 33)]
         later = []
-        data_bytes = 0
         for age in (32, 31):
             name = "retired-%d" % age
             part = self.cache.run(name + "-p1", age, kind="mutation", group=name)
             group = self.cache.group(name, [part.name], days_ago=age)
             payload = part / "src" / "payload"
             payload.write_bytes(b"x" * 8192)
-            data_bytes += payload.stat().st_blocks * 512
             later.extend((part, group))
+        allocated = sum(retention.dir_bytes(path) for path in later)
         blocked.update(failures)
         with mock.patch.object(os, "rename", side_effect=sometimes_busy):
             dry = self.clean(dry_run=True)
@@ -1007,7 +1018,7 @@ class TrashTest(RetentionCase):
             self.assertTrue(all(path.exists() for path in old_parts + failures + later))
             applied = self.clean()
         self.assertEqual((applied.runs, applied.groups, applied.raw, applied.failed), (0, 2, 0, 4))
-        self.assertGreaterEqual(applied.bytes, data_bytes)
+        self.assertGreaterEqual(applied.bytes, allocated)
         self.assertTrue(all(path.exists() for path in old_parts + failures))
         self.assertTrue(all((path / "results" / "go" / "stream.log").is_file() for path in old_parts))
         self.assertFalse(any(path.exists() for path in later))

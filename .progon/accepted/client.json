@@ -1587,6 +1587,94 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-26T13:54:20Z",
+      "digest": "sha256:73eb6040fb49fe897496b2b0eb44eb1b16ba973bdd73b2c3d6ecd046f364920d",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a81e522ae7665688c88dce826894b9fb895ca5ffd9670700299b6c0090def0a5",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            break",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "            return",
+          "scope": "progon.retention.x__remove_whole_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r73eb6040fb49fe897496b2b0eb44eb1b16ba973bdd73b2c3d6ecd046f364920d",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 661,
+        "mutator": "mutmut",
+        "replacement": "            return",
+        "source": "            break"
+      },
+      "reason": "Each exit follows a deadline check that marked Result.complete false. Both callers return immediately on that flag and never read the fallback list.",
+      "run": "client-mutation-20261226-132048-bac5"
+    },
+    {
+      "date": "2026-12-26T13:54:20Z",
+      "digest": "sha256:cbf53b4472c7cd209e22672c3c351a6a525e57822f623f6ed99401a2e12f2ea7",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a81e522ae7665688c88dce826894b9fb895ca5ffd9670700299b6c0090def0a5",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            break",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "            return",
+          "scope": "progon.retention.x__remove_whole_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcbf53b4472c7cd209e22672c3c351a6a525e57822f623f6ed99401a2e12f2ea7",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 665,
+        "mutator": "mutmut",
+        "replacement": "            return",
+        "source": "            break"
+      },
+      "reason": "Each exit follows a deadline check that marked Result.complete false. Both callers return immediately on that flag and never read the fallback list.",
+      "run": "client-mutation-20261226-132048-bac5"
+    },
+    {
       "date": "2026-12-25T15:47:25Z",
       "digest": "sha256:a92a90650cd7f25283f4e6c545a661d95656c38ca1a38f105606c1df6f355937",
       "fingerprint": {
@@ -1719,6 +1807,50 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-26T13:54:20Z",
+      "digest": "sha256:fee12540c44aa51e037be796c218548bd26f532dffe46af6f5eb3fecab407281",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a81e522ae7665688c88dce826894b9fb895ca5ffd9670700299b6c0090def0a5",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            break",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "            return",
+          "scope": "progon.retention.x__remove_whole_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfee12540c44aa51e037be796c218548bd26f532dffe46af6f5eb3fecab407281",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            return",
+        "source": "            break"
+      },
+      "reason": "Each exit follows a deadline check that marked Result.complete false. Both callers return immediately on that flag and never read the fallback list.",
+      "run": "client-mutation-20261226-132048-bac5"
+    },
+    {
       "date": "2026-12-25T15:47:24Z",
       "digest": "sha256:adea1b19524bf5c7fe3dbc639b4198f3282c857931acbe3e657ff072a24be3bc",
       "fingerprint": {
@@ -1849,6 +1981,94 @@
       },
       "reason": "remove_raw only checks the truth value of preserve_files. Both False and None select the same path and execute the same deletions.",
       "run": "client-mutation-20261225-103712-0098-p2"
+    },
+    {
+      "date": "2026-12-26T13:54:21Z",
+      "digest": "sha256:4b03ebc2009315abef00385c70ae4fb73def902ccc463c04c18c7fde23b0ea5d",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b4f827d54e4b0413eb1c913a48241ff6ff528be65ca637bb390782a7264846df",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4b03ebc2009315abef00385c70ae4fb73def902ccc463c04c18c7fde23b0ea5d",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 719,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "Each affected counter is still zero on the new Result when it first receives the trash cleanup totals. Assigning the total equals adding it to zero.",
+      "run": "client-mutation-20261226-132048-bac5"
+    },
+    {
+      "date": "2026-12-26T13:54:21Z",
+      "digest": "sha256:fde342060cfc7664b428490bf62ad03f5f48466880a45f39d5b2c1eede2f4aa3",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b4f827d54e4b0413eb1c913a48241ff6ff528be65ca637bb390782a7264846df",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfde342060cfc7664b428490bf62ad03f5f48466880a45f39d5b2c1eede2f4aa3",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 721,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "Each affected counter is still zero on the new Result when it first receives the trash cleanup totals. Assigning the total equals adding it to zero.",
+      "run": "client-mutation-20261226-132048-bac5"
     },
     {
       "date": "2026-12-25T15:47:21Z",
