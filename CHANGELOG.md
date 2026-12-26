@@ -561,6 +561,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: server stats omit invalid waits from stored grant records and keep the other measurements. (progon-545)
 - Fixed: admission retries a briefly busy disk ledger, releasing the root's state lock between attempts. (progon-552)
 - Fixed: image preflight and its disk watch preserve free space for other grants when their image claims lose evictable backing. (progon-551)
 - Fixed: source uploads and image steps stop before writing when Docker cannot verify the disk ledger they need. (progon-550)

@@ -505,6 +505,7 @@ length; they skip and count exactly three kinds of line: a torn one, one whose `
 not a JSON object. A line with a field they do not know is read.
 `stats` also counts a known line with invalid fields in `skipped_lines` and excludes it from aggregation. An
 outcome carrying `waited_seconds` outside the `report` range is invalid, including when it is embedded in a grant line.
+From a grant record with an invalid outcome wait, `stats` omits that field and keeps the remaining data.
 
 gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
 passed for the last moment of M.

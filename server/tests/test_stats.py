@@ -408,6 +408,38 @@ class CoverageTest(unittest.TestCase):
         [retained] = result["grants"]
         self.assertEqual((retained["grant_id"], retained["outcome"]["verdict"]), (good, "GREEN"))
 
+    def test_stats_omits_an_invalid_wait_in_an_ended_record_and_keeps_its_other_measurements(self):
+        site = self.site
+        grant = site.grant()
+        site.clock.advance(4)
+        site.ok(site.start(grant))
+        site.clock.advance(6)
+        site.ok(site.call("release", *site.cred(grant)))
+        site.clock.advance(1)
+        record = site.stored(grant)
+        limit = 30 * DAY
+        cases = ((True, False), (-1, False), (10 ** 400, False), (limit + 1, False),
+                 (0, True), (limit, True))
+
+        for waited, valid in cases:
+            with self.subTest(waited=waited):
+                record["client_outcome"] = {"at": store.iso(site.clock()), "oseq": 1, "verdict": "GREEN",
+                                            "base": "alice", "waited_seconds": waited, "passed": 4}
+                store.write_grant(site.root, record)
+
+                result = site.ok(site.call("stats", "--since", "2027-01-15T00:00:00Z", "--full"))
+
+                [ended] = result["grants"]
+                self.assertEqual(ended["grant_id"], grant["grant_id"])
+                self.assertEqual(ended["outcome"]["passed"], 4)
+                self.assertEqual(result["verdicts"]["green"], 1)
+                self.assertEqual(result["preparation"]["max"], 4)
+                self.assertEqual(result["wait"]["n"], int(valid))
+                if valid:
+                    self.assertEqual(result["wait"]["max"], waited)
+                else:
+                    self.assertNotIn("waited_seconds", ended["outcome"])
+
 
 class BelongingTest(unittest.TestCase):
     """"You": the grants of the caller's base, confirmed by a client outcome or inferred from the owner (INV-3,
