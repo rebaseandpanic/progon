@@ -1062,7 +1062,7 @@ class AutomaticTest(RetentionCase):
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
     def test_slow_comparison_reports_do_not_prevent_raw_cleanup(self):
-        from progon import group
+        from progon import acceptance, estimate, group
 
         old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
         previous = self.cache.group("old", [old_part.name])
@@ -1073,6 +1073,15 @@ class AutomaticTest(RetentionCase):
         model.write_report(report_path, report)
         for number in range(5):
             self.cache.run("new-%d" % number, 0.1, kind="mutation")
+        standalone = self.cache.run("standalone", 31, kind="mutation")
+        plan = standalone / "plan.json"
+        store.write_json(plan, dict(store.read_json(plan), work={"basis": "lines", "weight": 2}))
+        os.utime(plan, (NOW - 31 * DAY, NOW - 31 * DAY))
+        standalone_report = model.read_report(standalone / "report.json")
+        standalone_report["meta"]["seconds"] = 10
+        standalone_report["mutation"] = model.new_mutation(
+            "test", [model.new_mutant("b", "standalone.py", "m", "Killed", 1)], model.COMPLETE, "final")
+        model.write_report(standalone / "report.json", standalone_report)
 
         elapsed = 0
         read_report = model.read_report
@@ -1083,7 +1092,7 @@ class AutomaticTest(RetentionCase):
                 elapsed = 100
             return read_report(path)
 
-        for name in ("unit-0", "newly-due"):
+        for name, retired in (("unit-0", 2), ("newly-due", 0)):
             with self.subTest(run=name):
                 if name == "newly-due":
                     self.cache.run(name, 3, project="other")
@@ -1091,8 +1100,14 @@ class AutomaticTest(RetentionCase):
                 with mock.patch.object(model, "read_report", side_effect=slow_report):
                     cut = retention.automatic(self.config, now=NOW, clock=lambda: elapsed)
                 self.assertFalse(cut.complete)
+                self.assertEqual((cut.runs, cut.failed), (retired, 0))
                 self.assertFalse((self.config.runs_dir / name / "results").exists())
-                self.assertFalse((self.config.runs_dir / "unit-5" / "results").exists())
+                self.assertFalse((self.config.runs_dir / "unit-5").exists())
+                self.assertFalse(standalone.exists())
+                self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (5, 1))
+                evidence = acceptance.kept_evidence(self.config, "demo", "mutation")
+                self.assertIn(("standalone", ("standalone.py",)),
+                              [(record["id"], tuple(record["unknown"])) for record in evidence])
                 self.assertTrue(report_path.is_file())
                 self.assertTrue((old_part / "results").is_dir())
                 self.assertFalse((self.config.home / retention.STAMP).exists())
