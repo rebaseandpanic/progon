@@ -2683,15 +2683,17 @@ class GcHistoryTest(unittest.TestCase):
                     self.assertIsNotNone(site.stored(grant))
 
     def test_gc_accepts_an_embedded_outcome_pruned_with_its_unmarked_base_row(self):
-        cases = ((True, 0, True), (False, 1, True), (False, 0, False))
-        for has_end_flag, seconds_before_end, deleted in cases:
-            with self.subTest(has_end_flag=has_end_flag, seconds_before_end=seconds_before_end):
+        cases = (("current outcome", 0, True), ("legacy outcome", 1, True), ("legacy outcome", 0, False),
+                 ("no outcome", 0, True), ("missing marked outcome", 0, False))
+        for outcome_state, seconds_before_end, deleted in cases:
+            with self.subTest(outcome_state=outcome_state, seconds_before_end=seconds_before_end):
                 site = Site(self)
                 site.clock.now = store.epoch("2026-11-30T23:59:55Z")
                 grant = self.unit_grant(site, "request-1")
                 gid = grant["grant_id"]
-                site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
-                                  "--base", "alice"))
+                if outcome_state != "no outcome":
+                    site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                                      "--base", "alice"))
                 site.clock.advance(seconds_before_end)
                 site.ok(site.call("release", *site.cred(grant)))
                 site.clock.advance(10)
@@ -2699,8 +2701,10 @@ class GcHistoryTest(unittest.TestCase):
                 self.gc(site)  # record the changed fact in December before reproducing the legacy mark
                 record = site.stored(grant)
                 record["history_mark"]["files"] = ["2026-12"]
-                if not has_end_flag:
+                if outcome_state == "legacy outcome":
                     del record["client_outcome"]["after_end"]
+                elif outcome_state == "missing marked outcome":
+                    del record["client_outcome"]
                 store.write_grant(site.root, record)
                 site.clock.now = store.epoch("2027-06-01T00:00:00Z")
                 self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
