@@ -858,21 +858,24 @@ class StepsTest(DiskCase):
 
         self.assertEqual(self.keys_left(), [key])
 
-    def test_watch_does_not_wait_for_inventory_if_free_space_covers_the_full_reserve(self):
+    def test_watch_skips_a_busy_inventory_when_it_needs_no_measurement_of_backing(self):
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
         diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
-        path = self.docker.info["DockerRootDir"]
 
         def wait(seconds):
             self.clock[0] += seconds
 
-        room = self.room(self.free(DOCKER_FS)() - 4000, sleep=wait)
-        watch = room.watch(lambda: "cancelled" if self.clock[0] else None, [("docker", path)])
-
         with self.bound.oci_lock():
-            self.assertIsNone(watch())
+            for fs, path, headroom, expected in (
+                    (DOCKER_FS, self.docker.info["DockerRootDir"], 4000, None),
+                    (STORE_FS, self.bound.path, -1, imagedisk.DISK_FULL)):
+                with self.subTest(fs=fs):
+                    self.clock[0] = 0.0
+                    room = self.room(self.free(fs)() - headroom, sleep=wait)
+                    watch = room.watch(lambda: "cancelled" if self.clock[0] else None, [("step", path)])
+                    self.assertEqual(watch(), expected)
 
     def test_watch_counts_claim_backing_after_a_brief_oci_write(self):
         self.key(1, 3000, 100)
