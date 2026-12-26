@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import secrets
 import unicodedata
@@ -39,6 +40,7 @@ MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1
 ADMISSION_LEDGER_WAIT_SECONDS = 2  # an eviction can hold the ledger much longer than an acquire can wait
+ADMISSION_LEDGER_RETRY_SECONDS = 10  # total time to get the lock, including the first attempt
 ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
 
@@ -198,6 +200,7 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                                           "could not verify the Docker image store binding")
         _note_refusal(ctx, failure, owner, project, requested)
         raise failure from None
+    ledger_deadline = ctx.monotonic() + ADMISSION_LEDGER_RETRY_SECONDS
     while True:
         try:
             with store.global_lock(ctx.root):
@@ -220,8 +223,17 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                     # Every reserve is written under ledger.lock, the free space measured again there (_secure): a
                     # write into the source store is reserved under the same lock and never overtakes it.
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
-                                   sample, grants, ledger_path, bound, repository)
+                                   sample, grants, ledger_path, bound, repository, ledger_deadline)
         except ProgonError as exc:
+            retry_left = ledger_deadline - ctx.monotonic()
+            if (exc.code == "insufficient_capacity" and (exc.details or {}).get("cause") == "disk_ledger_busy"
+                    and retry_left > 0):
+                # Another root can finish eviction while this root admits replays or receives a drain request.
+                ctx.sleep(min(retry_left, random.uniform(0.05, 0.2)))
+                if ctx.monotonic() < ledger_deadline:
+                    sample = ctx.sampler(ctx, grants)
+                    if ctx.monotonic() < ledger_deadline:
+                        continue
             _note_refusal(ctx, exc, owner, project, requested)
             _note_disk_short(ctx, exc, grants, requested)
             raise
@@ -397,7 +409,7 @@ def _replay(ctx, gid, fingerprint):
 
 
 def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
-            sample, grants, ledger_path, bound, repository):
+            sample, grants, ledger_path, bound, repository, ledger_deadline):
     """Make a grant: workdir, marker and state files, then its record. A failure before the record is published
     removes what this attempt made (gc sees grants by their records only); one after it keeps everything."""
     gid = uuid.uuid4().hex
@@ -406,7 +418,7 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
         _reclaim_cache(ctx, ctx.device(ctx.root), 0, admission.MIN_FREE_INODES)
     try:
         return _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build,
-                     sample, grants, ledger_path, bound, repository)
+                     sample, grants, ledger_path, bound, repository, ledger_deadline)
     except BaseException:
         if not store.grant_path(ctx.root, gid).exists():
             with contextlib.suppress(OSError, ProgonError):
@@ -419,7 +431,7 @@ def _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_b
 
 
 def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, image_build,
-          sample, grants, ledger_path, bound, repository):
+          sample, grants, ledger_path, bound, repository, ledger_deadline):
     token = secrets.token_hex(32)
     now = ctx.now()
     workdir = workdir_of(ctx, gid)
@@ -473,7 +485,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     store.make_grant_files(ctx.root, gid)
     # The grant's disk budget in the ledger of the daemon's roots (protocol §4), before its record: a grant has its
     # reserve whenever it exists.
-    _secure(ctx, gid, requested, sample, grants, ledger_path, bound)
+    _secure(ctx, gid, requested, sample, grants, ledger_path, bound, ledger_deadline)
     source = _source_store(ctx, grant)
     refresh_activation(ctx, grant)  # the locks waited for above are not the client's time
     store.write_grant(ctx.root, grant)
@@ -482,7 +494,7 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
     return result
 
 
-def _secure(ctx, gid, requested, sample, grants, path, bound):
+def _secure(ctx, gid, requested, sample, grants, path, bound, ledger_deadline):
     """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
     `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
     store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
@@ -498,7 +510,7 @@ def _secure(ctx, gid, requested, sample, grants, path, bound):
     with contextlib.ExitStack() as stack:
         if path is not None:
             store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
-            until = ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS
+            until = min(ledger_deadline, ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS)
 
             def wait_left():
                 return max(0, until - ctx.monotonic())

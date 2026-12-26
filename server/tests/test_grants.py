@@ -696,12 +696,32 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 self.assertIsInstance(result[1]["error"]["message"], str)
                 self.assertTrue(result[1]["error"]["message"])
                 self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
-                self.assertLessEqual(site.clock() - start, 2 + imagestore.WAIT_INTERVAL)
+                self.assertAlmostEqual(site.clock() - start, 10)
                 self.assertEqual(diskledger.reserves(site.image_store), [])
 
                 code, grant = site.acquire(key="retry-ledger", disk="512")
                 self.assertEqual(code, 0, grant)
                 self.assertFalse(grant["replayed"])
+
+    def test_acquire_recovers_when_an_eviction_outlasts_the_first_ledger_wait(self):
+        from progon_server import diskledger, imagestore
+
+        site = self.make_site(6144)
+        self.bind(site)
+        start = site.clock()
+        with contextlib.ExitStack() as held:
+            held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
+
+            def finish_eviction(now):
+                if now - start >= 3:
+                    held.close()
+
+            site.on_sleep = finish_eviction
+            code, grant = site.acquire(key="retry-ledger", disk="512")
+        self.assertEqual(code, 0, grant)
+        self.assertFalse(grant["replayed"])
+        self.assertEqual([record["grant_id"] for record in diskledger.reserves(site.image_store)], [grant["grant_id"]])
+        self.assertEqual(refusal_lines(site.root), [])
 
     def diverge(self, site, mib, inodes):
         """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
