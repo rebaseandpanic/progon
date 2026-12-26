@@ -704,20 +704,22 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 self.assertFalse(grant["replayed"])
 
     def test_acquire_recovers_when_an_eviction_outlasts_the_first_ledger_wait(self):
+        from dataclasses import replace
+
         from progon_server import diskledger, imagestore
 
-        for release_at, remeasure_at in ((3, 0), (9.65, 7.5)):
-            with self.subTest(release_at=release_at):
+        for release_at, remeasure_at, longest_backoff in ((3, 0, True), (9.65, 7.5, True), (9.53, 7.5, False)):
+            with self.subTest(release_at=release_at, longest_backoff=longest_backoff):
                 site = self.make_site(6144)
                 self.bind(site)
                 start = site.clock()
                 previous = start
 
-                def sample(_ctx, _active):
+                def sample(ctx, active):
                     # The next host sample can spend most of the time left for admission.
                     if start < site.clock() < start + remeasure_at:
                         site.clock.now = start + remeasure_at
-                    return site.sample
+                    return replace(ctx.capacity_sampler(ctx), own_usage={grant["grant_id"]: None for grant in active})
 
                 with_sampler(site, sample)
                 with contextlib.ExitStack() as held:
@@ -731,13 +733,61 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                             held.close()
 
                     site.on_sleep = finish_eviction
-                    with mock.patch.object(grants.random, "uniform", side_effect=lambda _low, high: high):
+                    with mock.patch.object(grants.random, "uniform",
+                                           side_effect=lambda low, high: high if longest_backoff else low):
                         code, grant = site.acquire(key="retry-ledger", disk="512")
                 self.assertEqual(code, 0, grant)
                 self.assertFalse(grant["replayed"])
                 self.assertEqual([record["grant_id"] for record in diskledger.reserves(site.image_store)],
                                  [grant["grant_id"]])
                 self.assertEqual(refusal_lines(site.root), [])
+
+    def test_acquire_does_not_sample_the_host_again_when_backoff_uses_the_remaining_time(self):
+        from progon_server import imagestore
+
+        site = self.make_site(6144)
+        self.bind(site)
+        start = site.clock()
+        deadline = start + 10
+
+        def sample(ctx, _active):
+            now = site.clock()
+            if now >= deadline:
+                site.clock.advance(1)
+            elif start < now < start + 7.875:
+                site.clock.now = start + 7.875
+            return ctx.capacity_sampler(ctx)
+
+        with_sampler(site, sample)
+        with imagestore.hold(site.image_store / "ledger.lock", shared=False), \
+                mock.patch.object(grants.random, "uniform", return_value=0.125):
+            result = site.acquire(key="busy-until-deadline", disk="512")
+
+        self.refusal(result, [])
+        self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
+        self.assertEqual(site.clock(), deadline)
+
+    def test_acquire_does_not_retry_when_the_host_sample_finishes_at_the_deadline(self):
+        from progon_server import diskledger, imagestore
+
+        site = self.make_site(6144)
+        self.bind(site)
+        start = site.clock()
+        with contextlib.ExitStack() as held:
+            held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
+
+            def sample(ctx, _active):
+                if site.clock() > start:
+                    site.clock.now = start + 10
+                    held.close()
+                return ctx.capacity_sampler(ctx)
+
+            with_sampler(site, sample)
+            result = site.acquire(key="busy-until-deadline", disk="512")
+
+        self.refusal(result, [])
+        self.assertEqual(result[1]["error"]["details"]["cause"], "disk_ledger_busy")
+        self.assertEqual(diskledger.reserves(site.image_store), [])
 
     def diverge(self, site, mib, inodes):
         """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
