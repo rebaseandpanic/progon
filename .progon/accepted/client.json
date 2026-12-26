@@ -2155,6 +2155,50 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-26T13:18:15Z",
+      "digest": "sha256:2a379791390d7eed4eeee269970c9e36b56281af029bf4914db8b8feb169d754",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    last = None  # (refusal, line) of the round before: what the wait ends with when its deadline has come",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 57,
+            "whole_lines": true
+          },
+          "replacement": "    last = \"\"  # (refusal, line) of the round before: what the wait ends with when its deadline has come",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2a379791390d7eed4eeee269970c9e36b56281af029bf4914db8b8feb169d754",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1206,
+        "mutator": "mutmut",
+        "replacement": "    last = \"\"  # (refusal, line) of the round before: what the wait ends with when its deadline has come",
+        "source": "    last = None  # (refusal, line) of the round before: what the wait ends with when its deadline has come"
+      },
+      "reason": "The first round never announces and cannot receive AnnounceRejected. Each subsequent round starts with the previous refusal tuple, so both versions use the same prior reason.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
       "date": "2026-12-25T16:13:56Z",
       "digest": "sha256:c4aa3388f97881984bbd7fd76fad33823c0f4c9210dd9e2608cca45b6dd6abcc",
       "fingerprint": {
@@ -2197,6 +2241,798 @@
       },
       "reason": "After the first round, first is used only for truthiness and as the left operand in a boolean guard ending in a comparison. None and False take the same paths and produce the same guards.",
       "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-26T13:18:16Z",
+      "digest": "sha256:99b6b20b9f5f46ed2771e41b50a595ca59296d7f8885300bfa2160d860fbe52b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                choice.disk_refusals.pop(label, None)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 81,
+            "whole_lines": true
+          },
+          "replacement": "                choice.disk_refusals.pop(None, None)",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r99b6b20b9f5f46ed2771e41b50a595ca59296d7f8885300bfa2160d860fbe52b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1230,
+        "mutator": "mutmut",
+        "replacement": "                choice.disk_refusals.pop(None, None)",
+        "source": "                choice.disk_refusals.pop(label, None)"
+      },
+      "reason": "The valid status clears this VM's previous disk refusal before capacity is recorded or acquire is tried. Each VM then contributes at most one candidate or one refusal in the round.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:40e7c87a8f8cecaa6f7458d7270d80eddcca9dfbb7732b6ef1817b37acfc0a44",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(None, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r40e7c87a8f8cecaa6f7458d7270d80eddcca9dfbb7732b6ef1817b37acfc0a44",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(None, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:bd44f80eb8788f1903f881f09c2628a2c1eb178a5b0054716e86511b83ffbcff",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, None)",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbd44f80eb8788f1903f881f09c2628a2c1eb178a5b0054716e86511b83ffbcff",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, None)",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:cbb23ccfe41101514a3b8b2bc4889c9fddc363a0309eb9e6bb975e9d333a33c7",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"vm probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcbb23ccfe41101514a3b8b2bc4889c9fddc363a0309eb9e6bb975e9d333a33c7",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"vm probe outlasted the quota wait\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:cde735d6269461f1c2a8326cfb003f4465f268600f4f8986474adee15d77689f",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"STATUS\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcde735d6269461f1c2a8326cfb003f4465f268600f4f8986474adee15d77689f",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"STATUS\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:cfa3210718eadec405824ee562afa31468f8b9d4693f9ed3bd999bb7833c30ec",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"XXstatusXX\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcfa3210718eadec405824ee562afa31468f8b9d4693f9ed3bd999bb7833c30ec",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"XXstatusXX\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:d020d33e4145a437dfaa05a497e9fff82212ed60406ac0639e4b50a3922afc56",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM PROBE OUTLASTED THE QUOTA WAIT\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd020d33e4145a437dfaa05a497e9fff82212ed60406ac0639e4b50a3922afc56",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM PROBE OUTLASTED THE QUOTA WAIT\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:e104e2505c1f8222a9421a2cdd06c84fff0916a39f7c83178c0c9acca7402a69",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"XXVM probe outlasted the quota waitXX\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re104e2505c1f8222a9421a2cdd06c84fff0916a39f7c83178c0c9acca7402a69",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"XXVM probe outlasted the quota waitXX\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:f2052ef37f34a9d909eff814a9f7cdbfcab40bd3e5c2ef7621cc6e7fa4787fa4",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "                        return ServerError(srv.label, None, CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf2052ef37f34a9d909eff814a9f7cdbfcab40bd3e5c2ef7621cc6e7fa4787fa4",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1245,
+        "mutator": "mutmut",
+        "replacement": "                        return ServerError(srv.label, None, CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                        return ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:30fba1dd08f8b71c150f60f3ed097708f038790abc55b01c0549db1558fb5fed",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM PROBE OUTLASTED THE QUOTA WAIT\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r30fba1dd08f8b71c150f60f3ed097708f038790abc55b01c0549db1558fb5fed",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM PROBE OUTLASTED THE QUOTA WAIT\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:4c33bf73acfd6db736e9b83be296b58be9b2cabb70f50298290c8f51d43e52b9",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"vm probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4c33bf73acfd6db736e9b83be296b58be9b2cabb70f50298290c8f51d43e52b9",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"vm probe outlasted the quota wait\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:73701ed27ab2ef467e1d04f137c6d98deba81ebbda751277b9a6b18260373b37",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"XXVM probe outlasted the quota waitXX\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r73701ed27ab2ef467e1d04f137c6d98deba81ebbda751277b9a6b18260373b37",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"XXVM probe outlasted the quota waitXX\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:82a2c20a13daa54e522800229cc44c9635e76dd4f4cbed78599b07ae45aec05b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"XXstatusXX\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r82a2c20a13daa54e522800229cc44c9635e76dd4f4cbed78599b07ae45aec05b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"XXstatusXX\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:b02e99251b3d17908109f6f1e02009974af72d64a06fd1262c35bb238f6c4bef",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(None, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb02e99251b3d17908109f6f1e02009974af72d64a06fd1262c35bb238f6c4bef",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(None, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:bd746fab4ebd309b0adf917780cc2f99b21430ad30b36dca8797b22faed18c1e",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, None, CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbd746fab4ebd309b0adf917780cc2f99b21430ad30b36dca8797b22faed18c1e",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, None, CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:c15411b8c1b808140f4c73c8e22c5c280306369a4bfa2e355cbaa48a52d264f2",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, None)",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc15411b8c1b808140f4c73c8e22c5c280306369a4bfa2e355cbaa48a52d264f2",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, None)",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:17Z",
+      "digest": "sha256:fcbb61540032a8c6807e67324b5f9f1195ccf19c3fdceff83e4c9f58fcdc5241",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "                    status = ServerError(srv.label, \"STATUS\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfcbb61540032a8c6807e67324b5f9f1195ccf19c3fdceff83e4c9f58fcdc5241",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1279,
+        "mutator": "mutmut",
+        "replacement": "                    status = ServerError(srv.label, \"STATUS\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")",
+        "source": "                    status = ServerError(srv.label, \"status\", CALL_TIMEOUT, \"VM probe outlasted the quota wait\")"
+      },
+      "reason": "The synthetic CALL_TIMEOUT is consumed in acquire. The stored reason uses its code and the VM label from the candidate. Network classification uses the literal status command and the timeout code; the error object's label, command and message are never reported.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:15Z",
+      "digest": "sha256:9582f40c8e58d88e06d39ca7a25055428aff52f0f743ef9f32acf93fd5b1dc8b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    inherited = last[0][\"vm_reasons\"].get(srv.label) if last is not None else None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 133,
+            "whole_lines": true
+          },
+          "replacement": "                    inherited = last[0][\"vm_reasons\"].get(srv.label) if (last is not None) or True else None",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9582f40c8e58d88e06d39ca7a25055428aff52f0f743ef9f32acf93fd5b1dc8b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1282,
+        "mutator": "mutmut",
+        "replacement": "                    inherited = last[0][\"vm_reasons\"].get(srv.label) if (last is not None) or True else None",
+        "source": "                    inherited = last[0][\"vm_reasons\"].get(srv.label) if last is not None else None"
+      },
+      "reason": "The first round never announces and cannot receive AnnounceRejected. Each subsequent round starts with the previous refusal tuple, so both versions use the same prior reason.",
+      "run": "client-mutation-20261226-125857-188c"
     },
     {
       "date": "2026-12-25T16:13:57Z",
@@ -2463,6 +3299,182 @@
       "run": "client-mutation-20261225-151116-db64-p1"
     },
     {
+      "date": "2026-12-26T13:18:18Z",
+      "digest": "sha256:02c9e152d3a6a7eb165e46d1e8b0895b0b013e2a96afecb6f51963c404148d91",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        if reach.counts(exc, \"acquire\"):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 199,
+            "whole_lines": true
+          },
+          "replacement": "                        if reach.counts(exc, \"ACQUIRE\"):",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r02c9e152d3a6a7eb165e46d1e8b0895b0b013e2a96afecb6f51963c404148d91",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1348,
+        "mutator": "mutmut",
+        "replacement": "                        if reach.counts(exc, \"ACQUIRE\"):",
+        "source": "                        if reach.counts(exc, \"acquire\"):"
+      },
+      "reason": "Reachability uses the message for SSH_FAILED regardless of command. A CALL_TIMEOUT only counts for hello or status; acquire and every replacement command have the same false result.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:18Z",
+      "digest": "sha256:5f22449f1d7512cc07f5a5949a89f401e328686e7e957ae95a7ec0a97d45cd43",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        if reach.counts(exc, \"acquire\"):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 199,
+            "whole_lines": true
+          },
+          "replacement": "                        if reach.counts(exc, None):",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5f22449f1d7512cc07f5a5949a89f401e328686e7e957ae95a7ec0a97d45cd43",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1348,
+        "mutator": "mutmut",
+        "replacement": "                        if reach.counts(exc, None):",
+        "source": "                        if reach.counts(exc, \"acquire\"):"
+      },
+      "reason": "Reachability uses the message for SSH_FAILED regardless of command. A CALL_TIMEOUT only counts for hello or status; acquire and every replacement command have the same false result.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:18Z",
+      "digest": "sha256:76f9d212b42f2bbb9166bf8c8f0dc44f9236b4e077e42b4e75ade4ee671031f1",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        if reach.counts(exc, \"acquire\"):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 199,
+            "whole_lines": true
+          },
+          "replacement": "                        if reach.counts(exc, \"XXacquireXX\"):",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r76f9d212b42f2bbb9166bf8c8f0dc44f9236b4e077e42b4e75ade4ee671031f1",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1348,
+        "mutator": "mutmut",
+        "replacement": "                        if reach.counts(exc, \"XXacquireXX\"):",
+        "source": "                        if reach.counts(exc, \"acquire\"):"
+      },
+      "reason": "Reachability uses the message for SSH_FAILED regardless of command. A CALL_TIMEOUT only counts for hello or status; acquire and every replacement command have the same false result.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:16Z",
+      "digest": "sha256:b392671e64f9999fc79abf65e9e090cf3ff20917c62bbe9749ea95225eb9be3e",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                choice.disk_refusals.pop(srv.label, None)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 220,
+            "whole_lines": true
+          },
+          "replacement": "                choice.disk_refusals.pop(None, None)",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb392671e64f9999fc79abf65e9e090cf3ff20917c62bbe9749ea95225eb9be3e",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1369,
+        "mutator": "mutmut",
+        "replacement": "                choice.disk_refusals.pop(None, None)",
+        "source": "                choice.disk_refusals.pop(srv.label, None)"
+      },
+      "reason": "The valid status clears this VM's previous disk refusal before capacity is recorded or acquire is tried. Each VM then contributes at most one candidate or one refusal in the round.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
       "date": "2026-12-25T16:13:58Z",
       "digest": "sha256:0dad2c1d4414b76894e7b9ddae3f2cbb74b9b797f3702d003d51d56d4df35090",
       "fingerprint": {
@@ -2505,6 +3517,94 @@
       },
       "reason": "The initial quota_wait_expired field is never observed. The refusal is constructed with the computed expired value on either path that publishes it; the direct silent error does not publish that refusal.",
       "run": "client-mutation-20261225-151116-db64-p1"
+    },
+    {
+      "date": "2026-12-26T13:18:20Z",
+      "digest": "sha256:3db67cea7d9ae51590ee138820b83616a62d99eb11ec8564789939742393ad67",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 250,
+            "whole_lines": true
+          },
+          "replacement": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"XXXX\"))",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3db67cea7d9ae51590ee138820b83616a62d99eb11ec8564789939742393ad67",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1399,
+        "mutator": "mutmut",
+        "replacement": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"XXXX\"))",
+        "source": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"\"))"
+      },
+      "reason": "A round that continues contributes a capacity, drain, image-builder or unreachable detail. An inherited announcement refusal occurs only at the deadline, where the wait returns before on_wait. The empty-detail formatting is unreachable.",
+      "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-26T13:18:20Z",
+      "digest": "sha256:7750299d8401122947273a5f11d83a4a8ee65be9413408f249fea825bfd0a939",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 250,
+            "whole_lines": true
+          },
+          "replacement": "                    % (remaining, \"; \" + \"; \".join(said) if (said) or True else \"\"))",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7750299d8401122947273a5f11d83a4a8ee65be9413408f249fea825bfd0a939",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1399,
+        "mutator": "mutmut",
+        "replacement": "                    % (remaining, \"; \" + \"; \".join(said) if (said) or True else \"\"))",
+        "source": "                    % (remaining, \"; \" + \"; \".join(said) if said else \"\"))"
+      },
+      "reason": "A round that continues contributes a capacity, drain, image-builder or unreachable detail. An inherited announcement refusal occurs only at the deadline, where the wait returns before on_wait. The empty-detail formatting is unreachable.",
+      "run": "client-mutation-20261226-125857-188c"
     },
     {
       "date": "2026-12-25T12:39:19Z",
