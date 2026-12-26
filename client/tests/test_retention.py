@@ -1304,6 +1304,22 @@ class CleanCommandTest(RetentionCase):
                              ["nothing to remove: runs stay 14 days, their raw results 2, and the 5 newest of each "
                               "project and kind stay"])
 
+    def test_shorter_days_override_removes_raw_results_from_a_retained_run(self):
+        run = self.cache.run("recent", 1.5)
+        logfile = run / "results" / "go" / "stream.log"
+        with mock.patch("time.time", return_value=NOW):
+            code, _ = self.command([])
+            self.assertEqual(code, 0)
+            self.assertTrue(logfile.is_file())
+            dry_code, dry_lines = self.command(["--dry-run", "--days=1"])
+            self.assertTrue(logfile.is_file())
+            code, lines = self.command(["--days=1"])
+
+        self.assertEqual((dry_code, code), (0, 0))
+        self.assertRegex(dry_lines[0], r"^would remove the raw results of 1 run: \d+ KiB$")
+        self.assertRegex(lines[0], r"^removed the raw results of 1 run: \d+ KiB$")
+        self.assertEqual(self.names(run), sorted(COMPACT))
+
     def test_wrong_arguments(self):
         for args in (["--days"], ["--days", "-1"], ["--days", "0"], ["--days=00"], ["--days", "two"], ["--all"],
                      ["last"]):
