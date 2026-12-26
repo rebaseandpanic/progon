@@ -216,6 +216,31 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.clean().runs, 1)
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (20, 2))
 
+    def test_slow_comparison_does_not_prevent_raw_cleanup_when_a_timing_cannot_be_kept(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        standalone = self.timed_run("standalone", 31, "lines", 10, raw=True)
+        group_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
+        self.cache.group("old", [group_part.name])
+        (self.config.home / "estimates.json").mkdir()
+        read_report = model.read_report
+        elapsed = 0
+
+        def slow_comparison(path):
+            nonlocal elapsed
+            if Path(path) == group_part / "report.json":
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=slow_comparison):
+            cut = self.clean(deadline=1, clock=lambda: elapsed)
+
+        self.assertFalse(cut.complete)
+        self.assertEqual((cut.runs, cut.groups, cut.raw, cut.failed), (0, 0, 1, 1))
+        self.assertEqual(self.names(standalone), sorted(COMPACT))
+        self.assertTrue((group_part / "report.json").is_file())
+        self.assertTrue((group_part / "results").is_dir())
+
     def test_dry_run_counts_only_raw_cleanup_when_the_timing_archive_path_is_blocked(self):
         archive = self.config.home / "estimates.json"
         for n in range(5):
@@ -1061,7 +1086,7 @@ class AutomaticTest(RetentionCase):
         self.assertEqual(cut.runs, 0)
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
-    def test_slow_comparison_reports_do_not_prevent_raw_cleanup(self):
+    def test_slow_comparison_does_not_prevent_independent_cleanup_or_retirement(self):
         from progon import acceptance, estimate, group
 
         old_part = self.cache.run("old-p1", 30, kind="mutation", group="old")
