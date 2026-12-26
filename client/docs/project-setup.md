@@ -576,6 +576,7 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   be named `stats.toml` (rename it);
 - `progon top [--plain] [--json] [--watch [N]]`: the pool now, for a person at a terminal (each VM's load, the runs
   holding it, the runs waiting for quota, the week; a VM's refusal for disk of the last day closes its LOAD line);
+  JSON weekly wait counts beyond the decimal integer conversion limit appear as `null`;
   `top` is a command, so a profile cannot be named `top.toml`;
 - `progon list`, `progon cancel <run>`, `progon update`, `progon version`; a new run updates a progon.pyz
   older than the VMs' by itself first (`progon updated <old> -> <new>`; off with `PROGON_NO_AUTO_UPDATE=1`,

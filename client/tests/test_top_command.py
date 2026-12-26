@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -17,7 +18,7 @@ from progon import cli, reach, server, top
 from progon.config import load_config
 from progon.errors import EXIT_USAGE
 from tests.test_stats import SILENT, fail, ok
-from tests.test_top import DATES, announced, grant, host, reply, week_reply
+from tests.test_top import DATES, announced, day, distribution, grant, host, reply, week_reply
 
 ROOT = "/srv/top-root"
 ESC = "\x1b"
@@ -414,6 +415,25 @@ class ReservedNameTest(Environment):
 
 class PartialPoolTest(Environment):
     """Row 76: an error answer is no answer; one partly good `ok` is enough; damaged parts are told apart."""
+
+    def test_json_preserves_the_week_when_a_pooled_wait_count_is_too_large(self):
+        self.addCleanup(sys.set_int_max_str_digits, sys.get_int_max_str_digits())
+        sys.set_int_max_str_digits(640)
+        count = 6 * 10**639
+        week = week_reply(days={7: day(DATES[7], cpu_hours=1.5, wait=distribution([(1, 2), (7, count)]))},
+                          projects=[("alpha", 1.5)])
+
+        code, out, err, _ = self.run_top(top.Options(json=True), pool(week=week))
+
+        self.assertEqual((code, err), (0, ""))
+        document = json.loads(out)
+        self.assertEqual([vm["sources"]["week"]["state"] for vm in document["vms"]], ["ok", "ok"])
+        self.assertEqual(document["week"]["capacity_cpu"], 16)
+        today = document["week"]["days"][7]
+        self.assertEqual((today["date"], today["cpu_hours"], today["p95"]), (DATES[7], 3, 7))
+        self.assertIsNone(today["wait"]["n"])
+        self.assertEqual(today["wait"]["exact"], [[1, 4], [7, None]])
+        self.assertEqual(document["top"]["projects"], [{"project": "alpha", "cpu_hours": 3}])
 
     def test_errors_everywhere_are_a_lost_pool(self):
         replies = {("u@h1", "status"): fail("state_corrupt"), ("u@h2", "status"): fail("state_corrupt"),

@@ -403,7 +403,8 @@ UTC), `root` (`vm.root`), and
   `incomplete` the VMs the block may lack;
 - `week` `{days, capacity_cpu, vms, of}`: `days[]` the 8 dates, each `date`, `cpu_hours`, `incomplete`, `wait`
   (the merged distribution, as in `stats`), `p95`; `cpu_hours` and `capacity_cpu` are null when their totals are
-  out of range; `vms[]` `{vm, at, age_seconds}` the VMs counted; `of` the VMs configured;
+  out of range. Wait counts beyond the decimal integer conversion limit are null, and `p95` still uses the exact
+  counts; `vms[]` `{vm, at, age_seconds}` the VMs counted; `of` the VMs configured;
 - `top` `{projects, incomplete, vms}`: `projects[]` at most 5 `{project, cpu_hours}`; `vms[]` each counted VM's
   own window `{vm, since, until, projects}` and its part of the projects shown.
 

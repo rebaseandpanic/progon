@@ -10,7 +10,6 @@ withdraws none and asks for no grant.
 """
 
 import calendar
-import json
 import math
 import os
 import re
@@ -801,7 +800,7 @@ def run(config, transport, options, out, err, clock=time, environ=None):
             shot = cycle(servers, cache, clock)
             if options.json:
                 lost = options.watch is None and not shot.answered
-                out.write(json.dumps(document(shot, config.root, one_shot_lost=lost), ensure_ascii=False) + "\n")
+                out.write(stats.dump_counts_json(document(shot, config.root, one_shot_lost=lost)) + "\n")
             elif options.watch is None and not shot.answered:
                 err.write(lost_line(shot.statuses) + "\n")
             else:
