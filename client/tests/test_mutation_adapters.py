@@ -653,19 +653,59 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
         other = gm_entry(6, 1, "<", "<=")
-        killed = gm_line(1, 2, "KILLED", "calc.go:5:7", "select {")
+        tested = gm_entry(8, 1, ">", ">=")
+        killed = gm_line(1, 4, "KILLED", "calc.go:5:7", "select {")
+        exact = gm_line(3, 4, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")
         for number, status, expected in (
-                (2, "TIMED OUT", [("a", "Killed"), ("b", "Timeout"), ("<=", "Killed")]),
+                (2, "TIMED OUT", [("a", "Killed"), ("b", "Timeout"), ("<=", "Killed"), (">=", "Killed")]),
                 (1, "TIMED OUT", []),
                 (2, "KILLED", []),
+                (0, "TIMED OUT", []),
+                (5, "TIMED OUT", []),
         ):
             with self.subTest(number=number, status=status):
-                second = gm_line(number, 2, status, "calc.go:5:7", "select {")
-                console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused", killed, second]
-                mutation = self.collect(entries + [other], console, given=entries + [other])
+                second = gm_line(number, 4, status, "calc.go:5:7", "select {")
+                console = ["Discovering mutants... 5 found", "Cache: 1 mutant outcomes reused", killed, second, exact]
+                cache = entries + [other, tested]
+                mutation = self.collect(cache, console, given=cache)
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], expected)
                 if expected:
                     self.assertEqual((mutation["completeness"], mutation["reused"]), ("partial", 1))
+                    self.assertEqual(mutation["unlisted"], 1)
+
+    def test_an_unresolved_preview_does_not_hide_a_later_fully_retested_group(self):
+        first = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
+                 gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
+        second = [gm_entry(6, 1, "select {\n  third()", "c", "KILLED", "C"),
+                  gm_entry(6, 1, "select {\n  fourth()", "d", "TIMED OUT", "D")]
+        complete = [gm_line(4, 5, "KILLED", "calc.go:6:1", "select {"),
+                    gm_line(5, 5, "TIMED OUT", "calc.go:6:1", "select {")]
+        for reason, ambiguous in (
+                ("incomplete preview", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {")]),
+                ("repeated ordinal", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {"),
+                                      gm_line(1, 5, "TIMED OUT", "calc.go:5:7", "select {")]),
+                ("conflicting outcomes", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {"),
+                                          gm_line(2, 5, "KILLED", "calc.go:5:7", "select {")]),
+                ("competing previews", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {"),
+                                        gm_line(2, 5, "TIMED OUT", "calc.go:5:7", "select {"),
+                                        gm_line(3, 5, "KILLED", "calc.go:5:7", "  select {")]),
+        ):
+            with self.subTest(reason=reason):
+                mutation = self.collect(first + second, ambiguous + complete, given=second)
+                self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
+                                 [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
+
+    def test_an_infra_failure_with_the_same_preview_is_not_a_cached_completion(self):
+        entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
+                   gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
+        console = [gm_line(1, 3, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 3, "TIMED OUT", "calc.go:5:7", "select {"),
+                   gm_line(3, 3, "INFRA ERROR", "calc.go:5:7", "select {")]
+
+        mutation = self.collect(entries, console, given=entries)
+
+        self.assertEqual([(m.get("replacement"), m["status"]) for m in mutation["mutants"]],
+                         [("a", "Killed"), ("b", "Timeout"), (None, "Pending")])
 
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
         # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
@@ -820,6 +860,7 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
         a, k = GM_ARROW, "calc.go"
         entries = [{"status": "WEIRD", "rel_file": k, "line": 1, "col": 1}, gm_entry(1, 1, "o", "r", rel=""),
                    gm_entry("1", 1, "o", "r"), gm_entry(1, "1", "o", "r"),
+                   gm_entry(1, [], "o", "r"), gm_entry(1, 1, "o", "r", rel=[]),
                    gm_entry(5, 7, "<", "<="), gm_entry(9, 9, "a", "b"), gm_entry(5, 7, "<<", ">=", "LIVED"),
                    gm_entry(7, 1, "x\ny", "c"), gm_entry(7, 1, "x\nz", "c", "LIVED", "U")]
         stream = "\n".join([
@@ -848,7 +889,7 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
             "calc.go:3:3:x" + a + "y" + a + "z#1": lost + ("y" + a + "z", "?", None, True),
             "calc.go:4:4:q#1": lost + (None, "?", None, True)})
         self.assertEqual((mutation["tool"], mutation["completeness"], mutation["plan_size"], mutation["unlisted"],
-                          mutation["unreadable"]), ("gomutants", "partial", 9, 0, 4))
+                          mutation["unreadable"]), ("gomutants", "partial", 9, 0, 6))
 
     def test_without_a_console_counter_m_is_not_known_and_nothing_is_unlisted(self):
         mutation = self.read({"entries": [gm_entry(5, 7, "<", "<=")]}, "")
