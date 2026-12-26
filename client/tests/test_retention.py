@@ -886,7 +886,9 @@ class AutomaticTest(RetentionCase):
                     cut = retention.automatic(self.config, now=NOW, clock=lambda: elapsed)
                 self.assertFalse(cut.complete)
                 self.assertFalse((self.config.runs_dir / name / "results").exists())
+                self.assertFalse((self.config.runs_dir / "unit-5" / "results").exists())
                 self.assertTrue(report_path.is_file())
+                self.assertTrue((old_part / "results").is_dir())
                 self.assertFalse((self.config.home / retention.STAMP).exists())
 
         self.assertTrue(retention.automatic(self.config, now=NOW).complete)

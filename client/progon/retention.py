@@ -652,63 +652,29 @@ def _remove_raw_units(raw, comparisons, result, dry_run, out_of_time):
                 result.bytes += held
 
 
-def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
-    """Remove what is due (dry: only count it): a Result. `deadline` bounds inventory and removals.
-    Only what is gone is counted; a run or group that could not be removed (all or part of it) is `failed`: the next
-    pass tries it again."""
-    now = time.time() if now is None else now
-    keep_days = config.keep_days if keep_days is None else keep_days
-    keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
-    result = Result()
-
-    def out_of_time():
-        if deadline is not None and clock() >= deadline:
-            result.complete = False
-            return True
-        return False
-
-    result.trash, retiring = _empty_trash(config, out_of_time, dry_run)
-    result.bytes += result.trash
-    if not dry_run and result.complete:
-        result.failed += len(retiring)
-    try:
-        _checkpoint(out_of_time)
-        found = units(config, out_of_time, retiring)
-        whole, raw = due(found, now, keep_days, keep_results_days)
-        if deadline is not None and any(unit.kind == "group" for unit in whole):
-            # Report scans may exhaust every pass's budget. Finish independent raw cleanup first.
-            _remove_raw_units(raw, set(), result, dry_run, out_of_time)
-            if not result.complete:
-                return result
-            raw.clear()
-        comparisons = _comparison_groups(config, found, whole, out_of_time)
-        _checkpoint(out_of_time)
-    except _BudgetExpired:
-        return result
-    raw.extend(unit for unit in whole if unit.path in comparisons)
-    archive = estimate.Archive(config.runs_dir)
-    groups = {}  # the groups' parts, read once a pass (acceptance.keep_evidence): a group removed before keeps its own
+def _remove_whole_units(config, whole, archive, result, dry_run, out_of_time):
+    """Retire the eligible units and return those whose evidence or timings blocked whole removal."""
+    raw = []
+    groups = {}  # acceptance.keep_evidence reads the groups' parts once for these retirements
     for unit in whole:
         if out_of_time():
-            return result
-        if unit.path in comparisons:
-            continue
+            break
         try:
             archive.keep(unit.paths, lambda: _checkpoint(out_of_time), dry_run=dry_run)
         except _BudgetExpired:
-            return result
+            break
         except (OSError, ValueError):
             result.failed += 1
-            raw.insert(0, unit)
+            raw.append(unit)
             continue
         if not _evidence_kept(config, unit, dry_run, groups):
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
             result.failed += 1
-            raw.insert(0, unit)
+            raw.append(unit)
             continue
         if out_of_time():
-            return result
+            break
         if dry_run:
             gone = True
             result.bytes += _usage(unit.path)
@@ -730,6 +696,57 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
             result.groups += 1
         else:
             result.runs += 1
+    raw.reverse()
+    return raw
+
+
+def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False, deadline=None, clock=time.monotonic):
+    """Remove what is due (dry: only count it): a Result. `deadline` bounds inventory and removals.
+    Only what is gone is counted; a run or group that could not be removed (all or part of it) is `failed`: the next
+    pass tries it again."""
+    now = time.time() if now is None else now
+    keep_days = config.keep_days if keep_days is None else keep_days
+    keep_results_days = config.keep_results_days if keep_results_days is None else keep_results_days
+    result = Result()
+
+    def out_of_time():
+        if deadline is not None and clock() >= deadline:
+            result.complete = False
+            return True
+        return False
+
+    result.trash, retiring = _empty_trash(config, out_of_time, dry_run)
+    result.bytes += result.trash
+    if not dry_run and result.complete:
+        result.failed += len(retiring)
+    archive = estimate.Archive(config.runs_dir)
+    try:
+        _checkpoint(out_of_time)
+        found = units(config, out_of_time, retiring)
+        whole, raw = due(found, now, keep_days, keep_results_days)
+        if deadline is not None and any(unit.kind == "group" for unit in whole):
+            # Report scans may exhaust every pass's budget. Do the work that does not need the scan first.
+            _remove_raw_units(raw, set(), result, dry_run, out_of_time)
+            if not result.complete:
+                return result
+            independent = [unit for unit in whole if unit.kind == "run"]
+            whole = [unit for unit in whole if unit.kind == "group"]
+            fallback = _remove_whole_units(config, independent, archive, result, dry_run, out_of_time)
+            if not result.complete:
+                return result
+            _remove_raw_units(fallback, set(), result, dry_run, out_of_time)
+            _checkpoint(out_of_time)
+            raw.clear()
+        comparisons = _comparison_groups(config, found, whole, out_of_time)
+        _checkpoint(out_of_time)
+    except _BudgetExpired:
+        return result
+    raw.extend(unit for unit in whole if unit.path in comparisons)
+    remaining = (unit for unit in whole if unit.path not in comparisons)
+    fallback = _remove_whole_units(config, remaining, archive, result, dry_run, out_of_time)
+    if not result.complete:
+        return result
+    raw[:0] = fallback
     _remove_raw_units(raw, comparisons, result, dry_run, out_of_time)
     return result
 

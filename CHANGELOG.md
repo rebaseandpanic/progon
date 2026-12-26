@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: automatic and low-space cache cleanup reclaim eligible standalone runs before scanning the reports used for split-run comparisons. (progon-547)
+
 ### 0.34.1 - 2026-12-25
 
 - Fixed: `progon clean --dry-run` accounts for a blocked timing archive and leaves the cache untouched. (progon-538)
