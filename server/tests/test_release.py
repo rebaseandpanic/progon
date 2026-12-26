@@ -2632,6 +2632,68 @@ class GcHistoryTest(unittest.TestCase):
         self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
         self.assertIsNotNone(site.stored(grant))
 
+    def test_gc_accepts_a_pruned_unmarked_base_month_only_with_the_retained_marked_history(self):
+        for retained_state in ("complete", "missing file", "missing outcome sequence"):
+            with self.subTest(retained_state=retained_state):
+                site = Site(self)
+                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("release", *site.cred(grant)))
+                site.clock.advance(10)
+                site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                                  "--base", "alice"))
+                record = site.stored(grant)
+                record["history_mark"]["files"] = ["2026-12"]  # a legacy sync recovered the initial sequence only
+                store.write_grant(site.root, record)
+                site.clock.now = store.epoch("2027-06-01T00:00:00Z")
+                self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
+                retained = history.month_path(site.root, "2026-12")
+                if retained_state == "missing file":
+                    retained.rename(retained.with_suffix(".missing"))
+                elif retained_state == "missing outcome sequence":
+                    [outcome] = history_lines(site.root, gid)
+                    retained.write_bytes(history.encode(dict(outcome, oseq=2)))
+                else:
+                    with fsync_failing(retained):
+                        failed = self.gc(site)
+                    self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, failed["history"]["errors"])
+                    self.assertIsNotNone(site.stored(grant))
+
+                result = self.gc(site)
+
+                if retained_state == "complete":
+                    self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+                    self.assertIsNone(site.stored(grant))
+                    [outcome] = history_lines(site.root, gid)
+                    self.assertEqual((outcome["kind"], outcome["oseq"]), ("outcome", 1))
+                else:
+                    self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                    self.assertIsNotNone(site.stored(grant))
+
+    def test_gc_accepts_an_embedded_outcome_pruned_with_its_unmarked_base_row(self):
+        site = Site(self)
+        site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+        grant = self.unit_grant(site, "request-1")
+        gid = grant["grant_id"]
+        site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1", "--base", "alice"))
+        site.ok(site.call("release", *site.cred(grant)))
+        site.clock.advance(10)
+        store.write_grant(site.root, dict(site.stored(grant), oom_killed=True))
+        self.gc(site)  # record the changed fact in December before reproducing the legacy mark
+        record = site.stored(grant)
+        record["history_mark"]["files"] = ["2026-12"]
+        store.write_grant(site.root, record)
+        site.clock.now = store.epoch("2027-06-01T00:00:00Z")
+        self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
+
+        result = self.gc(site)
+
+        self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+        self.assertIsNone(site.stored(grant))
+        [update] = history_lines(site.root, gid)
+        self.assertEqual((update["kind"], update["fseq"], update["oom"]), ("update", 2, True))
+
     def test_gc_recovers_an_outcome_month_after_its_history_mark_write_failed(self):
         site = Site(self)
         site.clock.now = store.epoch("2026-11-30T23:59:55Z")
