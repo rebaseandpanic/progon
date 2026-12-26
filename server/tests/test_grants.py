@@ -709,10 +709,14 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         site = self.make_site(6144)
         self.bind(site)
         start = site.clock()
+        previous = start
         with contextlib.ExitStack() as held:
             held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
 
             def finish_eviction(now):
+                nonlocal previous
+                self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
+                previous = now
                 if now - start >= 3:
                     held.close()
 
