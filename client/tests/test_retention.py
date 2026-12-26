@@ -493,6 +493,83 @@ class TiersTest(RetentionCase):
         self.assertTrue((run_dir / "results" / "go" / "stream.log").is_file())
         self.assertFalse((run_dir / "server").exists())
 
+    def test_raw_cleanup_counts_two_blocked_runs_and_still_cleans_the_later_run(self):
+        already_clean = self.cache.run("compact", 12, raw=False)
+        blocked = [self.cache.run("blocked-%d" % age, age) for age in (11, 10)]
+        allocated = 0
+        for path in blocked:
+            self.declared(path).mkdir()
+            (path / retention.KEPT_ASIDE).mkdir()
+            (path / "src" / "payload").write_bytes(b"x" * 8192)
+            allocated += (path / "src" / "payload").stat().st_blocks * 512
+        later = self.cache.run("later", 9)
+        kept = self.declared(later)
+        kept.mkdir()
+        (kept / "coverage.out").write_text("mode: set\n")
+        log = kept.parent / "stream.log"
+        allocated += log.stat().st_blocks * 512
+
+        dry = self.clean(dry_run=True)
+        self.assertEqual((dry.raw, dry.failed), (1, 2))
+        self.assertEqual(dry.bytes, sum(retention.dir_bytes(path) for path in
+                                       (log, later / "server", later / "run.json", later / "src")))
+        self.assertTrue(log.is_file())
+        applied = self.clean()
+        self.assertEqual((applied.raw, applied.failed), (1, 2))
+        self.assertGreaterEqual(applied.bytes, allocated)
+        self.assertFalse(log.exists())
+        self.assertEqual((kept / "coverage.out").read_text(), "mode: set\n")
+        self.assertEqual(self.names(already_clean), sorted(COMPACT))
+        for path in blocked:
+            self.assertTrue((path / "results" / "go" / "stream.log").is_file())
+            self.assertFalse((path / "src").exists())
+
+    def test_raw_cleanup_counts_bytes_deleted_before_the_deadline_and_resumes(self):
+        first = self.cache.run("first", 5)
+        later = self.cache.run("later", 4)
+        log = first / "results" / "go" / "stream.log"
+        allocated = log.stat().st_blocks * 512
+
+        cut = self.clean(deadline=1, clock=lambda: 0 if log.exists() else 1)
+
+        self.assertFalse(cut.complete)
+        self.assertEqual((cut.raw, cut.failed, cut.bytes), (0, 0, allocated))
+        self.assertFalse(log.exists())
+        self.assertTrue((first / "server" / "calls.log").is_file())
+        self.assertTrue((later / "results" / "go" / "stream.log").is_file())
+        resumed = self.clean()
+        self.assertEqual((resumed.raw, resumed.failed), (2, 0))
+        self.assertEqual(self.names(first), sorted(COMPACT))
+        self.assertEqual(self.names(later), sorted(COMPACT))
+
+    def test_expired_raw_inventory_stops_reading_the_results_directory(self):
+        first = self.cache.run("first", 5)
+        results = first / "results"
+        (results / "another.log").write_text("log\n")
+        later = self.cache.run("later", 4)
+        scan = os.scandir
+        read = []
+
+        @contextlib.contextmanager
+        def watch_results(path):
+            with scan(path) as entries:
+                def track_entries():
+                    for entry in entries:
+                        if path == results:
+                            read.append(entry.name)
+                        yield entry
+
+                yield track_entries()
+
+        with mock.patch.object(os, "scandir", side_effect=watch_results):
+            cut = self.clean(deadline=1, clock=lambda: int(bool(read)))
+        self.assertFalse(cut.complete)
+        self.assertEqual((cut.raw, cut.failed, cut.bytes), (0, 0, 0))
+        self.assertLessEqual(len(read), 1)
+        self.assertTrue((results / "another.log").is_file())
+        self.assertTrue((later / "results" / "go" / "stream.log").is_file())
+        self.assertEqual(self.clean().raw, 2)
+
     def test_what_could_not_be_removed_is_counted_apart_and_a_group_that_stays_keeps_its_parts(self):
         for n in range(5):
             self.cache.run("newer-%d" % n, 0.1, kind="mutation")
@@ -506,15 +583,26 @@ class TiersTest(RetentionCase):
         self.assertTrue((self.config.runs_dir / "g1-p1" / "plan.json").is_file())
         self.assertEqual(result.text(), "nothing; 1 could not be removed")
 
-    def test_a_run_whose_evidence_for_accepted_mutants_cannot_be_kept_stays(self):
+    def test_runs_whose_evidence_for_accepted_mutants_cannot_be_kept_stay(self):
+        from progon import acceptance
+
         for n in range(5):
             self.cache.run("newer-%d" % n, 0.1)
-        old = self.cache.run("old", 30)
-        with mock.patch("progon.acceptance.keep_evidence", return_value=False) as keep:
-            result = self.clean()
-        keep.assert_called_once_with(self.config, "run", old, False, {})
-        self.assertEqual((result.runs, result.failed, result.raw), (0, 1, 1))
-        self.assertEqual(self.names(old), sorted(COMPACT))  # its raw files go all the same: the history reads none
+        blocked = [self.cache.run("blocked-%d" % age, age) for age in (32, 31)]
+        later = self.cache.run("later", 30)
+        acceptance.evidence_path(self.config.home, "demo", "unit").mkdir(parents=True)
+        for path in blocked:
+            report_path = path / "report.json"
+            report = model.read_report(report_path)
+            report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Killed", 1)],
+                                                    model.COMPLETE, "final")
+            model.write_report(report_path, report)
+
+        result = self.clean()
+        self.assertEqual((result.runs, result.failed, result.raw), (1, 2, 2))
+        self.assertFalse(later.exists())
+        for path in blocked:
+            self.assertEqual(self.names(path), sorted(COMPACT))
 
     def test_a_dry_run_counts_a_run_whose_evidence_cannot_be_kept_as_the_cleanup_does(self):
         for n in range(5):
@@ -701,13 +789,22 @@ class GroupsTest(RetentionCase):
         self.assertTrue(all((group / "images").is_dir() for group in (complete, incomplete)))
 
     def test_a_group_whose_shared_archives_cannot_be_removed_is_counted_as_failed(self):
-        group = self.cache.group("g1", [])
-        images = group / "images"
-        images.mkdir()
-        with mock.patch.object(os, "rmdir", side_effect=PermissionError):
+        blocked = [self.cache.group("blocked-%d" % age, [], days_ago=age) / "images" for age in (5, 4)]
+        later = self.cache.group("later", [], days_ago=3) / "images"
+        for images in blocked + [later]:
+            images.mkdir()
+        rmdir = os.rmdir
+
+        def block_the_earlier_archives(path, **kwargs):
+            if Path(path) in blocked:
+                raise PermissionError(errno.EACCES, "cannot remove an archive directory")
+            return rmdir(path, **kwargs)
+
+        with mock.patch.object(os, "rmdir", side_effect=block_the_earlier_archives):
             result = self.clean()
-        self.assertTrue(images.is_dir())
-        self.assertEqual((result.raw_groups, result.failed), (0, 1))
+        self.assertTrue(all(path.is_dir() for path in blocked))
+        self.assertFalse(later.exists())
+        self.assertEqual((result.raw_groups, result.failed), (1, 2))
 
     def test_group_archive_cleanup_resumes_after_the_time_budget(self):
         group = self.cache.group("g1", [])
@@ -744,6 +841,30 @@ class GroupsTest(RetentionCase):
         for part in ("g1-p1", "g1-p2"):
             self.assertEqual(self.names(self.config.runs_dir / part), sorted(COMPACT))
         self.assertEqual((result.groups, result.raw), (0, 2))
+
+    def test_comparison_group_raw_cleanup_resumes_after_the_time_budget(self):
+        part = self.cache.run("old-p1", 30, kind="mutation", group="old")
+        old = self.cache.group("old", [part.name])
+        report_path = part / "report.json"
+        report = model.read_report(report_path)
+        report["mutation"] = model.new_mutation("test", [model.new_mutant("a", "f", "m", "Survived", 1)],
+                                                model.COMPLETE, "final")
+        model.write_report(report_path, report)
+        for n in range(5):
+            self.cache.run("fresh-%d" % n, 1, kind="mutation", raw=False)
+        log = part / "results" / "go" / "stream.log"
+        allocated = log.stat().st_blocks * 512
+
+        cut = self.clean(deadline=1, clock=lambda: 0 if log.exists() else 1)
+
+        self.assertFalse(cut.complete)
+        self.assertEqual((cut.groups, cut.raw, cut.failed, cut.bytes), (0, 0, 0, allocated))
+        self.assertTrue((part / "server" / "calls.log").is_file())
+        resumed = self.clean()
+        self.assertEqual((resumed.groups, resumed.raw, resumed.failed), (0, 1, 0))
+        self.assertTrue((old / "group.json").is_file())
+        self.assertTrue(report_path.is_file())
+        self.assertFalse((part / "server").exists())
 
     def test_a_part_whose_group_is_gone_goes_by_its_own_age(self):
         for n in range(5):
@@ -825,6 +946,50 @@ class TrashTest(RetentionCase):
         self.assertEqual(self.names(self.config.runs_dir), ["g1-p2"])
         self.clean()
         self.assertFalse(stuck.exists())
+
+    def test_group_retirements_accumulate_pending_parts_failures_and_removed_bytes(self):
+        for n in range(5):
+            self.cache.group("new-%d" % n, [], days_ago=1)
+        old_parts = [self.cache.run("old-p%d" % n, 40, kind="mutation", group="old") for n in (1, 2)]
+        self.cache.group("old", [part.name for part in old_parts], days_ago=40)
+        rename = os.rename
+        blocked = set(old_parts)
+
+        def sometimes_busy(source, target):
+            if Path(source) in blocked:
+                raise OSError(errno.EBUSY, "fixture path is busy")
+            return rename(source, target)
+
+        with mock.patch.object(os, "rename", side_effect=sometimes_busy):
+            initial = self.clean()
+        self.assertEqual((initial.groups, initial.failed), (1, 2))
+
+        failures = [self.cache.group("blocked-%d" % age, [], days_ago=age) for age in (34, 33)]
+        later = []
+        data_bytes = 0
+        for age in (32, 31):
+            name = "retired-%d" % age
+            part = self.cache.run(name + "-p1", age, kind="mutation", group=name)
+            group = self.cache.group(name, [part.name], days_ago=age)
+            payload = part / "src" / "payload"
+            payload.write_bytes(b"x" * 8192)
+            data_bytes += payload.stat().st_blocks * 512
+            later.extend((part, group))
+        blocked.update(failures)
+        with mock.patch.object(os, "rename", side_effect=sometimes_busy):
+            dry = self.clean(dry_run=True)
+            self.assertEqual((dry.runs, dry.groups, dry.raw, dry.failed), (0, 4, 0, 0))
+            self.assertTrue(all(path.exists() for path in old_parts + failures + later))
+            applied = self.clean()
+        self.assertEqual((applied.runs, applied.groups, applied.raw, applied.failed), (0, 2, 0, 4))
+        self.assertGreaterEqual(applied.bytes, data_bytes)
+        self.assertTrue(all(path.exists() for path in old_parts + failures))
+        self.assertTrue(all((path / "results" / "go" / "stream.log").is_file() for path in old_parts))
+        self.assertFalse(any(path.exists() for path in later))
+
+        resumed = self.clean()
+        self.assertEqual((resumed.runs, resumed.groups, resumed.failed), (0, 2, 0))
+        self.assertFalse(any(path.exists() for path in old_parts + failures))
 
     def test_a_group_retirement_cut_after_rename_does_not_promote_its_parts(self):
         for n in range(5):
