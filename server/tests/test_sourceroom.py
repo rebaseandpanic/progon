@@ -596,11 +596,16 @@ class UploadEntryTest(SourceRoomCase):
         claim = {gid: (2 * MIB, 0), self.other["grant_id"]: (0, 3)}
         self.assertEqual(self.records(site, "source-claims"), claim)
 
-        with mock.patch.object(site.docker, "daemon_info",
-                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
-            code, document, _ = self.upload(site, grant)
-        self.assertEqual(code, 12, document)
-        self.assertEqual(document["error"]["code"], "docker_unavailable")
+        for on_root_filesystem in (True, False):
+            with self.subTest(on_root_filesystem=on_root_filesystem):
+                # The claim still belongs to the grant if the source store moved after admission.
+                site.use_devices({site.source_store: self.fs if on_root_filesystem else self.fs + 1})
+                with mock.patch.object(site.docker, "daemon_info",
+                                       side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+                    code, document, _ = self.upload(site, grant)
+                self.assertEqual(code, 12, document)
+                self.assertEqual(document["error"]["code"], "docker_unavailable")
+        site.use_devices({site.source_store: self.fs})
         self.assertIsNone(site.stored(grant)["uploaded"])
         self.assertEqual(self.present(self.path, contents), contents)
         self.assertEqual(self.records(site, "source-claims"), claim)
