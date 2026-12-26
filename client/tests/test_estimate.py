@@ -191,6 +191,14 @@ class PlanTest(unittest.TestCase):
         self.assertIn("no earlier finished run", plan.lines[0])
         self.assertEqual([w["weight"] for w in plan.works], [200, 200])
 
+    def test_auto_ignores_a_timing_archive_nested_beyond_the_json_decoder_limit(self):
+        depth = 100_000
+        (self.root / "estimates.json").write_text("[" * depth + "0" + "]" * depth)
+
+        self.assertEqual(len(self.plan("--split", "auto").selections), 2)
+        record(self.runs, "old", 100, 3000, basis="default")
+        self.assertEqual(len(self.plan("--split", "auto").selections), 3)
+
     def test_auto_with_history_takes_as_many_parts_as_the_timeout_needs(self):
         record(self.runs, "old", 100, 3000, basis="default")  # 30 s per line: 12000 s for 400 lines
         plan = self.plan("--split", "auto")

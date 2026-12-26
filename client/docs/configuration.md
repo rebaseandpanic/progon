@@ -578,7 +578,8 @@ in one container, for example), and progon removes what is old there itself, in 
   split run even if they fall outside those five. Older groups kept for comparison retain their summaries and metadata.
   Their raw results, project files and image directories go when the groups would otherwise expire. The cache also
   keeps up to five comparable timings per project, kind and weight basis in `estimates.json` for `--split auto`
-  after their run directories go. Cleanup rebuilds an invalid timing archive from the samples it retires.
+  after their run directories go. Split planning ignores an invalid timing archive and uses any comparable samples
+  still in the cache. Cleanup rebuilds the archive from the samples it retires.
   If the archive cannot be read or written because of an I/O error, a run with a sample stays, except for its raw
   results, so the next pass can retry.
 

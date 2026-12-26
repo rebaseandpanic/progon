@@ -189,7 +189,7 @@ def speed(runs_dir, project, kind, basis):
             rows[sample["run"]] = sample
     try:
         archived = Archive(runs_dir).read()
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         archived = []
     for sample in archived:
         if tuple(sample["key"]) == key:

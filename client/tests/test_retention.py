@@ -143,8 +143,10 @@ class TiersTest(RetentionCase):
         archive = self.config.home / "estimates.json"
         for n in range(5):
             self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
-        for broken in (b"[", b"{}", b"\xff"):
-            with self.subTest(broken=broken):
+        nested = b"[" * 100_000 + b"0" + b"]" * 100_000
+        invalid = {"truncated": b"[", "wrong shape": b"{}", "invalid UTF-8": b"\xff", "too deeply nested": nested}
+        for reason, broken in invalid.items():
+            with self.subTest(reason=reason):
                 old = self.timed_run("old", 30, "lines", 10)
                 archive.write_bytes(broken)
                 self.assertEqual(self.clean().runs, 1)

@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: automatic and low-space cache cleanup reclaim eligible standalone runs before scanning the reports used for split-run comparisons. (progon-547)
+- Fixed: split planning ignores a timing archive nested beyond the JSON decoder's limit and can still use timings from live cache entries. (progon-548)
 
 ### 0.34.1 - 2026-12-25
 
