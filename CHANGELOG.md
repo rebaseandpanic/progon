@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.35.0 - 2026-12-26
 
 - Fixed: automatic and low-space cache cleanup reclaim eligible standalone runs before scanning the reports used for split-run comparisons. (progon-547)
 - Fixed: split planning ignores a timing archive nested beyond the JSON decoder's limit and can still use timings from live cache entries. (progon-548)
@@ -567,7 +567,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.22.3 - 2026-12-26
 
 - Fixed: history cleanup recognizes an expired initial grant row when a legacy mark omitted its month. (progon-553)
 - Fixed: server stats omit invalid waits from stored grant records and keep the other measurements. (progon-545)
