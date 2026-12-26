@@ -86,11 +86,18 @@ def _ticks(ctx, pid):
     return ticks_of(pid)
 
 
-def _ledger(ctx):
-    """The ledger's directory (the image store's), or None when there is none to read."""
+def _ledger(ctx, *, require_binding=False):
+    """The ledger's directory (the image store's), or None when there is none to read.
+
+    A preflight needs to distinguish an unverified ledger from one ruled out by the store's files or its binding.
+    """
     try:
         path, _ = diskledger.verified_store(ctx.config, ctx.docker)
     except ProgonError:
+        if require_binding:
+            path = diskledger.store_path(ctx.config)
+            if path is not None and path.is_dir():
+                raise
         return None
     return path if path is not None and path.is_dir() else None
 
@@ -157,10 +164,10 @@ def entry_applies(ctx, grant):
     is as without the source store."""
     if store_on(ctx):
         return True
-    path = _ledger(ctx)
-    if path is None:
+    path = diskledger.store_path(ctx.config)
+    if path is None or not diskledger.source_claim_path(path, ctx.root, grant["grant_id"]).exists():
         return False
-    return os.path.exists(diskledger.source_claim_path(path, ctx.root, grant["grant_id"]))
+    return _ledger(ctx, require_binding=True) is not None
 
 
 # ---- a write into the store ------------------------------------------------------------------------------------------
@@ -339,7 +346,7 @@ def ensure(ctx, grant):
     the writer (`Room`). Whether the targets are met."""
     gid = grant["grant_id"]
     fs = ctx.device(ctx.root)
-    path = _ledger(ctx)
+    path = _ledger(ctx, require_binding=True)
     entries = diskledger.silent_entries(path, lives(ctx)) if path is not None else diskledger.Entries([], [], [], [])
     line_bytes, _ = diskledger.line_strict(entries, fs, except_gid=gid, reserve_bytes=ctx.config.reserve.disk_mib * MIB)
     own = [document for document in entries.reserves if document["grant_id"] == gid and document["fs"] == fs]
@@ -388,8 +395,10 @@ def promise_for_image_step(ctx, gid, stop=imagestore.never):
     the filesystem of `path`, or nothing is left, under `evicting()`; the claim settled by what each eviction freed as
     measured, as `ensure` does for `upload`; `stop` as in `free_for_image_step`. Not under `ledger.lock` nor the image store's `evict.lock`."""
     def realize(fs, path, line_bytes, evicting):
-        ledger = _ledger(ctx)
-        if ledger is None or not store_on(ctx, fs):
+        if not store_on(ctx, fs):
+            return
+        ledger = _ledger(ctx, require_binding=True)
+        if ledger is None:
             return
         if not any(document["grant_id"] == gid and document["fs"] == fs and (document.get("bytes") or 0) > 0
                    for document in diskledger.source_claims(ledger)):

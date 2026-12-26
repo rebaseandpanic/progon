@@ -581,6 +581,33 @@ class UploadEntryTest(SourceRoomCase):
             _, free_inodes = self.upload_watched(grant)
         self.assertEqual(free_inodes, 1000 + 3)
         self.assertEqual(len(self.present(self.path, contents)), 1)
+
+    def test_upload_waits_for_a_verified_ledger_when_another_root_has_a_reserve(self):
+        self.prepare()
+        site = self.site
+        peer = self.make_site(image_store=site.image_store, source_store=site.source_store,
+                              filesystem=site.filesystem)
+        peer.docker = site.docker
+        peer.grant(key="peer", disk="2")
+        contents = self.contents(site, 5)
+        self.leave(site, FLOOR + 2 * MIB)
+        grant = site.grant(key="uploading", disk="3")
+        gid = grant["grant_id"]
+        claim = {gid: (2 * MIB, 0), self.other["grant_id"]: (0, 3)}
+        self.assertEqual(self.records(site, "source-claims"), claim)
+
+        with mock.patch.object(site.docker, "daemon_info",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            code, document, _ = self.upload(site, grant)
+        self.assertEqual(code, 12, document)
+        self.assertEqual(document["error"]["code"], "docker_unavailable")
+        self.assertIsNone(site.stored(grant)["uploaded"])
+        self.assertEqual(self.present(self.path, contents), contents)
+        self.assertEqual(self.records(site, "source-claims"), claim)
+
+        free_bytes, _ = self.upload_watched(grant)
+        self.assertGreaterEqual(free_bytes, FLOOR + 6 * MIB)
+        self.assertEqual(self.records(site, "source-claims"), {self.other["grant_id"]: (0, 3)})
         self.assertEqual(self.records(self.site, "source-claims"), {self.other["grant_id"]: (0, 3)})
 
     def test_the_store_freeing_less_than_its_estimate_leaves_the_rest_of_the_claim(self):
@@ -1331,6 +1358,30 @@ class ImageStepSourceTest(SourceRoomCase):
                 self.assertEqual(watched(), answer)
                 if answer is not None:
                     self.assertEqual(room.disk_full("app").code, "image_disk_full")
+
+    def test_an_image_step_waits_for_a_verified_ledger_before_using_its_source_claim(self):
+        site = self.make_site()
+        bound = self.bind(site)
+        path = self.make_store(site)
+        site.grant(key="other", disk="1")
+        contents = self.contents(site, 4)
+        self.leave(site, FLOOR + 2 * MIB)
+        grant = site.grant(key="building", disk="3")
+        gid = grant["grant_id"]
+        self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
+        room = imagestage._room(self.ctx(site), bound, gid, "demo", imagestore.never)
+
+        with mock.patch.object(site.docker, "daemon_info",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            with self.assertRaises(ProgonError) as caught:
+                room.require("docker", site.root)
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+        self.assertEqual(self.present(path, contents), contents)
+        self.assertEqual(self.records(site, "source-claims"), {gid: (2 * MIB, 0)})
+
+        room.require("docker", site.root)
+        self.assertEqual(len(self.present(path, contents)), 2)
+        self.assertEqual(self.records(site, "source-claims"), {})
 
     def test_a_live_write_into_the_store_stays_in_the_line_of_an_image_step(self):
         live_pid, live_ticks = 4242, "7"

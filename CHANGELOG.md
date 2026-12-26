@@ -559,6 +559,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: source uploads and image steps stop before writing when Docker cannot verify the disk ledger they need. (progon-550)
+
 ### 0.22.2 - 2026-12-25
 
 - Fixed: garbage collection records complete preparation times for grants that finish cleanup during its pass. (progon-532)

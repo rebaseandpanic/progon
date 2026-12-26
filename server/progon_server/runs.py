@@ -210,7 +210,7 @@ def _source_room(ctx, grant):
         return None
     try:
         sourceroom.ensure(ctx, grant)
-    except (OSError, ProgonError):
+    except OSError:
         pass  # what is not freed now is freed by the writer when it runs out of room
     return sourceroom.Room(ctx, grant)
 

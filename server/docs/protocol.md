@@ -1349,7 +1349,8 @@ the grant's claim in `source-claims/` smaller by what it freed as measured. A st
 then writes under the watch, which evicts nothing of the store (a build, a pull, an import), first makes free what the grant was
 promised from the store there, as `upload` does: with a live claim of bytes of the grant on that filesystem, the
 store's unpinned contents there are evicted until its line plus the unused part of the grant's budget is free, or
-nothing is left. A root of the previous version sees none of
+nothing is left. When the archive entry check or an image step's source-claim check cannot verify an existing ledger's
+Docker binding, the check returns Docker's error before writing the sources or starting the step. A root of the previous version sees none of
 this: the store's blocks and inodes are space in use to it, and its `gc` leaves the estimate alone.
 
 Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: exported
