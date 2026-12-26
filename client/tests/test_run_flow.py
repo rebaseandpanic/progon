@@ -1864,6 +1864,7 @@ class ImageStageSessionTest(ImageStageCase):
                 self.assertEqual(code, EXIT_INFRASTRUCTURE)
                 stage = self.failed(report)
                 self.assertEqual((stage["name"], stage.get("cause")), ("image", "image_context_recovery_timeout"))
+                self.assertNotEqual(stage["reason"].partition(":")[0], str(None))
                 first, _ = fake.poll_calls[0]
                 self.assertEqual(self.clock.now - first, recovery_time)
                 self.assertTrue(all(at + limit <= first + recovery_time for at, limit in fake.poll_calls))
