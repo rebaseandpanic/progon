@@ -2614,23 +2614,29 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertEqual([(line["kind"], line.get("oseq")) for line in history_lines(site.root, gid)], retained)
 
     def test_gc_does_not_count_a_non_integer_history_sequence_as_a_marked_row(self):
-        site = Site(self)
-        site.clock.now = store.epoch("2026-11-30T23:59:55Z")
-        grant = self.unit_grant(site, "request-1")
-        gid = grant["grant_id"]
-        site.ok(site.call("release", *site.cred(grant)))
-        site.clock.advance(10)
-        record = site.stored(grant)
-        record["history_mark"]["fseq"] = 2
-        store.write_grant(site.root, record)
-        invalid = {"v": 1, "kind": "update", "grant_id": gid, "at": store.iso(site.clock()), "fseq": 2.0}
-        history.month_path(site.root, "2026-12").write_bytes(history.encode(invalid))
-        site.clock.advance(8 * DAY)
+        for invalid_sequence in (1, 2):
+            with self.subTest(invalid_sequence=invalid_sequence):
+                site = Site(self)
+                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("release", *site.cred(grant)))
+                if invalid_sequence == 1:
+                    [initial] = history_lines(site.root, gid, "grant")
+                    history.month_path(site.root, "2026-11").write_bytes(history.encode(dict(initial, fseq=1.0)))
+                else:
+                    site.clock.advance(10)
+                    record = site.stored(grant)
+                    record["history_mark"]["fseq"] = 2
+                    store.write_grant(site.root, record)
+                    invalid = {"v": 1, "kind": "update", "grant_id": gid, "at": store.iso(site.clock()), "fseq": 2.0}
+                    history.month_path(site.root, "2026-12").write_bytes(history.encode(invalid))
+                site.clock.advance(8 * DAY)
 
-        result = self.gc(site)
+                result = self.gc(site)
 
-        self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
-        self.assertIsNotNone(site.stored(grant))
+                self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                self.assertIsNotNone(site.stored(grant))
 
     def test_gc_accepts_a_pruned_unmarked_base_month_only_with_the_retained_marked_history(self):
         for retained_state in ("complete", "missing file", "missing outcome sequence", "missing unexpired base"):
