@@ -1128,6 +1128,11 @@ class ImageStepSourceTest(SourceRoomCase):
             with self.assertRaises(sourceroom.Refused) as caught:
                 sourceroom.pin_promised(ctx, gid, "name", "op1", [])
         self.assertEqual((caught.exception.reason, caught.exception.details), (sourceroom.LEDGER, {}))
+        with mock.patch.object(site.docker, "daemon_info",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            with self.assertRaises(sourceroom.Refused) as caught:
+                sourceroom.pin_promised(ctx, gid, "name", "op1", [])
+        self.assertEqual((caught.exception.reason, caught.exception.details), (sourceroom.LEDGER, {}))
         (site.image_store / "reserves" / "x-broken.json").write_text("{not json")
         with self.assertRaises(sourceroom.Refused) as caught:
             sourceroom.pin_promised(ctx, gid, "name", "op1", [])
