@@ -735,9 +735,9 @@ class StepsTest(DiskCase):
     def statvfs(self, path):
         return SimpleNamespace(f_bavail=self.frees[self.device(path)](), f_frsize=1)
 
-    def room(self, floor, **options):
+    def room(self, floor, *, sleep=quick, **options):
         return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
-                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0], **options)
+                              device=self.device, sleep=sleep, monotonic=lambda: self.clock[0], **options)
 
     def reserve(self, root, gid, fs, budget):
         """A live grant of `root` whose reserve lies on `fs`."""
@@ -772,6 +772,147 @@ class StepsTest(DiskCase):
         self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
         self.assertEqual(room.take()["count"], 1)
+
+    def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
+        key, image = self.key(1, 3000, 100)
+        self.context(1, 4000, 100)  # eligible on the image store's filesystem, not the daemon's
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 2000)
+
+        room.require("docker", path, 1000)
+        watch = room.watch(imagestore.never, [("docker", path)])
+        self.assertIsNone(watch())
+        self.use(peer, "c" * 32, inputs=[image])
+        self.clock[0] += imagedisk.WATCH_SECONDS
+
+        with self.subTest("running step"):
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+            self.assertEqual(room.disk_full("app").details["required_bytes"], have + 2000)
+        with self.subTest("new step"):
+            with self.assertRaises(ProgonError) as caught:
+                room.require("docker", path, 1000)
+            self.assertEqual(caught.exception.code, "image_insufficient_disk")
+            self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_watch_requires_the_full_reserve_when_claim_backing_cannot_be_measured(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        room.require("docker", path)
+        watch = room.watch(imagestore.never, [("docker", path)])
+        image_disk_usage = self.docker.image_disk_usage
+
+        def delayed_usage(stop=None):
+            self.clock[0] += imagedisk.WATCH_SECONDS
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return image_disk_usage()
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+        self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
+
+    def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000)
+        room.require("docker", path)
+        reason = None
+        watch = room.watch(lambda: reason, [("docker", path)])
+
+        def cancelled_usage(stop):
+            nonlocal reason
+            reason = "cancelled"
+            imagestore.check_stop(stop)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
+            self.assertEqual(watch(), "cancelled")
+
+    def test_preflight_can_use_free_space_to_back_only_the_unused_part_of_a_peers_reserve(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.use(peer, gid, inputs=[image])
+        diskledger.publish(self.bound.path, peer, gid, 4000, used_bytes=3500, fs=DOCKER_FS)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        self.reserve(peer, "c" * 32, DOCKER_FS, 300)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 800)
+
+        room.require("docker", path, publish=False)
+
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_watch_skips_a_busy_inventory_when_it_needs_no_measurement_of_backing(self):
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+
+        def wait(seconds):
+            self.clock[0] += seconds
+
+        with self.bound.oci_lock():
+            for fs, path, headroom, expected in (
+                    (DOCKER_FS, self.docker.info["DockerRootDir"], 4000, None),
+                    (STORE_FS, self.bound.path, -1, imagedisk.DISK_FULL)):
+                with self.subTest(fs=fs):
+                    self.clock[0] = 0.0
+                    room = self.room(self.free(fs)() - headroom, sleep=wait)
+                    watch = room.watch(lambda: "cancelled" if self.clock[0] else None, [("step", path)])
+                    self.assertEqual(watch(), expected)
+
+    def test_watch_counts_claim_backing_after_a_brief_oci_write(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+
+        with contextlib.ExitStack() as writer:
+            writer.enter_context(self.bound.oci_lock())
+
+            def wait(seconds):
+                self.clock[0] += seconds
+                writer.close()
+
+            def stop():
+                # The inventory clock moves even when the wrong wait hook is used.
+                self.clock[0] += 0.1
+                return None
+
+            room = self.room(self.free(DOCKER_FS)() - 2000, sleep=wait)
+            self.assertIsNone(room.watch(stop, [("docker", path)])())
+
+    def test_preflight_counts_claim_backing_on_the_configured_docker_image_directory(self):
+        path = str(self.roots[0] / "docker-images")
+        self.frees[ROOT_FS] = self.free(DOCKER_FS)
+        key, _ = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, ROOT_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, ROOT_FS, 3000)
+        room = self.room(self.frees[ROOT_FS]() - 2000, image_directory=path)
+
+        room.require("docker", path, 1000, publish=False)
+
+        self.assertEqual(self.keys_left(), [key])
 
     def test_a_step_reports_eviction_from_the_configured_docker_image_directory(self):
         image_directory = str(self.roots[0] / "docker-images")

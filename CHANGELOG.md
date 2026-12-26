@@ -567,6 +567,14 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: history cleanup recognizes an expired initial grant row when a legacy mark omitted its month. (progon-553)
+- Fixed: server stats omit invalid waits from stored grant records and keep the other measurements. (progon-545)
+- Fixed: admission retries a briefly busy disk ledger, releasing the root's state lock between attempts. (progon-552)
+- Fixed: image preflight and its disk watch preserve free space for other grants when their image claims lose evictable backing. (progon-551)
+- Fixed: source uploads and image steps stop before writing when Docker cannot verify the disk ledger they need. (progon-550)
+
 ### 0.22.2 - 2026-12-25
 
 - Fixed: garbage collection records complete preparation times for grants that finish cleanup during its pass. (progon-532)

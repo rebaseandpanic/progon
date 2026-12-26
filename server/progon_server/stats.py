@@ -111,6 +111,8 @@ def _outcome(fields, owner):
             fields.get("at")) is None:
         return None
     outcome = {key: fields[key] for key in OUTCOME_KEYS if key in fields and key != "base"}
+    if "waited_seconds" in outcome and not _valid_wait(outcome["waited_seconds"]):
+        del outcome["waited_seconds"]
     outcome["base"] = history.base_of(owner, fields)
     return outcome
 
@@ -123,12 +125,15 @@ def _counter(value):
     return type(value) is int and value >= 0
 
 
+def _valid_wait(value):
+    return _counter(value) and value <= grants_module.WAITED_LIMIT
+
+
 def _valid_outcome(fields):
     return (isinstance(fields, dict) and moment_of(fields.get("at")) is not None
             and _counter(fields.get("oseq")) and fields["oseq"] > 0
             and isinstance(fields.get("verdict"), str)
-            and ("waited_seconds" not in fields or (_counter(fields["waited_seconds"])
-                                                   and fields["waited_seconds"] <= grants_module.WAITED_LIMIT))
+            and ("waited_seconds" not in fields or _valid_wait(fields["waited_seconds"]))
             and all(_counter(fields[key]) for key in ("base_cut", "passed", "failed", "skipped", "other")
                     if key in fields)
             and ("base" not in fields or isinstance(fields["base"], str)))

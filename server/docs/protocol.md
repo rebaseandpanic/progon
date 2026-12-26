@@ -505,6 +505,7 @@ length; they skip and count exactly three kinds of line: a torn one, one whose `
 not a JSON object. A line with a field they do not know is read.
 `stats` also counts a known line with invalid fields in `skipped_lines` and excludes it from aggregation. An
 outcome carrying `waited_seconds` outside the `report` range is invalid, including when it is embedded in a grant line.
+From a grant record with an invalid outcome wait, `stats` omits that field and keeps the remaining data.
 
 gc removes the file of month M from the first moment of month M + `history_months` + 1 (UTC), when the retention has
 passed for the last moment of M.
@@ -548,6 +549,8 @@ month files its lines went to. The mark moves with each line written and is stor
 A later write compares the record with the mark and writes only what is missing. Before deleting a grant record,
 gc checks for its marked rows in retained month files and syncs those files and the history directory. If an
 older mark omits a month, gc can find the missing rows in other retained month files and syncs those files too.
+An omitted initial row and its embedded outcome can expire with the grant's terminal month. The remaining rows
+must still be present in their retained files.
 Missing marked retained history keeps the grant record and is reported as `history_fsync_failed`. A fact's value is the one of highest rank: a line ranks with its `fseq`; the record ranks with `fseq` of
 its mark when its facts equal the mark's, else that `fseq` + ½. A client outcome's order is `(at, oseq)`.
 
@@ -1217,13 +1220,17 @@ budget in the image store (§2) at `acquire`, before its record: `reserves/<r>-<
 budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its root's filesystem; `used_bytes` (what
 its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
 record (an acquire that fails before its record removes it too; a replay writes none). A new acquire waits up to 2 s
-for `ledger.lock` before returning `insufficient_capacity` (`transient_shortage`, empty `resources`,
+per attempt for `ledger.lock` and retries within a 10 s budget, releasing the root's state lock between attempts.
+Each attempt checks for a replay and rechecks draining and capacity. If the lock stays busy, the answer is
+`insufficient_capacity` (`transient_shortage`, empty `resources`,
 `details.cause: disk_ledger_busy`). A record whose `marker_path`
 (the grant's open marker) is gone, or that cannot be read, holds nothing. `claims/<r>-<gid>.json` {grant_id, fs,
 bytes, marker_path} is space a grant was admitted on that eviction must free for it. The steps of the image stage
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
-Preflight accounts for the claimed part in the image eviction pool. The line also includes every other grant's
+Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
+eligible data. A shortfall must stay in free space, up to the reserve bytes discounted by the claims. A measurement
+that cannot establish the backing requires those bytes in free space. The line also includes every other grant's
 live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem
@@ -1349,7 +1356,8 @@ the grant's claim in `source-claims/` smaller by what it freed as measured. A st
 then writes under the watch, which evicts nothing of the store (a build, a pull, an import), first makes free what the grant was
 promised from the store there, as `upload` does: with a live claim of bytes of the grant on that filesystem, the
 store's unpinned contents there are evicted until its line plus the unused part of the grant's budget is free, or
-nothing is left. A root of the previous version sees none of
+nothing is left. When the archive entry check or an image step's source-claim check cannot verify an existing ledger's
+Docker binding, the check returns Docker's error before writing the sources or starting the step. A root of the previous version sees none of
 this: the store's blocks and inodes are space in use to it, and its `gc` leaves the estimate alone.
 
 Eviction. What the feature keeps may go to make room, on the filesystem that needs it, and only that: exported

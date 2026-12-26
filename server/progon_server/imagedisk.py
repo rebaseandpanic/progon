@@ -303,28 +303,33 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
 def _claim_safe_options(bound, options, guard, keep):
     """Only take a candidate if enough eligible bytes would still back the other grants' claims."""
     eligible_options = []
+    for candidate in options:
+        with _eligible(bound, candidate, guard) as eligible:
+            if eligible:
+                eligible_options.append(candidate)
+    spare = _estimated_bytes(eligible_options) - keep
+    return [candidate for candidate in eligible_options if candidate["estimate_bytes"] <= spare]
+
+
+def _estimated_bytes(options):
+    """Count each daemon image once, even when several key tags name it."""
     image_sizes = {}
     other_bytes = 0
     for candidate in options:
-        with _eligible(bound, candidate, guard) as eligible:
-            if not eligible:
-                continue
-        eligible_options.append(candidate)
         size = candidate["estimate_bytes"]
         if candidate["kind"] == KEY:
             image_id = candidate["image_id"]
             image_sizes[image_id] = max(size, image_sizes.get(image_id, 0))
         else:
             other_bytes += size
-    spare = sum(image_sizes.values()) + other_bytes - keep
-    return [candidate for candidate in eligible_options if candidate["estimate_bytes"] <= spare]
+    return sum(image_sizes.values()) + other_bytes
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
     """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
     guard = protected(bound.path)
     estimates = _estimates(bound, docker, device, guard, fs, info, stop, sleep, image_directory=image_directory)
-    return sum(candidate["estimate_bytes"] for candidate in estimates)
+    return _estimated_bytes(estimates)
 
 
 class Room:
@@ -374,6 +379,24 @@ class Room:
     def line(self, path):
         return diskledger.line(self.bound.path, self.device(path), self.gid, self.floor_bytes, self.lives)
 
+    def _required(self, fs, have, extra, stop):
+        line, discount, claims = diskledger.image_step_line(self.bound.path, fs, self.gid, self.floor_bytes, self.lives)
+        required = line + extra
+        if not discount or have >= required + discount:
+            return required
+
+        deadline = self.monotonic() + WATCH_SECONDS
+
+        def stop_inventory():
+            return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
+
+        try:
+            backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
+                                image_directory=self.image_directory)
+        except (OSError, ValueError, ProgonError, imagestore.Stopped, imageoci.LayoutError):
+            backing = 0
+        return required + min(discount, max(0, claims - backing))
+
     def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
         """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short (the source
         store's contents no pin holds first, then the image store's data); else `code` with details {fs,
@@ -382,14 +405,15 @@ class Room:
         `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
         free = lambda: available(self.statvfs, path)  # noqa: E731
-        required = self.line(path) + extra  # plan the source eviction before taking either image-store lock
+        # Plan the source eviction before taking either image-store lock.
+        required = self._required(fs, free(), extra, self.stop)
         if self.promise is not None and not extra and not self.stop():
             self.promise(fs, path, required, self.evicting)
         if self.source is not None and free() < required and not self.stop():
             self.source(fs, path, required, self.evicting)
         with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
-            required = self.line(path) + extra
             have = free()
+            required = self._required(fs, have, extra, self.stop)
         short = have < required
         if short:
             report = _empty()
@@ -397,7 +421,7 @@ class Room:
                 with self.evicting():
                     evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
                           stop=self.stop, sleep=self.sleep, report=report, image_directory=self.image_directory,
-                          gid=self.gid, line=lambda: self.line(path))
+                          gid=self.gid, line=lambda: self._required(fs, free(), extra, self.stop) - extra)
             finally:
                 add_eviction(self.evicted, report)
                 if report["count"] and self.on_evict is not None:
@@ -459,7 +483,11 @@ class Room:
                 return None
             measured.append(now)
             for fs_name, path in places:
-                have, line = available(self.statvfs, path), self.line(path)
+                have = available(self.statvfs, path)
+                line = self._required(self.device(path), have, 0, cancelled)
+                reason = cancelled()
+                if reason:
+                    return reason
                 if have < line and self.cache is not None and not self.stop():
                     self.cache(self.device(path), path, line, self.evicting, cancelled)
                     reason = cancelled()

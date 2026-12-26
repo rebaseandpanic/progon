@@ -392,18 +392,36 @@ class DurabilityCheck:
                 if found:
                     rows.extend(found)
                     retained.append(month)
-            if not has_expired_month and not _marked_rows_complete(mark, rows):
+            if not has_expired_month and not _marked_rows_complete(mark, rows) \
+                    and not self._complete_with_expired_base(grant, mark, rows):
                 raise HistoryUnavailable("history_fsync_failed", "incomplete marked history for %s" % gid)
         make_durable(self.root, retained)
 
+    def _complete_with_expired_base(self, grant, mark, rows):
+        """The known terminal month can account for the omitted initial row after its retention has passed."""
+        ended = _terminal_moment(grant)
+        if not month_expired(month_of(ended), self.now, self.retention_months):
+            return False
+        outcome = grant.get("client_outcome")
+        embedded_outcome = False
+        if isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"]:
+            if "after_end" in outcome:
+                embedded_outcome = outcome["after_end"] is False
+            else:
+                at = store.epoch(outcome.get("at"))
+                embedded_outcome = at is not None and at < ended  # equal-second legacy reports are ambiguous
+        return _marked_rows_complete(mark, rows, expired_base=True, expired_outcome=embedded_outcome)
 
-def _marked_rows_complete(mark, rows):
+
+def _marked_rows_complete(mark, rows, *, expired_base=False, expired_outcome=False):
+    first = 2 if expired_base else 1
     sequences = {row["fseq"] for row in rows
-                 if row["kind"] in ("grant", "update") and _whole(row.get("fseq")) and 1 <= row["fseq"] <= mark["fseq"]}
+                 if row["kind"] in ("grant", "update") and _whole(row.get("fseq")) and first <= row["fseq"] <= mark["fseq"]}
     outcomes = [row.get("outcome") if row["kind"] == "grant" else row
                 for row in rows if row["kind"] in ("grant", "outcome")]
-    return (any(row["kind"] == "grant" for row in rows) and len(sequences) == mark["fseq"]
-            and (mark["outcome_oseq"] is None or any(
+    return ((expired_base or any(row["kind"] == "grant" for row in rows))
+            and len(sequences) == mark["fseq"] - first + 1
+            and (expired_outcome or mark["outcome_oseq"] is None or any(
                 isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"] for outcome in outcomes)))
 
 
@@ -541,6 +559,10 @@ def _outcome_after_end(outcome, ended):
 
 # ---- sync of a grant's lines ------------------------------------------------
 
+def _terminal_moment(grant):
+    return store.epoch(grant.get("released_at") or grant.get("finished_at") or grant["created_at"])
+
+
 def sync(ctx, gid, wait, jobs=None):
     """Write what the history lacks of the terminal grant `gid`, under its grant lock, from the record read again:
     the `grant` line when there is none, else an `update` line with every changed fact, and an `outcome` line when
@@ -563,7 +585,7 @@ def sync(ctx, gid, wait, jobs=None):
         if not need_facts and not need_outcome:
             return
         moment = ctx.now()
-        ended = store.epoch(grant.get("released_at") or grant.get("finished_at") or grant["created_at"])
+        ended = _terminal_moment(grant)
         failure = None
         moved = False
         try:

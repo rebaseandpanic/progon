@@ -401,6 +401,58 @@
       "run": "server-mutation-20261225-151004-57d3"
     },
     {
+      "date": "2026-12-26T17:11:44Z",
+      "digest": "sha256:39902896ea0409540f56f65d7d3ae33687160738449712d053c15170552e25f8",
+      "fingerprint": {
+        "file": "progon_server/history.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f437b426977fde8cc00285b7b332cd6d07fce6e641c087204f8d344fa3499071",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "DurabilityCheck"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        embedded_outcome = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "        embedded_outcome = None",
+          "scope": "progon_server.history.xǁDurabilityCheckǁ_complete_with_expired_base",
+          "tree": "progon_server/history.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/history.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r39902896ea0409540f56f65d7d3ae33687160738449712d053c15170552e25f8",
+      "readable": {
+        "file": "progon_server/history.py",
+        "line": 406,
+        "mutator": "mutmut",
+        "replacement": "        embedded_outcome = None",
+        "source": "        embedded_outcome = False"
+      },
+      "reason": "The local fallback is used only as a Boolean in the history completeness check. None and False take the same branch and neither is returned or stored.",
+      "run": "server-mutation-20261226-152420-2625-p4"
+    },
+    {
       "date": "2026-12-25T11:14:11Z",
       "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
       "fingerprint": {
@@ -443,6 +495,110 @@
       },
       "reason": "All production eviction paths omit the optional daemon info argument. candidates receives None with or without this mutant and obtains daemon info when it needs it.",
       "run": "server-mutation-20261225-095022-f0de-p4"
+    },
+    {
+      "date": "2026-12-26T17:36:04Z",
+      "digest": "sha256:8ce9ef796c511864da59924bb27737c03a54ba6d9829f9d918a9c0239326bc76",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dd3177a89a7f1fb260e8bc4338db4211c15fc89096d6e3eced4e8b2531522ab6",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Room"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            return stop() or (\"inventory_timeout\" if self.monotonic() >= deadline else None)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            return stop() or (\"XXinventory_timeoutXX\" if self.monotonic() >= deadline else None)",
+          "scope": "progon_server.imagedisk.xǁRoomǁ_required",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ce9ef796c511864da59924bb27737c03a54ba6d9829f9d918a9c0239326bc76",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 391,
+        "mutator": "mutmut",
+        "replacement": "            return stop() or (\"XXinventory_timeoutXX\" if self.monotonic() >= deadline else None)",
+        "source": "            return stop() or (\"inventory_timeout\" if self.monotonic() >= deadline else None)"
+      },
+      "reason": "Equivalent. The inventory treats any nonempty stop reason as cancellation. The room catches Stopped and uses zero backing without exposing the reason. A caller cancellation still takes precedence.",
+      "run": "server-mutation-20261226-164507-ebc0-p3"
+    },
+    {
+      "date": "2026-12-26T17:36:04Z",
+      "digest": "sha256:a8856ef7ee2e56ce1f7b044ef1ddb3bd9c59349c1a79c4f5a69e76e18c689164",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dd3177a89a7f1fb260e8bc4338db4211c15fc89096d6e3eced4e8b2531522ab6",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Room"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            return stop() or (\"inventory_timeout\" if self.monotonic() >= deadline else None)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            return stop() or (\"INVENTORY_TIMEOUT\" if self.monotonic() >= deadline else None)",
+          "scope": "progon_server.imagedisk.xǁRoomǁ_required",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra8856ef7ee2e56ce1f7b044ef1ddb3bd9c59349c1a79c4f5a69e76e18c689164",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 391,
+        "mutator": "mutmut",
+        "replacement": "            return stop() or (\"INVENTORY_TIMEOUT\" if self.monotonic() >= deadline else None)",
+        "source": "            return stop() or (\"inventory_timeout\" if self.monotonic() >= deadline else None)"
+      },
+      "reason": "Equivalent. The inventory treats any nonempty stop reason as cancellation. The room catches Stopped and uses zero backing without exposing the reason. A caller cancellation still takes precedence.",
+      "run": "server-mutation-20261226-164507-ebc0-p2"
     },
     {
       "date": "2026-12-25T14:01:00Z",
