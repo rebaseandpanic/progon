@@ -151,7 +151,8 @@ place of `progon`.
 - Server unit tests need no Docker: `server/tests/support.py` injects an
   in-memory Docker and doubles of the broker and image preparation.
 - mutmut itself has no diff mode; progon's `--since` selects the changed functions by name (function
-  granularity, `client/docs/profiles.md`). "no mutants found" does not prove a test is sensitive.
+  granularity, `client/docs/profiles.md`). These profiles select changes under `client/progon/` and
+  `server/progon_server/` respectively. "no mutants found" does not prove a test is sensitive.
 
 ## Commits
 

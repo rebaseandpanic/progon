@@ -199,6 +199,20 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(document["pool"]["ended"], 1)
                 self.assertEqual([(row["vm"], row["grant_id"]) for row in document["grants"]], [("vm2", "g-1")])
 
+    def test_a_short_reply_with_malformed_refusals_leaves_the_healthy_vm_in_the_pool(self):
+        broken = vm_document(ended=8, refusals=[{"refusal": "draining", "count": -1}])
+        healthy = vm_document(ended=3)
+        transport = Transport({("u@h1", "stats"): ok(**broken), ("u@h2", "stats"): ok(**healthy)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", False)
+
+        code, out, err = stats.output(polls, stats.parse_args([], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        self.assertEqual((polls[0].status, polls[0].code), (stats.FAILED, server.BAD_REPLY))
+        self.assertIn("3 runs", out[0])
+        self.assertIn("vm2 100%", out[0])
+        self.assertTrue(any("vm1" in line and server.BAD_REPLY in line for line in out))
+
     def test_every_outcome_of_a_vm_is_one_class(self):
         daemons = []
 
@@ -640,6 +654,19 @@ class ShortOutputTest(unittest.TestCase):
         self.assertNotIn(config.owner, text)
         self.assertNotIn("claude=", text)
 
+    def test_short_output_breaks_repository_count_ties_by_name(self):
+        repositories = {"items": [{"repository": "zulu", "grants": 2},
+                                  {"repository": "beta", "grants": 2},
+                                  {"repository": "alpha", "grants": 2}],
+                        "rest": 0, "truncated": False}
+        polls = [answer("vm1", ended=6, mine=mine(6), repositories=repositories)]
+
+        code, out, err = stats.output(polls, stats.parse_args([], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        self.assertTrue(any("alpha 33%, beta 33%, others 33%" in line for line in out))
+        self.assertTrue(all("zulu" not in line for line in out))
+
     def test_exit_codes_and_marks(self):
         empty = answer("vm1")
         self.assertEqual(stats.short_lines([empty], "7d", "team"),
@@ -901,7 +928,7 @@ class FullAndJsonTest(unittest.TestCase):
         document = full_document(ended=large, live=1, mine=mine(large, 0, 1.5),
                                  repositories={
                                      "items": [{"repository": "alpha", "grants": large // 2},
-                                               {"repository": "beta", "grants": large // 4}],
+                                               {"repository": "café", "grants": large // 4}],
                                      "rest": large // 4, "truncated": True,
                                  },
                                  days=[{"day": "2026-12-01", "grants": large}])
@@ -914,6 +941,9 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual((code, err), (0, []))
                 if switches == ["--json"]:
                     result = json.loads(out[0])
+                    self.assertIn("café", out[0])
+                    self.assertEqual(list(result), sorted(result))
+                    self.assertEqual(list(result["pool"]), sorted(result["pool"]))
                     self.assertIsNone(result["pool"]["ended"])
                     self.assertEqual(result["pool"]["live"], 2)
                     self.assertEqual(result["pool"]["vms"][0]["ended"],
@@ -924,10 +954,10 @@ class FullAndJsonTest(unittest.TestCase):
                 else:
                     self.assertIn("pool 7d: - runs  vm1 50% vm2 50%  now: 2 running", out)
                     self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%; "
-                                  "top repositories: alpha ~50%, beta ~25%, others ~25%", out)
+                                  "top repositories: alpha ~50%, café ~25%, others ~25%", out)
                     if switches:
                         self.assertIn("grants a day: 2026-12-01 -", out)
-                        self.assertIn("your repositories (of - confirmed): alpha ~50%, beta ~25%, others ~25%", out)
+                        self.assertIn("your repositories (of - confirmed): alpha ~50%, café ~25%, others ~25%", out)
 
     def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
         polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),

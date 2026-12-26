@@ -316,6 +316,19 @@ class ChoiceTest(MemoryCase):
         self.assertEqual(reach.skipped_text("vm2", choice.skipped["vm2"]),
                          "vm2 skipped: unreachable since 00:16, next probe 00:17 UTC")
 
+    def test_quota_refusal_keeps_the_backed_off_vms_probe_times(self):
+        memory = self.memory()
+        memory.failed("h2", self.now(), "timeout")
+        previous = memory.state("h2")
+        transport = FakeTransport({("h1", "status"): status(1, 16384)})
+
+        with self.assertRaises(Refused) as caught:
+            acquire(self.servers(transport), REQUEST)
+
+        self.assertEqual(caught.exception.refusal["vm_reasons"]["vm2"],
+                         {"reason": "unreachable", "since": previous["since"], "next_probe": previous["next_probe"]})
+        self.assertEqual(transport.commands("h2"), [])
+
     def test_a_backed_off_host_alone_whose_probe_fails_is_probed_again_within_the_wait(self):
         # every host backed off: each round probes them (above); a probe the network cuts off waits for the next
         self.memory().failed("h1", self.now(), "Connection reset by peer")
@@ -422,6 +435,22 @@ class ChoiceTest(MemoryCase):
                 self.assertEqual(chosen, probe if probe_fits else regular)
                 self.assertEqual(transport.commands()[-2:], [("h2", "status"), (chosen.host, "acquire")])
 
+    def test_a_measured_fit_grants_without_waiting_for_a_pending_probe(self):
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t")})
+        regular, probe = self.servers(transport)
+        ready = Future()
+        ready.set_result(regular.status(REQUEST["owner"]))
+        pending = mock.Mock(spec=Future)
+        pending.done.return_value = False
+        pending.result.side_effect = AssertionError("a measured fit can grant before the probe completes")
+
+        with mock.patch.object(server, "call_all", return_value=(
+                [(regular, ready)], [(probe, pending)], {})):
+            chosen, grant = acquire([regular, probe], REQUEST)
+
+        self.assertEqual((chosen.label, grant.grant_id), ("vm1", "g1"))
+
     def test_a_slow_probe_uses_only_the_remaining_wait_and_preserves_a_provisional_shortage(self):
         class Clock:
             elapsed = 0
@@ -469,8 +498,9 @@ class ChoiceTest(MemoryCase):
         self.assertEqual(vm1["room"]["disk_mib"], disk)
 
     def test_only_a_full_probe_timeout_extends_the_hosts_backoff(self):
-        for remaining, response_delay, failures in ((2, 3, 1), (server.PROBE_SECONDS, server.PROBE_SECONDS + 1, 2)):
-            with self.subTest(remaining=remaining):
+        for remaining, queued, failures, timeouts in ((1, 1, 1, []), (1, 0, 1, [1]), (2, 0, 1, [2]),
+                                                       (server.PROBE_SECONDS, 0, 2, [server.PROBE_SECONDS])):
+            with self.subTest(remaining=remaining, queued=queued):
                 self.setUp()
                 clock = Clock()
                 memory = self.memory()
@@ -480,21 +510,22 @@ class ChoiceTest(MemoryCase):
                 transport = FakeTransport({("h1", "status"): status(1, 16384)})
                 regular, probe = self.servers(transport)
                 run = transport.run
+                observed_timeouts = []
 
                 def delayed_run(host, argv, **kwargs):
                     if host != "h2":
                         return run(host, argv, **kwargs)
                     timeout = kwargs["timeout"]
-                    clock.sleep(min(timeout, response_delay))
-                    if timeout < response_delay:
-                        raise subprocess.TimeoutExpired(argv, timeout)
-                    return status(8, 16384)
+                    observed_timeouts.append(timeout)
+                    clock.sleep(timeout)
+                    raise subprocess.TimeoutExpired(argv, timeout)
 
                 def start_calls(servers, call):
                     ready = Future()
                     ready.set_result(call(regular, None))
                     if clock.now == started:
                         return [(regular, ready)], [], {}
+                    clock.sleep(queued)
                     probed = Future()
                     try:
                         probed.set_result(call(probe, server.PROBE_SECONDS))
@@ -509,6 +540,7 @@ class ChoiceTest(MemoryCase):
                     acquire([regular, probe], REQUEST, quota_wait_seconds=server.QUOTA_POLL_SECONDS + remaining,
                             clock=clock)
                 self.assertEqual(caught.exception.refusal["vm_reasons"]["vm2"]["reason"], server.CALL_TIMEOUT)
+                self.assertEqual(observed_timeouts, timeouts)
                 record = memory.state("h2")
                 self.assertEqual(record["failures"], failures)
                 if remaining < server.PROBE_SECONDS:

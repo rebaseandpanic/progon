@@ -997,9 +997,9 @@ def _image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, star
         _stop_image_stage(grant, run_dir, outcome, clock, log, follow)
         raise
     except _SessionLost as exc:
-        reason = str(exc) or "no answer of the image stage for %d s" % IMAGE_SESSION_SECONDS
-        outcome["error"] = _error("image", reason + ": the connection to the VM was lost; "
+        outcome["error"] = _error("image", str(exc) + ": the connection to the VM was lost; "
                                  "the stage stops on the VM and the grant is released")
+        outcome["error"]["cause"] = exc.cause
         return None
     finally:
         (run_dir / LIVE_STATE).unlink(missing_ok=True)
@@ -1044,6 +1044,15 @@ def _append_stage_log(run_dir, reply, offset):
 
 class _SessionLost(Exception):
     """The stage did not answer before the session or context recovery deadline."""
+
+    def __init__(self, *, recovering=False):
+        if recovering:
+            self.cause = "image_context_recovery_timeout"
+            reason = "no answer while checking the image stage after a lost folder upload reply"
+        else:
+            self.cause = "image_session_lost"
+            reason = "no answer of the image stage for %d s" % IMAGE_SESSION_SECONDS
+        super().__init__(reason)
 
 
 def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, follow, writes):
@@ -1137,7 +1146,7 @@ def _run_image_stage(grant, run_dir, plan, emit, interrupted, printer, outcome, 
             left = limit - now
             if left <= 0:
                 if recovery_end is not None:
-                    raise _SessionLost("no answer while checking the image stage after a lost folder upload reply")
+                    raise _SessionLost(recovering=True)
                 raise _SessionLost()
             if recovery_end is not None:
                 seconds = 0
@@ -2047,7 +2056,10 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         stage["cancelled"] = True
         stages.append(stage)
     elif error:
-        stages.append(model.new_stage(error["stage"], "fail", _error_reason(error), calls))
+        stage = model.new_stage(error["stage"], "fail", _error_reason(error), calls)
+        if "cause" in error:
+            stage["cause"] = error["cause"]
+        stages.append(stage)
     elif not runner_stages and script.missing_tools(results):
         # an image built from the project's folder without a utility the runner runs: it stopped before any stage
         stages.append(model.new_stage("image", "fail", script.missing_tools_reason(script.missing_tools(results)),

@@ -187,6 +187,18 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
         self.assertNotIn(("h1", "acquire"), transport.commands())
 
+    def test_equal_memory_room_prefers_more_cpu_and_status_keeps_the_request_owner(self):
+        transport = FakeTransport({("h1", "status"): status(4, 8192), ("h2", "status"): status(8, 8192),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t"),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+
+        chosen, grant = acquire(servers(transport), REQUEST)
+
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+        status_owners = {host: argv[argv.index("--owner") + 1] for host, argv, _ in transport.calls
+                         if argv[2] == "status"}
+        self.assertEqual(status_owners, {"h1": "agent", "h2": "agent"})
+
     def test_a_vm_short_only_of_a_room_it_estimates_is_asked_after_those_that_fit(self):
         short = dict(cpu=8, memory_mib=16384, disk_mib=REQUEST["disk_mib"] - 1)
         refusal = fail("insufficient_capacity", 10, {"kind": "transient_shortage", "resources": ["cpu"]})
@@ -405,6 +417,78 @@ class AcquireTest(unittest.TestCase):
         self.assertEqual(clock.now - 1000.0, 25)
         self.assertEqual((caught.exception.refusal["code"], caught.exception.refusal["quota_wait_expired"]),
                          (server.NO_SERVER, True))
+
+    def test_the_first_probe_timeout_keeps_a_subsecond_quota_wait_open(self):
+        clock = Clock()
+        transport = FakeTransport({("h1", "status"): status(8, 16384),
+                                   ("h1", "acquire"): ok(grant_id="g", token="t")})
+        calls = []
+        run = transport.run
+
+        def delayed_status(host, argv, **kwargs):
+            if argv[2] == "status":
+                calls.append(host)
+                if len(calls) == 1:
+                    clock.sleep(1.5)
+                    raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return run(host, argv, **kwargs)
+
+        with mock.patch.object(transport, "run", side_effect=delayed_status), self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=2, clock=clock)
+
+        self.assertEqual(clock.now, 1002)
+        self.assertEqual(calls, ["h1"])
+        self.assertEqual(caught.exception.refusal["vm_reasons"], {"vm1": {"reason": server.CALL_TIMEOUT}})
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+        self.assertIsNone(caught.exception.capacity_line)
+
+    def test_a_later_acquire_that_loses_its_reply_at_the_deadline_is_not_replayed(self):
+        clock = Clock()
+        wait = server.QUOTA_POLL_SECONDS + 1
+        transport = FakeTransport({("h1", "status"): [status(1, 16384), status(8, 16384)],
+                                   ("h1", "acquire"): [RESET, ok(grant_id="late", token="t")]})
+        run = transport.run
+
+        def lost_reply(host, argv, **kwargs):
+            if argv[2] == "acquire":
+                clock.sleep(1)
+            return run(host, argv, **kwargs)
+
+        with mock.patch.object(transport, "run", side_effect=lost_reply), self.assertRaises(Refused) as caught:
+            acquire(servers(transport, 1), REQUEST, quota_wait_seconds=wait, clock=clock)
+
+        self.assertEqual(transport.commands(), [("h1", "status"), ("h1", "status"), ("h1", "acquire")])
+        self.assertEqual(caught.exception.refusal["vm_reasons"], {"vm1": {"reason": server.SSH_FAILED}})
+        self.assertTrue(caught.exception.refusal["quota_wait_expired"])
+
+    def test_a_lasting_vm_failure_keeps_its_reason_when_the_other_vm_cannot_fit(self):
+        denied = (255, b"", b"Permission denied (publickey).\n")
+        for reply, acquire_reply, reason in ((ok(room={"cpu": 8}), None, server.BAD_REPLY),
+                                             ((0, b"not JSON", b""), None, server.BAD_REPLY),
+                                             (status(8, 8192), denied, server.SSH_FAILED)):
+            with self.subTest(reason=reason, reply=reply):
+                clock = Clock()
+                wait = server.QUOTA_POLL_SECONDS + 2
+                capacity = {"cpu": 1, "memory_mib": 8192, "disk_mib": 100000}
+                transport = FakeTransport({("h1", "status"): reply, ("h1", "acquire"): acquire_reply,
+                                           ("h2", "status"): status(1, 8192, capacity=capacity)})
+
+                with self.assertRaises(Refused) as caught:
+                    acquire(servers(transport), REQUEST, quota_wait_seconds=wait, clock=clock)
+
+                refusal = caught.exception.refusal
+                self.assertEqual(refusal["vm_reasons"]["vm1"], {"reason": reason})
+                self.assertEqual(refusal["vm_reasons"]["vm2"]["kind"], "exceeds_static_cap")
+                self.assertFalse(refusal["never_fits"])
+                self.assertTrue(refusal["quota_wait_expired"])
+                self.assertEqual(transport.commands("h1").count(("h1", "status")), 1)
+                self.assertEqual(clock.now, 1000 + wait)
+
+    def test_a_malformed_room_does_not_skip_the_next_vm_with_room(self):
+        transport = FakeTransport({("h1", "status"): ok(room={"cpu": 8}), ("h2", "status"): status(8, 16384),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        chosen, grant = acquire(servers(transport), REQUEST)
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
 
     def test_an_acquire_the_network_cuts_off_to_the_end_is_the_expired_wait_with_its_reason(self):
         clock = Clock()

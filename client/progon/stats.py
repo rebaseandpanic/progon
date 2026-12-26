@@ -752,6 +752,15 @@ def _json_safe_counts(value):
     return value
 
 
+def dump_counts_json(document, *, sort_keys=False):
+    """Encode the statistics, replacing only integers beyond the decimal limit with null."""
+    settings = {"ensure_ascii": False, "sort_keys": sort_keys}
+    try:
+        return json.dumps(document, **settings)
+    except ValueError:
+        return json.dumps(_json_safe_counts(document), **settings)
+
+
 def _cell_text(cell):
     # a bucket of a newer server is printed by its name in the document (format 1 only adds fields)
     parts = ["%s %s" % (LABELS.get(name, name), _count_text(count)) for name, count in cell["verdicts"].items()
@@ -895,10 +904,7 @@ def output(polls, options, base):
     error = [] if valid else ["progon stats: no VM answered: " + "; ".join(marks(polls))]
     if options.json:
         document = json_document(polls, options, base)
-        try:
-            serialized = json.dumps(document, ensure_ascii=False, sort_keys=True)
-        except ValueError:
-            serialized = json.dumps(_json_safe_counts(document), ensure_ascii=False, sort_keys=True)
+        serialized = dump_counts_json(document, sort_keys=True)
         return (0 if valid else EXIT_NO_ANSWER), [serialized], error
     if not valid:
         return EXIT_NO_ANSWER, [], error

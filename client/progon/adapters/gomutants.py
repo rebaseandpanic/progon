@@ -48,6 +48,7 @@ lines. Each `--split` part keeps the lines of its own packages.
 import json
 import posixpath
 import re
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from .. import since as since_module
@@ -626,7 +627,8 @@ def read_cache(path, stream, restored=None, reused=None):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the cache the run was given cannot be read: which results of the kept cache are this run's is not known"))
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
-    tested = _console_entries(entries, stream)
+    matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
+    tested, complete_groups = _console_entries(entries, matches)
     candidates = [e for i, e in enumerate(entries) if i not in tested and json.dumps(e, sort_keys=True) in given]
     if candidates:
         if reused != len(candidates):
@@ -648,12 +650,12 @@ def read_cache(path, stream, restored=None, reused=None):
         unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
     ambiguous = 0
-    for match in map(PROGRESS_RE.match, stream.splitlines()):
-        if not match:
-            continue
-        rel, line, column = match.group(4), int(match.group(5)), int(match.group(6))
+    for match in matches:
+        rel, line, column = _console_place(match)
         change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
+        if not infra and ((rel, line, column), change) in complete_groups:
+            continue
         # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
         # is never cached, so no entry is its
         fits = [] if infra else [e for e in unmatched if e[:3] == (rel, line, column)
@@ -699,20 +701,53 @@ def _same_place(mutant, rel, line, column):
     return (name == rel or name.endswith("/" + rel)) and start.get("line") == line and start.get("column") == column
 
 
-def _console_entries(entries, stream):
-    """The indexes of the cache entries the console's `[N/M]` lines show tested in this run (place and edit)."""
-    taken = set()
-    for match in map(PROGRESS_RE.match, stream.splitlines()):
-        if not match or match.group(3) == INFRA_ERROR:
+def _console_place(match):
+    return match.group(4), int(match.group(5)), int(match.group(6))
+
+
+def _console_entries(entries, matches):
+    """Cache indexes tested this run, and whole groups of ambiguous console previews accounted for together."""
+    at_place = defaultdict(list)
+    for index, entry in enumerate(entries):
+        if isinstance(entry, dict):
+            rel, line, col = entry.get("rel_file"), entry.get("line"), entry.get("col")
+            if isinstance(rel, str) and isinstance(line, int) and isinstance(col, int):
+                at_place[(rel, line, col)].append(index)
+
+    observations = defaultdict(list)
+    for match in matches:
+        if match.group(3) != INFRA_ERROR:
+            observations[(_console_place(match), console_change(match))].append(match)
+    fits = {(place, change): [i for i in at_place.get(place, ())
+                             if _change_fits(change, entries[i].get("original"), entries[i].get("replacement"))]
+            for place, change in observations}
+    competing_previews = Counter(i for indexes in fits.values() for i in indexes)
+    ordinals = Counter(int(match.group(1)) for match in matches)
+
+    taken, complete = set(), set()
+    for key, group in observations.items():
+        indexes = fits[key]
+        if len(indexes) < 2 or len(indexes) != len(group):
             continue
-        place = (match.group(4), int(match.group(5)), int(match.group(6)))
-        change = console_change(match)
-        fits = [i for i, e in enumerate(entries) if i not in taken and isinstance(e, dict)
-                and (e.get("rel_file"), e.get("line"), e.get("col")) == place
-                and _change_fits(change, e.get("original"), e.get("replacement"))]
-        if fits and len({(entries[i]["original"], entries[i]["replacement"]) for i in fits}) == 1:
-            taken.add(fits[0])
-    return taken
+        # A partial group cannot identify any of its distinct edits. A group can identify all of them when each
+        # result is a separate completion, each cache entry can only belong to this preview, and outcomes agree.
+        if any(competing_previews[i] != 1 for i in indexes):
+            continue
+        if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
+            continue
+        if Counter(m.group(3) for m in group) != Counter(entries[i].get("status") for i in indexes):
+            continue
+        complete.add(key)
+        taken.update(indexes)
+
+    for match in matches:
+        key = _console_place(match), console_change(match)
+        if match.group(3) == INFRA_ERROR or key in complete:
+            continue
+        indexes = [i for i in fits[key] if i not in taken]
+        if indexes and len({(entries[i]["original"], entries[i]["replacement"]) for i in indexes}) == 1:
+            taken.add(indexes[0])
+    return taken, complete
 
 
 def _change_fits(change, original, replacement):
