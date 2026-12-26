@@ -427,6 +427,7 @@ class PartialPoolTest(Environment):
 
         self.assertEqual((code, err), (0, ""))
         document = json.loads(out)
+        self.assertEqual(list(document)[:3], ["format", "at", "root"])
         self.assertEqual([vm["sources"]["week"]["state"] for vm in document["vms"]], ["ok", "ok"])
         self.assertEqual(document["week"]["capacity_cpu"], 16)
         today = document["week"]["days"][7]
