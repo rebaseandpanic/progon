@@ -775,6 +775,7 @@ class StepsTest(DiskCase):
 
     def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
         key, image = self.key(1, 3000, 100)
+        self.context(1, 4000, 100)  # eligible on the image store's filesystem, not the daemon's
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
@@ -797,6 +798,44 @@ class StepsTest(DiskCase):
                 room.require("docker", path, 1000)
             self.assertEqual(caught.exception.code, "image_insufficient_disk")
             self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_watch_requires_the_full_reserve_when_claim_backing_cannot_be_measured(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        room.require("docker", path)
+        watch = room.watch(imagestore.never, [("docker", path)])
+        image_disk_usage = self.docker.image_disk_usage
+
+        def delayed_usage(stop=None):
+            self.clock[0] += imagedisk.WATCH_SECONDS
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return image_disk_usage()
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+        self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
+
+    def test_preflight_can_use_free_space_to_back_only_the_unused_part_of_a_peers_reserve(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.use(peer, gid, inputs=[image])
+        diskledger.publish(self.bound.path, peer, gid, 4000, used_bytes=3500, fs=DOCKER_FS)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        self.reserve(peer, "c" * 32, DOCKER_FS, 300)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 800)
+
+        room.require("docker", path, publish=False)
+
         self.assertEqual(self.keys_left(), [key])
 
     def test_a_step_reports_eviction_from_the_configured_docker_image_directory(self):
