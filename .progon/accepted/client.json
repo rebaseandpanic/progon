@@ -107,6 +107,94 @@
       "run": "client-mutation-20261225-103712-0098-p4"
     },
     {
+      "date": "2026-12-26T15:14:56Z",
+      "digest": "sha256:67adbedcd91f62e0cb47cb35d36f978fe329c50931a511647a4b2e4eb66a10e7",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:460382869a879f37303e2816aba64d7c0bcf6ecd51fa11e70f9afed11995196a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r67adbedcd91f62e0cb47cb35d36f978fe329c50931a511647a4b2e4eb66a10e7",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 622,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so cache decoding and outcomes are identical.",
+      "run": "client-mutation-20261226-130959-7d1b"
+    },
+    {
+      "date": "2026-12-26T15:13:37Z",
+      "digest": "sha256:8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b3e83ff8d6d84d20b5a94df49a8c93b06ae9a52f2cd3dc2f4501cde7e6df7d0c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        if len(indexes) < 2 or len(indexes) != len(group):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "        if len(indexes) < 2 and len(indexes) != len(group):",
+          "scope": "progon.adapters.gomutants.x__console_entries",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 730,
+        "mutator": "mutmut",
+        "replacement": "        if len(indexes) < 2 and len(indexes) != len(group):",
+        "source": "        if len(indexes) < 2 or len(indexes) != len(group):"
+      },
+      "reason": "A group with mismatched counts is still rejected by the outcome Counter comparison, which requires equal totals. A one-entry group can only be promoted if that preview is its sole compatible preview. The normal matching loop already identifies that same entry, without an ambiguity note.",
+      "run": "client-mutation-20261226-130959-7d1b"
+    },
+    {
       "date": "2026-12-25T15:47:18Z",
       "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
       "fingerprint": {
@@ -5585,6 +5673,50 @@
       },
       "reason": "Equivalent: False and None are both falsey in the final logical or, whose right operand is a boolean.",
       "run": "client-mutation-20261225-081943-89b9-p1"
+    },
+    {
+      "date": "2026-12-26T15:15:03Z",
+      "digest": "sha256:212523d28f618b727fb86996eaeed33de710b2039151b55fa5b3f417193ce474",
+      "fingerprint": {
+        "file": "progon/top.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:5169e5402fb27305e8268ea95320c6cb5d192710344ebdf709866ed5b591f5e8",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            first = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "            first = None",
+          "scope": "progon.top.x_run",
+          "tree": "progon/top.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/top.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r212523d28f618b727fb86996eaeed33de710b2039151b55fa5b3f417193ce474",
+      "readable": {
+        "file": "progon/top.py",
+        "line": 810,
+        "mutator": "mutmut",
+        "replacement": "            first = None",
+        "source": "            first = False"
+      },
+      "reason": "The frame separator checks first only for truthiness. False and None select the same separator on every later cycle.",
+      "run": "client-mutation-20261226-130959-7d1b"
     },
     {
       "date": "2026-12-25T08:41:37Z",
