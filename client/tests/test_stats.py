@@ -654,6 +654,19 @@ class ShortOutputTest(unittest.TestCase):
         self.assertNotIn(config.owner, text)
         self.assertNotIn("claude=", text)
 
+    def test_short_output_breaks_repository_count_ties_by_name(self):
+        repositories = {"items": [{"repository": "zulu", "grants": 2},
+                                  {"repository": "beta", "grants": 2},
+                                  {"repository": "alpha", "grants": 2}],
+                        "rest": 0, "truncated": False}
+        polls = [answer("vm1", ended=6, mine=mine(6), repositories=repositories)]
+
+        code, out, err = stats.output(polls, stats.parse_args([], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        self.assertTrue(any("alpha 33%, beta 33%, others 33%" in line for line in out))
+        self.assertTrue(all("zulu" not in line for line in out))
+
     def test_exit_codes_and_marks(self):
         empty = answer("vm1")
         self.assertEqual(stats.short_lines([empty], "7d", "team"),
