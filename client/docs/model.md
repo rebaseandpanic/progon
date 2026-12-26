@@ -531,6 +531,10 @@ and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has
 `broker_refusal: true`.
 
+An `image` stage that loses contact with the VM has `cause: "image_session_lost"` when the confirmed session
+expires, or `cause: "image_context_recovery_timeout"` when the client cannot recover the stage after a lost folder
+upload reply. Both retain their one-line reason and infrastructure verdict.
+
 A runner that did not finish its script is an infrastructure failure, and its raw
 results stay in the run directory, whatever its stages wrote:
 

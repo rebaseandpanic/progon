@@ -1862,7 +1862,8 @@ class ImageStageSessionTest(ImageStageCase):
                 fake = self.fake(polls, need=(BASE_TREE,), context_steps=[(upload_time, reset)])
                 code, report = self.run_with(fake, self.spec)
                 self.assertEqual(code, EXIT_INFRASTRUCTURE)
-                self.assertEqual(self.failed(report)["name"], "image")
+                stage = self.failed(report)
+                self.assertEqual((stage["name"], stage.get("cause")), ("image", "image_context_recovery_timeout"))
                 first, _ = fake.poll_calls[0]
                 self.assertEqual(self.clock.now - first, recovery_time)
                 self.assertTrue(all(at + limit <= first + recovery_time for at, limit in fake.poll_calls))
@@ -1920,7 +1921,8 @@ class ImageStageSessionTest(ImageStageCase):
         self.assertNotIn("upload", actions)
         self.assertNotIn("start", actions)
         self.assertEqual(code, EXIT_INFRASTRUCTURE)
-        self.assertEqual(self.failed(report)["name"], "image")
+        stage = self.failed(report)
+        self.assertEqual((stage["name"], stage.get("cause")), ("image", "image_session_lost"))
         self.assertIn("no answer of the image stage for 50 s", self.failed(report)["reason"])
 
     def test_each_poll_waits_on_the_server_at_most_until_its_timeout_reaches_the_boundary(self):
