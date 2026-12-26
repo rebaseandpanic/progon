@@ -53,6 +53,21 @@ def writes_to_months(real_write, on_month_write):
 
 
 class AppendTest(unittest.TestCase):
+    def test_append_refuses_a_symbolic_link_and_leaves_its_target_intact(self):
+        site = HistoryRoot(self)
+        target = site.root / "existing-history.txt"
+        original = b"existing history\n"
+        target.write_bytes(original)
+        month = site.month_file()
+        month.symlink_to(target)
+
+        with self.assertRaises(history.HistoryUnavailable) as caught:
+            site.append(line(1))
+
+        self.assertEqual(caught.exception.code, "history_write_failed")
+        self.assertTrue(month.is_symlink())
+        self.assertEqual(target.read_bytes(), original)
+
     def test_short_writes_are_finished_and_a_torn_line_never_joins_the_next(self):
         site = HistoryRoot(self)
         real_write = os.write
