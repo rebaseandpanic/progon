@@ -284,18 +284,23 @@ def settle(store_dir, gid, fs, freed_bytes, pool=CLAIMS, freed_inodes=0):
 def line(store_dir, fs, except_gid=None, floor_bytes=FLOOR_BYTES, lives=None):
     """The free space an image step of grant `except_gid` must leave on filesystem `fs` (the module's docstring);
     `lives(pid, start_ticks)` says whether the writer of a write into the source store still lives."""
-    reserved = (document for document in reserves(store_dir)
-                if document["fs"] == fs and document["grant_id"] != except_gid)
-    image = (document for document in claims(store_dir)
-             if document["fs"] == fs and document["grant_id"] != except_gid)
-    total = floor_bytes + _unclaimed_reserves(reserved, image)
+    return image_step_line(store_dir, fs, except_gid, floor_bytes, lives)[0]
+
+
+def image_step_line(store_dir, fs, gid, floor_bytes, lives):
+    """The free-space line, the unused reserve bytes discounted by image claims, and the total size of those claims."""
+    reserved = [document for document in reserves(store_dir) if document["fs"] == fs and document["grant_id"] != gid]
+    image = [document for document in claims(store_dir) if document["fs"] == fs and document["grant_id"] != gid]
+    unclaimed = _unclaimed_reserves(reserved, image)
+    total = floor_bytes + unclaimed
     # the source store's records, each with its fields (one without them holds nothing)
     source = [(document, SOURCE_CLAIMS) for document in source_claims(store_dir)] \
         + [(document, SOURCE_WRITES) for document in source_writes(store_dir, lives)]
     for document, kind in source:
-        if document["fs"] == fs and document["grant_id"] != except_gid and _valid(document, kind):
+        if document["fs"] == fs and document["grant_id"] != gid and _valid(document, kind):
             total += _count(document, "bytes")
-    return total
+    discount = _unclaimed_reserves(reserved, ()) - unclaimed
+    return total, discount, sum(_count(document, "bytes") for document in image)
 
 
 # ---- the source store's records ---------------------------------------------------------------------------------------

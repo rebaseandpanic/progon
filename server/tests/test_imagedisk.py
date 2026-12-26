@@ -773,6 +773,32 @@ class StepsTest(DiskCase):
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
         self.assertEqual(room.take()["count"], 1)
 
+    def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 2000)
+
+        room.require("docker", path, 1000)
+        watch = room.watch(imagestore.never, [("docker", path)])
+        self.assertIsNone(watch())
+        self.use(peer, "c" * 32, inputs=[image])
+        self.clock[0] += imagedisk.WATCH_SECONDS
+
+        with self.subTest("running step"):
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+            self.assertEqual(room.disk_full("app").details["required_bytes"], have + 2000)
+        with self.subTest("new step"):
+            with self.assertRaises(ProgonError) as caught:
+                room.require("docker", path, 1000)
+            self.assertEqual(caught.exception.code, "image_insufficient_disk")
+            self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
+        self.assertEqual(self.keys_left(), [key])
+
     def test_a_step_reports_eviction_from_the_configured_docker_image_directory(self):
         image_directory = str(self.roots[0] / "docker-images")
         self.frees[ROOT_FS] = self.free(DOCKER_FS)

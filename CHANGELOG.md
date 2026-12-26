@@ -561,6 +561,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image preflight and its disk watch preserve free space for other grants when their image claims lose evictable backing. (progon-551)
 - Fixed: source uploads and image steps stop before writing when Docker cannot verify the disk ledger they need. (progon-550)
 
 ### 0.22.2 - 2026-12-25
