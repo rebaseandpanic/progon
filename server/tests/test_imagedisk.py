@@ -735,9 +735,9 @@ class StepsTest(DiskCase):
     def statvfs(self, path):
         return SimpleNamespace(f_bavail=self.frees[self.device(path)](), f_frsize=1)
 
-    def room(self, floor, **options):
+    def room(self, floor, *, sleep=quick, **options):
         return imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, floor, statvfs=self.statvfs,
-                              device=self.device, sleep=quick, monotonic=lambda: self.clock[0], **options)
+                              device=self.device, sleep=sleep, monotonic=lambda: self.clock[0], **options)
 
     def reserve(self, root, gid, fs, budget):
         """A live grant of `root` whose reserve lies on `fs`."""
@@ -855,6 +855,59 @@ class StepsTest(DiskCase):
         room = self.room(self.free(DOCKER_FS)() - 800)
 
         room.require("docker", path, publish=False)
+
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_watch_does_not_wait_for_inventory_if_free_space_covers_the_full_reserve(self):
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+
+        def wait(seconds):
+            self.clock[0] += seconds
+
+        room = self.room(self.free(DOCKER_FS)() - 4000, sleep=wait)
+        watch = room.watch(lambda: "cancelled" if self.clock[0] else None, [("docker", path)])
+
+        with self.bound.oci_lock():
+            self.assertIsNone(watch())
+
+    def test_watch_counts_claim_backing_after_a_brief_oci_write(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+
+        with contextlib.ExitStack() as writer:
+            writer.enter_context(self.bound.oci_lock())
+
+            def wait(seconds):
+                self.clock[0] += seconds
+                writer.close()
+
+            def stop():
+                # The inventory clock moves even when the wrong wait hook is used.
+                self.clock[0] += 0.1
+                return None
+
+            room = self.room(self.free(DOCKER_FS)() - 2000, sleep=wait)
+            self.assertIsNone(room.watch(stop, [("docker", path)])())
+
+    def test_preflight_counts_claim_backing_on_the_configured_docker_image_directory(self):
+        path = str(self.roots[0] / "docker-images")
+        self.frees[ROOT_FS] = self.free(DOCKER_FS)
+        key, _ = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, ROOT_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, ROOT_FS, 3000)
+        room = self.room(self.frees[ROOT_FS]() - 2000, image_directory=path)
+
+        room.require("docker", path, 1000, publish=False)
 
         self.assertEqual(self.keys_left(), [key])
 
