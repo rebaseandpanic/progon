@@ -739,10 +739,12 @@ class ProgressTest(unittest.TestCase):
         def feed(line):
             awk.stdin.write(line + "\n")
             awk.stdin.flush()
-            self.assertEqual(awk.stdout.readline(), line + "\n")  # passed through: the line before is published
+            # AWK echoes each line before handling it, so the echo only confirms the preceding line was handled.
+            self.assertEqual(awk.stdout.readline(), line + "\n")
 
         feed("PROGON-TEST FAILURE :a:test Gradle_Test_Executor_1 p.A > x()")
         feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_1 p.A > y()")
+        feed("noise")
         self.assertEqual((directory / "failures.tsv").read_text(), "p.A (:a:test)\tx()\n")
         feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_2 p.A > x()")
         feed("noise")
