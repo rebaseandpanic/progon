@@ -823,6 +823,26 @@ class StepsTest(DiskCase):
             self.assertEqual(watch(), imagedisk.DISK_FULL)
         self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
 
+    def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000)
+        room.require("docker", path)
+        reason = None
+        watch = room.watch(lambda: reason, [("docker", path)])
+
+        def cancelled_usage(stop):
+            nonlocal reason
+            reason = "cancelled"
+            imagestore.check_stop(stop)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
+            self.assertEqual(watch(), "cancelled")
+
     def test_preflight_can_use_free_space_to_back_only_the_unused_part_of_a_peers_reserve(self):
         key, image = self.key(1, 3000, 100)
         peer = self.roots[1]
