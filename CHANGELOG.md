@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Fixed: `progon top --json` keeps reporting the week when pooled wait counts exceed the decimal integer conversion limit. (progon-546)
 - Added: image-stage reports distinguish an expired recovery probe after a lost folder upload reply from ordinary session loss. (progon-555)
+- Fixed: gomutants cache recovery keeps the results of a fully retested group of edits with the same console preview. (progon-440)
 
 ### 0.34.1 - 2026-12-25
 

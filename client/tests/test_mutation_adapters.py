@@ -649,6 +649,24 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
 
+    def test_a_complete_console_group_recovers_identical_cached_results(self):
+        entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
+                   gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
+        other = gm_entry(6, 1, "<", "<=")
+        killed = gm_line(1, 2, "KILLED", "calc.go:5:7", "select {")
+        for number, status, expected in (
+                (2, "TIMED OUT", [("a", "Killed"), ("b", "Timeout"), ("<=", "Killed")]),
+                (1, "TIMED OUT", []),
+                (2, "KILLED", []),
+        ):
+            with self.subTest(number=number, status=status):
+                second = gm_line(number, 2, status, "calc.go:5:7", "select {")
+                console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused", killed, second]
+                mutation = self.collect(entries + [other], console, given=entries + [other])
+                self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], expected)
+                if expected:
+                    self.assertEqual((mutation["completeness"], mutation["reused"]), ("partial", 1))
+
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
         # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
         mutation = self.collect([], [gm_line(1, 2, "INFRA ERROR", "calc.go:5:7", "a" + GM_ARROW + "b"),
