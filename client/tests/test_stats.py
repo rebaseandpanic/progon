@@ -901,7 +901,7 @@ class FullAndJsonTest(unittest.TestCase):
         document = full_document(ended=large, live=1, mine=mine(large, 0, 1.5),
                                  repositories={
                                      "items": [{"repository": "alpha", "grants": large // 2},
-                                               {"repository": "beta", "grants": large // 4}],
+                                               {"repository": "café", "grants": large // 4}],
                                      "rest": large // 4, "truncated": True,
                                  },
                                  days=[{"day": "2026-12-01", "grants": large}])
@@ -914,6 +914,9 @@ class FullAndJsonTest(unittest.TestCase):
                 self.assertEqual((code, err), (0, []))
                 if switches == ["--json"]:
                     result = json.loads(out[0])
+                    self.assertIn("café", out[0])
+                    self.assertEqual(list(result), sorted(result))
+                    self.assertEqual(list(result["pool"]), sorted(result["pool"]))
                     self.assertIsNone(result["pool"]["ended"])
                     self.assertEqual(result["pool"]["live"], 2)
                     self.assertEqual(result["pool"]["vms"][0]["ended"],
@@ -924,10 +927,10 @@ class FullAndJsonTest(unittest.TestCase):
                 else:
                     self.assertIn("pool 7d: - runs  vm1 50% vm2 50%  now: 2 running", out)
                     self.assertIn("you (team): - runs 100%, 3 cpu·h; top projects (of - confirmed): others 100%; "
-                                  "top repositories: alpha ~50%, beta ~25%, others ~25%", out)
+                                  "top repositories: alpha ~50%, café ~25%, others ~25%", out)
                     if switches:
                         self.assertIn("grants a day: 2026-12-01 -", out)
-                        self.assertIn("your repositories (of - confirmed): alpha ~50%, beta ~25%, others ~25%", out)
+                        self.assertIn("your repositories (of - confirmed): alpha ~50%, café ~25%, others ~25%", out)
 
     def test_out_of_range_pool_caller_hours_keep_counts_and_per_vm_hours(self):
         polls = [answer("vm1", ended=4, mine=mine(confirmed=2, cpu_hours=1e308)),
