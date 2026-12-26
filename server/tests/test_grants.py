@@ -706,26 +706,38 @@ class SourceStoreAdmissionTest(unittest.TestCase):
     def test_acquire_recovers_when_an_eviction_outlasts_the_first_ledger_wait(self):
         from progon_server import diskledger, imagestore
 
-        site = self.make_site(6144)
-        self.bind(site)
-        start = site.clock()
-        previous = start
-        with contextlib.ExitStack() as held:
-            held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
+        for release_at, remeasure_at in ((3, 0), (9.65, 7.5)):
+            with self.subTest(release_at=release_at):
+                site = self.make_site(6144)
+                self.bind(site)
+                start = site.clock()
+                previous = start
 
-            def finish_eviction(now):
-                nonlocal previous
-                self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
-                previous = now
-                if now - start >= 3:
-                    held.close()
+                def sample(_ctx, _active):
+                    # The next host sample can spend most of the time left for admission.
+                    if start < site.clock() < start + remeasure_at:
+                        site.clock.now = start + remeasure_at
+                    return site.sample
 
-            site.on_sleep = finish_eviction
-            code, grant = site.acquire(key="retry-ledger", disk="512")
-        self.assertEqual(code, 0, grant)
-        self.assertFalse(grant["replayed"])
-        self.assertEqual([record["grant_id"] for record in diskledger.reserves(site.image_store)], [grant["grant_id"]])
-        self.assertEqual(refusal_lines(site.root), [])
+                with_sampler(site, sample)
+                with contextlib.ExitStack() as held:
+                    held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
+
+                    def finish_eviction(now):
+                        nonlocal previous
+                        self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
+                        previous = now
+                        if now - start >= release_at:
+                            held.close()
+
+                    site.on_sleep = finish_eviction
+                    with mock.patch.object(grants.random, "uniform", side_effect=lambda _low, high: high):
+                        code, grant = site.acquire(key="retry-ledger", disk="512")
+                self.assertEqual(code, 0, grant)
+                self.assertFalse(grant["replayed"])
+                self.assertEqual([record["grant_id"] for record in diskledger.reserves(site.image_store)],
+                                 [grant["grant_id"]])
+                self.assertEqual(refusal_lines(site.root), [])
 
     def diverge(self, site, mib, inodes):
         """The measure under ledger.lock reads `mib` and `inodes` more (or less) than the host sample of admission."""
