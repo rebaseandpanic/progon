@@ -199,6 +199,20 @@ class ClassifyTest(unittest.TestCase):
                 self.assertEqual(document["pool"]["ended"], 1)
                 self.assertEqual([(row["vm"], row["grant_id"]) for row in document["grants"]], [("vm2", "g-1")])
 
+    def test_a_short_reply_with_malformed_refusals_leaves_the_healthy_vm_in_the_pool(self):
+        broken = vm_document(ended=8, refusals=[{"refusal": "draining", "count": -1}])
+        healthy = vm_document(ended=3)
+        transport = Transport({("u@h1", "stats"): ok(**broken), ("u@h2", "stats"): ok(**healthy)})
+        polls = stats.poll(vms(transport, 2), NOW - 86400, "team", False)
+
+        code, out, err = stats.output(polls, stats.parse_args([], NOW), "team")
+
+        self.assertEqual((code, err), (0, []))
+        self.assertEqual((polls[0].status, polls[0].code), (stats.FAILED, server.BAD_REPLY))
+        self.assertIn("3 runs", out[0])
+        self.assertIn("vm2 100%", out[0])
+        self.assertTrue(any("vm1" in line and server.BAD_REPLY in line for line in out))
+
     def test_every_outcome_of_a_vm_is_one_class(self):
         daemons = []
 
