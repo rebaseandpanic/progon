@@ -1,6 +1,7 @@
 """The time estimate from earlier runs, and `--split auto`."""
 
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,12 +33,20 @@ def record(runs, name, weight, seconds, basis="since", status="Killed", stage_st
 
 class SpeedTest(unittest.TestCase):
     def setUp(self):
-        self.runs = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.runs)
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.runs = self.root / "runs"
+        self.runs.mkdir()
 
     def test_no_history_means_no_estimate(self):
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (None, 0))
-        self.assertEqual(estimate.speed(self.runs + "/none", "p", "m", "since"), (None, 0))
+        self.assertEqual(estimate.speed(self.root / "no-runs", "p", "m", "since"), (None, 0))
+
+    def test_an_archived_timing_can_use_the_largest_finite_rate(self):
+        store.write_json(self.root / "estimates.json", [
+            {"run": "retired", "key": ["p", "m", "since"], "at": 1, "rate": sys.float_info.max},
+        ])
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (sys.float_info.max, 1))
 
     def test_the_slowest_of_the_runs_of_the_same_basis_counts(self):
         record(self.runs, "a", 100, 200)    # 2 s per unit

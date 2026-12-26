@@ -122,6 +122,45 @@ class TiersTest(RetentionCase):
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (5, 5))
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "file-lines"), (50, 1))
 
+    @unittest.skipIf(os.geteuid() == 0, "root can update a read-only directory")
+    def test_dry_runs_keep_using_the_projected_archive_when_its_directory_becomes_read_only(self):
+        from progon import acceptance, estimate
+
+        home = self.config.home
+        archive = home / "estimates.json"
+        store.write_json(archive, [{"run": "archived-%d" % age, "key": ["demo", "mutation", "lines"],
+                                    "at": NOW - age * DAY, "rate": 3} for age in range(2, 6)])
+        before = archive.read_bytes()
+        acceptance.evidence_path(home, "demo", "mutation").parent.mkdir(parents=True)
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        first = self.timed_run("first", 32, "lines", 10)
+        second = self.timed_run("second", 31, "lines", 20)
+        os.utime(second / "plan.json", (NOW - 33 * DAY, NOW - 33 * DAY))
+        read_report = model.read_report
+
+        def restrict_archive_before_the_second_retirement(path):
+            if Path(path) == second / "report.json":
+                home.chmod(0o500)
+            return read_report(path)
+
+        mode = home.stat().st_mode & 0o777
+        try:
+            with mock.patch.object(model, "read_report", side_effect=restrict_archive_before_the_second_retirement):
+                dry = self.clean(dry_run=True)
+        finally:
+            home.chmod(mode)
+        self.assertEqual((dry.runs, dry.failed), (2, 0))
+        self.assertEqual(archive.read_bytes(), before)
+        self.assertTrue(first.is_dir())
+        self.assertTrue(second.is_dir())
+
+        applied = self.clean()
+        self.assertEqual((applied.runs, applied.failed), (2, 0))
+        self.assertFalse(first.exists())
+        self.assertFalse(second.exists())
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 5))
+
     def test_an_invalid_estimate_archive_does_not_supply_timings(self):
         from progon import estimate
 
