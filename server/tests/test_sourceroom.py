@@ -530,7 +530,9 @@ class UploadEntryTest(SourceRoomCase):
         with mock.patch.object(sourceroom, "free_up", free_up):
             self.assertTrue(sourceroom.ensure(ctx, record))
             shutil.move(str(site.image_store), str(site.image_store) + ".gone")  # no ledger: nothing of the others
-            self.assertTrue(sourceroom.ensure(ctx, record))
+            with mock.patch.object(site.docker, "daemon_info",
+                                   side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+                self.assertTrue(sourceroom.ensure(ctx, record))
         self.assertEqual(asked, [
             (mine, fs, line + 5 * MIB, diskledger.MIN_FREE_INODES + 7, record["project"], True),
             (mine, fs, max(diskledger.FLOOR_BYTES, ctx.config.reserve.disk_mib * MIB) + 8 * MIB,
