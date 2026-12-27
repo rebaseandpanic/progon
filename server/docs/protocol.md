@@ -1250,7 +1250,9 @@ plus the file about to be written), materializing an external image (where the d
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
 importing the built image (the daemon's, before the load). The final preflight reads the line under
-`ledger.lock`. Short of the line, it evicts there (§4 "Eviction") up to the line and no further. Grant-driven image
+`ledger.lock`. Each file in a received folder checks the current backing under that lock once if it fits;
+if source eviction is attempted, the check is repeated before writing. Short of the line, it evicts there
+(§4 "Eviction") up to the line and no further. Grant-driven image
 eviction takes `evict.lock` then `ledger.lock`, recomputes an image step's line there and settles the grant's own
 image claim before releasing the locks. This order also applies to ordinary preparation and to a source upload
 that evicts images. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that

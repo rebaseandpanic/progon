@@ -956,6 +956,43 @@ class StepsTest(DiskCase):
         self.assertTrue(imageoci.complete(self.bound, root))
         self.assertTrue(imageoci.complete(self.bound, imageoci.root_name("ext", backing)))
 
+    def test_a_file_that_fits_measures_claim_backing_once(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000, source=lambda *_: self.fail("the file already fits"))
+
+        with mock.patch.object(self.docker, "image_disk_usage", wraps=self.docker.image_disk_usage) as inventory:
+            for index, size in enumerate((0, 1, 1000), 1):
+                with self.subTest(size=size):
+                    room.require("docker", path, size, publish=False)
+                    self.assertEqual(inventory.call_count, index)
+
+    def test_file_preflight_rechecks_backing_after_source_eviction(self):
+        _, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        free = self.free(DOCKER_FS)()
+        have = free
+        self.frees[DOCKER_FS] = lambda: have
+
+        def evict_source(*_):
+            nonlocal have
+            have = free + 1000  # enough only while the peer's claim still has backing
+            self.use(peer, gid, inputs=[image])
+
+        room = self.room(free - 500, source=evict_source)
+        with self.assertRaises(ProgonError) as caught:
+            room.require("docker", path, 1, publish=False)
+        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+        self.assertEqual(caught.exception.details["required_bytes"], free + 3501)
+
     def test_preflight_counts_claim_backing_on_the_configured_docker_image_directory(self):
         path = str(self.roots[0] / "docker-images")
         self.frees[ROOT_FS] = self.free(DOCKER_FS)
