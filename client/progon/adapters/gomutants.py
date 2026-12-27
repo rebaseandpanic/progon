@@ -612,10 +612,10 @@ def read_cache(path, stream, restored=None, reused=None):
     (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
     are unlisted. None when there is no cache; ValueError when it is not one.
 
-    `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. An entry the console
-    shows tested is this run's, also when it equals a given one; the given entries left are the results gomutants
-    reused only when their number is the console's `reused` count, exactly: they are listed then (R). Otherwise which
-    of them belong to this run's plan is not known, and neither are the counts: no data, why."""
+    `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. The console can identify
+    an exact retest even when its entry equals a given one. A group of identical previews cannot identify individual
+    outcomes that still equal their given entries. Given entries not matched by the console are reused only when
+    their number matches `reused` and the reused outcomes can be attributed."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -629,14 +629,22 @@ def read_cache(path, stream, restored=None, reused=None):
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
     tested, complete_groups = _console_entries(entries, matches)
-    candidates = [e for i, e in enumerate(entries) if i not in tested and json.dumps(e, sort_keys=True) in given]
+    unchanged = {i for i, entry in enumerate(entries) if json.dumps(entry, sort_keys=True) in given} if given else set()
+    candidates = unchanged - tested
     if len(candidates) != (reused or 0):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
             "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+    uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
+    if uncertain:
+        # A given entry matched only by a shared preview may instead have been reused. The count alone cannot
+        # identify which given entries were reused in that case.
+        uncertain.update(candidates)
     paths = _module_paths(cache)
     mutants, unreadable, unmatched = [], 0, []
-    for entry in entries:
+    for index, entry in enumerate(entries):
+        if index in uncertain:
+            continue
         status = STATUSES.get((entry or {}).get("status"))
         rel, line, column = (entry or {}).get("rel_file"), (entry or {}).get("line"), (entry or {}).get("col")
         if status is None or not rel or not isinstance(line, int) or not isinstance(column, int):
@@ -686,6 +694,8 @@ def read_cache(path, stream, restored=None, reused=None):
     why = "the run ended before gomutants' reports: read from its cache"
     if ambiguous:
         why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
+    if uncertain:
+        why += "; %d kept outcome(s) could not be attributed after a shared console preview" % len(uncertain)
     return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
                               unreadable=unreadable, incomplete_reason=why)
 
@@ -723,20 +733,20 @@ def _console_entries(entries, matches):
     competing_previews = Counter(i for indexes in fits.values() for i in indexes)
     ordinals = Counter(int(match.group(1)) for match in matches)
 
-    taken, complete = set(), set()
+    taken, complete = set(), {}
     for key, group in observations.items():
         indexes = fits[key]
         if len(indexes) < 2 or len(indexes) != len(group):
             continue
-        # A partial group cannot identify any of its distinct edits. A group can identify all of them when each
-        # result is a separate completion, each cache entry can only belong to this preview, and outcomes agree.
+        # A partial group cannot account for all matching previews. To match them as a group, each result must be a
+        # separate completion, each cache entry must only match this preview, and the outcomes must agree.
         if any(competing_previews[i] != 1 for i in indexes):
             continue
         if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
             continue
         if Counter(m.group(3) for m in group) != Counter(entries[i].get("status") for i in indexes):
             continue
-        complete.add(key)
+        complete[key] = indexes
         taken.update(indexes)
 
     for match in matches:

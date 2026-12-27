@@ -12,6 +12,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: bounded cache cleanup reclaims raw results when standalone runs cannot be retired because timing or evidence preservation fails. (progon-571)
 - Fixed: live JVM progress publishes complete failure lists while tests run and when retries clear all failures. (progon-572)
 - Fixed: gomutants cache recovery detects a positive reuse count even when every checkpoint entry appears to have been retested. (progon-573)
+- Fixed: gomutants cache recovery leaves shared-preview outcomes unlisted when an interrupted checkpoint cannot establish the latest result for an edit. (progon-574)
 
 ### 0.35.0 - 2026-12-26
 

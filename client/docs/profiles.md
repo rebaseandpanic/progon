@@ -1378,7 +1378,9 @@ Notes per tool:
   only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why.
   A positive reuse count also conflicts with a checkpoint that leaves no reuse candidates. Edits
   that share a console preview can be counted as retested together when their distinct console completions
-  account for the whole group and agree with the cached outcomes; progon
+  account for the whole group and agree with the cached outcomes. A matching group can still contain unchanged kept
+  entries whose current outcomes cannot be attributed. Those entries and reuse candidates that cannot be told
+  apart from them remain unlisted; progon
   reads either only in a format it reads, above) (after a SIGKILL: gomutants writes it
   every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
   cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
