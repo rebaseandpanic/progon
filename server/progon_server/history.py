@@ -402,6 +402,17 @@ class DurabilityCheck:
         ended = _terminal_moment(grant)
         if not month_expired(month_of(ended), self.now, self.retention_months):
             return False
+        # Before deferred writes used the terminal month, the base could land in a later sync month.
+        # A registered file missing within retention cannot be treated as pruned.
+        meta = read_meta(self.root)
+        if meta is None:
+            return False
+        for month in meta["months"]:
+            if is_month_name(month + SUFFIX) and not month_expired(month, self.now, self.retention_months):
+                try:
+                    month_path(self.root, month).stat()
+                except FileNotFoundError:
+                    return False
         outcome = grant.get("client_outcome")
         embedded_outcome = False
         if isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"]:

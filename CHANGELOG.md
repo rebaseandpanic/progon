@@ -578,6 +578,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image steps with no source byte claim skip the Docker lookup used to verify that claim. (progon-578)
 - Fixed: a waiting OCI copy checks the disk watch without holding the index lock the watch may need. (progon-579)
 - Fixed: folder uploads avoid a duplicate image inventory before writing a file that fits. (progon-577)
+- Fixed: history cleanup keeps a legacy grant when its unmarked base row may be in a missing retained month. (progon-580)
 - Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
 
 ### 0.22.3 - 2026-12-26

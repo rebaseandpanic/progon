@@ -2682,6 +2682,38 @@ class GcHistoryTest(unittest.TestCase):
                     self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
                     self.assertIsNotNone(site.stored(grant))
 
+    def test_gc_keeps_a_legacy_grant_if_a_possible_base_month_is_retained_and_missing(self):
+        site = Site(self)
+        site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+        grant = self.unit_grant(site, "request-1")
+        gid = grant["grant_id"]
+        site.ok(site.call("release", *site.cred(grant)))
+        [initial] = history_lines(site.root, gid, "grant")
+        # A legacy sync after midnight wrote the initial row in December.
+        site.clock.advance(10)
+        with history.writer(site.root, wait=True) as writer:
+            writer.append(dict(initial, at=store.iso(site.clock())), site.clock())
+        site.clock.now = store.epoch("2027-01-01T00:00:00Z")
+        site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                          "--base", "alice"))
+        record = site.stored(grant)
+        record["history_mark"]["files"] = ["2027-01"]
+        store.write_grant(site.root, record)
+
+        site.clock.now = store.epoch("2027-06-01T00:00:00Z")
+        self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
+        base = history.month_path(site.root, "2026-12")
+        base.rename(base.with_suffix(".missing"))
+
+        result = self.gc(site)
+
+        self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+        self.assertIsNotNone(site.stored(grant))
+        site.clock.now = store.epoch("2027-07-01T00:00:00Z")
+        result = self.gc(site)
+        self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+        self.assertIsNone(site.stored(grant))
+
     def test_gc_accepts_an_embedded_outcome_pruned_with_its_unmarked_base_row(self):
         cases = (("current outcome", 0, True), ("legacy outcome", 1, True), ("legacy outcome", 0, False),
                  ("no outcome", 0, True), ("missing marked outcome", 0, False))
