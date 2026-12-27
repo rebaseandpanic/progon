@@ -567,6 +567,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
+
 ### 0.22.3 - 2026-12-26
 
 - Fixed: history cleanup recognizes an expired initial grant row when a legacy mark omitted its month. (progon-553)

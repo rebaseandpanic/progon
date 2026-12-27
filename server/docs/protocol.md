@@ -1221,6 +1221,7 @@ budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its roo
 its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
 record (an acquire that fails before its record removes it too; a replay writes none). A new acquire waits up to 2 s
 per attempt for `ledger.lock` and retries within a 10 s budget, releasing the root's state lock between attempts.
+The budget starts after the root's state lock and preliminary admission checks on the first attempt.
 Each attempt checks for a replay and rechecks draining and capacity. If the lock stays busy, the answer is
 `insufficient_capacity` (`transient_shortage`, empty `resources`,
 `details.cause: disk_ledger_busy`). A record whose `marker_path`
