@@ -1,5 +1,6 @@
 """The docker CLI wrapper: what counts as an absent object."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -8,7 +9,9 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
+from progon_server.broker.docker_api import DockerError
 from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.imagestore import Stopped
@@ -140,6 +143,48 @@ class ImageRemovalTest(unittest.TestCase):
                              ["sha256:a", "sha256:b"])
         self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "-q", "--no-trunc", "--filter", "dangling=true",
                                                  "--filter", "label=progon.grant=g", "--filter", "label=progon.owner=alice"])
+
+    def test_recovery_inventory_asks_for_dangling_images_with_the_grant_label(self):
+        images = [{"Id": "sha256:" + "d" * 64, "Labels": {"progon.grant": "g"}, "Created": 42}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.return_value = images
+            self.assertEqual(Docker().dangling_image_summaries("progon.grant"), images)
+            method, url = request.call_args.args
+        path = urlsplit(url)
+        self.assertEqual((method, path.path), ("GET", "/images/json"))
+        self.assertEqual(json.loads(parse_qs(path.query)["filters"][0]),
+                         {"dangling": ["true"], "label": ["progon.grant"]})
+
+    def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
+        image_id = "sha256:" + "e" * 64
+        command = "/bin/sh -c #(nop)  LABEL progon.grant=g"
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.side_effect = [[{"CreatedBy": command}, {"CreatedBy": "base step"}], [],
+                                   [None], DockerError(404, "image not found")]
+            docker = Docker()
+            self.assertEqual(docker.image_creation_command(image_id), command)
+            for _ in range(3):
+                self.assertIsNone(docker.image_creation_command(image_id))
+        self.assertEqual(request.call_args_list, [mock.call("GET", "/images/sha256%3A" + "e" * 64 + "/history")] * 4)
+
+    def test_recovery_distinguishes_failed_queries_from_an_empty_image_inventory(self):
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            docker = Docker()
+            for failure, code in ((OSError("socket timed out"), "docker_unavailable"),
+                                  (DockerError(404, "endpoint missing"), "docker_error")):
+                with self.subTest(failure=failure):
+                    request.side_effect = failure
+                    with self.assertRaises(ProgonError) as caught:
+                        docker.dangling_image_summaries("progon.grant")
+                    self.assertEqual(caught.exception.code, code)
+            request.side_effect = None
+            request.return_value = {}
+            with self.assertRaises(ProgonError) as caught:
+                docker.dangling_image_summaries("progon.grant")
+            self.assertEqual(caught.exception.code, "docker_error")
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
