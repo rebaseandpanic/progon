@@ -724,7 +724,7 @@ class ProgressTest(unittest.TestCase):
                          ["p.A (:a:test)\tsame", "p.A (:a:test)\tx()"])
 
     def test_the_files_are_written_before_the_end_of_the_console(self):
-        directory = Path(tempfile.mkdtemp())
+        directory = Path(tempfile.mkdtemp(prefix="progon JVM's "))
         self.addCleanup(shutil.rmtree, directory)
         program = directory / "progress.awk"
         program.write_text(JvmAdapter().progress_awk())
@@ -745,11 +745,15 @@ class ProgressTest(unittest.TestCase):
         feed("PROGON-TEST FAILURE :a:test Gradle_Test_Executor_1 p.A > x()")
         feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_1 p.A > y()")
         feed("noise")
-        self.assertEqual((directory / "failures.tsv").read_text(), "p.A (:a:test)\tx()\n")
-        feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_2 p.A > x()")
-        feed("noise")
+        failures = directory / "failures.tsv"
+        self.assertEqual(failures.read_text(), "p.A (:a:test)\tx()\n")
+        # A poll that has opened the previous list still reads it after the retry is published.
+        with failures.open() as previous:
+            feed("PROGON-TEST SUCCESS :a:test Gradle_Test_Executor_2 p.A > x()")
+            feed("noise")
+            self.assertEqual(previous.read(), "p.A (:a:test)\tx()\n")
         self.assertEqual((directory / "counts.tsv").read_text(), "p.A (:a:test)\t2\t0\t0\t-\n")
-        self.assertEqual((directory / "failures.tsv").read_text(), "")
+        self.assertEqual(failures.read_text(), "")
 
 
 class OptionsTest(unittest.TestCase):

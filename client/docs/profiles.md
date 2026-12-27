@@ -1214,7 +1214,8 @@ Live progress: Gradle per test, by Gradle's own name of it (one line per finishe
 test is its outcome: a retry that passed takes it out of the failures); Maven per test class, the class with its module
 (Surefire prints a line when a class is done; a nested class counts in its outer one; each execution counts apart, the
 rerun of a class's failed tests moving the ones it passed to passed) and per failed test. With many suites or failures
-the files are written every few events. With a parallel Maven reactor (`-T`) the lines of two modules interleave and a
+the files are written every few events. A reader of the live failure list sees a complete update, including an
+empty list when all failures have passed on retry. With a parallel Maven reactor (`-T`) the lines of two modules interleave and a
 class may be counted under the other; two modules of one artifactId in different groups are one suite. Neither build
 tells the number of tests ahead.
 
