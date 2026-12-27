@@ -151,6 +151,50 @@
       "run": "client-mutation-20261226-130959-7d1b"
     },
     {
+      "date": "2026-12-27T12:38:46Z",
+      "digest": "sha256:918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df086665fe7ef843a5ce0bd3284c22de42a9e6d0982d7acaee2a558174636d9a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 622,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so the file is decoded identically in every locale.",
+      "run": "client-mutation-20261227-115643-8847"
+    },
+    {
       "date": "2026-12-26T15:13:37Z",
       "digest": "sha256:8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
       "fingerprint": {
