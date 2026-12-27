@@ -543,23 +543,18 @@ class Store:
 
 @contextlib.contextmanager
 def hold(path, shared, stop=never, sleep=time.sleep):
-    """Hold the flock of `path` (shared or exclusive). A held lock is tried again every WAIT_INTERVAL seconds; before
-    each wait `stop()` is asked, and a reason it gives ends the wait with Stopped; after a wait it is asked once more
-    when the flock is taken, so what ended during the last wait is not served. The flock belongs to this open file:
-    another one, in this process or another, conflicts with it."""
+    """Hold the flock of `path` (shared or exclusive). Ask `stop()` before waiting and before each retry, while
+    still outside the lock: a stop callback may itself need the lock. A reason ends the wait with Stopped.
+    The flock belongs to this open file: another one, in this process or another, conflicts with it."""
     fd = _open_lock(path)
     try:
-        waited = False
-        while not _try_flock(fd, shared):
-            reason = stop()
-            if reason:
-                raise Stopped(reason)
-            sleep(WAIT_INTERVAL)
-            waited = True
-        if waited:
-            reason = stop()
-            if reason:
-                raise Stopped(reason)  # the finally below closes the file, which lets the flock go
+        if not _try_flock(fd, shared):
+            check_stop(stop)
+            while True:
+                sleep(WAIT_INTERVAL)
+                check_stop(stop)
+                if _try_flock(fd, shared):
+                    break
         yield
     finally:
         os.close(fd)  # closing the only descriptor releases the flock

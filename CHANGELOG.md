@@ -576,6 +576,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
 - Fixed: image steps retry a transient inventory failure before requiring extra free space for peer reserves. (progon-575)
 - Fixed: image steps with no source byte claim skip the Docker lookup used to verify that claim. (progon-578)
+- Fixed: a waiting OCI copy checks the disk watch without holding the index lock the watch may need. (progon-579)
 - Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
 
 ### 0.22.3 - 2026-12-26

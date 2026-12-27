@@ -932,6 +932,30 @@ class StepsTest(DiskCase):
             room = self.room(self.free(DOCKER_FS)() - 2000, sleep=wait)
             self.assertIsNone(room.watch(stop, [("docker", path)])())
 
+    def test_oci_copy_can_check_backing_after_waiting_for_the_index_lock(self):
+        backing = self.external("peer", 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        self.frees[STORE_FS] = lambda: CAPACITY - 2000
+        incoming = Image(self.base, "incoming", [b"new layer"])
+        root = imageoci.root_name("ext", incoming.digest)
+
+        with contextlib.ExitStack() as writer:
+            def wait(seconds):
+                self.clock[0] += max(seconds, imagedisk.WATCH_SECONDS)
+                writer.close()
+
+            room = self.room(CAPACITY - 4000, sleep=wait)
+            watch = room.watch(imagestore.never, [("image_store", self.bound.path)])
+            self.assertIsNone(watch())
+            writer.enter_context(self.bound.oci_lock())
+            imageoci.add(self.bound, incoming.path, root, stop=watch, sleep=wait)
+
+        self.assertTrue(imageoci.complete(self.bound, root))
+        self.assertTrue(imageoci.complete(self.bound, imageoci.root_name("ext", backing)))
+
     def test_preflight_counts_claim_backing_on_the_configured_docker_image_directory(self):
         path = str(self.roots[0] / "docker-images")
         self.frees[ROOT_FS] = self.free(DOCKER_FS)
