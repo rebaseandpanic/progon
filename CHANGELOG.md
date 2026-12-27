@@ -9,6 +9,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 ### Unreleased
 
 - Fixed: mutation split planning and timeout warnings handle timing estimates that exceed the representable range. (progon-570)
+- Fixed: bounded cache cleanup reclaims raw results when standalone runs cannot be retired because timing or evidence preservation fails. (progon-571)
 
 ### 0.35.0 - 2026-12-26
 

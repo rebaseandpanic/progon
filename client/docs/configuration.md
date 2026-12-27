@@ -597,6 +597,8 @@ group with such a part. A run directory still being made counts from its own las
 spends at most about 10 s across inventory and deletion. When old groups are due for retirement, it reclaims
 independently expired raw results and processes eligible standalone retirements before reading the reports that
 determine which groups to keep for comparison.
+During a bounded pass, standalone runs that still have raw results are tried first. If their timing or evidence
+cannot be kept, the pass reclaims their raw results before trying the next retirement.
 An interrupted deletion resumes on the next pass,
 and only a complete pass advances the hourly timestamp. When it removed something it says
 so on stderr: `progon: run cache: removed 3 runs, 1 group and the raw results of 56 runs: 5.6 GiB

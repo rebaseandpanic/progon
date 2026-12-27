@@ -271,6 +271,37 @@ class TiersTest(RetentionCase):
         self.assertFalse(untimed.exists())
         self.assertTrue(archive.is_dir())
 
+    def test_bounded_passes_reclaim_raw_results_from_blocked_retirements(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        first = self.timed_run("first", 31, "lines", 10, raw=True)
+        second = self.timed_run("second", 30, "lines", 10, raw=True)
+        part = self.cache.run("old-p1", 29, kind="mutation", group="old")
+        self.cache.group("old", [part.name])
+        (self.config.home / "estimates.json").mkdir()
+        reports = {path / "report.json": (path / "report.json").read_bytes() for path in (first, second)}
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) in reports:
+                elapsed += 1
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            for reclaimed, remaining in ((first, second), (second, None)):
+                with self.subTest(run=reclaimed.name):
+                    elapsed = 0
+                    result = self.clean(deadline=2, clock=lambda: elapsed)
+                    self.assertFalse(result.complete)
+                    self.assertEqual((result.runs, result.raw), (0, 1))
+                    self.assertEqual(self.names(reclaimed), sorted(COMPACT))
+                    if remaining is not None:
+                        self.assertTrue((remaining / "results").is_dir())
+        for report, before in reports.items():
+            self.assertEqual(report.read_bytes(), before)
+
     def test_a_slow_timing_report_cannot_cause_a_write_after_the_cleanup_deadline(self):
         archive = self.config.home / "estimates.json"
         for n in range(5):
