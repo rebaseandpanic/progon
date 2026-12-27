@@ -10,10 +10,10 @@ memory_mib = 2048
 disk_gib = 2
 
 [kind.unit]
-# unittest-discover runs the suite as one command. A measured run on a slower CPU took about 20 minutes;
-# the run leaves a minute beyond the test command for preparation and result collection.
-timeout_seconds = 1800
-test_timeout_seconds = 1740
+# unittest-discover runs the suite as one command. A measured run on a slower CPU took about 32 minutes;
+# the run leaves a minute beyond the test command so its timeout is reported first.
+timeout_seconds = 2400
+test_timeout_seconds = 2340
 
 [kind.unit.options]
 mode = "unittest-discover"
