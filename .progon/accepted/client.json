@@ -2551,6 +2551,50 @@
       "run": "client-mutation-20261226-125857-188c"
     },
     {
+      "date": "2026-12-27T13:39:20Z",
+      "digest": "sha256:a5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        again = None if first else before_deadline  # no announcement in the first round of a call",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 69,
+            "whole_lines": true
+          },
+          "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1218,
+        "mutator": "mutmut",
+        "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+        "source": "        again = None if first else before_deadline  # no announcement in the first round of a call"
+      },
+      "reason": "WaitAnnouncer.begin clears every VM's announcement rights. The first round polls each uniquely labeled VM once, so supplying the retry predicate cannot send an announcement or retry a refusal of one.",
+      "run": "client-mutation-20261227-115643-3448"
+    },
+    {
       "date": "2026-12-25T16:13:56Z",
       "digest": "sha256:c4aa3388f97881984bbd7fd76fad33823c0f4c9210dd9e2608cca45b6dd6abcc",
       "fingerprint": {
