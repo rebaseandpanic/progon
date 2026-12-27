@@ -738,7 +738,9 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
             if enough():
                 raise _ImageRetryBudget
             inventory[image_id] = _deferred_image(ctx, grant, image_id)
-    left["parents"], left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
+    parents, left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
+    # Keep links from peer-held children already examined in a previous pass.
+    left["parents"] = {**(left.get("parents") or {}), **parents}
     if discovery.get("listed"):
         del left["discovery"]
 
@@ -1179,12 +1181,13 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
         if not due:
             return
         found = {gid: [] for gid in due}
+        failure = None
         try:
             for gid, image_id, _, _ in _dangling_grant_images(ctx):
                 if gid in found:
                     found[gid].append(image_id)
-        except (OSError, ValueError, ProgonError):
-            found = None
+        except (OSError, ValueError, ProgonError) as exc:
+            failure = str(exc)[:80]
         for gid in due:
             with contextlib.suppress(OSError, ValueError, ProgonError), store.grant_lock(ctx.root, gid):
                 grant = store.read_grant(ctx.root, gid)
@@ -1192,8 +1195,9 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
                 discovery = left.get("discovery")
                 if discovery is None or discovery.get("listed"):
                     continue
-                if found is None:
+                if failure is not None:
                     discovery["retry_at"] = now + _IMAGE_LIST_RETRY_INTERVAL
+                    grants.record(ctx, grant, "image_list_failed", failure, "image_list_failed")
                 else:
                     discovery.update(candidates=_merged(discovery["candidates"], found[gid]), listed=True)
                     discovery.pop("retry_at", None)

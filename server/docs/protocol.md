@@ -1960,8 +1960,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
   record leaves images in place when the grant's ownership records are incomplete. The grant's record keeps the
   tags and unverified candidates; GC resumes discovery once peer ownership is readable and retries a failed Docker
-  listing. It batches missing listings outside the builder locks and backs off on failure while continuing the known
-  work. A failed listing,
+  listing. It batches missing listings outside the builder locks and uses `discovery.retry_at` to wait 300 seconds
+  after a failure while continuing the known work. A failed listing,
   unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes

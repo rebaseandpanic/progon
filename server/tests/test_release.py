@@ -675,6 +675,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(grant_step, self.site.docker.images)
         self.assertFalse(self.site.stored(self.grant)["images_left"]["discovery"]["listed"])
 
+    def test_failed_image_listing_preserves_ancestors_of_peer_images_across_gc_passes(self):
+        for defer_release in (False, True):
+            with self.subTest(defer_release=defer_release):
+                site = Site(self)
+                grant = site.grant()
+                gid = grant["grant_id"]
+                imagestore.bind(config.load(site.root), site.docker)
+                peer = Site(self, toml=site.toml)
+                peer.docker = site.docker
+                peer.ok(peer.call("gc"))
+                site.docker.parent_with_child_refused = False
+                base, child = ("sha256:" + digit * 64 for digit in "67")
+                labels = {"progon.grant": gid}
+                site.docker.images[base] = {"Id": base, "Config": {"Labels": labels}}
+                site.docker.images[child] = {"Id": child, "Parent": base, "Config": {"Labels": labels}}
+                write_job(site.root, "a" * 24, gid, state="succeeded", kind="build", image_id=child)
+                buildcache.write(peer.root, {child: {"parent": base, "used_at": peer.clock.now}})
+
+                fence = (imagestore.hold(site.image_store / "builds.lock", shared=True)
+                         if defer_release else contextlib.nullcontext())
+                with mock.patch.object(site.docker, "list_dangling_images",
+                                       side_effect=ProgonError("docker_unavailable", "inventory timed out")):
+                    with fence:
+                        site.ok(site.call("release", *site.cred(grant)))
+                    for _ in range(2):
+                        site.ok(site.call("gc"))
+                self.assertIn(base, site.docker.images)
+                self.assertNotIn(base, buildcache.read(site.root))
+                self.assertEqual(site.docker.removed_by_id, [])
+
     def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
         peer = Site(self, toml=self.site.toml)
