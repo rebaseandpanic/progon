@@ -421,12 +421,13 @@ class Room:
         `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
         free = lambda: available(self.statvfs, path)  # noqa: E731
-        needs_check = extra is None
+        unknown_size = extra is None
+        extra = 0 if unknown_size else extra
+        # If even the discounted line cannot fit, source eviction may start before waiting for the ledger.
+        needs_check = unknown_size or (self.source is not None and free() < self.line(path) + extra)
         if needs_check:
-            extra = 0
-            # Unknown-size steps realize source claims before taking the image-store locks.
-            required = self._required(fs, free(), 0, self.stop)
-            if self.promise is not None and not self.stop():
+            required = self._required(fs, free(), extra, self.stop)
+            if unknown_size and self.promise is not None and not self.stop():
                 self.promise(fs, path, required, self.evicting)
             have = free()
         else:
