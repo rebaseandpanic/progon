@@ -550,8 +550,9 @@ A later write compares the record with the mark and writes only what is missing.
 gc checks for its marked rows in retained month files and syncs those files and the history directory. If an
 older mark omits a month, gc can find the missing rows in other retained month files and syncs those files too.
 An omitted initial row and its embedded outcome can expire with the grant's terminal month. The remaining rows
-must still be present in their retained files. Before using that fallback, gc also checks that no month in
-`meta.months` is missing its file while still retained: a legacy writer could have written the initial row there.
+must still be present in their retained files. Before attributing missing rows to any expired month, gc checks
+that no month in `meta.months` is missing its file while still retained: a legacy writer could have written
+the initial row there.
 Missing marked retained history keeps the grant record and is reported as `history_fsync_failed`. A fact's value is the one of highest rank: a line ranks with its `fseq`; the record ranks with `fseq` of
 its mark when its facts equal the mark's, else that `fseq` + ½. A client outcome's order is `(at, oseq)`.
 

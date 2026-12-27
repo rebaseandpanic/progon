@@ -392,27 +392,30 @@ class DurabilityCheck:
                 if found:
                     rows.extend(found)
                     retained.append(month)
-            if not has_expired_month and not _marked_rows_complete(mark, rows) \
-                    and not self._complete_with_expired_base(grant, mark, rows):
-                raise HistoryUnavailable("history_fsync_failed", "incomplete marked history for %s" % gid)
+            if not _marked_rows_complete(mark, rows):
+                can_expire = has_expired_month or self._complete_with_expired_base(grant, mark, rows)
+                if not can_expire or self._retained_month_missing():
+                    raise HistoryUnavailable("history_fsync_failed", "incomplete marked history for %s" % gid)
         make_durable(self.root, retained)
+
+    def _retained_month_missing(self):
+        """A missing file within retention could hold a row whose month an older writer omitted from its mark."""
+        meta = read_meta(self.root)
+        if meta is None:
+            return True
+        for month in meta["months"]:
+            if is_month_name(month + SUFFIX) and not month_expired(month, self.now, self.retention_months):
+                try:
+                    month_path(self.root, month).stat()
+                except FileNotFoundError:
+                    return True
+        return False
 
     def _complete_with_expired_base(self, grant, mark, rows):
         """The known terminal month can account for the omitted initial row after its retention has passed."""
         ended = _terminal_moment(grant)
         if not month_expired(month_of(ended), self.now, self.retention_months):
             return False
-        # Before deferred writes used the terminal month, the base could land in a later sync month.
-        # A registered file missing within retention cannot be treated as pruned.
-        meta = read_meta(self.root)
-        if meta is None:
-            return False
-        for month in meta["months"]:
-            if is_month_name(month + SUFFIX) and not month_expired(month, self.now, self.retention_months):
-                try:
-                    month_path(self.root, month).stat()
-                except FileNotFoundError:
-                    return False
         outcome = grant.get("client_outcome")
         embedded_outcome = False
         if isinstance(outcome, dict) and outcome.get("oseq") == mark["outcome_oseq"]:
