@@ -35,13 +35,19 @@ class Transport:
     """Answers (host, command) from `replies`: a reply, a list of replies one per call (the last one stays), or a
     callable of (argv, timeout). Every call is recorded as (host, command, argv, timeout)."""
 
-    def __init__(self, replies):
+    def __init__(self, replies, *, max_status_calls=None):
         self.replies = replies
         self.calls = []
+        self.max_status_calls = max_status_calls
+        self.status_calls = 0
         self.lock = threading.Lock()
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         with self.lock:
+            if argv[2] == "status" and self.max_status_calls is not None:
+                self.status_calls += 1
+                if self.status_calls > self.max_status_calls:
+                    raise AssertionError("watch kept polling without reaching the simulated Ctrl-C")
             self.calls.append((host, argv[2], list(argv), timeout))
             reply = self.replies[(host, argv[2])]
             if isinstance(reply, list):
@@ -64,6 +70,7 @@ class Clock:
         self.mono = 1000.0
         self.stop = None if stop is None else self.mono + stop
         self.starts = []
+        self.sleeps = []
         self.poll_seconds = poll_seconds  # how long each cycle's poll takes, set by the test
 
     def time(self):
@@ -77,6 +84,7 @@ class Clock:
         self.mono += seconds
 
     def sleep(self, seconds):
+        self.sleeps.append(seconds)
         self.advance(seconds)
         if self.stop is not None and self.mono >= self.stop:
             raise WatchStopped
@@ -117,7 +125,8 @@ class Environment(unittest.TestCase):
             return self.main(["stats"], replies)[0]
 
     def run_top(self, options, replies, out=None, clock=None, environ=None):
-        transport = Transport(replies)
+        # Bound polling independently of the clock: a missing pause won't advance it to the interrupt.
+        transport = Transport(replies, max_status_calls=100 if options.watch is not None else None)
         out = out if out is not None else io.StringIO()
         err = io.StringIO()
         clock = clock or Clock()
@@ -208,7 +217,11 @@ class ModesTest(Environment):
         self.assertEqual(max(widths), 40)
 
     def test_plain_or_no_terminal_has_no_escape_and_frames_one_after_another(self):
-        for options, out in ((top.Options(plain=True, watch=10), Terminal()), (top.Options(watch=10), io.StringIO())):
+        class PlainTerminal(Terminal):
+            def fileno(self):
+                raise AssertionError("plain rendering does not require the terminal's file descriptor")
+
+        for options, out in ((top.Options(plain=True, watch=10), PlainTerminal()), (top.Options(watch=10), io.StringIO())):
             with self.subTest(plain=options.plain):
                 _, text, _, _ = self.run_top(options, pool(), out=out, clock=Clock(stop=15))
                 self.assertNotIn(ESC, text)
@@ -330,7 +343,7 @@ class WatchTest(Environment):
 
     def test_cycles_start_every_n_seconds_and_at_once_after_a_long_poll(self):
         clock = Clock(stop=70)
-        durations = iter([9, 3, 14, 2, 25, 1, 1, 1])  # the first poll leaves 1 s of its 10 to sleep
+        durations = iter([9, 10, 14, 2, 25, 1])  # the first poll leaves 1 s and the second leaves none
         starts = []
         original = top.poll_status
 
@@ -343,6 +356,7 @@ class WatchTest(Environment):
             code, _, _, _ = self.run_top(top.Options(plain=True, watch=10), replies, clock=clock)
         self.assertEqual(code, 0)
         self.assertEqual(starts, [0, 10, 20, 34, 44, 69])
+        self.assertEqual(clock.sleeps, [1, 8, 9])
 
 
 class CallsTest(Environment):
