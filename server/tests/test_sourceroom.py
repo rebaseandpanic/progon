@@ -1371,6 +1371,23 @@ class ImageStepSourceTest(SourceRoomCase):
                 if answer is not None:
                     self.assertEqual(room.disk_full("app").code, "image_disk_full")
 
+    def test_an_image_step_without_a_source_byte_claim_needs_no_daemon_binding_query(self):
+        site = self.make_site()
+        bound = self.bind(site)
+        path = self.make_store(site)
+        contents = self.contents(site, 4)
+        self.leave(site, FLOOR + 4 * MIB)
+        grant = site.grant(key="building-without-claim", disk="1")
+        room = imagestage._room(self.ctx(site), bound, grant["grant_id"], "demo", imagestore.never)
+        self.assertEqual(self.records(site, "source-claims"), {})
+
+        with mock.patch.object(site.docker, "daemon_info",
+                               side_effect=ProgonError("docker_unavailable", "daemon query failed")):
+            room.require("docker", site.root)
+            room.after([("docker", site.root)])
+
+        self.assertEqual(self.present(path, contents), contents)
+
     def test_an_image_step_waits_for_a_verified_ledger_before_using_its_source_claim(self):
         site = self.make_site()
         bound = self.bind(site)

@@ -1241,6 +1241,10 @@ never are. The check before a step and the watch during it use that one line. Th
 ordinary preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the preparation floor
 (5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
 
+For an image step of unknown size, the server verifies the ledger's Docker binding before realizing a grant's
+source byte claim. The claim is published at admission and can only shrink. If no claim can apply on the
+filesystem the step writes, this part of preflight needs no Docker binding lookup.
+
 Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
 plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
