@@ -743,8 +743,11 @@ class ReleaseTest(unittest.TestCase):
             return find_protected(*args, **kwargs)
 
         with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command):
-            with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            fence = self.site.image_store / "builds.lock"
+            with imagestore.hold(fence, shared=True):
                 self.site.ok(self.site.call("gc"))
+                with failing_open(lambda path: path == str(fence), error=errno.EIO):
+                    self.site.ok(self.site.call("gc"))
             self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images", side_effect=peer_images):
                 self.site.ok(self.site.call("gc"))

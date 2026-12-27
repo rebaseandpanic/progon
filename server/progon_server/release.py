@@ -836,20 +836,21 @@ def _job_images(job, *, strict=False):
             raise ValueError("invalid preparation image ID")
 
 
-def _peer_images(ctx, checkpoint=None, *, recovery_daemon=None):
+def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
     path, bound = diskledger.verified_store(ctx.config, ctx.docker)
-    if recovery_daemon is not None and (bound is None or recovery_daemon != bound.daemon_id):
-        raise ProgonError("docker_unavailable", "the image recovery inventory belongs to another daemon")
+    if recovery_store is not None and (bound is None or recovery_store.daemon_id != bound.daemon_id
+                                       or recovery_store.path != bound.path):
+        raise ProgonError("docker_unavailable", "the image recovery inventory belongs to another image store")
     images = set()
     if path is not None:
         own_root = Path(ctx.root).resolve()
         if checkpoint is not None:
             checkpoint()
         roots = imagestore.registered_roots(path)
-        if recovery_daemon is not None and own_root not in roots:
+        if recovery_store is not None and own_root not in roots:
             raise ProgonError("docker_unavailable", "the root is not registered for image recovery")
         for root in roots:
-            if recovery_daemon is not None or root != own_root:
+            if recovery_store is not None or root != own_root:
                 if checkpoint is not None:
                     checkpoint()
                 images.update(buildcache.read(root, strict=True))
@@ -1256,10 +1257,11 @@ def _recover_grant_images(ctx, now):
     try:
         if ready:
             with preparation.preparation_lock(ctx.root, None, 0):
-                with preparation.no_build_reuses_steps(ctx.root, ctx.docker) as free:
+                # Recovery requires this verified store's fence even when a lock read fails.
+                with imagestore.attempt(bound.path / "builds.lock", shared=False) as free:
                     if not free:
                         return
-                    protected = _peer_images(ctx, recovery_daemon=bound.daemon_id)
+                    protected = _peer_images(ctx, recovery_store=bound)
                     until = ctx.monotonic() + buildcache.GC_SECONDS
                     for index, (image_id, gid, owner) in ready.items():
                         consumed = index
