@@ -1807,6 +1807,50 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-27T12:44:02Z",
+      "digest": "sha256:6ef2989be2b9e6d29f10cb71f4743db52cd3e45ef9cb96db5c5f55ad54273528",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f52ef40a5d903c1ed1f3f17fd2e15ea24d84ae4635f2dec33199b18e43f08b73",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            preserved = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "            preserved = None",
+          "scope": "progon.retention.x__remove_whole_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6ef2989be2b9e6d29f10cb71f4743db52cd3e45ef9cb96db5c5f55ad54273528",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 667,
+        "mutator": "mutmut",
+        "replacement": "            preserved = None",
+        "source": "            preserved = False"
+      },
+      "reason": "An archive failure sets the flag consumed only by if not preserved. False and None have the same false truth value, and the flag is neither returned nor otherwise read.",
+      "run": "client-mutation-20261227-115832-c3bc"
+    },
+    {
       "date": "2026-12-25T15:47:26Z",
       "digest": "sha256:f73882ddb62c509f67064293a05203e42e137f194be09ff114380599b22b8e79",
       "fingerprint": {

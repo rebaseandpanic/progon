@@ -302,6 +302,36 @@ class TiersTest(RetentionCase):
         for report, before in reports.items():
             self.assertEqual(report.read_bytes(), before)
 
+    def test_scanning_a_standalone_results_directory_honors_the_pass_deadline(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, raw=False)
+        old = self.cache.run("old", 30)
+        results = old / "results"
+        (results / "another-log").write_text("another log\n")
+        scan = os.scandir
+        read = []
+
+        @contextlib.contextmanager
+        def scan_directory(path):
+            with scan(path) as entries:
+                if path != results:
+                    yield entries
+                    return
+
+                def scan_results():
+                    for entry in entries:
+                        read.append(entry.name)
+                        yield entry
+
+                yield scan_results()
+
+        with mock.patch.object(os, "scandir", side_effect=scan_directory):
+            result = self.clean(deadline=1, clock=lambda: int(bool(read)))
+        self.assertFalse(result.complete)
+        self.assertEqual(len(read), 1)
+        self.assertTrue((results / "go" / "stream.log").is_file())
+        self.assertTrue((old / "report.json").is_file())
+
     def test_a_slow_timing_report_cannot_cause_a_write_after_the_cleanup_deadline(self):
         archive = self.config.home / "estimates.json"
         for n in range(5):
@@ -820,6 +850,29 @@ class LiveRunsTest(RetentionCase):
 
 
 class GroupsTest(RetentionCase):
+    def test_a_blocked_group_raw_cleanup_does_not_spend_the_budget_before_group_retirement(self):
+        from progon import acceptance
+
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        blocked = self.cache.run("blocked-p1", 31, kind="mutation", group="blocked")
+        ready = self.cache.run("ready-p1", 30, kind="mutation", group="ready")
+        blocked_group = self.cache.group("blocked", [blocked.name])
+        ready_group = self.cache.group("ready", [ready.name])
+        (blocked / "report.json").write_text("{")
+        evidence = acceptance.evidence_path(self.config.home, "demo", "mutation")
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text("{")
+        raw_log = blocked / "results" / "go" / "stream.log"
+
+        result = self.clean(deadline=1, clock=lambda: 0 if raw_log.exists() else 1)
+        self.assertFalse(result.complete)
+        self.assertEqual(result.groups, 1)
+        self.assertFalse(ready_group.exists())
+        self.assertTrue(blocked_group.is_dir())
+        self.assertTrue((blocked / "report.json").is_file())
+        self.assertEqual(evidence.read_text(), "{")
+
     def test_a_groups_shared_archives_are_cleaned_and_its_age_stays_the_same(self):
         groups, archives = [], []
         for gid in ("g1", "g2"):
