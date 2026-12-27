@@ -800,6 +800,38 @@ class StepsTest(DiskCase):
             self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
         self.assertEqual(self.keys_left(), [key])
 
+    def test_image_step_recovers_when_claim_backing_is_temporarily_unmeasurable(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 3999)
+        image_disk_usage = self.docker.image_disk_usage
+
+        for operation in ("preflight", "watch"):
+            for failure in ("timeout", "docker_unavailable"):
+                with self.subTest(operation=operation, failure=failure):
+                    transient = True
+
+                    def delayed_usage(stop=None):
+                        nonlocal transient
+                        if not transient:
+                            return image_disk_usage()
+                        transient = False
+                        if failure == "timeout":
+                            self.clock[0] += imagedisk.WATCH_SECONDS
+                            imagestore.check_stop(stop)
+                        raise ProgonError("docker_unavailable", "inventory unavailable")
+
+                    with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+                        if operation == "preflight":
+                            room.require("docker", path, publish=False)
+                        else:
+                            watch = room.watch(imagestore.never, [("docker", path)])
+                            self.assertIsNone(watch())
+
     def test_watch_requires_the_full_reserve_when_claim_backing_cannot_be_measured(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]

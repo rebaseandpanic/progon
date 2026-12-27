@@ -1231,8 +1231,9 @@ bytes, marker_path} is space a grant was admitted on that eviction must free for
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
 Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
-eligible data. A shortfall must stay in free space, up to the reserve bytes discounted by the claims. A measurement
-that cannot establish the backing requires those bytes in free space. The line also includes every other grant's
+eligible data. A shortfall must stay in free space, up to the reserve bytes discounted by the claims. A timed-out
+measurement or a failed Docker inventory is retried once with a fresh deadline. If the backing still cannot be
+established, those bytes are required in free space. The line also includes every other grant's
 live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem

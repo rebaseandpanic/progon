@@ -385,17 +385,33 @@ class Room:
         if not discount or have >= required + discount:
             return required
 
-        deadline = self.monotonic() + WATCH_SECONDS
-
-        def stop_inventory():
-            return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
-
-        try:
-            backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
-                                image_directory=self.image_directory)
-        except (OSError, ValueError, ProgonError, imagestore.Stopped, imageoci.LayoutError):
-            backing = 0
+        backing = self._measure_backing(fs, stop)
         return required + min(discount, max(0, claims - backing))
+
+    def _measure_backing(self, fs, stop):
+        """Retry one transient inventory failure before falling back to zero verified backing."""
+        for _ in range(2):
+            if stop():
+                break
+            deadline = self.monotonic() + WATCH_SECONDS
+
+            def stop_inventory():
+                return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
+
+            try:
+                backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
+                                    image_directory=self.image_directory)
+                imagestore.check_stop(stop_inventory)
+                return backing
+            except imagestore.Stopped as exc:
+                if exc.reason != "inventory_timeout":
+                    break
+            except ProgonError as exc:
+                if exc.code not in ("docker_unavailable", "docker_error"):
+                    break
+            except (OSError, ValueError, imageoci.LayoutError):
+                break
+        return 0
 
     def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
         """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short (the source
