@@ -64,9 +64,15 @@ class Clock:
         self.mono = 1000.0
         self.stop = None if stop is None else self.mono + stop
         self.starts = []
+        self.sleeps = []
+        self.wall_reads = 0
         self.poll_seconds = poll_seconds  # how long each cycle's poll takes, set by the test
 
     def time(self):
+        # A missing pause leaves the clock short of Ctrl-C. Fail on the main thread if the watch runs away.
+        self.wall_reads += 1
+        if self.stop is not None and self.wall_reads > 100:
+            raise AssertionError("watch kept polling without reaching the simulated Ctrl-C")
         return self.wall
 
     def monotonic(self):
@@ -77,6 +83,7 @@ class Clock:
         self.mono += seconds
 
     def sleep(self, seconds):
+        self.sleeps.append(seconds)
         self.advance(seconds)
         if self.stop is not None and self.mono >= self.stop:
             raise WatchStopped
@@ -208,7 +215,11 @@ class ModesTest(Environment):
         self.assertEqual(max(widths), 40)
 
     def test_plain_or_no_terminal_has_no_escape_and_frames_one_after_another(self):
-        for options, out in ((top.Options(plain=True, watch=10), Terminal()), (top.Options(watch=10), io.StringIO())):
+        class PlainTerminal(Terminal):
+            def fileno(self):
+                raise AssertionError("plain rendering does not require the terminal's file descriptor")
+
+        for options, out in ((top.Options(plain=True, watch=10), PlainTerminal()), (top.Options(watch=10), io.StringIO())):
             with self.subTest(plain=options.plain):
                 _, text, _, _ = self.run_top(options, pool(), out=out, clock=Clock(stop=15))
                 self.assertNotIn(ESC, text)
@@ -330,7 +341,7 @@ class WatchTest(Environment):
 
     def test_cycles_start_every_n_seconds_and_at_once_after_a_long_poll(self):
         clock = Clock(stop=70)
-        durations = iter([9, 3, 14, 2, 25, 1, 1, 1])  # the first poll leaves 1 s of its 10 to sleep
+        durations = iter([9, 10, 14, 2, 25, 1])  # the first poll leaves 1 s and the second leaves none
         starts = []
         original = top.poll_status
 
@@ -343,6 +354,7 @@ class WatchTest(Environment):
             code, _, _, _ = self.run_top(top.Options(plain=True, watch=10), replies, clock=clock)
         self.assertEqual(code, 0)
         self.assertEqual(starts, [0, 10, 20, 34, 44, 69])
+        self.assertEqual(clock.sleeps, [1, 8, 9])
 
 
 class CallsTest(Environment):

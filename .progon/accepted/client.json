@@ -151,6 +151,50 @@
       "run": "client-mutation-20261226-130959-7d1b"
     },
     {
+      "date": "2026-12-27T12:38:46Z",
+      "digest": "sha256:918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df086665fe7ef843a5ce0bd3284c22de42a9e6d0982d7acaee2a558174636d9a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 622,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so the file is decoded identically in every locale.",
+      "run": "client-mutation-20261227-115643-8847"
+    },
+    {
       "date": "2026-12-26T15:13:37Z",
       "digest": "sha256:8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
       "fingerprint": {
@@ -1455,6 +1499,50 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-27T13:39:32Z",
+      "digest": "sha256:84ea3e69c484a2563889e2113a833cf6327eac4459c4619aebe05c2a53f78f7b",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:549d141241fde9b735106c6ae3351f3da5e6ec6400168db3e9fbf0a8a92b74a8",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"\")):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"XXXX\")):",
+          "scope": "progon.orchestrate.x__run_image_stage",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r84ea3e69c484a2563889e2113a833cf6327eac4459c4619aebe05c2a53f78f7b",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1188,
+        "mutator": "mutmut",
+        "replacement": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"XXXX\")):",
+        "source": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"\")):"
+      },
+      "reason": "Both fallback strings fail the required sha256 image ID format. A present nonempty ID is passed to the same full match.",
+      "run": "client-mutation-20261227-115643-3448"
+    },
+    {
       "date": "2026-12-25T12:39:18Z",
       "digest": "sha256:15bab4128c2cb13a374a41f4502a8e6d2734ea5efc09738364a62238f4b2e058",
       "fingerprint": {
@@ -1497,6 +1585,50 @@
       },
       "reason": "This branch assigns a sentinel for unavailable results. Both None and the empty string make the immediately following directory guard false, so the adapter receives None in either case.",
       "run": "client-mutation-20261225-103712-0098-p1"
+    },
+    {
+      "date": "2026-12-27T13:39:37Z",
+      "digest": "sha256:8efc2a161b7f8843c38943e54132f543ec404486ae8a86391a50bf0c84763d4d",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:539617200ca25879d25d999e2440ba716865bc4129647f6166fb5a1c521aad0c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    phase = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 21,
+            "whole_lines": true
+          },
+          "replacement": "    phase = \"\"",
+          "scope": "progon.orchestrate.x__finalize_results",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8efc2a161b7f8843c38943e54132f543ec404486ae8a86391a50bf0c84763d4d",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1962,
+        "mutator": "mutmut",
+        "replacement": "    phase = \"\"",
+        "source": "    phase = None"
+      },
+      "reason": "Without runner stages, every read of the initial phase uses a truthiness check or a fallback. With stages, the loop assigns the phase before it is read. None and the empty string select the same outputs.",
+      "run": "client-mutation-20261227-115643-3448"
     },
     {
       "date": "2026-12-25T12:43:38Z",
@@ -2549,6 +2681,50 @@
       },
       "reason": "The first round never announces and cannot receive AnnounceRejected. Each subsequent round starts with the previous refusal tuple, so both versions use the same prior reason.",
       "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-27T13:39:20Z",
+      "digest": "sha256:a5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        again = None if first else before_deadline  # no announcement in the first round of a call",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 69,
+            "whole_lines": true
+          },
+          "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1218,
+        "mutator": "mutmut",
+        "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+        "source": "        again = None if first else before_deadline  # no announcement in the first round of a call"
+      },
+      "reason": "WaitAnnouncer.begin clears every VM's announcement rights. The first round polls each uniquely labeled VM once, so supplying the retry predicate cannot send an announcement or retry a refusal of one.",
+      "run": "client-mutation-20261227-115643-3448"
     },
     {
       "date": "2026-12-25T16:13:56Z",

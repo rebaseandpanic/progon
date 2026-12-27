@@ -382,6 +382,36 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.clean().runs, 1)
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
 
+    def test_dry_run_uses_the_credentials_available_for_archive_writes(self):
+        for supports_effective, real_may_write, effective_may_write, retired in (
+                (True, False, True, 1),
+                (True, True, False, 0),
+                (False, True, False, 1),
+                (False, False, True, 0),
+        ):
+            with self.subTest(supports_effective=supports_effective, real_may_write=real_may_write):
+                self.setUp()
+                for n in range(5):
+                    self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+                old = self.timed_run("old", 30, "lines", 10)
+                archive = self.config.home / "estimates.json"
+                real_access = os.access
+
+                def access(path, mode, *, effective_ids=False):
+                    if Path(path) != archive.parent or not mode & os.W_OK:
+                        return real_access(path, mode)
+                    if effective_ids and not supports_effective:
+                        raise NotImplementedError("effective-ID access is unavailable")
+                    return effective_may_write if effective_ids else real_may_write
+
+                with (mock.patch.object(os, "access", access),
+                      mock.patch.object(os, "supports_effective_ids", {access} if supports_effective else set())):
+                    dry = self.clean(dry_run=True)
+
+                self.assertEqual((dry.runs, dry.failed), (retired, 1 - retired))
+                self.assertTrue(old.is_dir())
+                self.assertFalse(archive.exists())
+
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
 

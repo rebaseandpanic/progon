@@ -696,8 +696,10 @@ def read_cache(path, stream, restored=None, reused=None):
         why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
     if uncertain:
         why += "; %d kept outcome(s) could not be attributed after a shared console preview" % len(uncertain)
-    return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
-                              unreadable=unreadable, incomplete_reason=why)
+    result = model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
+                                unreadable=unreadable, incomplete_reason=why)
+    result["ambiguous_console_results"] = ambiguous
+    return result
 
 
 INFRA_ERROR = "INFRA ERROR"
