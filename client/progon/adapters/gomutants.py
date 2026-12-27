@@ -630,11 +630,10 @@ def read_cache(path, stream, restored=None, reused=None):
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
     tested, complete_groups = _console_entries(entries, matches)
     candidates = [e for i, e in enumerate(entries) if i not in tested and json.dumps(e, sort_keys=True) in given]
-    if candidates:
-        if reused != len(candidates):
-            return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
-                "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
-                "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+    if len(candidates) != (reused or 0):
+        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+            "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
+            "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
     paths = _module_paths(cache)
     mutants, unreadable, unmatched = [], 0, []
     for entry in entries:

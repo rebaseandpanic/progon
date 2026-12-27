@@ -1375,7 +1375,8 @@ Notes per tool:
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
   written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
   cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
-  only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why. Edits
+  only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why.
+  A positive reuse count also conflicts with a checkpoint that leaves no reuse candidates. Edits
   that share a console preview can be counted as retested together when their distinct console completions
   account for the whole group and agree with the cached outcomes; progon
   reads either only in a format it reads, above) (after a SIGKILL: gomutants writes it

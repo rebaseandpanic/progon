@@ -695,6 +695,16 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
                                  [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
 
+    def test_a_complete_preview_cannot_explain_away_reported_reuse(self):
+        entries = [gm_entry(5, 7, "select {\n  first()", "a", type_="A"),
+                   gm_entry(5, 7, "select {\n  second()", "b", type_="B")]
+        # A was reused. The two fresh lines are for B and a new edit that never reached the checkpoint.
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:5:7", "select {")]
+        mutation = self.collect(entries, console, given=entries)
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["mutants"]), ("none", 1, []))
+
     def test_an_infra_failure_with_the_same_preview_is_not_a_cached_completion(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
