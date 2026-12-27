@@ -644,14 +644,36 @@ class ReleaseTest(unittest.TestCase):
         self.site.docker.images[side] = {"Id": side, "Config": {"Labels": {"progon.grant": self.gid}}}
         write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
         with mock.patch.object(self.site.docker, "list_dangling_images",
-                               side_effect=ProgonError("docker_unavailable", "inventory timed out")):
+                               side_effect=ProgonError("docker_unavailable", "inventory timed out")) as inventory:
             self.site.ok(self.site.call("release", *self.cred))
             self.assertNotIn(grant_step, self.site.docker.images)
             self.site.ok(self.site.call("gc"))
+            self.site.ok(self.site.call("gc"))
+            self.assertEqual(inventory.call_count, 2)
         self.assertIn(side, self.site.docker.images)
+        self.site.clock.advance(300)
         self.site.ok(self.site.call("gc"))
         self.assertNotIn(side, self.site.docker.images)
         self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_gc_processes_known_images_while_legacy_discovery_is_unavailable(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
+        final, grant_step, _ = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        fence = self.site.image_store / "builds.lock"
+        with imagestore.hold(fence, shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        self.assertIn(grant_step, self.site.docker.images)
+
+        def unavailable(_):
+            with imagestore.attempt(fence, shared=False) as free:
+                self.assertTrue(free)
+            raise ProgonError("docker_unavailable", "inventory timed out")
+
+        with mock.patch.object(self.site.docker, "dangling_image_summaries", side_effect=unavailable):
+            self.site.ok(self.site.call("gc"))
+        self.assertNotIn(grant_step, self.site.docker.images)
+        self.assertFalse(self.site.stored(self.grant)["images_left"]["discovery"]["listed"])
 
     def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
@@ -664,8 +686,8 @@ class ReleaseTest(unittest.TestCase):
                   started_at=store.iso(start), finished_at=store.iso(start + 3))
         self.site.ok(self.site.call("release", *self.cred))
         store.delete_grant(self.site.root, self.gid)
-        recovered, spoofed, other, too_late, shared, named = ("sha256:" + digit * 64 for digit in "456789")
-        for image_id in (recovered, spoofed, other, too_late, shared, named):
+        broken, recovered, spoofed, other, too_late, shared, named = ("sha256:" + digit * 64 for digit in "3456789")
+        for image_id in (broken, recovered, spoofed, other, too_late, shared, named):
             gid = "f" * 32 if image_id == other else self.gid
             command = (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}"
                        if image_id != spoofed else "/bin/sh -c echo unrelated")
@@ -678,13 +700,27 @@ class ReleaseTest(unittest.TestCase):
         [record] = history_lines(self.site.root, self.gid, "grant")
         self.assertEqual(record["preparation_seconds"], {"build": 3})
         self.site.clock.advance(3600)
-        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
-            self.site.ok(self.site.call("gc"))
-        self.assertIn(recovered, self.site.docker.images)
-        self.site.ok(self.site.call("gc"))
+        inspect_command = self.site.docker.image_creation_command
+        find_protected = release._peer_images
+
+        def image_command(image_id):
+            if image_id == broken:
+                raise ProgonError("docker_error", "image history unavailable")
+            return inspect_command(image_id)
+
+        def peer_images(*args, **kwargs):
+            self.site.clock.advance(3)
+            return find_protected(*args, **kwargs)
+
+        with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command):
+            with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images", side_effect=peer_images):
+                self.site.ok(self.site.call("gc"))
         self.assertEqual(self.site.docker.removed_by_id, [recovered])
         self.assertNotIn(recovered, self.site.docker.images)
-        self.assertTrue({spoofed, other, too_late, shared, named} <= self.site.docker.images.keys())
+        self.assertTrue({broken, spoofed, other, too_late, shared, named} <= self.site.docker.images.keys())
 
     def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
         # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
