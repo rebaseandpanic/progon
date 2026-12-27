@@ -35,19 +35,13 @@ class Transport:
     """Answers (host, command) from `replies`: a reply, a list of replies one per call (the last one stays), or a
     callable of (argv, timeout). Every call is recorded as (host, command, argv, timeout)."""
 
-    def __init__(self, replies, *, max_status_calls=None):
+    def __init__(self, replies):
         self.replies = replies
         self.calls = []
-        self.max_status_calls = max_status_calls
-        self.status_calls = 0
         self.lock = threading.Lock()
 
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         with self.lock:
-            if argv[2] == "status" and self.max_status_calls is not None:
-                self.status_calls += 1
-                if self.status_calls > self.max_status_calls:
-                    raise AssertionError("watch kept polling without reaching the simulated Ctrl-C")
             self.calls.append((host, argv[2], list(argv), timeout))
             reply = self.replies[(host, argv[2])]
             if isinstance(reply, list):
@@ -71,9 +65,14 @@ class Clock:
         self.stop = None if stop is None else self.mono + stop
         self.starts = []
         self.sleeps = []
+        self.wall_reads = 0
         self.poll_seconds = poll_seconds  # how long each cycle's poll takes, set by the test
 
     def time(self):
+        # A missing pause leaves the clock short of Ctrl-C. Fail on the main thread if the watch runs away.
+        self.wall_reads += 1
+        if self.stop is not None and self.wall_reads > 100:
+            raise AssertionError("watch kept polling without reaching the simulated Ctrl-C")
         return self.wall
 
     def monotonic(self):
@@ -125,8 +124,7 @@ class Environment(unittest.TestCase):
             return self.main(["stats"], replies)[0]
 
     def run_top(self, options, replies, out=None, clock=None, environ=None):
-        # Bound polling independently of the clock: a missing pause won't advance it to the interrupt.
-        transport = Transport(replies, max_status_calls=100 if options.watch is not None else None)
+        transport = Transport(replies)
         out = out if out is not None else io.StringIO()
         err = io.StringIO()
         clock = clock or Clock()
