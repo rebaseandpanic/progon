@@ -419,6 +419,75 @@ class RunFlowTest(RunFlowCase):
         self.run_with(fake)
         self.assertEqual((self.run_dir / "results" / "runner.log").read_text(), "runner output\n")
 
+    def test_completed_runner_stages_are_recorded_and_the_open_stage_names_the_failure(self):
+        test = {"Action": "pass", "Package": "p", "Test": "TestA"}
+        stages = [("prepare", "ok", "0", "1"), ("test", "done", "0", "2"), ("finalize", "start", "", "3")]
+        replies = dict(default_replies(), results=(0, results_tar(stages, [test], phase="finalize"), b""),
+                       wait=ok(state="exited", exit_code=137))
+        code, report = self.run_with(FakeServer(self.clock, replies))
+
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        reported = [(s["name"], s["status"]) for s in report["stages"]]
+        self.assertIn(("prepare", "ok"), reported)
+        self.assertIn(("test", "ok"), reported)
+        self.assertNotIn(("finalize", "ok"), reported)
+        self.assertEqual(self.failed(report)["name"], "finalize")
+        self.assertEqual(report["results"]["tests"][0]["status"], model.PASSED)
+
+    def test_a_runner_failure_points_to_a_log_only_if_it_arrived(self):
+        for log in (None, b"unable to create the fixture\n"):
+            with self.subTest(log=log):
+                self.setUp()
+                stages = [("prepare", "fail", "3", "1")]
+                files = {"progon/prepare.log": log} if log is not None else {}
+                reply = results_tar(stages, [], files, phase="prepare")
+                replies = dict(default_replies(), results=(0, reply, b""),
+                               wait=ok(state="exited", exit_code=script.STAGE_FAILED_EXIT))
+                code, report = self.run_with(FakeServer(self.clock, replies))
+
+                self.assertEqual(code, EXIT_INFRASTRUCTURE)
+                stage = self.failed(report)
+                self.assertEqual(stage["name"], "prepare")
+                expected = str(self.run_dir / "results" / "progon" / "prepare.log") if log is not None else None
+                self.assertEqual(stage.get("log"), expected)
+
+    def test_a_runner_that_never_started_leaves_its_container_log(self):
+        replies = dict(default_replies(), results=(0, results_tar([], [], phase=""), b""),
+                       wait=ok(state="exited", exit_code=126))
+        code, report = self.run_with(FakeServer(self.clock, replies))
+
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)
+        stage = self.failed(report)
+        self.assertEqual(stage["name"], "image")
+        self.assertEqual(Path(stage["log"]).read_text(), "runner output\n")
+
+    def test_the_tests_policy_controls_the_saved_tests_and_verdict(self):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, tests_policy={"ignore": ["TestPrecondition"]}))
+        events = [{"Action": "pass", "Package": "p", "Test": "TestA"},
+                  {"Action": "fail", "Package": "p", "Test": "TestPrecondition"}]
+        staged = results_tar([("test", "done", "1", "1")], events)
+        replies = dict(default_replies(), results=(0, staged, b""), wait=ok(state="exited", exit_code=1))
+        code, report = self.run_with(FakeServer(self.clock, replies))
+
+        self.assertEqual(report["meta"]["ignored_tests"], 1)
+        self.assertEqual([(t["name"], t["status"]) for t in report["results"]["tests"]], [("TestA", model.PASSED)])
+        self.assertEqual(code, EXIT_INFRASTRUCTURE)  # a non-zero test exit still needs a reported failure
+
+    def test_an_unreadable_report_is_a_collection_failure(self):
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, adapter="shell", options={"junit": ["artifacts/*.xml"]}))
+        files = {"shell/shell.tsv": b"check.sh\t0\t1\t1\n",
+                 "shell/junit.tsv": b"1\tartifacts/bad.xml\n",
+                 "shell/junit/1.xml": b"<testsuite"}
+        staged = results_tar([("test", "done", "0", "1")], [], files)
+        replies = dict(default_replies(), results=(0, staged, b""))
+        fake = FakeServer(self.clock, replies)
+        code, report = self.run_with(fake)
+
+        self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "collection"))
+        self.assertIn("artifacts/bad.xml", self.failed(report)["reason"])
+        self.assertEqual(report["results"]["tests"], [])
+        self.assertIn("release", fake.commands())
+
     def test_a_failed_start_still_releases_the_grant(self):
         replies = default_replies()
         replies["start"] = fail("invalid_spec", 4, {"key": "relay"})
@@ -1075,6 +1144,7 @@ class ImageStageFlowTest(ImageStageCase):
         self.assertEqual(len(states), 3)
         for state in states:
             self.assertRegex(state["updated"], r"\A\d\d:\d\d:\d\d\Z")  # `progon status`: `as of 13:24:54 UTC`
+            self.assertEqual((state["failures"], state["survivors"]), ([], []))
         self.assertFalse((self.run_dir / "live-state.json").exists())
 
     def test_a_warm_stage_is_visible_before_begin_and_during_its_first_poll_outcomes_logs(self):
@@ -1087,6 +1157,28 @@ class ImageStageFlowTest(ImageStageCase):
         self.assertTrue(fake.log_states)
         self.assertEqual({state.get("activity") for state in fake.log_states}, {"image ci: present"})
         self.assertFalse((self.run_dir / "live-state.json").exists())
+
+    def test_an_unknown_requested_tree_does_not_prevent_sending_a_known_folder(self):
+        unknown = "sha256:" + "0" * 64
+        fake = self.fake([poll(state="succeeded", outcome=SUCCEEDED)], need=(unknown, BASE_TREE))
+        code, _ = self.run_with(fake, self.spec)
+
+        self.assertEqual(code, EXIT_GREEN)
+        sent = [argv[argv.index("--tree") + 1] for action, argv, _, _ in fake.stage if action == "--context"]
+        self.assertEqual(sent, [BASE_TREE])
+
+    def test_an_image_without_a_successful_digest_cannot_start_the_runner(self):
+        for status, image_id, error in (("succeeded", "tag-only", None), ("failed", IMAGE_ID, "malformed")):
+            with self.subTest(status=status):
+                self.setUp()
+                payload = {"image_id": image_id, "logs": [], "error": error}
+                fake = self.fake([poll(state=status, outcome=payload)], need=())
+                code, report = self.run_with(fake, self.spec)
+
+                self.assertEqual((code, self.failed(report)["name"]), (EXIT_INFRASTRUCTURE, "image"))
+                self.assertNotIn("upload", fake.actions())
+                self.assertNotIn("start", fake.actions())
+                self.assertEqual(fake.actions()[-1], "release")
 
 
 # Hints a progon-server gives in `status.image_build` (server/progon_server/imageready.py), as it words them.
@@ -1816,6 +1908,8 @@ class ImageStageTimeoutTest(ImageStageCase):
         # The fourth poll ends at the deadline, so the client cancels without another poll.
         self.assertEqual(fake.actions(), ["status", "acquire", "image-build --begin"] + ["image-build --poll"] * 4
                          + ["image-build --cancel", "release"])
+        [cancel_timeout] = [timeout for action, _, timeout, _ in fake.stage if action == "--cancel"]
+        self.assertEqual(cancel_timeout, 30)
         stage = self.failed(report)
         self.assertEqual(stage["name"], "image")
         self.assertIn("image_build_timeout_seconds=1800", stage["reason"])  # the profile key and its value
@@ -1837,6 +1931,45 @@ class ImageStageSessionTest(ImageStageCase):
         code, report = self.run_with(fake, self.spec)
         self.assertEqual(code, EXIT_GREEN)
         self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+
+    def test_a_begin_without_a_reply_stops_at_the_session_boundary(self):
+        fake = self.fake([], need=())
+        run = fake.run
+        timeouts = []
+
+        def delayed_begin(host, argv, **kwargs):
+            if "--begin" in argv:
+                timeout = kwargs["timeout"]
+                timeouts.append(timeout)
+                self.clock.sleep(timeout)
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return run(host, argv, **kwargs)
+
+        fake.run = delayed_begin
+        code, report = self.run_with(fake, self.spec)
+
+        self.assertEqual((code, self.failed(report).get("cause")), (EXIT_INFRASTRUCTURE, "image_session_lost"))
+        self.assertEqual(timeouts, [50])
+        self.assertEqual(fake.actions()[-1], "release")
+
+    def test_a_lost_context_reply_at_either_boundary_polls_without_sending_the_next_folder(self):
+        reset = (255, b"", b"ssh: connection reset")
+        for limit, elapsed, hold in ((45, 45, "25"), (1800, 45, "0")):
+            with self.subTest(build_limit=limit):
+                self.setUp()
+                plan = store.read_json(self.run_dir / "plan.json")
+                plan["images"]["timeout_seconds"] = limit
+                store.write_json(self.run_dir / "plan.json", plan)
+                fake = self.fake([poll(state="succeeded", outcome=SUCCEEDED)], need=(BASE_TREE, FINAL_TREE),
+                                 context_steps=[(elapsed, reset)], poll_seconds=1)
+                code, report = self.run_with(fake, self.spec)
+
+                self.assertEqual(code, EXIT_GREEN)
+                self.assertEqual(report["meta"]["image_build"]["state"], "succeeded")
+                [context] = [argv for action, argv, _, _ in fake.stage if action == "--context"]
+                self.assertEqual(context[context.index("--tree") + 1], BASE_TREE)
+                [probe] = [argv for action, argv, _, _ in fake.stage if action == "--poll"]
+                self.assertEqual(probe[probe.index("--seconds") + 1], hold)
 
     def test_a_lost_reply_to_a_long_upload_checks_what_the_live_stage_still_needs(self):
         reset = (255, b"", b"ssh: connection reset")
@@ -2951,6 +3084,15 @@ class QuietRunTest(RunFlowCase):
         self.assertIn("stop", fake.commands())
         self.assertEqual((code, verdict(report)[1]), (EXIT_GREEN, "GREEN"))
         self.assertFalse([s for s in report["stages"] if s.get("stalled") or s.get("timeout")])
+
+    def test_a_stop_trap_prevents_a_completed_journal_from_masking_a_stall(self):
+        stages = [("test", "start", "", "1"), ("test", "done", "0", "5")]
+        tests = [{"Action": "pass", "Package": "p", "Test": "TestA"}]
+        stopped = results_tar(stages, tests, files={"progon/stop.txt": b"9\trunning\n"})
+        code, report, _, _ = self.run_quiet([live_reply("test: Running clean tests")], stall=600, results=stopped)
+
+        self.assertEqual(code, EXIT_TIMEOUT)
+        self.assertTrue(self.failed(report)["stalled"])
 
     def test_a_runner_the_stall_s_stop_killed_after_its_last_stage_closed_is_a_stall(self):
         # every stage closed, no stop trap ran (its EXIT trap holds TERM), and the stop's kill ended it: exit 137,
