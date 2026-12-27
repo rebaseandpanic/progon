@@ -18,6 +18,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import textwrap
 import time
@@ -672,6 +673,7 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 if expected:
                     self.assertEqual((mutation["completeness"], mutation["reused"]), ("partial", 1))
                     self.assertEqual(mutation["unlisted"], 1)
+                    self.assertEqual(mutation["ambiguous_console_results"], 0)
 
     def test_an_unresolved_preview_does_not_hide_a_later_fully_retested_group(self):
         first = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -694,6 +696,7 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 mutation = self.collect(first + second, ambiguous + complete, given=second)
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
                                  [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
+                self.assertEqual(mutation["ambiguous_console_results"], len(ambiguous))
 
     def test_an_infra_failure_with_the_same_preview_is_not_a_cached_completion(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -845,6 +848,30 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
             with self.subTest(cache=cache):
                 with self.assertRaises(ValueError):
                     self.read(cache, "")
+
+    def test_a_utf8_cache_reads_non_ascii_edits_in_a_c_locale(self):
+        directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        path = directory / "cache.json"
+        path.write_text(json.dumps({"entries": [gm_entry(5, 7, '"café"', '"thé"')]}, ensure_ascii=False),
+                        encoding="utf-8")
+        command = (
+            "import json, sys; "
+            "from progon.adapters.gomutants import read_cache; "
+            "result = read_cache(sys.argv[1], ''); "
+            "print(json.dumps([(m['replacement'], m['status']) for m in result['mutants']]))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", command, str(path)], cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"),
+            capture_output=True, timeout=600,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(json.loads(result.stdout), [['"thé"', "Killed"]])
+
+    def test_an_entry_without_a_named_mutator_still_recovers_a_result(self):
+        mutation = self.read({"entries": [gm_entry(5, 7, "<", "<=", type_="")]}, "")
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("?", "Killed")])
 
     def test_a_given_cache_not_known_or_results_the_console_does_not_account_for_are_no_data(self):
         from progon.adapters.gomutants import UNREADABLE

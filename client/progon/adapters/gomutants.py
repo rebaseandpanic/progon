@@ -687,8 +687,10 @@ def read_cache(path, stream, restored=None, reused=None):
     why = "the run ended before gomutants' reports: read from its cache"
     if ambiguous:
         why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
-    return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
-                              unreadable=unreadable, incomplete_reason=why)
+    result = model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
+                                unreadable=unreadable, incomplete_reason=why)
+    result["ambiguous_console_results"] = ambiguous
+    return result
 
 
 INFRA_ERROR = "INFRA ERROR"

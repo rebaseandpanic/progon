@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Added: gomutants cache recovery records how many console completions could not be matched to a distinct edit or a fully evidenced group. (progon-584)
+
 ### 0.35.0 - 2026-12-26
 
 - Fixed: automatic and low-space cache cleanup reclaim eligible standalone runs before scanning the reports used for split-run comparisons. (progon-547)
