@@ -131,6 +131,11 @@ class AutoPartsTest(unittest.TestCase):
     def test_never_more_parts_than_units(self):
         self.assertEqual(estimate.parts_for([("a", 1000), ("b", 1000)], 100.0, 7200)[0], 2)
 
+    def test_an_out_of_range_duration_still_uses_the_most_parts(self):
+        count, text = estimate.parts_for(self.UNITS, sys.float_info.max, 7200)
+        self.assertEqual(count, 4)
+        self.assertIn("do not fit", text)
+
 
 class WarningTest(unittest.TestCase):
     def test_only_a_run_estimated_beyond_the_timeout_is_warned_about(self):
@@ -140,6 +145,12 @@ class WarningTest(unittest.TestCase):
         self.assertIn("part 2 is estimated at 2h 47m", lines[0])
         self.assertIn("timeout_seconds=7200", lines[0])
         self.assertEqual(estimate.warnings(works, None, 0, Profile(), ["a", "b"]), [])
+
+    def test_an_out_of_range_duration_still_warns_about_the_timeout(self):
+        work = {"weight": 2, "basis": "since"}
+        lines = estimate.warnings([work], sys.float_info.max, 1, Profile(), ["the run"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("timeout_seconds=7200", lines[0])
 
 
 class UnmeasuredReasonTest(unittest.TestCase):

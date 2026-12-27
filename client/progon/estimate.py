@@ -199,6 +199,8 @@ def speed(runs_dir, project, kind, basis):
 
 
 def duration(seconds):
+    if not math.isfinite(seconds):
+        return "more than the representable range"
     minutes = max(1, int(round(seconds / 60)))
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
@@ -215,8 +217,8 @@ def parts_for(units, rate, timeout_seconds, covers=None):
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
         return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s)"
                        % count)
-    need = math.ceil(rate * total / (timeout_seconds * AUTO_FILL))
-    count = max(1, min(most, need))
+    need = rate * total / (timeout_seconds * AUTO_FILL)
+    count = max(1, math.ceil(min(most, need)))
     weights = dict(units)
     groups = partition(units, count) if count > 1 else [[unit for unit, _ in units]]
     parts = [rate * weight_of([(unit, weights[unit]) for unit in part], covers) for part in groups]

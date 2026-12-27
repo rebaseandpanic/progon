@@ -2041,6 +2041,7 @@ plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit
 `limits.max_timeout_seconds`; nothing is invented when there is no earlier run.
+An estimate beyond the representable range still takes the maximum useful split and warns about the timeout.
 For named mutmut patterns, the runner must confirm the same source file set that the estimate weighed.
 A different or missing set excludes the run from future estimates.
 
