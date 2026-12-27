@@ -66,8 +66,9 @@ class FakeClock:
 
 
 def _labels_match(labels, selector):
-    key, _, value = selector.partition("=")
-    return (labels or {}).get(key) == value
+    labels = labels or {}
+    key, separator, value = selector.partition("=")
+    return labels.get(key) == value if separator else key in labels
 
 
 class FakeDocker:
@@ -189,6 +190,15 @@ class FakeDocker:
                        and not self._children(image_id))
         self.after_dangling_list()
         return found
+
+    def dangling_image_summaries(self, label):
+        return [{"Id": image_id, "Labels": (info.get("Config") or {}).get("Labels"),
+                 "Created": info.get("CreatedEpoch")}
+                for image_id in self.list_dangling_images([label])
+                if (info := self.image_inspect(image_id)) is not None]
+
+    def image_creation_command(self, image_id):
+        return (self.image_inspect(image_id) or {}).get("CreatedBy")
 
     def _children(self, image_id):
         """Ids of the images whose `Parent` is `image_id` (a step of the classic builder above it)."""

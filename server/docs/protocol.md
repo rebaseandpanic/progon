@@ -54,6 +54,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/preparations/<job>.json  one file per image preparation job (§5)
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
   state/build-cache-gc.json  the last image cleanup turn GC started (a grant id or "old-cache"), under preparation.lock
+  state/grant-image-recovery.json   the last legacy grant-image scan and its remaining candidates, under grant-image-recovery.lock
   state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
                              grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
                              only when none later is there, compared under state/disk-refusal.lock (flock)
@@ -1958,7 +1959,7 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   without waiting for a busy lock. Missing
   roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
   record leaves images in place when the grant's ownership records are incomplete. The grant's record keeps the
-  tags and unverified candidates; GC resumes discovery and checks them once peer ownership is readable. A failed listing,
+  tags and unverified candidates; GC resumes discovery once peer ownership is readable and retries a failed Docker listing. A failed listing,
   unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
@@ -1990,6 +1991,11 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
   when that turn spent the remaining budget without removing an image.
+- For classic builder steps abandoned by older cleanup, GC periodically inventories untagged images on the bound
+  daemon outside the builder locks. It checks for a retained, completed build grant of this root, the image's
+  creation during that grant, and the builder's reserved grant or owner label as the image's creation command.
+  The scan runs at most once an hour per root and saves candidates for later passes. GC takes both builder fences
+  for removal, excludes images claimed in the registered roots, and checks for names again before removing by id.
 
 ### Saving images (`GET /images/get`, `GET /images/{name}/get`)
 
