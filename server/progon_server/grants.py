@@ -33,9 +33,9 @@ STARTED_STATES = ("running", "exited")
 # the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
 # learns from `status` (or `hello`) before it asks; `pool_status`, the reply of `status` carries `now`, `host` and
 # `grants`; `wait_announce`, `status` takes the `--wait-*` arguments and carries `waiting` and `waiting_incomplete`;
-# `stats_week`, `stats` takes `--week`.
+# `stats_week`, `stats` takes `--week`; `drain_no_wait`, `drain` takes `--no-wait`.
 FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
-            "stats_week")
+            "stats_week", "drain_no_wait")
 MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1

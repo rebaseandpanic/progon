@@ -66,10 +66,11 @@ def refuse_if_drained(root):
                           {"reason": state["reason"], "since": state["since"], "retryable": True})
 
 
-def drain(ctx, reason, owner=None):
+def drain(ctx, reason, owner=None, *, no_wait=False):
     """Drain the VM, with `owner` when given. Idempotent for the same owner (none counts as an owner): a second drain
-    keeps `since` and replaces the reason when one is given. A drain of another owner refuses it (`drain_owned`)."""
-    from . import grants  # grants imports this module
+    keeps `since` and replaces the reason when one is given. A drain of another owner refuses it (`drain_owned`).
+    With `no_wait`, acknowledge the recorded drain and start the gc pass detached."""
+    from . import grants, release  # both import this module
 
     if reason is not None:
         grants.validate_text("reason", reason, REASON_LIMIT)
@@ -82,8 +83,11 @@ def drain(ctx, reason, owner=None):
             _refuse_owner(before, owner, "drain")
         since = before["since"] if before else store.iso(ctx.now())
         kept = before["reason"] if before else None
-        store.write_json(drain_path(ctx.root), {"reason": reason if reason is not None else kept, "since": since,
-                                                "owner": owner})
+        state = {"reason": reason if reason is not None else kept, "since": since, "owner": owner}
+        store.write_json(drain_path(ctx.root), state)
+    if no_wait:
+        (ctx.spawn_gc or release.spawn_gc)(ctx)
+        return {"draining": True, **state}
     return report(ctx)
 
 

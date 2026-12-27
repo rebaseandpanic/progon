@@ -3688,8 +3688,21 @@ def _gone(servers, owner, wanted_hash, last_copies, run_env, run, files, base, s
 
 
 def _drain_all(servers, token):
+    from progon import server as servers_module
     for srv in servers:
-        srv.call("drain", ["--owner", token, "--reason", TOP_ROOT_REASON], timeout=TOP_ROOT_CALL_SECONDS)
+        args = ["--owner", token, "--reason", TOP_ROOT_REASON]
+        if "drain_no_wait" in srv.features:
+            args.append("--no-wait")
+        try:
+            srv.call("drain", args, timeout=TOP_ROOT_CALL_SECONDS)
+        except servers_module.ServerError as exc:
+            if exc.code == servers_module.CALL_TIMEOUT:
+                remote = shlex.join(["python3", posixpath.join(srv.root, SERVER_PYZ), "status", "--protocol",
+                                     str(servers_module.PROTOCOL), "--owner", token])
+                check = shlex.join(["ssh", srv.host, remote])
+                raise SetError("--top-root: %s did not answer drain within %d s; the drain state is unknown. "
+                               "Check the draining field with: %s" % (srv.label, TOP_ROOT_CALL_SECONDS, check)) from None
+            raise SetError("--top-root: drain: %s" % exc.line()) from None
 
 
 def lift_drain(servers, token, record, files, err=None):
@@ -3791,10 +3804,7 @@ def run_top_root(entry, root, config, env, run=subprocess.run, out=say, work=Non
     run_id, problems, lifted, finished = None, [], None, False
     failure = None
     try:
-        try:
-            _drain_all(servers, token)
-        except servers_module.ServerError as exc:
-            raise SetError("--top-root: drain: %s" % exc.line()) from None
+        _drain_all(servers, token)
         run_id = start(project, row, target, run_env, run, TOP_ROOT_QUOTA_WAIT, ["--cpu", "%g" % TOP_ROOT_CPU])
         files.started(run_id, project, row, "(root %s, drained)" % root)
         wanted_hash = key_hash(owner, run_id)

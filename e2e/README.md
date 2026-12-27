@@ -138,7 +138,9 @@ changes.
    2, nothing changed.
 2. `drain.json` is written in the mode's folder: the drain's owner (`e2e-top-<nonce>`), ROOT, and each VM with its
    real root. It cannot be written: exit 2, no drain begins.
-3. `drain --owner <owner> --reason "e2e top"` on every VM; the row starts in the background with
+3. `drain --owner <owner> --reason "e2e top"` on every VM, with `--no-wait` where `status` advertises
+   `drain_no_wait`. If a drain times out, the mode reports the unknown drain state and prints a `status`
+   command to check that root. The row starts after every drain replies, in the background with
    `PROGON_VM_ROOT=ROOT`, `--quota-wait 900` and `--cpu 1.5`, and waits for quota.
 4. Every 5 s, for at most 180 s: the raw `status` of ROOT on every VM must carry the run's announcement (its owner,
    the hash of its request key, which is the run id, and the request the client sends: CPU, memory and disk as the profile

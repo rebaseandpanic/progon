@@ -56,6 +56,8 @@ def build_parser():
                                % drain.REASON_LIMIT)
     drain_command.add_argument("--status", action="store_true",
                                help="only report the drain state and the grants still on the VM")
+    drain_command.add_argument("--no-wait", action="store_true",
+                               help="acknowledge the drain without waiting for garbage collection")
     drain_command.add_argument("--owner", help="an opaque token: only an undrain with the same owner lifts this drain "
                                "(1..%d characters)" % drain.OWNER_LIMIT)
     undrain_command = commands.add_parser("undrain", parents=[common], help="operator: let new grants in again")
@@ -231,8 +233,10 @@ def dispatch(ctx, args, stdin, stdout):
             for field in ("reason", "owner"):
                 if getattr(args, field) is not None:
                     raise ProgonError("invalid_arguments", "drain --status takes no --%s" % field, {"field": field})
+            if args.no_wait:
+                raise ProgonError("invalid_arguments", "drain --status takes no --no-wait", {"field": "no_wait"})
             return drain.report(ctx)
-        return drain.drain(ctx, args.reason, args.owner)
+        return drain.drain(ctx, args.reason, args.owner, no_wait=args.no_wait)
     if command == "undrain":
         return drain.undrain(ctx, args.owner, args.force)
     if command == "preparation-clear":

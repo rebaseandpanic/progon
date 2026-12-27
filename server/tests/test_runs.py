@@ -1037,7 +1037,7 @@ class ExportSpecTest(unittest.TestCase):
 
     def test_acquire_and_its_replay_name_the_export_feature(self):
         features = ["export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
-                    "stats_week"]
+                    "stats_week", "drain_no_wait"]
         self.assertEqual(self.grant["features"], features)
         self.assertFalse(self.grant["replayed"])
         replay = self.site.grant()

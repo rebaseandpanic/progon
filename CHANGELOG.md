@@ -6,6 +6,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: the `--top-root` acceptance run uses a fast drain when supported and shows how to check the drain state after a timeout. (progon-589)
+
 ### 0.35.0 - 2026-12-26
 
 - Fixed: automatic and low-space cache cleanup reclaim eligible standalone runs before scanning the reports used for split-run comparisons. (progon-547)
@@ -569,6 +573,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
 - Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
 
 ### 0.22.3 - 2026-12-26
