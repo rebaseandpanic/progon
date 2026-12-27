@@ -13,8 +13,9 @@
 #   digits, `{nonce}`), so no earlier set left them in the store; data/copy-of-beta.txt a copy of beta.txt (in the
 #   store), data/gamma.txt removed, data/old-name.txt renamed, data/tool.sh made executable, data/link a link:
 #   3 contents sent (the two new ones and run.sh), 126 bytes and run.sh's; 9 files in the manifest.
-# off: PROGON_NO_SOURCE_STORE=1 on that root, where the steps before used the store: the archive, `client_off`.
-# On the usual root, which does not enable the store: the archive, `no_feature`.
+# plain: PROGON_NO_SOURCE_STORE=1 forces the archive on the original tree after cold has populated the store.
+#   It must run after cold: an archive upload can populate the store even when the client disables the store path.
+# off: PROGON_NO_SOURCE_STORE=1 forces the archive on the edited tree after the preceding incremental upload.
 project = "source-store"
 
 [workspace]
@@ -97,10 +98,13 @@ upload = { via = "archive", reason = "client_off" }
 [[row]]
 kind = "unit"
 step = "plain"
+root = "source"
+same_vm_as = "source-store unit #cold"
+env = { PROGON_NO_SOURCE_STORE = "1" }
 verdict = "GREEN"
 exit = 0
 passed = 1
 failed = 0
 skipped = 0
 versions = ["dash"]
-upload = { via = "archive", reason = "no_feature" }
+upload = { via = "archive", reason = "client_off" }
