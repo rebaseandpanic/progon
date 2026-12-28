@@ -17,7 +17,7 @@ from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
 from progon_server.errors import ProgonError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
-from tests.support import START, FakeClock, FakeDocker, Site, failing_open, host_sample
+from tests.support import SERVER_TOML, START, FakeClock, FakeDocker, Site, failing_open, host_sample
 
 GIB = 1024 ** 3
 
@@ -667,16 +667,32 @@ class OtherRootTest(unittest.TestCase):
         self.while_peer_builds(while_building)
         self.assertEqual(self.reclaim(), [])
 
-    def test_a_root_without_a_shared_store_can_reclaim_its_cache(self):
-        from tests.support import SERVER_TOML
+    def test_a_peer_build_is_protected_when_the_reclaiming_root_cannot_use_its_store(self):
+        configuration = self.reclaiming / "server.toml"
+        shared = configuration.read_text()
+        different_store = shared.replace(str(self.building / "image-store"), str(self.reclaiming / "image-store"))
 
+        def while_building():
+            configuration.write_text(different_store)
+            self.assertEqual(self.reclaim(), [image_id("6")])
+            self.assertIn(image_id("6"), self.docker.images)
+
+            configuration.write_text(SERVER_TOML)
+            with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+                self.assertEqual(self.reclaim(), [image_id("6")])
+            self.assertIn(image_id("6"), self.docker.images)
+            configuration.write_text(shared)
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+        self.assertNotIn(image_id("6"), self.docker.images)
+
+    def test_a_root_without_a_shared_store_can_reclaim_its_cache(self):
         (self.reclaiming / "server.toml").write_text(SERVER_TOML)
         with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
             self.assertEqual(self.reclaim(), [])
 
     def test_a_classic_build_runs_when_there_is_no_shared_store(self):
-        from tests.support import SERVER_TOML
-
         (self.building / "server.toml").write_text(SERVER_TOML)
         native = FakeNative()
         native.eviction_docker = self.docker
