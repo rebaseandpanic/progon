@@ -107,6 +107,112 @@
       "run": "client-mutation-20261225-103712-0098-p4"
     },
     {
+      "date": "2026-12-28T11:40:23Z",
+      "digest": "sha256:5e633320f68cf9ea21eecee38c90dc262e11b65f5688ac7228d2bf881ae83dc1",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ac5e317a19fe3653c2e0b0a855989dadfe71b5d819798abf25c8778507f0a86f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            data = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 2,
+            "whole_lines": true
+          },
+          "replacement": "            data = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁfilter_resume",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5e633320f68cf9ea21eecee38c90dc262e11b65f5688ac7228d2bf881ae83dc1",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 220,
+        "mutator": "mutmut",
+        "replacement": "            data = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "            data = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for checkpoint reads and writes.",
+      "run": "client-mutation-20261228-093728-9fb1-p11"
+    },
+    {
+      "date": "2026-12-28T11:40:23Z",
+      "digest": "sha256:afcfcb1b66cc609c5d68d9f70b35319f0d0c8c3af29a3ec8443ef13b8c8a17d0",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ac5e317a19fe3653c2e0b0a855989dadfe71b5d819798abf25c8778507f0a86f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            path.write_text(json.dumps(data), encoding=\"utf-8\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "            path.write_text(json.dumps(data), encoding=\"UTF-8\")",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁfilter_resume",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rafcfcb1b66cc609c5d68d9f70b35319f0d0c8c3af29a3ec8443ef13b8c8a17d0",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 231,
+        "mutator": "mutmut",
+        "replacement": "            path.write_text(json.dumps(data), encoding=\"UTF-8\")",
+        "source": "            path.write_text(json.dumps(data), encoding=\"utf-8\")"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for checkpoint reads and writes.",
+      "run": "client-mutation-20261228-093728-9fb1-p11"
+    },
+    {
       "date": "2026-12-26T15:14:56Z",
       "digest": "sha256:67adbedcd91f62e0cb47cb35d36f978fe329c50931a511647a4b2e4eb66a10e7",
       "fingerprint": {
@@ -195,6 +301,50 @@
       "run": "client-mutation-20261227-115643-8847"
     },
     {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:a8c808d28aa9970792f3c48f97fdb3c4b8dc594b96c5f71b72e9d957b3631561",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9619bef4ac12a2fb21494bd318daa34d47f67d9f4807f22a58a6c9e12a0ce869",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra8c808d28aa9970792f3c48f97fdb3c4b8dc594b96c5f71b72e9d957b3631561",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 646,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p1"
+    },
+    {
       "date": "2026-12-28T08:05:17Z",
       "digest": "sha256:2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
       "fingerprint": {
@@ -281,6 +431,156 @@
       },
       "reason": "A group with mismatched counts is still rejected by the outcome Counter comparison, which requires equal totals. A one-entry group can only be promoted if that preview is its sole compatible preview. The normal matching loop already identifies that same entry, without an ambiguity note.",
       "run": "client-mutation-20261226-130959-7d1b"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f4a9890fae4f900673974ab6a763a6fc196a87af7a2686367d9d5021a6964829",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 331,
+        "mutator": "mutmut",
+        "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p9"
+    },
+    {
+      "date": "2026-12-28T11:40:54Z",
+      "digest": "sha256:e886c59eb945eeead8b0d37f492be81b6a09eb43490cfe7adac9de874f3f0c94",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c4b72c055b94640d35b8701fdc5d0e03e550db6491f3c6c7c4c5b45b85a3202b",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁcombine_resume",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re886c59eb945eeead8b0d37f492be81b6a09eb43490cfe7adac9de874f3f0c94",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 436,
+        "mutator": "mutmut",
+        "replacement": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"UTF-8\"))",
+        "source": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-095100-70d5"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:056d6a13c87ba90c52c8fdbafb5d952862d93f550a17bf11640ec1ef7927338f",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dc7a4f2252cad5dea2cb8cce173565dc412888f87dc00a496f88b2db86f749fc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        value = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.x_read_budget",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r056d6a13c87ba90c52c8fdbafb5d952862d93f550a17bf11640ec1ef7927338f",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 739,
+        "mutator": "mutmut",
+        "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "        value = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p4"
     },
     {
       "date": "2026-12-25T15:47:18Z",
@@ -1323,6 +1623,50 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:dbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0341583299f5f4a42633b6cec6efe0eb8e54fb5892b167e17cb07f4e6939f507",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        entry.write_text(text, encoding=\"utf-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "        entry.write_text(text, encoding=\"UTF-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+          "scope": "progon.orchestrate.x_prepare",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 169,
+        "mutator": "mutmut",
+        "replacement": "        entry.write_text(text, encoding=\"UTF-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+        "source": "        entry.write_text(text, encoding=\"utf-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p2"
+    },
+    {
       "date": "2026-12-08T17:13:16Z",
       "digest": "sha256:37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
       "fingerprint": {
@@ -1541,6 +1885,50 @@
       },
       "reason": "equivalent: this ServerError is caught two lines below and only its type name and message reach calls.log; its label, command and code are never read",
       "run": "client-mutation-20261208-160605-db42"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:b7c4cbe7e48ce6717295c92bd095a4e9160d247de8976ff60810599392f10857",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1dc6281d824339d481e10e971b18f6f55a3628c9def5624cb66c06b1c9c54637",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            with open(calls, \"a\", encoding=\"utf-8\") as handle:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            with open(calls, \"a\", encoding=\"UTF-8\") as handle:",
+          "scope": "progon.orchestrate.x__run_remote",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb7c4cbe7e48ce6717295c92bd095a4e9160d247de8976ff60810599392f10857",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 586,
+        "mutator": "mutmut",
+        "replacement": "            with open(calls, \"a\", encoding=\"UTF-8\") as handle:",
+        "source": "            with open(calls, \"a\", encoding=\"utf-8\") as handle:"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p4"
     },
     {
       "date": "2026-12-27T13:39:32Z",
