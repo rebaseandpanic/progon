@@ -208,6 +208,19 @@ class ImageGCTest(unittest.TestCase):
         self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
         self.assertFalse(record.exists())
 
+    def test_gc_keeps_an_image_whose_ownership_record_has_invalid_references(self):
+        ref = "example.test/damaged:old"
+        damaged = self.put(ref, "1")
+        owned = self.put("example.test/owned:old", "2")
+        path = self.cache / ("1" * 64 + ".json")
+        store.write_json(path, dict(imageownership.read(path), references={ref: True}))
+        self.site.clock.advance(61)
+
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
+        self.assertIsNotNone(self.docker.image_inspect(damaged))
+        self.assertIsNone(self.docker.image_inspect(owned))
+
     def test_a_native_pull_records_new_content_only_even_without_a_docker_tag_timestamp(self):
         native = FakeNative()
         native.images = self.docker.images
