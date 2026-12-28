@@ -82,7 +82,7 @@ Run options (before the narrowing arguments; `--` ends options):
   --test-timeout S         per-test-binary timeout in seconds, within [limits]
   --profile FILE           use this profile file instead of searching for <project>.toml
   --quota-wait S           wait up to S seconds for VM capacity instead of failing at once (0..86400);
-                           the parts of --split wait %(split_quota_wait)d s unless this or the profile sets a wait
+                           parts of --split and --group wait %(split_quota_wait)d s unless this or the profile sets a wait
   --since REF              mutation runs: the lines changed since the fork point of REF (without targets, --since
                            and --full a mutation run is the diff to the main branch: options.since, origin/HEAD,
                            main or master)

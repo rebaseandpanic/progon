@@ -185,9 +185,9 @@ A run command also says on stderr, once per command, each agent session variable
    the new ones (measured then and not a survivor, or absent from complete data)
    and apart those with nothing to compare (Pending or an error then, absent from
    incomplete data, no earlier run or no mutation result in it, an identity two
-   mutants share); a group compares all its parts with the previous group of the
+   mutants share); a split group compares all its parts with the previous split group of the
    project and kind whose parts have all ended.
-   For a finished run or group (a part's id: the group's view of that part),
+   For a finished run or split group (a split part's id gives its group's view of that part),
    `--survived` puts each mutant's handle first (the one
    `progon accept` takes), hides the survivors the registry beside the run's
    profile accepts (for a temporary profile in no git working tree, the registry of the
@@ -323,7 +323,7 @@ Use the group id for `status`, `wait`, `show --failed` or `cancel`, and a part's
 See [group options](docs/profiles.md#running-several-profiles-or-kinds-together).
 
 **Accepted survivors.** `progon accept <run|group> <handle>... --reason TEXT` accepts survivors of a
-finished run (a group: every part `finished`; a part's id resolves handles in its group) into the registry beside
+finished run or split group (every split part is `finished` and resolves handles in its group) into the registry beside
 the run's profile, `accepted/<project>.json` (a temporary profile in no git working tree: the registry of the
 repository the run snapshotted, `.progon/accepted/<project>.json`, its `.progon/` made when missing), written only inside the git repository of the working directory under
 the lock of its directory. It prints the registry's absolute path and the reminder to commit it. Every argument is
@@ -331,6 +331,8 @@ checked first: any refused one refuses the command, the registry is left as it w
 ([docs/model.md](docs/model.md), "Accepting survivors"). `--drop <handle|entry id>...` drops entries the same
 way: all or none, under the same lock, each entry named once. Handles and the rule for a reason:
 [docs/project-setup.md](docs/project-setup.md#accepting-survivors).
+
+For `--group`, mutation views and acceptance use the part run id and that part's registry.
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given, until the run cache removes them (after 2 days by default:
