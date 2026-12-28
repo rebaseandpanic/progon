@@ -134,6 +134,21 @@ class AcquireTest(unittest.TestCase):
                 self.assertEqual(document["error"]["code"], "invalid_arguments")
                 self.assertEqual(document["error"]["details"]["field"], field)
 
+    def test_acquire_names_the_invalid_request_field(self):
+        valid = {"owner": "alice", "request_key": "request-1", "project": "demo", "task": "unit"}
+        cases = [("owner", ""), ("request_key", ""), ("project", ""), ("task", ""), ("request_key", "k" * 257)]
+        for field, value in cases:
+            with self.subTest(field=field, length=len(value)):
+                supplied = dict(valid, **{field: value})
+                text = [f"--{name.replace('_', '-')}={argument}" for name, argument in supplied.items()]
+                code, document, _ = self.site.call("acquire", *text, "--cpu", "2", "--memory-mib", "2048",
+                                                   "--disk-mib", "1024")
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
+                                 (2, "invalid_arguments", field))
+        status = self.site.ok(self.site.call("status", "--owner", "alice"))
+        self.assertEqual(status["active_grants"], 0)
+        self.assertFalse(self.site.grant(key="k" * 256)["replayed"])
+
 
 class RepositoryTest(unittest.TestCase):
     """`acquire --repository` (protocol §3): kept in the grant's record, shown in `status`, no part of a replay's
@@ -171,8 +186,13 @@ class RepositoryTest(unittest.TestCase):
                 code, document = self.site.acquire(repository=repository)
                 self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
                                  (2, "invalid_arguments", "repository"))
+                self.assertIsInstance(document["error"]["message"], str)
+                self.assertTrue(document["error"]["message"])
         self.assertEqual(self.site.ok(self.site.call("status", "--owner", "alice"))["active_grants"], 0)
-        self.assertEqual(self.site.stored(self.site.grant(repository="r" * 256))["repository"], "r" * 256)
+        for repository in ("r", "r" * 256):
+            with self.subTest(length=len(repository)):
+                grant = self.site.grant(key=f"repository-{len(repository)}", repository=repository)
+                self.assertEqual(self.site.stored(grant)["repository"], repository)
 
     def test_a_printable_unicode_name_and_one_that_starts_with_a_dash_are_taken(self):
         # an unassigned code point is taken: an older Unicode than the client's must not refuse a new character
@@ -1501,6 +1521,38 @@ class ReplayTest(unittest.TestCase):
         status, document = self.replay()
         self.assertEqual((status, document["grant_id"], document["replayed"]), (0, grant["grant_id"], True))
         self.assertNotEqual(document["token"], grant["token"])
+
+    def test_acquire_replays_an_existing_grant_across_a_server_upgrade(self):
+        grant = self.site.grant()
+        record = self.site.stored(grant)
+        # Server 0.22.3's persisted fingerprint for the default demo/unit request (2 CPU, 2048/1024 MiB).
+        record["request_fingerprint"] = "8aa884feb3d6ae66c1eb00750a8f9da5d801bc4866a6ff3550c21b140706cd76"
+        store.write_grant(self.site.root, record)
+
+        code, replay = self.replay()
+        self.assertEqual(code, 0, replay)
+        self.assertEqual((replay["grant_id"], replay["replayed"]), (grant["grant_id"], True))
+
+    def test_a_grant_created_during_capacity_sampling_is_replayed(self):
+        granted = []
+        normal_context = self.site.context
+
+        def sample_host(_ctx, _grants):
+            # Another call finishes the same request while the first call is sampling outside the root lock.
+            with mock.patch.object(self.site, "context", normal_context):
+                granted.append(self.site.grant())
+            return self.site.sample
+
+        with_sampler(self.site, sample_host)
+        code, replay = self.replay()
+        self.assertEqual(code, 0, replay)
+        (original,) = granted
+        self.assertEqual((replay["grant_id"], replay["replayed"]), (original["grant_id"], True))
+        self.assertNotEqual(replay["token"], original["token"])
+        old_code, old_answer, _ = self.site.call("diagnostics", *self.site.cred(original))
+        self.assertEqual((old_code, old_answer["error"]["code"]), (3, "invalid_credential"))
+        new_code, _, _ = self.site.call("diagnostics", *self.site.cred(replay))
+        self.assertEqual(new_code, 0)
 
     def test_waiting_for_the_grant_lock_holds_no_other_acquire(self):
         import threading
