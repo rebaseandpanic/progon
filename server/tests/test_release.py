@@ -848,7 +848,10 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(len(site.docker.removed_by_id), 64)
         self.assertEqual(len(images & site.docker.images.keys()), 1)
 
-        site.ok(site.call("gc"))
+        # A later inventory outage must not delay the work already queued for this daemon.
+        with mock.patch.object(site.docker, "dangling_image_summaries",
+                               side_effect=ProgonError("docker_unavailable", "inventory timed out")):
+            site.ok(site.call("gc"))
         self.assertEqual(len(site.docker.removed_by_id), 65)
         self.assertEqual(set(site.docker.removed_by_id), images)
         self.assertTrue(images.isdisjoint(site.docker.images))
