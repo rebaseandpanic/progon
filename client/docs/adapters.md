@@ -375,6 +375,11 @@ lists its mutants apart, so that a result of another source (StrykerJS's events)
 entry that is no object or whose `mutants` is no list, is a `ValueError`. `gomutants.py` and
 `stryker_js.py` are the shortest examples.
 
+On interruption, StrykerJS's event recorder can contain measured results missing from its native
+incremental report. The events can establish the outcomes in the interrupted run's report. An exact
+retry reuses only matching verified results present in the native report and measures event-only
+outcomes again.
+
 Run the tool with `tool_pipeline(argv, ctx, stream, phase="main", filters=())`: it writes `$?` into
 `ctx.exit_file` as before, its output (stderr too) through `filters` and
 `progon_progress` into `stream` (a filter must pass each line on as it reads it: `tr` block-buffers what it writes

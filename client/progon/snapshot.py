@@ -432,6 +432,17 @@ def excluded_files(sources):
 HISTORY_BUNDLE = "history.bundle"
 
 
+def history_graph(repo, bundle=None):
+    """The commit graph shipped with git_history, including any shallow boundaries."""
+    tip = "HEAD"
+    if bundle is not None:
+        heads = _git(repo, "bundle", "list-heads", str(bundle), "HEAD").decode().split()
+        if not heads:
+            raise ProgonError("snapshot", "the git history bundle has no HEAD")
+        tip = heads[0]
+    return _git(repo, "rev-list", "--parents", tip)
+
+
 def history_bundle(repo, target, secret=None):
     """Write the commit history of HEAD of `repo` as a git bundle into `target` (the snapshot has no .git).
 

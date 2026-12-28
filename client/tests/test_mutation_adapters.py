@@ -29,10 +29,10 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import live, model, summary
+from progon import live, model, resume, state, summary
 from progon.adapters.gomutants import GomutantsAdapter, no_space_line
 from progon.adapters.mutmut import SUPPORTED_VERSIONS, MutmutAdapter
-from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.errors import NothingToMutate, UsageError
 from progon.script import _progress_function
@@ -2647,6 +2647,31 @@ class StrykerJsEventsCase(unittest.TestCase):
 
 class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
+
+    def test_interruption_reports_a_late_outcome_without_carrying_it_into_the_retry(self):
+        out, export = self.run_dir("cancel", drop=["00025-onMutantTested.json", "00026-onMutantTested.json"])
+        results, run_dir = out.parent, out.parent.parent
+        native = results / state.RESULTS_DIR / INCREMENTAL
+        native.parent.mkdir(parents=True)
+        document = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        records = document["files"]["src/numbers.js"]["mutants"]
+        document["files"]["src/numbers.js"]["mutants"] = [record for record in records if int(record["id"]) < 22]
+        native.write_text(json.dumps(document))
+        manifest = results / state.MANIFEST_DIR / (INCREMENTAL + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        report = model.new_report({})
+        report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+        report["mutation"] = self.collect(out, export, dict(SJS_SELECTION, resume=True))
+
+        self.assertEqual(self.statuses(report["mutation"])["22"], ("Killed", None))
+        plan = {"resume": {"source": "same-source-and-selection", "files": [INCREMENTAL]}}
+        resume.keep(report, run_dir, plan, StrykerJsAdapter(),
+                    {"results_whole": True, "resume_image": "sha256:" + "a" * 64})
+        checkpoint = json.loads((results / resume.DIRECTORY / INCREMENTAL).read_text())
+        kept = {record["id"]: record["status"] for record in checkpoint["files"]["src/numbers.js"]["mutants"]}
+        self.assertEqual(kept["21"], "Killed")
+        self.assertNotIn("22", kept)
 
     def test_events_without_the_plan_keep_the_incremental_records(self):
         # only the dry run's event is left; the incremental file this run wrote holds 25 results: they are the data

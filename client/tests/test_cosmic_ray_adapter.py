@@ -302,12 +302,12 @@ class KeptSessionTest(unittest.TestCase):
         connection.close()
         self.files = json.loads((FIXTURES / "cosmic-ray" / "cosmic-ray-files.json").read_text())
 
-    def carry(self, files):
+    def carry(self, files, mode=""):
         (self.directory / "kept-files.json").write_text(json.dumps(self.files))
         (self.directory / "files.json").write_text(json.dumps(files))
         with contextlib.redirect_stdout(io.StringIO()) as printed:
             cosmic_ray_run.carry(str(self.kept), str(self.session), str(self.directory / "kept-files.json"),
-                                 str(self.directory / "files.json"), str(self.directory / "reused.txt"))
+                                 str(self.directory / "files.json"), str(self.directory / "reused.txt"), mode)
         self.printed = printed.getvalue()
         connection = sqlite3.connect(self.session)
         rows = connection.execute("select s.start_pos_row, s.operator_name, r.test_outcome from work_results r "
@@ -328,6 +328,20 @@ class KeptSessionTest(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted(self.kept_killed()))
         self.assertNotIn("SURVIVED", {r[2] for r in rows})
         self.assertEqual((self.directory / "reused.txt").read_text().strip(), str(len(rows)))
+
+    def test_exact_carry_reuses_survivors_only_with_matching_inputs(self):
+        changed = dict(self.files, **{"tests/test_core.py": "0" * 64})
+        self.assertEqual(self.carry(changed, "exact"), [])
+
+        with contextlib.closing(sqlite3.connect(self.kept)) as connection:
+            expected = connection.execute(
+                "select s.start_pos_row, s.operator_name, r.test_outcome from work_results r "
+                "join mutation_specs s on s.job_id = r.job_id where r.test_outcome = 'SURVIVED'"
+            ).fetchall()
+        self.assertTrue(expected)
+        rows = self.carry(dict(self.files), "exact")
+        self.assertCountEqual(rows, self.kept_killed() + expected)
+        self.assertEqual(int((self.directory / "reused.txt").read_text()), len(rows))
 
     def test_any_change_reuses_nothing(self):
         # Another module the mutated one may import, a test, the mutated module, a mode, a setting.

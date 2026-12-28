@@ -17,14 +17,17 @@ from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
-from progon import archive, cli, debts, install, live, model, orchestrate, reach, retention, script, sources, store
+from progon import archive, cli, debts, install, live, model, orchestrate, reach, resume, retention, script, sources
+from progon import state, store
 from progon.adapters import place
 from progon.adapters.base import Export
 from progon.adapters.go import GoAdapter
 from progon.adapters.mutation import MutationAdapter
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import IDENTITY_VARIABLES, Config, load_config
 from progon.errors import EXIT_GREEN, EXIT_INFRASTRUCTURE, EXIT_TESTS_FAILED, EXIT_TIMEOUT, EXIT_USAGE, ProgonError
 from progon.orchestrate import CALLS_LOG, supervise
+from progon.profile import load_profile
 from progon.server import Interrupted
 from progon.summary import verdict
 from tests.test_mutation_modes import ModeCase, git
@@ -3589,6 +3592,64 @@ class StrykerJsExportFlowTest(RunFlowCase):
     def test_a_server_without_declared_exports_leaves_the_counter(self):
         mutation = self.run_stryker_js(features=False)
         self.assertEqual((mutation["completeness"], mutation["done"], mutation["mutants"]), ("counter", 25, []))
+
+    @unittest.skipUnless(shutil.which("git"), "the source snapshot needs git")
+    def test_repartitioned_retry_uploads_only_merged_outcomes_for_its_resolved_image_and_span(self):
+        project = self.home / "project"
+        project.mkdir()
+        git(project, "init", "-q")
+        source = "let a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;\n"
+        (project / "app.js").write_text(source)
+        file = self.home / "demo.toml"
+        file.write_text('schema = 1\nroot = "project"\n[defaults]\nadapter = "stryker-js"\n'
+                        'image = "node:22"\n[kind.mutation]\n')
+        profile = load_profile(file, "mutation")
+        adapter = StrykerJsAdapter()
+        scope = adapter.parse_narrowing(["app.js"], profile)
+        image = "sha256:" + "a" * 64
+
+        def prepare(first, last, key):
+            selection = adapter.parse_narrowing(["app.js:%d-%d" % (first, last)], profile)
+            return orchestrate.prepare(self.config, profile, adapter, selection, {"resume_scope": scope, "keep": True},
+                                       run_id=key)
+
+        def checkpoint(first, last, key, resolved_image):
+            path = prepare(first, last, key)
+            native = path / "results" / state.RESULTS_DIR / INCREMENTAL
+            native.parent.mkdir(parents=True)
+            records = [
+                {"id": str(line), "status": status, "mutatorName": "NumberLiteral", "replacement": "0",
+                 "location": {"start": {"line": line, "column": 9}, "end": {"line": line, "column": 10}}}
+                for line, status in ((first, "Killed"), (last, "Survived"))
+            ]
+            store.write_json(native, {"files": {"app.js": {"source": source, "mutants": records}}})
+            manifest = path / "results" / state.MANIFEST_DIR / (INCREMENTAL + ".txt")
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("file\n")
+            report = model.new_report({})
+            report["stages"].append(dict(model.new_stage("test", "fail"), timeout=True))
+            report["mutation"] = model.new_mutation("stryker-js", [
+                model.new_mutant(r["id"], "app.js", r["mutatorName"], r["status"], int(r["id"])) for r in records
+            ], model.PARTIAL, "per-mutant")
+            resume.keep(report, path, store.read_json(path / "plan.json"), adapter,
+                        {"results_whole": True, "resume_image": resolved_image})
+            model.write_report(path / "report.json", report)
+
+        checkpoint(1, 2, "left", image)
+        checkpoint(3, 4, "right", image)
+        checkpoint(2, 3, "different-image", "sha256:" + "b" * 64)
+        self.run_dir = prepare(2, 3, "repartitioned")
+        replies = dict(default_replies(), image=ok(image_id=image, pulled=True))
+        fake = FakeServer(self.clock, replies)
+
+        _, report = self.run_with(fake)
+
+        self.assertTrue(report["meta"]["resume_restored"])
+        with tarfile.open(fileobj=io.BytesIO(fake.stdin["upload"]), mode="r:gz") as uploaded:
+            kept = json.load(uploaded.extractfile(".progon-run/resume/" + INCREMENTAL))
+        records = kept["files"]["app.js"]["mutants"]
+        self.assertCountEqual([(record["id"], record["status"]) for record in records],
+                              [("2", "Survived"), ("3", "Killed")])
 
 
 MUTMUT = Path(__file__).parent / "fixtures" / "mutation" / "mutmut"

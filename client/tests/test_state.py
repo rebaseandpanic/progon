@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, model, resume, script, state, store
+from progon import cli, images, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
@@ -137,7 +137,18 @@ class PrepareTest(unittest.TestCase):
         report["stages"].append(stage)
         report["mutation"] = model.new_mutation("gomutants", [survivor], model.PARTIAL, "per-mutant")
         image = "sha256:" + "a" * 64
-        resume.keep(report, source, plan, adapter, {"results_whole": True, "resume_image": image})
+        outcome = {"results_whole": True, "resume_image": image}
+        for field, value in (("results_whole", False), ("resume_image", None)):
+            with self.subTest(unverified=field):
+                resume.keep(report, source, plan, adapter, dict(outcome, **{field: value}))
+                self.assertNotIn("resume", report["meta"])
+        for field, value in (("unreadable", 1), ("unbound_signal", True), ("unbound_oom", True)):
+            with self.subTest(unverified=field):
+                unverified = dict(report, mutation=dict(report["mutation"], **{field: value}))
+                resume.keep(unverified, source, plan, adapter, outcome)
+                self.assertNotIn("resume", report["meta"])
+        self.assertFalse((results / resume.DIRECTORY).exists())
+        resume.keep(report, source, plan, adapter, outcome)
         model.write_report(source / "report.json", report)
 
         same, _ = self.prepare("mutation", baseline=False, timeout=3600)
@@ -148,6 +159,9 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(resume.restore(same, retry, "sha256:" + "b" * 64, same / "other-image"), [])
         fresh, _ = self.prepare("mutation", baseline=False, fresh=True)
         self.assertEqual(resume.restore(fresh, store.read_json(fresh / "plan.json"), image, fresh / "retry"), [])
+        narrowed, _ = self.prepare("mutation", baseline=False, narrowing=["./..."])
+        self.assertEqual(resume.restore(narrowed, store.read_json(narrowed / "plan.json"), image, narrowed / "retry"),
+                         [])
         (self.directory / "repo" / "go.mod").write_text("module example.com/changed\n")
         changed, _ = self.prepare("mutation", baseline=False)
         self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])
@@ -241,6 +255,100 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(len(plan({}).selections), 2)
         (project / "a" / "calc.go").write_text("package a // changed\n")
         self.assertTrue(plan({}).grouped)
+
+    def completed_checkpoint(self, profile, group_id="saved"):
+        from progon.adapters.gomutants import read_cache
+
+        adapter = GomutantsAdapter()
+        scope = adapter.parse_narrowing([], profile)
+        group = {"id": group_id, "part": 1, "parts": 2}
+        (Path(self.config.groups_dir) / group["id"]).mkdir(parents=True)
+        part = prepare(
+            self.config, profile, adapter, dict(scope, targets=["./a"]), {"resume_scope": scope},
+            run_id=group_id + "-p1", group=group)
+        native = part / "results" / state.RESULTS_DIR / "gomutants-cache.json"
+        native.parent.mkdir(parents=True)
+        native.write_bytes(CACHE)
+        manifest = part / "results" / state.MANIFEST_DIR / (native.name + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        plan = store.read_json(part / "plan.json")
+        report = model.new_report({"project": "demo", "kind": "mutation"})
+        report["mutation"] = model.new_mutation("gomutants", read_cache(native, "")["mutants"],
+                                               model.COMPLETE, "per-mutant")
+        image = "sha256:" + "a" * 64
+        resume.keep(report, part, plan, adapter, {"results_whole": True, "resume_image": image})
+        model.write_report(part / "report.json", report)
+        self.assertTrue((part / resume.COMPLETED_PART / native.name).is_file())
+        return scope, plan, image
+
+    def test_completed_checkpoint_preserves_partition_after_a_sibling_fails_before_measuring(self):
+        for package in ("a", "b", "c"):
+            directory = self.directory / "repo" / package
+            directory.mkdir()
+            (directory / "calc.go").write_text("package " + package + "\n")
+        profile = load_profile(self.profile_file, "mutation")
+        scope, saved_plan, image = self.completed_checkpoint(profile)
+        adapter = GomutantsAdapter()
+
+        def plan(options):
+            return cli._plan(self.config, profile, adapter, dict(scope), options, [], None)
+
+        sibling = self.config.runs_dir / "saved-p2"
+        sibling.mkdir()
+        self.assertFalse(plan({}).grouped)
+        for stage in (dict(model.new_stage("test", "fail"), timeout=True),
+                      model.new_stage("upload", "fail")):
+            with self.subTest(stage=stage["name"]):
+                report = model.new_report({})
+                report["stages"].append(stage)
+                model.write_report(sibling / "report.json", report)
+                self.assertEqual(len(plan({}).selections), 2)
+                self.assertFalse(plan({"fresh": True}).grouped)
+                retry = store.create_run_dir(self.config.runs_dir, "retry-" + stage["name"])
+                self.assertEqual(resume.restore(retry, saved_plan, image, retry / "kept"), ["gomutants-cache.json"])
+
+    def test_partition_skips_checkpoints_with_different_build_inputs_or_git_history(self):
+        from progon.snapshot import snapshot_files
+
+        git(self.directory, "init", "-q")
+        (self.directory / "repo" / "calc.go").write_text("package demo\n")
+        dockerfile = images.directory_of(self.profile_file) / "local" / "Dockerfile"
+        dockerfile.parent.mkdir(parents=True)
+        original = "FROM golang:1.27\nRUN echo setup\n"
+        dockerfile.write_text(original)
+
+        def profile():
+            return cli._resolve(self.config, "demo", "mutation", {"profile": str(self.profile_file)}, [])[0]
+
+        variants = {
+            "image": PROFILE.replace('image = "golang:1.27"', 'image_build = "local"'),
+            "history": PROFILE.replace('[kind.mutation]', '[kind.mutation]\ngit_history = true'),
+        }
+        for variant, configuration in variants.items():
+            with self.subTest(changed=variant):
+                self.profile_file.write_text(configuration)
+                group = "saved-" + variant
+                scope, saved_plan, _ = self.completed_checkpoint(profile(), group)
+                sibling = store.create_run_dir(self.config.runs_dir, group + "-p2")
+                report = model.new_report({})
+                report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+                model.write_report(sibling / "report.json", report)
+
+                current = profile()
+                files = snapshot_files(current.sources)
+                self.assertEqual(resume.previous_partition(self.config, current, scope, files, []), 2)
+                if variant == "image":
+                    dockerfile.write_text(original + "RUN echo changed\n")
+                else:
+                    git(self.directory / "repo", "commit", "--allow-empty", "-qm", "history changed without a source change")
+                self.assertIsNone(resume.previous_partition(self.config, profile(), scope, files, []))
+
+                if variant == "history":
+                    src = self.config.runs_dir / (group + "-p1") / "src"
+                    # The snapshot's planning identity describes the history it carries even after HEAD advances.
+                    _, _, planning = resume.source_keys(src, current, saved_plan["selection"], (), scope)
+                    self.assertEqual(planning, saved_plan["resume"]["planning"])
 
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()
