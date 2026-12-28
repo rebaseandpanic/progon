@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import (VERSION, acceptance, archive, cpu, death, debts, diagnostics, files, images, memory, model, policy,
-              reach, registry, retention, script, server, sources, state, store)
+              reach, registry, resume, retention, script, server, sources, state, store)
 from . import since as since_module
 from .adapters import get_adapter, place
 from .adapters.base import STATE_OK, Export
@@ -113,6 +113,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             (tooling / script.SINCE_PATCH).write_bytes(run_options["since_patch"])
         if profile.git_history:
             history_bundle(Path(profile.sources[0]["repo"]), tooling / HISTORY_BUNDLE, secret)
+        retry_files = adapter.resume_files(profile) if getattr(profile, "incremental", True) and not baseline_patch else []
+        if retry_files:
+            selection["resume"] = True
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
         image_folders = None
@@ -122,6 +125,11 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
                 profile.file, profile.image_build, profile.image_build_timeout_seconds, secret)
             stored = images.write(description, Path(config.groups_dir) / group["id"] if group else run_dir)
             image_folders = dict(description.document(), dir=str(stored))
+        retry = None
+        if retry_files:
+            retry = {"source": resume.source_key(src, profile, selection, run_options.get("narrowing", ())),
+                     "files": retry_files, "fresh": bool(run_options.get("fresh")),
+                     "room": profile.max_snapshot_mib * 1024 * 1024 - retention.dir_bytes(src)}
         state_files = state.files(adapter, profile, selection)
         state_dir = state.directory(config.home, profile.project, profile.kind)
         sources = [state_dir]
@@ -206,6 +214,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         }
         if group:
             plan["group"] = group
+        if retry:
+            plan["resume"] = retry
         if image_folders is not None:
             plan["images"] = image_folders
         if run_options.get("work"):
@@ -349,6 +359,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         report["meta"]["seconds"] = int(ended.get("at", clock.monotonic()) - started)
         try:
             _finalize(report, run_dir, plan, adapter, outcome, terminate["requested"], activity, live_broker)
+            resume.keep(report, run_dir, plan, adapter, outcome or {})
             _keep_state(report, run_dir, plan, adapter, bool(outcome and outcome.get("results_whole")))
         except Exception as exc:  # noqa: BLE001 - the run still ends: a report, a summary, the state `finished`
             report["stages"].append(model.new_stage("collection", "fail", "while finishing the run: %s"
@@ -647,7 +658,7 @@ def _run_remote(config, transport, run_dir, plan, emit, terminate, started, cloc
             printer.activity = "grant ready; preparing the runner (image, sources)"
             outcome["broker"] = bool(spec["runner"].get("broker"))
             _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc,
-                       writes)
+                       writes, resume_secret=config.netrc_file)
         finally:
             outcome["local_writes_dropped"] = writes.dropped
             outcome["cleanup"] = _release(grant, emit, clock)
@@ -1251,7 +1262,7 @@ def _image_logs(grant, run_dir, sizes, records, interrupted, log, timeout=None):
 
 
 def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, started, clock, log, netrc=None,
-               writes=None):
+               writes=None, resume_secret=None):
     """image → upload → secret → start → wait loop with live reads → results → diagnostics. Errors go to `outcome`.
 
     The image of a kind with image_build comes from the image stage, before the sources go up; the tests' own
@@ -1286,6 +1297,23 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
         stage = "quota"
         if interrupted():
             raise server.Interrupted()  # nothing is packed, uploaded or started after an interrupt
+        if plan.get("resume") and _IMAGE_ID.fullmatch(runner["image"]):
+            outcome["resume_image"] = runner["image"]
+            retry = plan["resume"]
+            tooling = run_dir / "src" / script.SCRIPT_DIR
+            left = max(0, retry["room"] - state.size(tooling / state.SNAPSHOT_DIR))
+            try:
+                # Stage the whole copy before adding it to the uploaded snapshot.
+                with tempfile.TemporaryDirectory(dir=run_dir) as tmp:
+                    restored = resume.restore(
+                        run_dir, plan, runner["image"], Path(tmp) / state.RESUME_DIR,
+                        secret_of(resume_secret, "run.netrc_file"), left)
+                    if restored:
+                        (Path(tmp) / state.RESUME_DIR).rename(tooling / state.RESUME_DIR)
+                        plan["selection"]["resume_restored"] = True
+                        emit("resuming mutation results: %s (--fresh starts again)" % ", ".join(restored))
+            except state.TooLarge:
+                emit("mutation resume skipped: kept results exceed snapshot.max_mib")
         # the manifest of the finished src/ only for the source store, the archive only when `upload` goes; the
         # runner script names the run, so no store holds it yet: a publishing ask offers it (progon.sources)
         script_path = "%s/%s" % (script.SCRIPT_DIR, script.SCRIPT_NAME)

@@ -45,6 +45,7 @@ from .errors import ProgonError
 from .store import atomic_file
 
 SNAPSHOT_DIR = "state"  # under the snapshot's .progon-run/
+RESUME_DIR = "resume"  # the exact-match retry state, preferred to the baseline when both exist
 RESULTS_DIR = "progon/state"  # under /work/results, and under the exported results
 # Written by the runner after the test stage, per state directory: `<name>.txt`, every path of the tree as `find`
 # finds it from the state directory, each followed by a NUL (names may hold line breaks), and `<name>.err`, what went wrong listing it (empty when nothing did).
@@ -52,6 +53,12 @@ MANIFEST_DIR = "progon/state-manifest"
 POINTER = "current"
 LOCK = "lock"
 GENERATION_RE = re.compile(r"^g-[0-9a-z_]+$")
+
+
+def given(src_tooling, name):
+    """The snapshot entry supplied to the tool, with a matching interrupted run preferred."""
+    retry = Path(src_tooling) / RESUME_DIR / name
+    return retry if retry.exists() else Path(src_tooling) / SNAPSHOT_DIR / name
 
 
 class TooLarge(Exception):

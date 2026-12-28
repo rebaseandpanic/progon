@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import model, script, state, store
+from progon import model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
@@ -114,6 +114,43 @@ class PrepareTest(unittest.TestCase):
         run_dir, placed = self.prepare("mutation", baseline=False)
         self.assertFalse(placed.exists())
         self.assertEqual(store.read_json(run_dir / "plan.json")["state"]["files"], [])
+
+    def test_interrupted_diff_restores_only_supported_results_for_the_same_execution(self):
+        source, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(source / "plan.json")
+        filename = "gomutants-cache.json"
+        adapter = GomutantsAdapter()
+        results = source / "results"
+        native = results / state.RESULTS_DIR / filename
+        native.parent.mkdir(parents=True)
+        document = json.loads((FIXTURES / "state" / filename).read_text())
+        native.write_text(json.dumps(document))
+        manifest = results / state.MANIFEST_DIR / (filename + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        from progon.adapters.gomutants import read_cache
+        mutants = read_cache(native, "")["mutants"]
+        survivor = next(m for m in mutants if m["status"] == "Survived")
+        report = model.new_report({})
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        report["mutation"] = model.new_mutation("gomutants", [survivor], model.PARTIAL, "per-mutant")
+        image = "sha256:" + "a" * 64
+        resume.keep(report, source, plan, adapter, {"results_whole": True, "resume_image": image})
+        model.write_report(source / "report.json", report)
+
+        same, _ = self.prepare("mutation", baseline=False, timeout=3600)
+        target = same / "retry"
+        retry = store.read_json(same / "plan.json")
+        self.assertEqual(resume.restore(same, retry, image, target), [filename])
+        self.assertEqual([m["id"] for m in read_cache(target / filename, "")["mutants"]], [survivor["id"]])
+        self.assertEqual(resume.restore(same, retry, "sha256:" + "b" * 64, same / "other-image"), [])
+        fresh, _ = self.prepare("mutation", baseline=False, fresh=True)
+        self.assertEqual(resume.restore(fresh, store.read_json(fresh / "plan.json"), image, fresh / "retry"), [])
+        (self.directory / "repo" / "go.mod").write_text("module example.com/changed\n")
+        changed, _ = self.prepare("mutation", baseline=False)
+        self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])
 
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()

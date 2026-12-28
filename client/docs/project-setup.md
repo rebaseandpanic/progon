@@ -536,7 +536,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   mutate)`, exit 1, no VM; `--full --baseline` (or `options.baseline = true` with `--full`) reuses the tool's
   kept results of earlier full runs: Killed and Timeout for gomutants, StrykerJS and Stryker.NET, Killed for
   Cosmic Ray, whose timeouts are stored as killed and come back as Timeout (its stream says how many); survivors are
-  always tested again; no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
+  tested again in a baseline. To continue after a timeout or cancel, repeat the same selection on the same source
+  with gomutants, StrykerJS or Cosmic Ray. `--fresh` ignores the checkpoint.
+  In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the
   changed lines as character spans (within the profile's targets and the config's `mutate`), and a file `prepare`
   rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not

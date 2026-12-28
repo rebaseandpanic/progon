@@ -94,6 +94,10 @@ read (`unlisted`, `unreadable`): the next run starts from the state kept before,
 drop). A `Pending` mutant is never kept as measured: the adapter drops it from each entry before it is kept, and the
 next run tests it again.
 
+`meta.resume` is present when an interrupted mutation run saved a checkpoint. Its `key`
+contains the source and selection fingerprint and the resolved image ID. `measured`
+counts the measured outcomes considered when constructing the checkpoint.
+
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has
 recorded the last state of every container it removed (kept as

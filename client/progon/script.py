@@ -589,6 +589,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     checks that its image has the tools the script runs (required_tools)."""
     paths = paths or Paths()
     state_files = state.files(adapter, profile, selection)
+    if selection.get("resume"):
+        state_files = list(dict.fromkeys(state_files + adapter.resume_files(profile)))
     state_dir = paths.results + "/" + state.RESULTS_DIR if state_files else None
     ctx = test_context(profile, report_dir, paths, state_dir=state_dir)
     lines = [
@@ -675,7 +677,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         '  if [ "$rc" -ne 0 ]; then stage_fail "$rc"; fi',
         "}",
     ] + PROGON_RUN + PROGON_BOUNDED + PROGON_TOOL + STOP_LINES
-    lines += _stop_collect_lines(adapter.stop_fragment(profile, selection, ctx))
+    stop_collect = adapter.stop_fragment(profile, selection, ctx)
+    if selection.get("resume"):
+        stop_collect = list(stop_collect or ()) + _state_check_lines(state_files, paths, state_dir)
+    lines += _stop_collect_lines(stop_collect)
     lines += _progress_function(adapter)
     uses_broker = _uses_broker(profile)
     if uses_broker:
@@ -746,7 +751,7 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
                                          if selection.get("lines") else None)
 
     lines += ["", "stage_begin test", 'rm -f "$P/test-exit"']
-    lines += _state_lines(state_files, paths, state_dir)
+    lines += _state_lines(state_files, paths, state_dir, resume=selection.get("resume"))
     if adapter.console_file:
         lines += ['activity_watch test %s "$P/activity-end.txt" %s &'
                   % (q(ctx.report_dir + "/" + adapter.console_file), loop_output("activity")),
@@ -875,7 +880,7 @@ def prepare_env_load(profile, paths=None):
     ] + broker_path_lines(profile, paths)
 
 
-def _state_lines(names, paths, state_dir):
+def _state_lines(names, paths, state_dir, resume=False):
     """Copy the state files the snapshot carries (from the last run) to where the tool reads and updates them."""
     if not names:
         return []
@@ -884,10 +889,14 @@ def _state_lines(names, paths, state_dir):
     for name in names:
         plain = name.rstrip("/")
         source, target = q(kept + "/" + plain), q(state_dir + "/" + plain)
-        if state.is_directory(name):
-            lines.append("if [ -d %s ]; then cp -R %s %s || stage_fail 1; fi" % (source, source, target))
+        kind, copy = ("-d", "cp -R") if state.is_directory(name) else ("-f", "cp")
+        if resume:
+            retry = q("%s/%s/%s/%s" % (paths.repo, SCRIPT_DIR, state.RESUME_DIR, plain))
+            lines.append("if [ %s %s ]; then %s %s %s || stage_fail 1; "
+                         "elif [ %s %s ]; then %s %s %s || stage_fail 1; fi" %
+                         (kind, retry, copy, retry, target, kind, source, copy, source, target))
         else:
-            lines.append("if [ -f %s ]; then cp %s %s || stage_fail 1; fi" % (source, source, target))
+            lines.append("if [ %s %s ]; then %s %s %s || stage_fail 1; fi" % (kind, source, copy, source, target))
     return lines
 
 

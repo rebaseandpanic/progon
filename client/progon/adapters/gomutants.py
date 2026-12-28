@@ -53,7 +53,7 @@ from pathlib import Path
 
 from .. import since as since_module
 from .. import targets as targets_module
-from .. import model
+from .. import model, state
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs,
                    channel_decision, quote,
@@ -211,6 +211,27 @@ class GomutantsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [CACHE]
 
+    def resume_files(self, profile):
+        return [] if _own_cache(profile.options["args"]) else self.state_files(profile)
+
+    def filter_resume(self, name, path, mutants):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if cache_format_problem(data):
+                return STATE_FAILED
+            paths = _module_paths(data)
+            measured = {(m["file"], m["location"]["start"]["line"], m["location"]["start"]["column"],
+                         m["mutatorName"], m.get("replacement"), m["status"]) for m in mutants if m.get("location")}
+            data["entries"] = [entry for entry in data["entries"] if
+                               (_full_path(entry["rel_file"], paths), entry["line"], entry["col"], entry["type"],
+                                entry.get("replacement"), STATUSES.get(entry["status"])) in measured]
+            if not data["entries"]:
+                return STATE_FAILED
+            path.write_text(json.dumps(data), encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError):
+            return STATE_FAILED
+        return STATE_OK
+
     def prune_state(self, name, path):
         return prune_json(path, _prune_cache) if name == CACHE else 0
 
@@ -343,7 +364,7 @@ class GomutantsAdapter(MutationAdapter):
         tests = initial_failures(stream) or baseline_failures(stream, report_dir, version)
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
-        baseline = bool((selection or {}).get("baseline"))
+        baseline = bool((selection or {}).get("baseline") or (selection or {}).get("resume"))
         cache_file = "../" + STATE_RESULTS + "/" + CACHE if baseline else RUN_CACHE
         if decision != DISABLED:
             # the decision to read the cache stands by its format, whatever gomutants' version (a run without the
@@ -390,7 +411,7 @@ class GomutantsAdapter(MutationAdapter):
             try:
                 if baseline:
                     # The kept cache is read against the one sent with the snapshot, even without a channel marker.
-                    restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
+                    restored = state.given(report_dir.parent.parent / "src" / Path(SNAPSHOT_STATE).parent, CACHE)
                     count = REUSED_RE.search(stream)
                     result = read_cache(report_dir / cache_file, stream, restored_entries(restored),
                                         int(count.group(1)) if count else None)

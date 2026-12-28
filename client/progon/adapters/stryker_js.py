@@ -40,7 +40,7 @@ import posixpath
 import re
 from pathlib import Path
 
-from .. import model
+from .. import model, state
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
@@ -241,6 +241,9 @@ class StrykerJsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [INCREMENTAL]
 
+    def resume_files(self, profile):
+        return [] if profile.options["force"] else self.state_files(profile)
+
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports: the area is the whole file. A mutant read from the
         events has no `_place` (the events carry no source) and gets none, unless the incremental file holds a record
@@ -282,6 +285,12 @@ class StrykerJsAdapter(MutationAdapter):
         except (OSError, ValueError):
             return STATE_FAILED
         return STATE_OK
+
+    def filter_resume(self, name, path, mutants):
+        if self.drop_unmeasured_state(name, path, mutants) != STATE_OK:
+            return STATE_FAILED
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return STATE_OK if any(file["mutants"] for file in data["files"].values()) else STATE_FAILED
 
     def prune_state(self, name, path):
         return prune_json(path, prune_mte_report) if name == INCREMENTAL else 0
@@ -348,7 +357,7 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(filter(None, [
                     result.get("incomplete_reason"), "changed while it was read: %s" % ", ".join(changed)])))
-            return tests, [], with_reuse(bind_signals(result), selection, options)
+            return tests, [], with_reuse(bind_signals(result), selection, options, stream)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
         incremental = read_incremental(report_dir, selection, export)
@@ -372,7 +381,7 @@ class StrykerJsAdapter(MutationAdapter):
             result["incomplete_reason"] = "; ".join(tool_error(stream) + problems
                                                     + [result.get("incomplete_reason") or ""]).strip("; ")
         if result is not None:
-            with_reuse(result, selection, options)
+            with_reuse(result, selection, options, stream)
         return tests, [], result
 
 
@@ -421,14 +430,19 @@ def events_lines(selection, ctx):
 CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
 
 
-def with_reuse(result, selection, options=None):
+def with_reuse(result, selection, options=None, stream=""):
     """R: 0 for a run that restores no state (its incremental file is a new one) or tests every mutant again (`force`
     without targets: StrykerJS's --force reruns every mutant in scope, and with --mutate its report still takes the
     others from the incremental file); with --baseline otherwise StrykerJS does not say which results its incremental
     file gave, so R is unknown, and one note says so where R is shown (not for the counter alone or no data, whose line
     has no R)."""
     every = (options or {}).get("force") and not (selection or {}).get("targets")
-    if (selection or {}).get("baseline") and not every:
+    if (selection or {}).get("resume_restored") and not every:
+        matched = re.search(r"\b(\d+) of \d+ mutant result\(s\) are reused\b", stream)
+        if matched:
+            result["reused"] = int(matched.group(1))
+            return result
+    if ((selection or {}).get("baseline") or (selection or {}).get("resume_restored")) and not every:
         result["reused"] = None
         if result.get("completeness") not in (model.COUNTER, model.NONE):
             notes = result.setdefault("notes", [])
@@ -477,10 +491,10 @@ def read_incremental(report_dir, selection, export):
     mutants of those records). Not the run's plan: StrykerJS writes what it has; a record that cannot be read is its
     mutant Pending, result lost (Ignored when its status reads so), and no result: it never disputes an event's. None
     otherwise."""
-    if not (selection or {}).get("baseline"):
+    if not ((selection or {}).get("baseline") or (selection or {}).get("resume")):
         return None
     written = report_dir.parent / "progon" / "state" / INCREMENTAL
-    given = report_dir.parent.parent / "src" / ".progon-run" / "state" / INCREMENTAL
+    given = state.given(report_dir.parent.parent / "src" / ".progon-run", INCREMENTAL)
     try:
         data = written.read_bytes()
     except OSError:
@@ -495,6 +509,8 @@ def read_incremental(report_dir, selection, export):
         return None
     # a record that cannot be read gives no result: its mutant stays Pending, result lost, unless an event has it
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
+    if changed and (selection or {}).get("resume"):
+        return None  # a checkpoint read while it changed cannot prove outcomes
     problems = ["changed while it was read: %s" % changed[0]] if changed else []
     if unreadable:
         problems.append(unreadable_reason(unreadable, "the incremental file"))

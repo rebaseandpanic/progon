@@ -1882,9 +1882,15 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 
 ### Incremental state
 
-Only a full run that asks for it uses a tool's kept results: `--full --baseline`, or `--full` with
-`options.baseline = true`. Every other run, the diff by default, `--since` and targets, runs the tool without
-state: nothing is restored and nothing is kept. `--baseline` with targets, `--since`, without `--full`, for a tool
+After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
+This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
+snapshot, selection, test settings and resolved runner image must match. A surviving mutant from that snapshot
+can also be reused. A missing or unreadable checkpoint leaves the affected mutants to be measured again.
+`--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
+retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
+
+To carry results across source changes, use `--full --baseline`, or `--full` with `options.baseline = true`.
+`--baseline` with targets, `--since`, without `--full`, for a tool
 that keeps no results (mutmut), or in a kind with `incremental = false` is a usage error (exit 64).
 
 Every run starts in a fresh container, so a tool's own incremental file would be
@@ -1941,8 +1947,8 @@ again.
   (stage `snapshot`, exit 2); raise the limit, or run with `--fresh`. Every kept file,
   also inside a directory, is checked like the sources: the configured netrc file
   (`run.netrc_file`) under any name stops the run (exit 64). It is kept again only after a run whose test stage finished
-  with a report; a run without one (the tool failed, the run was cancelled or
-  timed out) leaves the earlier state.
+  with a report. A cancelled or timed-out run leaves the earlier baseline state and can
+  retain its own checkpoint for an exact retry as described above.
 - `--full --baseline --fresh` runs without the kept state; what that run writes is kept for the
   next one. `incremental = false` in the profile turns the mechanism off for the kind.
 - A run that reuses state says so before it starts

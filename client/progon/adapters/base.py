@@ -307,6 +307,14 @@ class Adapter:
         copy. Default: nothing to drop."""
         return 0
 
+    def resume_files(self, profile):
+        """Native state entries that the adapter can safely recover from an interrupted run."""
+        return []
+
+    def filter_resume(self, name, path, mutants):
+        """Restrict the exported copy of a resume entry to the measured mutants supplied by the core."""
+        return STATE_FAILED
+
     def export_paths(self, profile, selection, ctx):
         """Patterns of files under the run's repo/ the server adds to the results archive (`repo/...`, `*`, `?`, `**`;
         server/docs/protocol.md, "Declared exports"): what the tool writes on the way outside the report directory.
