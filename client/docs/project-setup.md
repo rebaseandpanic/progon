@@ -526,8 +526,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   if it still cannot finish the writes;
   `progon wait <run> <run>...` (or `--all`): several background runs in one command, no polling loop;
   `--background`; `progon <command> --help`;
-- `stall_timeout_seconds = N` (default 0, off): stop a run with no progress for N s as a `TIMEOUT`; above the
-  longest quiet stretch of a healthy run of the kind;
+- `stall_timeout_seconds = N` (default 0, off) stops a run with no progress for N s. Set it above the longest
+  quiet stretch of a healthy run. The usual verdict is `TIMEOUT`. A stalled legacy gomutants baseline diagnostic
+  keeps the confirmed `FAILED` verdict.
 - `progon show <run> --failed | --skipped | --timeouts | --errors | --infra | <test>` — details on demand;
 - narrowing: `progon api unit ./internal/search/ -run TestFind` (Go), a filter
   (.NET; xUnit v3 on MTP: `-- --filter-class Ns.FooTests`), Python node ids (pytest, `tests/test_a.py::test_x`),
