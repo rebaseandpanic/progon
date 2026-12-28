@@ -660,6 +660,17 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertIn("LIVED", mutation["mutants"][0]["statusReason"])
         self.assertEqual((mutation["reused"], mutation["unlisted"]), (1, 0))
 
+    def test_baseline_matching_distinguishes_originals_with_the_same_replacement(self):
+        given = [gm_entry(5, 7, "<", "<=", type_="A"), gm_entry(5, 7, ">", "<=", type_="B")]
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "LIVED", "calc.go:5:7", ">" + GM_ARROW + "<=")]
+
+        mutation = self.collect(given, console, given=given)
+
+        self.assertEqual({m["mutatorName"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]},
+                         {"A": ("Killed", None), "B": ("Pending", "result lost")})
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0, 0))
+
     def test_single_cached_multiline_previews_do_not_identify_fresh_edits(self):
         first = gm_entry(5, 7, "select {\n  first()", "a")
         second = gm_entry(6, 1, "select {\n  second()", "b")
@@ -684,6 +695,37 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual(self.lost(self.collect(entries, console)), [])
         mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
+
+    def test_a_single_uncertain_preview_does_not_assign_a_reported_reuse_to_an_edit(self):
+        preview = gm_entry(5, 7, "select {\n  first()", "a")
+        other = gm_entry(6, 1, "<", "<=")
+        checkpointed = gm_entry(8, 1, ">", ">=")
+        given = [preview, other]
+        # Either the preview was retested and the other edit reused, or the preview was reused and a new
+        # edit sharing its first line was tested. Only the fresh checkpoint establishes an identity.
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect(given + [checkpointed], console, given=given)
+
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 1))
+
+    def test_partial_cache_provenance_remains_in_the_reason_alongside_ambiguity(self):
+        old = gm_entry(5, 7, "select {\n  first()", "a")
+        fresh = gm_entry(8, 1, ">", ">=")
+        known = gm_line(1, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")
+        preview = gm_line(2, 2, "KILLED", "calc.go:5:7", "select {")
+
+        recovered = self.collect([fresh], [known], given=[old])
+        ambiguous = self.collect([fresh, old], [known, preview], given=[old])
+
+        self.assertEqual((recovered["completeness"], ambiguous["completeness"]), ("partial", "partial"))
+        self.assertEqual((recovered["ambiguous_console_results"], ambiguous["ambiguous_console_results"]), (0, 1))
+        provenance = recovered["incomplete_reason"]
+        self.assertTrue(provenance)
+        self.assertIn(provenance, ambiguous["incomplete_reason"])
 
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -759,6 +801,26 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
         self.assertEqual((mutation["completeness"], mutation["unlisted"]), ("partial", 2))
 
+    def test_partial_console_results_do_not_assign_outcomes_to_mutators_of_an_identical_edit(self):
+        fresh = gm_entry(8, 1, ">", ">=")
+        for original, replacement, change, reused, outcomes in (
+                ("<", "<=", "<" + GM_ARROW + "<=", 1, ["LIVED"]),
+                ("select {\n  first()", "a", "select {", 0, ["TIMED OUT", "LIVED"]),
+        ):
+            with self.subTest(original=original):
+                given = [gm_entry(5, 7, original, replacement, "KILLED", "A"),
+                         gm_entry(5, 7, original, replacement, "TIMED OUT", "B")]
+                console = ["Discovering mutants... 3 found", f"Cache: {reused} mutant outcomes reused"]
+                console.extend(gm_line(number, 3 - reused, status, "calc.go:5:7", change)
+                               for number, status in enumerate(outcomes, 1))
+                console.append(gm_line(len(outcomes) + 1, 3 - reused, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">="))
+
+                mutation = self.collect(given + [fresh], console, given=given)
+
+                self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+                self.assertEqual((mutation["reused"], mutation["unlisted"]), (reused, 2))
+                self.assertEqual(mutation["ambiguous_console_results"], len(outcomes))
+
     def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
         given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                  gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B"),
@@ -780,10 +842,13 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                    gm_line(2, 3, "TIMED OUT", "calc.go:5:7", "select {"),
                    gm_line(3, 3, "INFRA ERROR", "calc.go:5:7", "select {")]
 
-        mutation = self.collect(entries, console, given=[dict(entry, duration_ms=2) for entry in entries])
+        # A is indistinguishable from the given entry. B's updated checkpoint is from this run. The two regular
+        # observations account for the preview group; counting the infrastructure line would break that match.
+        mutation = self.collect(entries, console, given=[entries[0], dict(entries[1], duration_ms=2)])
 
-        self.assertEqual([(m.get("replacement"), m["status"]) for m in mutation["mutants"]],
-                         [("a", "Killed"), ("b", "Timeout"), (None, "Pending")])
+        self.assertEqual([(m.get("replacement"), m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("b", "Timeout", None), (None, "Pending", "signal")])
+        self.assertEqual((mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0))
 
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
         # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
