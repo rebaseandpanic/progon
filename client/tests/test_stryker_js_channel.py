@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from progon import script
+from progon.adapters.base import STATE_FAILED, STATE_OK
 from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, StrykerJsAdapter, VERSION_FILE
 
 
@@ -51,6 +52,17 @@ class BudgetAndResumeTest(unittest.TestCase):
         report = json.loads((output / INCREMENTAL).read_text())
         kept = report["files"]["app.js"]["mutants"]
         self.assertEqual([(m["location"]["start"]["line"], m["status"]) for m in kept], [(3, "Survived")])
+
+    def test_exact_resume_keeps_only_verified_results_and_refuses_empty_state(self):
+        adapter = StrykerJsAdapter()
+        path = self.root / INCREMENTAL
+        records = [{"id": "0", "status": "Survived"}, {"id": "1", "status": "Killed"}]
+        path.write_text(json.dumps({"files": {"app.js": {"mutants": records}}}), encoding="utf-8")
+        measured = [{"file": "app.js", **records[0]}, {"file": "app.js", "id": "1", "status": "Pending"}]
+        self.assertEqual(adapter.filter_resume(INCREMENTAL, path, measured), STATE_OK)
+        kept = json.loads(path.read_text(encoding="utf-8"))["files"]["app.js"]["mutants"]
+        self.assertEqual(kept, records[:1])
+        self.assertEqual(adapter.filter_resume(INCREMENTAL, path, []), STATE_FAILED)
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")

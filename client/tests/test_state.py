@@ -152,6 +152,21 @@ class PrepareTest(unittest.TestCase):
         changed, _ = self.prepare("mutation", baseline=False)
         self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])
 
+    def test_exact_checkpoint_distinguishes_each_selection_input(self):
+        profile = load_profile(self.profile_file, "mutation")
+        run, _ = self.prepare("mutation", baseline=False)
+        src = run / "src"
+        selection = {"mode": "diff", "targets": ["./a"], "lines": {"a/a.go": [[2, 4]]},
+                     "since": {"ref": "main", "base": "previous"}}
+        exact, scope, _ = resume.source_keys(src, profile, selection, (), selection)
+        for field, value in (("mode", "full"), ("targets", ["./b"]), ("lines", {"a/a.go": [[2, 3]]}),
+                             ("since", {"ref": "main", "base": "different"})):
+            with self.subTest(field=field):
+                changed = dict(selection, **{field: value})
+                changed_key, same_scope, _ = resume.source_keys(src, profile, changed, (), selection)
+                self.assertNotEqual(changed_key, exact)
+                self.assertEqual(same_scope, scope)
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         complete, _ = self.prepare("mutation", baseline=False)
         next_run, _ = self.prepare("mutation", baseline=False)
