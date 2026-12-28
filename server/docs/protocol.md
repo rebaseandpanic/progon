@@ -1741,10 +1741,11 @@ of the ports those connections asked for); refusals within 5 s of the last recor
 counts connections and the event counts bursts. A client counts it like any other refusal (`broker_refusal = "fail"`
 stops the run at the first one). Connections from other addresses are closed without an event.
 
-TCP connection establishment is handled by the host. A full kernel accept queue can delay establishment before
-the relay accepts a socket, and that delay does not emit `relay_busy`. Time the caller's TCP connect separately
-from its first application response. Connect success confirms the host handshake, while `relay_busy` diagnoses
-refusals after accept. Time to the first response can also include relay queueing and the destination's work.
+TCP connection establishment is handled by the host. A full kernel accept queue can delay the caller's connect
+or delay its first response after the caller sees a successful connect. This happens before the relay accepts the
+socket and emits no `relay_busy`. Time connect and the first application response separately. Response time can
+include time in the kernel accept queue, in the relay's queue, and at the destination. `relay_busy` specifically
+identifies an accepted connection the relay refused.
 
 A listener setup failure leaves that gateway and port unavailable. The broker warning gives `address`, `port`
 and `errno`. Setup continues for the other ports and the next sync tries the failed listener again if the port

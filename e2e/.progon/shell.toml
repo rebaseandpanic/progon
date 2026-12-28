@@ -50,8 +50,8 @@ broker_memory_mib = 512
 [kind.image-ref.selection]
 default = ["broker/image-ref.sh"]
 
-# A burst of 320 TCP connects to one mapped port is held open and answered. The script reports connect delays;
-# a relay refusal (`relay_busy`) stops the run.
+# A burst of 320 TCP connects to one mapped port is held open and answered. The script reports connect and echo
+# timings; a relay refusal (`relay_busy`) stops the run. The relay can drain its kernel queue while connects start.
 [kind.relay]
 broker = true
 port_relay = true
