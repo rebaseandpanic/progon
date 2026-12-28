@@ -274,14 +274,18 @@ class OrderTest(DiskCase):
         event = imagedisk.event(report)
         self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (1000, 4000))
 
-    def test_a_neighbour_without_a_record_goes_before_one_used_at_the_epoch(self):
-        recorded, _ = self.key(1, 4000, 0)
-        orphan = key_of(2)
-        self.neighbour(recorded, [b"recorded neighbour"])
+    def test_eviction_takes_the_unrecorded_neighbour_then_the_one_used_at_the_epoch(self):
+        recent, _ = self.key(1, 4000, 1)
+        epoch, _ = self.key(2, 4000, 0)
+        orphan = key_of(3)
+        self.neighbour(recent, [b"recent neighbour"])
+        self.neighbour(epoch, [b"neighbour last used at the epoch"])
         self.neighbour(orphan, [b"neighbour without a key record"])
 
         self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
-        self.assertEqual(self.neighbour_roots(), ["key:" + recorded])
+        self.assertEqual(self.neighbour_roots(), ["key:" + recent, "key:" + epoch])
+        self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + recent])
 
     def test_only_key_images_oci_roots_and_contexts_go_never_other_images_of_the_daemon(self):
         self.docker.images["fixture:1"] = {"Id": "sha256:" + "c" * 64, "Size": 9000, "Config": {"Labels": {}}}
