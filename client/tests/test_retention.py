@@ -302,6 +302,29 @@ class TiersTest(RetentionCase):
         for report, before in reports.items():
             self.assertEqual(report.read_bytes(), before)
 
+    def test_expired_raw_results_are_reclaimed_when_only_compact_retirements_are_due(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        compact = self.timed_run("compact", 31, "lines", 10)
+        raw_due = self.cache.run("raw-due", 3)
+        (self.config.home / "estimates.json").mkdir()
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) == compact / "report.json":
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            result = self.clean(deadline=1, clock=lambda: elapsed)
+
+        self.assertFalse(result.complete)
+        self.assertEqual((result.runs, result.raw), (0, 1))
+        self.assertEqual(self.names(compact), sorted(COMPACT))
+        self.assertEqual(self.names(raw_due), sorted(COMPACT))
+
     def test_scanning_a_standalone_results_directory_honors_the_pass_deadline(self):
         for n in range(5):
             self.cache.run("new-%d" % n, 1, raw=False)

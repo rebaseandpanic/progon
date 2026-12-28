@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: bounded cache cleanup reclaims expired raw results even when blocked standalone retirements consume the remaining time and no group is due. (progon-593)
 - Fixed: live Playwright progress publishes complete failure lists while tests run and when retries clear all failures. (progon-592)
 - Fixed: interrupted gomutants baseline runs report exact retests with conflicting cached outcomes as pending, and leave old outcomes matched only by a truncated preview unlisted. (progon-591)
 - Fixed: mutation split planning and timeout warnings handle timing estimates that exceed the representable range. (progon-570)
