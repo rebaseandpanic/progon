@@ -225,18 +225,26 @@ class ListenerFailureTest(RelayTest):
 
     def test_a_socket_open_failure_leaves_other_ports_available_and_can_be_retried(self):
         blocked, healthy = self.publish_two_ports()
-        with socket.socket() as next_listener:
-            with self.assertLogs(relay_module.log, level="WARNING") as logs, \
-                    unittest.mock.patch.object(relay_module.socket, "socket",
-                                               side_effect=[OSError(errno.EMFILE, "too many open files"), next_listener]):
-                self.relay.sync()
-            self.assert_listener_warning(logs, blocked, errno.EMFILE)
-            self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, healthy)), b"ping")
-            with self.assertRaises(ConnectionRefusedError):
-                self.connect_from(GRANT_PEER, blocked)
+        open_socket = socket.socket
+        first = True
 
+        def sometimes_open_socket(*args):
+            nonlocal first
+            if first:
+                first = False
+                raise OSError(errno.EMFILE, "too many open files")
+            return open_socket(*args)
+
+        with self.assertLogs(relay_module.log, level="WARNING") as logs, \
+                unittest.mock.patch.object(relay_module.socket, "socket", side_effect=sometimes_open_socket):
             self.relay.sync()
-            self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, blocked)), b"ping")
+        self.assert_listener_warning(logs, blocked, errno.EMFILE)
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, healthy)), b"ping")
+        with self.assertRaises(ConnectionRefusedError):
+            self.connect_from(GRANT_PEER, blocked)
+
+        self.relay.sync()
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, blocked)), b"ping")
 
     def test_a_listener_that_cannot_be_registered_is_retried(self):
         blocked, healthy = self.publish_two_ports()
