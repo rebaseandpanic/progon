@@ -29,7 +29,7 @@ RuntimeError = { max = 0 }
 # measured is not fixed (the VM's pace): at least one; M is StrykerJS's own plan, its onMutationTestingPlanReady event.
 [[row]]
 kind = "mutationslow"
-args = ["src/numbers.js", "--timeout", "240"]
+args = ["src/numbers.js", "--timeout", "240", "--no-split"]
 # the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
 # selection is the profile's (`--timeout` takes a value, which names no target)
 selection = "src/numbers.js"

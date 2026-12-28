@@ -116,6 +116,8 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         retry_files = adapter.resume_files(profile) if getattr(profile, "incremental", True) and not baseline_patch else []
         if retry_files:
             selection["resume"] = True
+        if run_options.get("no_split"):
+            selection["budget_disabled"] = True
         for name, data in adapter.snapshot_extras(profile, selection, src).items():
             (tooling / name).write_bytes(data)
         image_folders = None
@@ -1843,10 +1845,12 @@ def _read_stages(results):
         parts = line.split("\t")
         if len(parts) != 4:
             continue
-        name, status, exit_code, _ = parts
+        name, status, exit_code, epoch = parts
         stages.setdefault(name, {})
         stages[name]["status"] = status
         stages[name]["exit"] = exit_code
+        if epoch.isdigit():
+            stages[name]["started" if status == "start" else "ended"] = int(epoch)
     return stages
 
 
@@ -2015,6 +2019,8 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     if adapter.kind == "mutation":
         progon_dir = results / "progon"
         test = runner_stages.get("test")
+        if test and test.get("started") and test.get("ended", 0) > test["started"]:
+            report["meta"]["mutation_test_seconds"] = test["ended"] - test["started"]
         died = death.decide(outcome["run_state"], outcome.get("stop_confirmed"), death.read_stop(progon_dir),
                             death.read_tool_status(progon_dir), death.read_tool_exit(progon_dir),
                             outcome["container_exit"], None if test is None else test["status"] == "done",

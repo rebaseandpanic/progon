@@ -2062,6 +2062,9 @@ With the built-in StrykerJS command, a supported tool version and a configuratio
 progon also checks the test plan immediately after the initial test run. If the planned tests exceed
 `timeout_seconds` at the observed duration and concurrency, it stops before testing mutants and reports
 the projected time and number of parts. The saved plan lets a subsequent `--split auto` size those parts.
+The early check applies to the command runner, runs without test bail, and plans with one test per mutant
+when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
+from available history.
 
 Without `--split`, a run that has such an estimate beyond `timeout_seconds` and at least two units is divided
 as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate

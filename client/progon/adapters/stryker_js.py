@@ -145,27 +145,38 @@ def _literal_ranges(patterns, local):
                 return None
         else:
             ranges.setdefault(path, []).append((first, last))
-    return {path: targets_module.merge_ranges(spans) for path, spans in ranges.items()}
+    normalized = {path: sorted(set(spans)) for path, spans in ranges.items()}
+    if any(first <= previous for spans in normalized.values()
+           for (_, previous), (first, _) in zip(spans, spans[1:])):
+        return None  # combining overlapping targets could add mutants the tool excluded
+    return normalized
 
 
-def _observed_lines(history, local, checksums):
-    """For each covered line use the newest plan that selected it, including lines with zero mutants."""
-    weights, crossing = {}, {}
-    for patterns, counts, previous in history:
+def _observed_lines(history, local, checksums, requested):
+    """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
+    from ..estimate import HISTORY
+    weights, crossing, rates = {}, {}, []
+    missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    for patterns, counts, previous, rate in history:
         selected = _literal_ranges(patterns, local)
-        for path, spans in (selected or {}).items():
-            if checksums.get(path) != previous.get(path) or path not in checksums:
-                continue
+        matching = {path: spans for path, spans in (selected or {}).items()
+                    if path in checksums and checksums[path] == previous.get(path)}
+        if matching and rate is not None and len(rates) < HISTORY:
+            rates.append(rate)
+        covered = {(path, first, last) for path, first, last in missing
+                   if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
+        for path, first, last in covered:
             lines = weights.setdefault(path, {})
             measured = Counter()
-            for (file, first, last), count in counts.items():
-                if file == path and any(a <= first <= last <= b for a, b in spans):
-                    measured[first] += count
-                    crossing.setdefault(path, set()).update(range(first + 1, last + 1))
-            for first, last in spans:
-                for line in range(first, last + 1):
-                    lines.setdefault(line, measured[line])
-    return weights, crossing
+            for (file, start, end), count in counts.items():
+                if file == path and first <= start <= end <= last:
+                    measured[start] += count
+                    crossing.setdefault(path, set()).update(range(start + 1, end + 1))
+            lines.update((line, measured[line]) for line in range(first, last + 1))
+        missing -= covered
+        if not missing and len(rates) >= HISTORY:
+            break
+    return (weights, crossing, rates) if not missing else ({}, {}, [])
 
 
 def _line_parts(ranges, weights, capacity, crossing):
@@ -254,19 +265,19 @@ class StrykerJsAdapter(MutationAdapter):
             ranges = _literal_ranges(selection["targets"], local)
             if not ranges:
                 return None
-            history, mutant_rate, samples = estimate.line_history(runs_dir, profile, self.name)
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
-            observed, crossing = _observed_lines(history, local, checksums)
+            history = estimate.line_history(runs_dir, profile, self.name)
+            observed, crossing, rates = _observed_lines(history, local, checksums, ranges)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
         lines = sum(last - first + 1 for _, first, last in selected)
-        if not all(line in observed.get(name, {}) for name, first, last in selected for line in range(first, last + 1)):
+        if not observed:
             return None
         count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
         if not count:
             return None
-        rate, runs = mutant_rate, samples
+        rate, runs = max(rates, default=None), len(rates)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):
@@ -338,7 +349,8 @@ class StrykerJsAdapter(MutationAdapter):
         expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
                     for name, path in ((n, Path(src) / prefix / n) for n in names)}
         selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
-        if (not refused and not any(a.split("=", 1)[0] == "--plugins" for a in given)
+        if (not refused and not selection.get("budget_disabled")
+                and not any(a.split("=", 1)[0] == "--plugins" for a in given)
                 and isinstance(plugins, list) and all(isinstance(p, str) and p and "," not in p for p in plugins)):
             selection["budget_plugins"] = plugins
         files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
@@ -513,6 +525,7 @@ class StrykerJsAdapter(MutationAdapter):
                          % (quote([ctx.report_dir + "/" + SOURCE_MISMATCH]), quote([ctx.exit_file])))
         dynamic_reporters = '"%s$progon_sjs_events"' % REPORTERS
         if plugins is not None:
+            from ..estimate import AUTO_FILL
             plugin = ctx.scratch_dir + "/" + BUDGET_PLUGIN
             dynamic_reporters = '"%s$progon_sjs_events$progon_sjs_budget"' % REPORTERS
             lines += [
@@ -523,6 +536,7 @@ class StrykerJsAdapter(MutationAdapter):
                 resource_text(BUDGET_PLUGIN).rstrip("\n"),
                 "PROGON_STRYKER_BUDGET_EOF",
                 "  export PROGON_STRYKER_TIMEOUT=%d" % profile.timeout_seconds,
+                "  export PROGON_STRYKER_TARGET_FILL=%s" % AUTO_FILL,
                 "  export PROGON_STRYKER_BUDGET=%s" % quote([ctx.report_dir + "/" + BUDGET_REPORT]),
                 "  set -- --plugins %s" % quote([",".join([*plugins, plugin])]),
                 "  progon_sjs_budget=,progon-budget",

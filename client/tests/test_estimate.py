@@ -258,6 +258,27 @@ class PlanTest(unittest.TestCase):
         report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                                 plan_size=8, reused=0)
         model.write_report(path / "report.json", report)
+
+        # A previous group can have more parts than the rate window. Narrow parts cannot prove
+        # the safety of a cut across an entire file, even when their timings are usable.
+        for i in range(6):
+            part = self.runs / ("recent-p%d" % i)
+            part.mkdir()
+            narrowed_selection = dict(selection, targets=[name + ":1-1"])
+            store.write_json(part / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                                  "options": {}, "selection": narrowed_selection})
+            previous = model.new_report({"seconds": 50})
+            previous["mutation"] = model.new_mutation("stryker-js", [mutants[0]], model.COMPLETE, "final", plan_size=1)
+            model.write_report(part / "report.json", previous)
+
+        # An interrupted report with only one measured mutant and no plan is not a census.
+        partial = self.runs / "recent-z"
+        partial.mkdir()
+        store.write_json(partial / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                                 "options": {}, "selection": selection})
+        report["mutation"] = model.new_mutation("stryker-js", [mutants[0]], model.PARTIAL, "per-mutant")
+        model.write_report(partial / "report.json", report)
+
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
             adapter = StrykerJsAdapter()
             plan = cli._plan(self.config, self.profile, adapter, {"targets": [name]}, {"split": "auto"}, [name], None)

@@ -122,7 +122,7 @@ def _sample(path, key=None):
             return None
         report = model.read_report(report_path)
         ended = plan_path.stat().st_mtime
-        seconds = report["meta"].get("seconds")
+        seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
         measured_weight = _weight_measured(report, plan, work)
         if not seconds or not measured_weight:
             return None
@@ -214,11 +214,10 @@ def speed(runs_dir, project, kind, basis):
 
 
 def line_history(runs_dir, profile, tool):
-    """The newest usable location plans and their slowest measured seconds per mutant."""
+    """Usable location plans, newest first. The caller stops once it has enough coverage and timings."""
     root = Path(runs_dir)
     if not root.is_dir():
-        return [], None, 0
-    locations, rates = [], []
+        return
     for path in sorted(root.iterdir(), reverse=True):
         try:
             plan = store.read_json(path / "plan.json")
@@ -229,7 +228,8 @@ def line_history(runs_dir, profile, tool):
             report = model.read_report(path / "report.json")
             mutation = report.get("mutation") or {}
             mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
-            if (not mutants or mutation.get("plan_size", len(mutants)) not in (None, len(mutants))
+            if (not mutants or (model.completeness(mutation) != model.COMPLETE
+                                and mutation.get("plan_size") != len(mutants))
                     or mutation.get("unreadable") or mutation.get("unlisted")
                     or mutation.get("work_comparable") is False):
                 continue
@@ -241,17 +241,12 @@ def line_history(runs_dir, profile, tool):
             counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
             if any(path == "?" or not first or last < first for path, first, last in counts):
                 continue
-            locations.append((targets, counts, checksums))
             weighted = _weight_measured(report, plan, {"weight": len(mutants)})
-            seconds = report["meta"].get("seconds")
+            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
             rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
-            if rate is not None and math.isfinite(rate) and rate > 0:
-                rates.append(rate)
-            if len(locations) == HISTORY:
-                break
+            yield targets, counts, checksums, rate if rate is not None and math.isfinite(rate) and rate > 0 else None
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
             continue
-    return locations, max(rates, default=None), len(rates)
 
 
 def duration(seconds):

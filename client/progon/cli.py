@@ -345,7 +345,8 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             units, rate, runs, refined_basis = refined
             basis = refined_basis or basis
             unknown, covers = set(), {}
-            max_parts = len(units)
+            if wanted is not None:
+                max_parts = len(units)
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \

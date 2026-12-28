@@ -486,7 +486,7 @@ class CosmicRayAdapter(MutationAdapter):
                 reused = int(reused_path.read_text().strip())
             except ValueError:
                 reused = None
-        elif not ((selection or {}).get("baseline") or (selection or {}).get("resume")):
+        elif not ((selection or {}).get("baseline") or (selection or {}).get("resume_restored")):
             reused = 0  # only a --full --baseline run reuses results
         why = "; ".join(problems) or (None if source == "final" else
                                       "the run ended before cosmic-ray's dump: read from its session")
