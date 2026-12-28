@@ -327,6 +327,44 @@ class TiersTest(RetentionCase):
         self.assertEqual(self.names(compact), sorted(COMPACT))
         self.assertEqual(self.names(raw_due), sorted(COMPACT))
 
+    def test_expired_raw_results_keep_progressing_while_a_standalone_preservation_read_times_out(self):
+        from progon import estimate
+
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("standalone", 31, "lines", 10, raw=True)
+        first = self.cache.run("raw-due", 3)
+        second = self.cache.run("raw-due-next-day", 2)
+        report = old / "report.json"
+        before = report.read_bytes()
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) == report:
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            for now, due in ((NOW, first), (NOW + DAY, second)):
+                with self.subTest(run=due.name):
+                    elapsed = 0
+                    result = retention.run(self.config, now=now, deadline=1, clock=lambda: elapsed)
+                    self.assertFalse(result.complete)
+                    self.assertEqual((result.runs, result.raw), (0, 1))
+                    self.assertEqual(self.names(due), sorted(COMPACT))
+                    self.assertEqual(report.read_bytes(), before)
+                    self.assertTrue((old / "results" / "go" / "stream.log").is_file())
+                    if due == first:
+                        self.assertTrue((second / "results" / "go" / "stream.log").is_file())
+
+        resumed = self.clean(deadline=1, clock=lambda: 0)
+        self.assertTrue(resumed.complete)
+        self.assertEqual(resumed.runs, 1)
+        self.assertFalse(old.exists())
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
+
     def test_scanning_a_standalone_results_directory_honors_the_pass_deadline(self):
         for n in range(5):
             self.cache.run("new-%d" % n, 1, raw=False)
@@ -1218,7 +1256,8 @@ class AutomaticTest(RetentionCase):
         self.assertTrue(any((self.config.home / retention.TRASH).iterdir()))
         rest = retention.automatic(self.config, now=NOW + 60)
         self.assertTrue(rest.complete)
-        self.assertEqual(rest.raw, 5)
+        self.assertEqual(cut.raw + rest.raw, 5)
+        self.assertEqual(self.names(self.config.home / retention.TRASH), [])
 
     def test_inventory_stops_reading_plans_after_its_budget(self):
         read = retention._json_object

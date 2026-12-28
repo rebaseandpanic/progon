@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: bounded cache cleanup reclaims independently expired raw results before standalone preservation, including when a standalone still holds raw files and no group is due. (progon-603)
 - Fixed: live Playwright progress retries a failed update of its failure list on the next test event or at the end of the run. (progon-605)
 - Fixed: interrupted gomutants baseline runs leave old outcomes unlisted when the console cannot distinguish mutators that made the same edit. (progon-608)
 - Fixed: bounded cache cleanup reclaims expired raw results even when blocked standalone retirements consume the remaining time and no group is due. (progon-593)
