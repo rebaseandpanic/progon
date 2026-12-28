@@ -2881,6 +2881,37 @@ class SummaryAtTheEndTest(RunFlowCase):
                                         'to accept a survivor: progon accept demo-unit-1 <handle>... --reason "..."'])
 
 
+class GomutantsCacheFlowTest(RunFlowCase):
+    def test_the_final_counter_keeps_the_refused_cache_diagnostic(self):
+        entry = {"rel_file": "a.go", "line": 5, "col": 7, "original": "<", "replacement": "<=",
+                 "status": "KILLED", "type": "A"}
+        cache = json.dumps({"entries": [entry]}).encode()
+        for count, error in ((None, "count_missing"), (0, "count_mismatch")):
+            with self.subTest(count=count):
+                self.setUp()
+                restored = self.run_dir / "src/.progon-run/state/gomutants-cache.json"
+                restored.parent.mkdir(parents=True)
+                restored.write_bytes(cache)
+                console = ["Discovering mutants... 2 found", "  [1/2] KILLED a.go:6:1 > → >= (1ms)"]
+                if count is not None:
+                    console.insert(1, f"Cache: {count} mutant outcomes reused")
+                files = {"gomutants/stream.log": "\n".join(console).encode() + b"\n",
+                         "gomutants/progon-channel.txt": b"enabled\n", "progon/mutants.tsv": b"1\t2\t5\n",
+                         "progon/state/gomutants-cache.json": cache,
+                         "progon/test-exit.status": b"main\tsignal\t9\t5\n", "progon/test-exit": b"137\n"}
+                results = results_tar([("test", "start", "", "1"), ("test", "done", "137", "5")], [], files)
+                store.write_json(self.run_dir / "plan.json", dict(PLAN, kind="mutation", adapter="gomutants",
+                                                                  selection={"targets": [], "baseline": True}))
+                replies = default_replies()
+                replies["wait"] = ok(state="exited", exit_code=137, oom_killed=False, finished_at="f")
+                replies["results"] = (0, results, b"")
+                _, report = self.run_with(FakeServer(self.clock, replies))
+
+                mutation = report["mutation"]
+                self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 1, 2))
+                self.assertEqual((mutation.get("cache_reuse_error"), mutation["reused"]), (error, count))
+
+
 MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"
 
 
