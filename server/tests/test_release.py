@@ -934,6 +934,32 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(newly_listed, site.docker.images)
         self.assertIn(formerly_listed, original_daemon.images)
 
+    def test_gc_rechecks_grant_state_before_removing_a_queued_recovery_image(self):
+        site = self.site
+        bound = imagestore.bind(config.load(site.root), site.docker)
+        live = site.stored(self.grant)
+        start = self.leave_recoverable_build_history()
+        image_id = "sha256:" + "8" * 64
+        self.add_orphaned_classic_step(image_id, start)
+
+        with imagestore.hold(bound.path / "builds.lock", shared=True):
+            site.ok(site.call("gc"))
+        self.assertIn(image_id, site.docker.images)
+
+        store.write_grant(site.root, live)
+        store.open_path(site.root, self.gid).touch()
+        with mock.patch.object(site.docker, "dangling_image_summaries",
+                               wraps=site.docker.dangling_image_summaries) as inventory:
+            site.ok(site.call("gc"))
+            inventory.assert_not_called()
+        self.assertIn(image_id, site.docker.images)
+        self.assertEqual(site.docker.removed_by_id, [])
+
+        store.delete_grant(site.root, self.gid)
+        site.clock.advance(3600)
+        site.ok(site.call("gc"))
+        self.assertNotIn(image_id, site.docker.images)
+
     def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
         # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
         final, grant_step, _ = self.grant_build()
