@@ -351,7 +351,7 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
-| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview may belong to another edit even when it matches only one entry carried over from a previous run. |
+| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview or several identical completions may match just one entry carried over from a previous run and still leave its outcome unattributable. |
 | `bound_kernel_oom` | how many attempts the adapter's evidence binds to a kernel OOM kill (one kill each; retries of an attempt once; a managed heap running out is not one) |
 | `work_comparable` | `false` when the mutmut runner did not confirm the source file set used for the run's estimate weight; the result is excluded from future estimates |
 | `unbound_signal` | a signal kill was seen that no attempt is bound to |

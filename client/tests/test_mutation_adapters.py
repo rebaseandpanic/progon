@@ -844,6 +844,19 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual((mutation["reused"], mutation["unlisted"]), (reused, 2))
                 self.assertEqual(mutation["ambiguous_console_results"], len(outcomes))
 
+    def test_two_identical_completions_cannot_identify_one_unchanged_entry(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        for outcomes in (("KILLED", "LIVED"), ("LIVED", "KILLED")):
+            with self.subTest(outcomes=outcomes):
+                console = ["Discovering mutants... 2 found", "Cache: 0 mutant outcomes reused"]
+                console.extend(gm_line(number, 2, status, "calc.go:5:7", "<" + GM_ARROW + "<=")
+                               for number, status in enumerate(outcomes, 1))
+
+                mutation = self.collect([old], console, given=[old])
+
+                self.assertEqual(mutation["mutants"], [])
+                self.assertEqual((mutation["unlisted"], mutation["ambiguous_console_results"]), (2, 2))
+
     def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
         given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                  gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B"),

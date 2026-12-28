@@ -807,7 +807,8 @@ def _console_entries(entries, matches, unchanged, reused_indexes):
         taken.add(index)
         original, replacement = next(iter(edits))
         possible = fits[key]
-        if (len(possible) > 1 or not isinstance(original, str) or "\n" in original
+        if (len(possible) > 1 or len(observations[key]) > len(possible)
+                or not isinstance(original, str) or "\n" in original
                 or not isinstance(replacement, str)):
             old = unchanged.intersection(possible)
             if old:
