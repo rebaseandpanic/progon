@@ -179,6 +179,12 @@ class InventoryTest(DiskCase):
         self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS), 5000)
         self.assertGreater(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), 0)
 
+    def test_inventory_counts_a_valid_neighbour_beside_an_invalid_oci_root_name(self):
+        image = self.neighbour(key_of(1), [b"valid neighbour layer"])
+        self.neighbour("invalid-key", [b"unrelated layer"])
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": image.full_size()}])
+
     def test_inventory_and_eviction_ignore_a_mismatched_key_record(self):
         key, _ = self.key(1, 5000, 100)
         tag = imagestore.image_reference(key)
