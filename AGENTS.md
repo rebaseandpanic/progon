@@ -144,6 +144,8 @@ where `.progon/` is found:
 From a checkout without an installed client, `client/bin/progon` takes the
 place of `progon`.
 
+For changes to independent groups, run `e2e/run.sh --group` to check three profiles in one command.
+
 ### Specifics
 
 - A client test that needs a missing tool (`sh`, `awk`, `git`) is skipped with
