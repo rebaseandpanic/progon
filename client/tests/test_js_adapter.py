@@ -905,18 +905,29 @@ class JsProgressTest(unittest.TestCase):
                     if program.poll() is None:
                         program.kill()
 
-    @unittest.skipUnless(shutil.which("node"), "the JavaScript progress clock requires Node")
     def test_project_node_preloads_do_not_run_in_the_progress_clock(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work)
-            preload = path / "project-preload.cjs"
-            preload.write_text("console.log('project preload');\n")
+            node = path / "node"
+            started = path / "clock-started"
+            node.write_text(
+                '#!/bin/sh\n'
+                ': > "$CLOCK_STARTED"\n'
+                '[ -s "$1" ] && [ -z "${NODE_OPTIONS:-}" ] || exit 1\n'
+                'case "$1" in *.mjs) ;; *) exit 2 ;; esac\n'
+                'printf "T\\n"\n'
+                'while IFS= read -r line; do printf "L%s\\n" "$line"; done\n')
+            node.chmod(0o755)
             script = "\n".join(['set -u', 'P="$1"', 'W="$1"'] + _progress_function(JsAdapter()) + ["progon_progress"])
             line = "PROGON-NODE pass test/a.test.js\tx\n"
-            run = subprocess.run(["sh", "-c", script, "progress", work], input=line, text=True, capture_output=True,
-                                 env=dict(os.environ, NODE_OPTIONS=f'--require "{preload}"'),
+            run = subprocess.run(["sh", "-c", script + '\nprintf "%s\\n" "$NODE_OPTIONS"',
+                                  "progress", work], input=line, text=True, capture_output=True,
+                                 env=dict(os.environ, NODE_OPTIONS="--require ./project-preload.cjs",
+                                          CLOCK_STARTED=str(started),
+                                          PATH=work + os.pathsep + os.environ.get("PATH", os.defpath)),
                                  check=True, timeout=30)
-            self.assertEqual(run.stdout, line)
+            self.assertEqual(run.stdout, line + "--require ./project-preload.cjs\n")
+            self.assertTrue(started.is_file())
             self.assertEqual((path / "counts.tsv").read_text(), "test/a.test.js\t1\t0\t0\t-\n")
 
     def test_javascript_failures_recover_after_a_failed_write(self):
