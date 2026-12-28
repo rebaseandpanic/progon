@@ -1199,6 +1199,50 @@
       "run": "client-mutation-20261228-093728-9fb1-p4"
     },
     {
+      "date": "2026-12-28T21:37:35Z",
+      "digest": "sha256:4325d8a5c90b4557f1f8da060f954f79d98087093b865ac67ac37beb99448ad9",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d3428ec6c8263ede73f0ea10d2a752eb0d14b1f42e610ba79d6d0c9992889b1f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        value = json.loads((report_dir / TIMING_REPORT).read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "        value = json.loads((report_dir / TIMING_REPORT).read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.x_read_timing",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4325d8a5c90b4557f1f8da060f954f79d98087093b865ac67ac37beb99448ad9",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 763,
+        "mutator": "mutmut",
+        "replacement": "        value = json.loads((report_dir / TIMING_REPORT).read_text(encoding=\"UTF-8\"))",
+        "source": "        value = json.loads((report_dir / TIMING_REPORT).read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so both calls decode the timing report identically.",
+      "run": "client-mutation-20261228-203307-7497-p1"
+    },
+    {
       "date": "2026-12-25T15:47:18Z",
       "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
       "fingerprint": {
