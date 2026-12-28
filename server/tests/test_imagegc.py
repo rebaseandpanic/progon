@@ -81,6 +81,22 @@ class ImageGCTest(unittest.TestCase):
         self.assertIsNone(self.docker.image_inspect(older))
         self.assertIsNotNone(self.docker.image_inspect(newer))
 
+    def test_configured_dry_run_reports_age_and_pressure_candidates_without_removing_them(self):
+        configuration = self.site.root / "server.toml"
+        configuration.write_text('image_gc_mode = "dry-run"\n' + configuration.read_text())
+        old = self.put("example.test/owned:old", "1")
+        self.site.clock.advance(61)
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 0})
+        self.assertIsNotNone(self.docker.image_inspect(old))
+
+        self.site.clock.advance(600)
+        young = self.put("example.test/owned:young", "2")
+        fs = self.site.use_filesystem(200 * 1024 ** 3, 10_000)
+        fs.added_bytes = -(195 * 1024 ** 3)
+        self.assertEqual(self.gc(), {"eligible": 2, "removed": 0})
+        self.assertIsNotNone(self.docker.image_inspect(old))
+        self.assertIsNotNone(self.docker.image_inspect(young))
+
     def test_a_live_or_cleanup_pending_grant_record_defers_gc_without_an_open_marker(self):
         retired_root = self.site.root.with_name(".retired-" + self.site.root.name)
         imagestore.register_root(self.site.image_store, retired_root)
