@@ -320,14 +320,14 @@ class PlanTest(unittest.TestCase):
             report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
         model.write_report(path / "report.json", report)
 
-    def stryker_plan(self, source, timeout):
+    def stryker_plan(self, source, timeout, split="auto"):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
         name = "large.ts"
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
             return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": [name]},
-                             {"split": "auto"}, [name], None)
+                             {"split": split}, [name], None)
 
     def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
         source = self.root / "large.ts"
@@ -350,6 +350,18 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
         # A larger timeout gets the same observed 800s setup estimate and a larger mutation budget.
         self.assertFalse(self.stryker_plan(source, 2800).grouped)
+
+    def test_stryker_warns_for_each_part_when_mutation_and_setup_together_exceed_the_timeout(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        # Five mutants take 525 s in each part, plus 800 s of setup.
+        plan = self.stryker_plan(source, 1200, split=2)
+
+        self.assertEqual(len(plan.selections), 2)
+        warned_parts = [int(line.split()[2]) for line in plan.lines if line.startswith("warning: part ")]
+        self.assertEqual(warned_parts, [1, 2])
 
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"

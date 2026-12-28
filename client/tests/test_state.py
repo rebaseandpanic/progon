@@ -256,16 +256,16 @@ class PrepareTest(unittest.TestCase):
         (project / "a" / "calc.go").write_text("package a // changed\n")
         self.assertTrue(plan({}).grouped)
 
-    def completed_checkpoint(self, profile):
+    def completed_checkpoint(self, profile, group_id="saved"):
         from progon.adapters.gomutants import read_cache
 
         adapter = GomutantsAdapter()
         scope = adapter.parse_narrowing([], profile)
-        group = {"id": "saved", "part": 1, "parts": 2}
+        group = {"id": group_id, "part": 1, "parts": 2}
         (Path(self.config.groups_dir) / group["id"]).mkdir(parents=True)
         part = prepare(
             self.config, profile, adapter, dict(scope, targets=["./a"]), {"resume_scope": scope},
-            run_id="saved-p1", group=group)
+            run_id=group_id + "-p1", group=group)
         native = part / "results" / state.RESULTS_DIR / "gomutants-cache.json"
         native.parent.mkdir(parents=True)
         native.write_bytes(CACHE)
@@ -313,7 +313,6 @@ class PrepareTest(unittest.TestCase):
 
         git(self.directory, "init", "-q")
         (self.directory / "repo" / "calc.go").write_text("package demo\n")
-        self.profile_file.write_text(PROFILE.replace('image = "golang:1.27"', 'image_build = "local"\ngit_history = true'))
         dockerfile = images.directory_of(self.profile_file) / "local" / "Dockerfile"
         dockerfile.parent.mkdir(parents=True)
         original = "FROM golang:1.27\nRUN echo setup\n"
@@ -322,22 +321,34 @@ class PrepareTest(unittest.TestCase):
         def profile():
             return cli._resolve(self.config, "demo", "mutation", {"profile": str(self.profile_file)}, [])[0]
 
-        scope, _, _ = self.completed_checkpoint(profile())
-        sibling = store.create_run_dir(self.config.runs_dir, "saved-p2")
-        report = model.new_report({})
-        report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
-        model.write_report(sibling / "report.json", report)
+        variants = {
+            "image": PROFILE.replace('image = "golang:1.27"', 'image_build = "local"'),
+            "history": PROFILE.replace('[kind.mutation]', '[kind.mutation]\ngit_history = true'),
+        }
+        for variant, configuration in variants.items():
+            with self.subTest(changed=variant):
+                self.profile_file.write_text(configuration)
+                group = "saved-" + variant
+                scope, saved_plan, _ = self.completed_checkpoint(profile(), group)
+                sibling = store.create_run_dir(self.config.runs_dir, group + "-p2")
+                report = model.new_report({})
+                report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+                model.write_report(sibling / "report.json", report)
 
-        def previous():
-            current = profile()
-            return resume.previous_partition(self.config, current, scope, snapshot_files(current.sources), [])
+                current = profile()
+                files = snapshot_files(current.sources)
+                self.assertEqual(resume.previous_partition(self.config, current, scope, files, []), 2)
+                if variant == "image":
+                    dockerfile.write_text(original + "RUN echo changed\n")
+                else:
+                    git(self.directory / "repo", "commit", "--allow-empty", "-qm", "history changed without a source change")
+                self.assertIsNone(resume.previous_partition(self.config, profile(), scope, files, []))
 
-        self.assertEqual(previous(), 2)
-        dockerfile.write_text(original + "RUN echo changed\n")
-        self.assertIsNone(previous())
-        dockerfile.write_text(original)
-        git(self.directory / "repo", "commit", "--allow-empty", "-qm", "history changed without a source change")
-        self.assertIsNone(previous())
+                if variant == "history":
+                    src = self.config.runs_dir / (group + "-p1") / "src"
+                    # The snapshot's planning identity describes the history it carries even after HEAD advances.
+                    _, _, planning = resume.source_keys(src, current, saved_plan["selection"], (), scope)
+                    self.assertEqual(planning, saved_plan["resume"]["planning"])
 
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()

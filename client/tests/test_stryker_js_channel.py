@@ -54,6 +54,12 @@ class BudgetAndResumeTest(unittest.TestCase):
                 self.assertEqual(failures, [])
                 self.assertIsNone(mutation)
 
+    def test_budget_refusal_can_record_that_no_time_remains(self):
+        self.write_budget(remaining=0)
+        _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
+        self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
+        self.assertEqual(mutation["budget_remaining_seconds"], 0)
+
     def test_repartitioned_part_gets_verified_outcomes_inside_its_new_span(self):
         documents = []
         for index, records in enumerate((((2, 2, "Killed"), (4, 6, "Killed")),
