@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -128,6 +129,24 @@ class ImageRemovalTest(unittest.TestCase):
             client.return_value.json.return_value = usage
             found = Docker().image_disk_usage()
         self.assertEqual(found, {"example:1": (used_id, 60), "alias:1": (used_id, 60)})
+
+    def test_inventory_deadline_interrupts_an_unfinished_disk_usage_read(self):
+        reading = threading.Event()
+        disconnected = threading.Event()
+        connection = mock.Mock()
+        connection.sock.shutdown.side_effect = lambda how: disconnected.set()
+
+        def unfinished_read(method, path, *, opened):
+            opened(connection)
+            reading.set()
+            self.assertTrue(disconnected.wait(5))
+            raise OSError("the disk usage read was interrupted")
+
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            client.return_value.json.side_effect = unfinished_read
+            with self.assertRaises(Stopped) as caught:
+                Docker().image_disk_usage(stop=lambda: "inventory_timeout" if reading.is_set() else None)
+        self.assertEqual(caught.exception.reason, "inventory_timeout")
 
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,

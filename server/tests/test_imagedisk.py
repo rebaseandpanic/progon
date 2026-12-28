@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
+from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
 
@@ -905,6 +906,32 @@ class StepsTest(DiskCase):
 
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
             self.assertEqual(watch(), "cancelled")
+
+    def test_watch_counts_a_complete_docker_response_after_the_inventory_deadline(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000)
+
+        for cancel, expected in ((None, None), ("cancelled", "cancelled")):
+            with self.subTest(cancel=cancel):
+                reason = None
+
+                def complete_usage(*args, **kwargs):
+                    nonlocal reason
+                    self.clock[0] += imagedisk.WATCH_SECONDS
+                    reason = cancel
+                    return {"Images": [{"Id": image, "RepoTags": [imagestore.image_reference(key)],
+                                        "Size": 3000, "SharedSize": 0}]}
+
+                with mock.patch.object(self.docker, "image_disk_usage", Docker().image_disk_usage), \
+                        mock.patch("progon_server.docker.DockerClient") as client:
+                    client.return_value.json.side_effect = complete_usage
+                    watch = room.watch(lambda: reason, [("docker", path)])
+                    self.assertEqual(watch(), expected)
 
     def test_preflight_can_use_free_space_to_back_only_the_unused_part_of_a_peers_reserve(self):
         key, image = self.key(1, 3000, 100)
