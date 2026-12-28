@@ -76,9 +76,9 @@ answer was lost, without the VM's lease grace), `state` and
 `broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,
-skipped}, tests_without}` (only `holds` and `line` when the baseline did not run). It holds when the run is green
-with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and fail without it; a failed
-subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
+skipped}, tests_without}` (`holds`, `line` and an optional `skip_reason` when the baseline did not run). It holds
+when the run is green with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and
+fail without it; a failed subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
 named in `line`, which says it does not hold. When either run has a test named only by where its line stands
 (`extra.unsure`: unittest's text read without the runner's records), the two runs cannot be matched surely:
 `undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.

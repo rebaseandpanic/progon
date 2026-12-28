@@ -76,7 +76,7 @@ def parse_counts(text):
 def parse_stages(text):
     """stages.tsv → [(stage, status, epoch seconds or None)]; partial lines are skipped.
 
-    A line is `stage<TAB>start|ok|fail|done<TAB>exit<TAB>epoch`; the last line may be cut by a read.
+    A line is `stage<TAB>start|ok|fail|done|stopped|skipped<TAB>detail<TAB>epoch`; a read can cut the last line.
     """
     rows = []
     for line in (text or "").split("\n")[:-1]:  # only lines the runner finished writing

@@ -2,8 +2,9 @@
 
 The script is plain POSIX sh with `set -u` and no bash, zsh or GNU-only
 features. It records each stage in `progon/stages.tsv` under /work/results:
-`stage<TAB>start|ok|fail<TAB>exit<TAB>epoch-seconds`, and the current stage
-in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
+`stage<TAB>start|ok|fail|done|stopped|skipped<TAB>detail<TAB>epoch-seconds`.
+The detail is the exit code for a finished stage or a reason for a skipped one.
+The current stage is in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
 current stage is doing (the last line of its log while a step runs, or the
 state of a fixture's readiness wait); it is emptied when a stage begins. `progon/memory.tsv` is the journal of the
 runner's cgroup memory (MEMORY_LINES), `progon/cpu.tsv` the journal of its CPU (CPU_LINES). Fixtures are started
