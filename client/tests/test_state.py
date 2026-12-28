@@ -181,6 +181,29 @@ class PrepareTest(unittest.TestCase):
                 self.assertNotEqual(changed_key, exact)
                 self.assertEqual(same_scope, scope)
 
+    def test_exact_retry_skips_oversized_and_unreadable_checkpoints(self):
+        run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(run / "plan.json")
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+
+        def candidate(name, measured):
+            previous = store.create_run_dir(self.config.runs_dir, name)
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            report = model.new_report({})
+            report["meta"]["resume"] = {"key": [plan["resume"]["source"], image], "measured": measured}
+            model.write_report(previous / "report.json", report)
+            return checkpoint / filename
+
+        candidate("valid", 1).write_bytes(CACHE)
+        candidate("oversized", 2).write_bytes(CACHE + b"\n")
+        candidate("unreadable", 3).symlink_to("missing-file")
+
+        target = run / "retry"
+        self.assertEqual(resume.restore(run, plan, image, target, max_bytes=len(CACHE)), [filename])
+        self.assertEqual((target / filename).read_bytes(), CACHE)
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 

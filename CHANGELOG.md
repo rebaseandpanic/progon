@@ -11,6 +11,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
 - Fixed: group parts with nothing to mutate no longer displace measured runs in cache retention. (progon-629)
 - Fixed: group summaries no longer infer why no mutants ran from incomplete mutation data. (progon-630)
+- Fixed: mutation retries can use another matching checkpoint when a checkpoint is unreadable or exceeds the snapshot budget. (progon-639)
 - Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
 - Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)
 - Fixed: live JavaScript progress keeps streaming when publishing test counts fails and retries on a later test event or at the end of the run. (progon-614)
