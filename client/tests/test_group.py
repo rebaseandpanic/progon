@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -217,6 +218,7 @@ class GroupCommandTest(unittest.TestCase):
         older = store.create_run_dir(self.config.runs_dir, "earlier-mutation")
         store.write_json(older / "plan.json", {"project": "mutation", "kind": "mutation"})
         store.update_state(older, status="finished", finished=1, results_disk_bytes=42)
+        notified = self.record_notifications()
         with mock.patch("progon.orchestrate.start_background") as start:
             code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--since", "HEAD")
         self.assertEqual(code, 1, out + err)
@@ -228,6 +230,7 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(part["exit"], 1)
         self.assertEqual(status["label"], "NOT GREEN (nothing to mutate)")
         self.assertIn("nothing_to_mutate", part["report"]["meta"])
+        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 1"])
         self.assertEqual(retention.results_bytes(self.config, "mutation", "mutation"), (42, older.name))
         code, out, err = self.run_cli("wait", part["run_id"])
         self.assertEqual(code, 1, out + err)
@@ -253,18 +256,52 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertEqual([(p["project"], p["exit"]) for p in json.loads(out)["parts"]], [("api", 2), ("main", 0)])
 
-    def test_a_finished_part_without_a_report_does_not_block_wait(self):
-        def finish(config, run_dir):
-            store.update_state(run_dir, status="finished")
+    def record_notifications(self):
+        destination = self.root / "notifications"
+        script = self.root / "notify.py"
+        script.write_text(
+            "import os, sys\n"
+            "with open(sys.argv[1], 'a') as log:\n"
+            "    log.write(os.environ['PROGON_RUN_ID'] + ' ' + os.environ['PROGON_EXIT'] + '\\n')\n")
+        self.config.notify_command = [sys.executable, str(script), str(destination)]
+        return destination
 
-        with mock.patch("progon.orchestrate.start_background", side_effect=finish), \
-                mock.patch("progon.cli.time.sleep", side_effect=AssertionError("waited for a finished part")):
-            code, out, err = self.run_cli("--group", "--part", "api", "unit")
+    def test_a_group_whose_supervisors_fail_to_start_notifies_once(self):
+        notified = self.record_notifications()
+        with mock.patch("progon.orchestrate.start_background", side_effect=OSError("cannot create process")):
+            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "integration")
         self.assertEqual(code, 2, out + err)
-        code, out, err = self.run_cli("show", "last", "--failed", "--json")
+        code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, out + err)
-        failure, = json.loads(out)["stages"]
-        self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+        status = json.loads(out)
+        self.assertEqual([part["exit"] for part in status["parts"]], [2, 2])
+        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
+
+    def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
+        for damaged_report in (None, "{"):
+            with self.subTest(damaged_report=damaged_report):
+                def finish(config, run_dir):
+                    plan = store.read_json(run_dir / "plan.json")
+                    if plan["project"] == "main":
+                        report = model.new_report({"run_id": run_dir.name, "project": "main", "kind": "integration"})
+                        report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                        model.write_report(run_dir / "report.json", report)
+                    elif damaged_report is not None:
+                        (run_dir / "report.json").write_text(damaged_report)
+                    store.update_state(run_dir, status="finished")
+
+                with mock.patch("progon.orchestrate.start_background", side_effect=finish), \
+                        mock.patch("progon.cli.time.sleep", side_effect=AssertionError("waited for a finished part")):
+                    code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "integration")
+                self.assertEqual(code, 2, out + err)
+                code, out, err = self.run_cli("status", "last", "--json")
+                self.assertEqual(code, 0, out + err)
+                status = json.loads(out)
+                self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+                code, out, err = self.run_cli("show", status["group_id"], "--failed", "--json")
+                self.assertEqual(code, 0, out + err)
+                failure, = json.loads(out)["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):
