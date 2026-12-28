@@ -613,9 +613,9 @@ def read_cache(path, stream, restored=None, reused=None):
     are unlisted. None when there is no cache; ValueError when it is not one.
 
     `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. The console can identify
-    an exact retest even when its entry equals a given one. A group of identical previews cannot identify individual
-    outcomes that still equal their given entries. Given entries not matched by the console are reused only when
-    their number matches `reused` and the reused outcomes can be attributed."""
+    an exact retest even when its entry equals a given one, but a conflicting outcome has not been checkpointed.
+    Truncated previews cannot identify individual outcomes that still equal their given entries. Given entries not
+    matched by the console are reused only when their number matches `reused` and the outcomes can be attributed."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -628,14 +628,15 @@ def read_cache(path, stream, restored=None, reused=None):
             "the cache the run was given cannot be read: which results of the kept cache are this run's is not known"))
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
-    tested, complete_groups = _console_entries(entries, matches)
     unchanged = {i for i, entry in enumerate(entries) if json.dumps(entry, sort_keys=True) in given} if given else set()
+    tested, complete_groups, uncertain_previews, lost = _console_entries(entries, matches, unchanged)
     candidates = unchanged - tested
     if len(candidates) != (reused or 0):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
             "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
     uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
+    uncertain.update(uncertain_previews.values())
     if uncertain:
         # A given entry matched only by a shared preview may instead have been reused. The count alone cannot
         # identify which given entries were reused in that case.
@@ -651,9 +652,11 @@ def read_cache(path, stream, restored=None, reused=None):
             unreadable += 1
             continue
         name = _full_path(rel, paths)
-        mutants.append(model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"),
-                                                            entry.get("replacement")),
-                                        name, entry.get("type") or "?", status, line, column, entry.get("replacement")))
+        mutant = model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"), entry.get("replacement")),
+                                  name, entry.get("type") or "?", status, line, column, entry.get("replacement"))
+        if index in lost:
+            _mark_uncheckpointed(mutant, lost[index])
+        mutants.append(mutant)
         unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
     ambiguous = 0
@@ -661,6 +664,9 @@ def read_cache(path, stream, restored=None, reused=None):
         rel, line, column = _console_place(match)
         change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
+        if not infra and ((rel, line, column), change) in uncertain_previews:
+            ambiguous += 1
+            continue
         if not infra and ((rel, line, column), change) in complete_groups:
             continue
         # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
@@ -682,12 +688,11 @@ def read_cache(path, stream, restored=None, reused=None):
         name = _full_path(rel, paths)
         replacement = change.split(ARROW, 1)[1] if ARROW in change else None
         mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, line, column, change, seen[key]), name, "?",
-                                  "RuntimeError" if infra else "Pending", line, column, replacement,
-                                  pending_reason=None if infra else "result lost")
+                                  "RuntimeError" if infra else "Pending", line, column, replacement)
         if infra:
             mutant["consoleChange"] = change
         else:
-            mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
+            _mark_uncheckpointed(mutant, match.group(3))
         mutants.append(mutant)
     plan = plan_size(stream)
     unlisted = max(0, plan - len(mutants)) if plan is not None else 0
@@ -700,6 +705,11 @@ def read_cache(path, stream, restored=None, reused=None):
                                 unreadable=unreadable, incomplete_reason=why)
     result["ambiguous_console_results"] = ambiguous
     return result
+
+
+def _mark_uncheckpointed(mutant, outcome):
+    mutant.update(status="Pending", pendingReason="result lost",
+                  statusReason="gomutants reported %s, which its cache had not written yet" % outcome)
 
 
 INFRA_ERROR = "INFRA ERROR"
@@ -716,8 +726,8 @@ def _console_place(match):
     return match.group(4), int(match.group(5)), int(match.group(6))
 
 
-def _console_entries(entries, matches):
-    """Cache indexes tested this run, and whole groups of ambiguous console previews accounted for together."""
+def _console_entries(entries, matches, unchanged):
+    """Matched cache indexes, resolved preview groups, ambiguous old previews and contradicted old outcomes."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
         if isinstance(entry, dict):
@@ -751,14 +761,24 @@ def _console_entries(entries, matches):
         complete[key] = indexes
         taken.update(indexes)
 
+    uncertain, lost = {}, {}
     for match in matches:
         key = _console_place(match), console_change(match)
         if match.group(3) == INFRA_ERROR or key in complete:
             continue
         indexes = [i for i in fits[key] if i not in taken]
-        if indexes and len({(entries[i]["original"], entries[i]["replacement"]) for i in indexes}) == 1:
-            taken.add(indexes[0])
-    return taken, complete
+        edits = {(entries[i].get("original"), entries[i].get("replacement")) for i in indexes}
+        if len(edits) != 1:
+            continue
+        index = indexes[0]
+        taken.add(index)
+        if index in unchanged:
+            original, replacement = next(iter(edits))
+            if not isinstance(original, str) or "\n" in original or not isinstance(replacement, str):
+                uncertain[key] = index
+            elif entries[index].get("status") != match.group(3):
+                lost[index] = match.group(3)
+    return taken, complete, uncertain, lost
 
 
 def _change_fits(change, original, replacement):

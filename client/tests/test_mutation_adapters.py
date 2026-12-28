@@ -463,7 +463,9 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         `reused_line`, gomutants' own count of what it reused."""
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
         cache = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
-        restored = dict(cache, entries=cache["entries"][:5])
+        entries = cache["entries"]
+        # A retest with an unchanged outcome needs a full console edit to establish its identity.
+        restored = dict(cache, entries=[entries[i] for i in (0, 1, 3, 4, 5)] if retested else entries[:5])
         (report.parent / "progon" / "state").mkdir(parents=True)
         (report.parent / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps(cache))
         snapshot = report.parent.parent / "src" / ".progon-run" / "state"
@@ -637,10 +639,34 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         first = 'case s == "left → right":'
         entry = gm_entry(5, 7, first + "\n  next()", "")
         console = [gm_line(1, 1, "KILLED", "calc.go:5:7", first)]
-        for given in (None, [entry]):
+        for given in (None, [dict(entry, duration_ms=2)]):
             with self.subTest(given=given is not None):
                 mutation = self.collect([entry], console, given=given)
                 self.assertEqual([m["status"] for m in mutation["mutants"]], ["Killed"])
+
+    def test_an_exact_retest_contradicting_the_given_outcome_is_pending(self):
+        old = gm_entry(5, 7, "<", "<=")
+        reused = gm_entry(6, 1, ">", ">=")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        mutation = self.collect([old, reused], console, given=[old, reused])
+
+        self.assertEqual([(m["replacement"], m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("<=", "Pending", "result lost"), (">=", "Killed", None)])
+        self.assertEqual((mutation["reused"], mutation["unlisted"]), (1, 0))
+
+    def test_a_single_cached_multiline_preview_does_not_identify_a_fresh_edit(self):
+        old = gm_entry(5, 7, "select {\n  first()", "a")
+        fresh = gm_entry(8, 1, ">", ">=")
+        console = ["Discovering mutants... 2 found", "Cache: 0 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["ambiguous_console_results"], mutation["unlisted"]), (1, 1))
 
     def test_an_ambiguous_first_line_cannot_identify_a_given_entry_as_retested(self):
         first = 'case s == "left → right":'
