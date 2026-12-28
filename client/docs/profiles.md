@@ -2065,8 +2065,9 @@ A different or missing set excludes the run from future estimates.
 
 With the built-in StrykerJS command, a supported tool version and a configuration the client can inspect,
 progon also checks the test plan immediately after the initial test run. If the planned tests exceed
-`timeout_seconds` at the observed duration and concurrency, it stops before testing mutants and reports
-the projected time and number of parts. The saved plan lets a subsequent `--split auto` size those parts.
+the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
+the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
+The saved plan lets a subsequent `--split auto` size those parts.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

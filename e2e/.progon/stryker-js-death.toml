@@ -34,7 +34,8 @@ install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund 
 workers = 1
 
 [kind.mutationbudget]
-timeout_seconds = 120
+# The measured mutation work fits this total; it cannot fit after setup and the initial tests.
+timeout_seconds = 225
 test_timeout_seconds = 60
 env = { E2E_BUDGET_DELAY_MS = "8000" }
 [kind.mutationbudget.options]

@@ -35,7 +35,10 @@ class BudgetReporter {
     const longest = pending.reduce((maximum, { netTime }) => Math.max(maximum, netTime), 0) / 1000;
     const projected = Math.max(total / workers, longest);
     const timeout = Number(process.env.PROGON_STRYKER_TIMEOUT);
-    if (!(projected > timeout)) {
+    const started = Number(process.env.PROGON_STRYKER_RUN_STARTED);
+    const elapsed = started > 0 ? Math.max(Date.now() / 1000 - started, process.uptime()) : process.uptime();
+    const remaining = Math.max(0, timeout - elapsed);
+    if (!(projected > remaining)) {
       return;
     }
 
@@ -50,7 +53,9 @@ class BudgetReporter {
       seconds: projected / pending.length,
       projected,
       rate: projected / pending.length,
-      parts: Math.ceil(projected / (timeout * Number(process.env.PROGON_STRYKER_TARGET_FILL))),
+      remaining,
+      parts: longest > remaining ? 0 : Math.min(pending.length,
+        Math.ceil(projected / (remaining * Number(process.env.PROGON_STRYKER_TARGET_FILL)))),
       mutants,
     }));
     process.exit(0);

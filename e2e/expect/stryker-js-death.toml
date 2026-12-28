@@ -46,10 +46,11 @@ plan_native = true
 
 [[row]]
 kind = "mutationbudget"
-args = ["src/numbers.js"]
-selection = "src/numbers.js"
+# Keep one glob unit so a previous plan cannot split the file before this row checks the in-tool refusal.
+args = ["src/number?.js"]
+selection = "src/number?.js"
 failed_stages = ["test"]
-stage_reason = "will not finish"
+stage_reason_patterns = ["will not finish", "s left"]
 verdict = "INFRASTRUCTURE FAILURE"
 exit = 2
 versions = ["node", "@stryker-mutator/core 10.1.1"]

@@ -536,6 +536,7 @@ class StrykerJsAdapter(MutationAdapter):
                 resource_text(BUDGET_PLUGIN).rstrip("\n"),
                 "PROGON_STRYKER_BUDGET_EOF",
                 "  export PROGON_STRYKER_TIMEOUT=%d" % profile.timeout_seconds,
+                '  export PROGON_STRYKER_RUN_STARTED="${progon_run_started:-}"',
                 "  export PROGON_STRYKER_TARGET_FILL=%s" % AUTO_FILL,
                 "  export PROGON_STRYKER_BUDGET=%s" % quote([ctx.report_dir + "/" + BUDGET_REPORT]),
                 "  set -- --plugins %s" % quote([",".join([*plugins, plugin])]),
@@ -738,7 +739,9 @@ def read_budget(report_dir, selection, export):
         value = json.loads(path.read_text(encoding="utf-8"))
         seconds, projected, rate = (value[key] for key in ("seconds", "projected", "rate"))
         count, parts = value["count"], value["parts"]
-        if not (type(count) is int and count > 0 and type(parts) is int and parts > 1
+        remaining = value.get("remaining")
+        if not (type(count) is int and count > 0 and type(parts) is int and parts >= 0
+                and (remaining is None or math.isfinite(remaining) and remaining >= 0)
                 and all(math.isfinite(n) and n > 0 for n in (seconds, projected, rate))):
             return None
         strip = REPO_PREFIX + selection.get("workdir_prefix", "")
@@ -747,8 +750,10 @@ def read_budget(report_dir, selection, export):
                    for item in value["mutants"]]
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
         return None
-    reason = "will not finish (%d mutants x %.2f s = %.2f h with current workers), split into %d" % (
-        count, seconds, projected / 3600, parts)
+    reason = "will not finish (%d mutants x %.2f s = %.0f s with current workers" % (count, seconds, projected)
+    if remaining is not None:
+        reason += ", %.0f s left" % remaining
+    reason += "), " + ("split into %d" % parts if parts >= 2 else "increase timeout_seconds")
     stage = model.new_stage("test", "fail", reason)
     stage["cause"] = "mutation_budget_exceeded"
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",

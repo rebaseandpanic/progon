@@ -22,12 +22,14 @@ class BudgetAndResumeTest(unittest.TestCase):
     def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
         (self.root / VERSION_FILE).write_text("10.1.1")
         (self.root / BUDGET_REPORT).write_text(json.dumps({
-            "count": 1, "seconds": 150, "projected": 150, "rate": 150, "parts": 2,
+            "count": 1, "seconds": 150, "projected": 150, "rate": 150, "parts": 0, "remaining": 60,
             "mutants": [{"id": "0", "fileName": "/work/repo/src/x.js", "status": "Pending",
                          "location": {"start": {"line": 0, "column": 4}, "end": {"line": 1, "column": 1}}}],
         }))
         _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
+        self.assertIn("60 s left", failures[0]["reason"])
+        self.assertIn("increase timeout_seconds", failures[0]["reason"])
         self.assertEqual(mutation["plan_size"], 1)
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)

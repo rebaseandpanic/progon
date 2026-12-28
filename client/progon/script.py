@@ -606,6 +606,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
     ]
     if getattr(profile, "image_build", None):
         lines += _tools_check_lines(required_tools(profile, selection, state_files, baseline_patch))
+    if "budget_plugins" in selection:
+        lines.append("progon_run_started=$(date +%s)")
     lines += [
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
