@@ -2335,6 +2335,94 @@
       "run": "client-mutation-20261226-132048-bac5"
     },
     {
+      "date": "2026-12-28T08:05:09Z",
+      "digest": "sha256:c389bb9868bfc66f9cfe1c6672bf89e25964d509cc20b58c7de91e153b7123fd",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7bd1c0f69492318b8572829dedd06ca05d6e01ab38f969c680f0e9f89b11716f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc389bb9868bfc66f9cfe1c6672bf89e25964d509cc20b58c7de91e153b7123fd",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 722,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "Each assignment replaces addition to a freshly initialized zero counter. The trash pass does not update either counter, so both resulting totals are identical.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
+      "date": "2026-12-28T08:05:09Z",
+      "digest": "sha256:52377e92cbd181925ff24d907636105438e4b8c53e7982c8ab031f50ec311455",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7bd1c0f69492318b8572829dedd06ca05d6e01ab38f969c680f0e9f89b11716f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r52377e92cbd181925ff24d907636105438e4b8c53e7982c8ab031f50ec311455",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 724,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "Each assignment replaces addition to a freshly initialized zero counter. The trash pass does not update either counter, so both resulting totals are identical.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
       "date": "2026-12-25T15:47:21Z",
       "digest": "sha256:d4911826226283e484538788aac5416629576abd201c42d4ddd26aa5bf6acbff",
       "fingerprint": {
