@@ -448,6 +448,8 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(warnings), 4)
                 self.assertTrue(all("raise --timeout" in line for line in warnings))
 
+        self.assertGreater(len(self.stryker_plan(source, 1600).selections), 4)
+
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
