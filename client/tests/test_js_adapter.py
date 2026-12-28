@@ -792,7 +792,7 @@ class JsProgressTest(unittest.TestCase):
                                           "  \u2713 a test's own output\n", "playwright")
         self.assertEqual((counts, failures), ([], []))
 
-    def live(self, failed_command=None):
+    def live(self, failed_command=None, *, test_runner=None):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
         has passed the line through, so the line before it is published."""
         directory = Path(tempfile.mkdtemp(prefix="progon JS's "))
@@ -800,6 +800,8 @@ class JsProgressTest(unittest.TestCase):
         program = directory / "progress.awk"
         program.write_text(JsAdapter().progress_awk())
         env = os.environ.copy()
+        if test_runner:
+            env["PROGON_JS_RUNNER"] = test_runner
         if failed_command:
             real = shutil.which(failed_command)
             if real is None:
@@ -834,6 +836,34 @@ class JsProgressTest(unittest.TestCase):
         feed("noise")
         self.assertEqual((directory / "failures.tsv").read_text(), "test/a.test.js\tx\n")
         self.assertEqual((directory / "counts.tsv").read_text(), "test/a.test.js\t0\t1\t0\t-\n")
+
+    def test_javascript_failures_recover_after_a_failed_write(self):
+        cases = (
+            ("node", None, "PROGON-NODE fail test/a.test.js\tfirst", "PROGON-NODE fail test/a.test.js\tsecond",
+             "PROGON-NODE pass test/a.test.js\tthird"),
+            ("vitest", None, " × test/a.test.js > first 1ms", " × test/a.test.js > second 1ms",
+             " ✓ test/a.test.js > third 1ms"),
+            ("jest", "FAIL test/a.test.js", "  ✕ first (1 ms)", "  ✕ second (1 ms)", "  ✓ third (1 ms)"),
+        )
+        for runner, header, first, second, passed in cases:
+            for at_eof in (False, True):
+                with self.subTest(runner=runner, at_eof=at_eof):
+                    directory, feed, finish = self.live(test_runner=runner)
+                    failures = directory / "failures.tsv"
+                    # Obstruct both direct writes and replacement of a complete snapshot.
+                    failures.mkdir()
+                    if header:
+                        feed(header)
+                    feed(first)
+                    feed(second)
+                    feed("output during the failure")
+                    failures.rmdir()
+                    if at_eof:
+                        finish()
+                    else:
+                        feed(passed)
+                        feed("output after recovery")
+                    self.assertEqual(failures.read_text().splitlines(), ["test/a.test.js\tfirst", "test/a.test.js\tsecond"])
 
     def test_playwright_files_are_written_before_the_end_of_the_console(self):
         directory, feed, _ = self.live()

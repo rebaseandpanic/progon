@@ -81,11 +81,12 @@ function record(s, mark, name) {
 		skip[s]++
 	else {
 		fail[s]++
-		printf "%s\t%s\n", s, name >> ff
-		close(ff)
+		fname[++nf] = s "\t" name
+		failures_dirty = 1
 	}
 	counts_dirty = 1
 	writecounts()
+	writefailures()
 }
 
 function writefailures(    i, command) {
@@ -94,8 +95,8 @@ function writefailures(    i, command) {
 	command = publish_command(ff)
 	printf "" | command
 	for (i = 1; i <= nf; i++)
-		if (state[forder[i]] == "fail")
-			printf "%s\n", fname[forder[i]] | command
+		if (!(i in failure_id) || state[failure_id[i]] == "fail")
+			printf "%s\n", fname[i] | command
 	failures_dirty = !published(command, ff)
 }
 
@@ -117,9 +118,10 @@ function outcome(s, id, name, kind,    k, was) {
 	else if (kind == "skip") skip[s]++
 	else {
 		fail[s]++
-		if (!(k in fname)) {
-			forder[++nf] = k
-			fname[k] = s "\t" name
+		if (!(k in failed_before)) {
+			failed_before[k] = 1
+			failure_id[++nf] = k
+			fname[nf] = s "\t" name
 		}
 	}
 	counts_dirty = 1
