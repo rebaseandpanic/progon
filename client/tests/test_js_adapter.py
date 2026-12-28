@@ -905,6 +905,20 @@ class JsProgressTest(unittest.TestCase):
                     if program.poll() is None:
                         program.kill()
 
+    @unittest.skipUnless(shutil.which("node"), "the JavaScript progress clock requires Node")
+    def test_project_node_preloads_do_not_run_in_the_progress_clock(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            preload = path / "project-preload.cjs"
+            preload.write_text("console.log('project preload');\n")
+            script = "\n".join(['set -u', 'P="$1"', 'W="$1"'] + _progress_function(JsAdapter()) + ["progon_progress"])
+            line = "PROGON-NODE pass test/a.test.js\tx\n"
+            run = subprocess.run(["sh", "-c", script, "progress", work], input=line, text=True, capture_output=True,
+                                 env=dict(os.environ, NODE_OPTIONS=f'--require "{preload}"'),
+                                 check=True, timeout=30)
+            self.assertEqual(run.stdout, line)
+            self.assertEqual((path / "counts.tsv").read_text(), "test/a.test.js\t1\t0\t0\t-\n")
+
     def test_javascript_failures_recover_after_a_failed_write(self):
         cases = (
             ("node", None, "PROGON-NODE fail test/a.test.js\tfirst", "PROGON-NODE fail test/a.test.js\tsecond",

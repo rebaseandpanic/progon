@@ -1033,7 +1033,7 @@ def _progress_function(adapter):
     if progress_input is not None:
         lines += [
             "    if command -v node >/dev/null 2>&1; then",
-            "      node %s | %s -v FRAMED=1" % (source, command),
+            "      NODE_OPTIONS= node %s | %s -v FRAMED=1" % (source, command),
             "    else",
             "      " + command,
             "    fi",

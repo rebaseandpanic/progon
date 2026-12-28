@@ -39,7 +39,7 @@ live polling, the summary, `progon show`, exit codes. The result model is
 | `stop_fragment(profile, selection, ctx)` | script generation; optional | self-contained shell lines that put into `ctx.report_dir` what `test_fragment` copies there at its end (reports the build writes elsewhere), run in the workdir when a stop (`docker stop`: cancel, timeout, a failing broker refusal) ends the test stage, bounded by `script.STOP_COLLECT_SECONDS`; they take nothing before the fragment has cleared the snapshot's reports; default none (what the tool writes into `ctx.report_dir` itself stays as it is) |
 | `baseline_diagnostic_fragment(profile, selection, ctx)` | script generation; optional | runs after the stage that wrote the tool's exit. On a confirmed tool baseline failure it can call `progon_baseline_diagnostic LOG STATUS CMD...` to start a separate stage with live log activity and a budget within the run's deadline. The diagnostic reports its outcome to `STATUS`. The main diagnostic can retain the original failed verdict if interrupted by a deadline or stall. Default none. |
 | `progress_awk()` | script generation | an awk program for live progress, or `None` |
-| `progress_input()` | script generation; optional | `(filename, source)` for a Node script that frames console lines and emits flush ticks before the awk filter |
+| `progress_input()` | script generation, optional | `(filename, source)` for a Node script that frames console lines and emits flush ticks before the awk filter |
 | `collect(report_dir, options, selection, export=None)` | after the run, locally; only reads files | `(tests, stages, mutation)`; `export` (mutation adapters only): the `base.Export` of the declared files |
 | `export_paths(profile, selection, ctx)` | run preparation; optional | patterns of files under the run's `repo/` for the results archive (below, "Partial results"); default none |
 | `drop_unmeasured_state(name, path, mutants)` | before a state entry is kept, on its local copy | drop every mutant this run did not measure; `base.STATE_OK`, or `base.STATE_FAILED` when the entry must not be kept (an exception counts as failed); default `STATE_OK` without a `Pending` mutant, else `STATE_FAILED` (an adapter with state that can drop overrides it) |
@@ -103,14 +103,14 @@ The JavaScript adapter also supplies `progress_input()`. The runner pipes the to
 before the awk filter. It prefixes each console line with `L` and sends a separate `T` line on every clock tick
 between console lines. With `FRAMED=1`, awk removes the prefix from console lines and publishes pending progress on
 ticks without copying them to the console. Without Node the runner supplies raw input and flushes on test outcomes
-and EOF.
+and EOF. The clock runs with its own empty `NODE_OPTIONS`, while the test runner keeps the project's options.
 
 A test adapter's filter also:
 - rewrites `P "/counts" SUFFIX ".tsv"`: one line per suite,
   `suite<TAB>passed<TAB>failed<TAB>skipped<TAB>finished`, where finished is `1`, `0`
   or `-` when the tool does not report it;
 - publishes `suite<TAB>test` rows to `P "/failures" SUFFIX ".tsv"`. The JavaScript adapter replaces the complete
-  list together with its next progress update. Other test adapters normally append a row after each failure;
+  list during its next progress update. Other test adapters normally append a row after each failure.
 - optionally rewrites `P "/total" SUFFIX ".tsv"`: one line, the number of tests the tool
   said it will run (it may grow, a tool that announces each binary's count); `progon
   status` and the live lines then show `tests: <done>/<total> done`.
