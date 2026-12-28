@@ -45,6 +45,23 @@ def with_sampler(site, sampler):
     site.context = context
 
 
+@contextlib.contextmanager
+def guard_replay_reads(testcase):
+    """Bound the grant-list reads of a replay that fails to return."""
+    list_grants = store.list_grants
+    reads_left = 20
+
+    def guarded(root):
+        nonlocal reads_left
+        if reads_left == 0:
+            testcase.fail("acquire kept rereading the grant list during replay")
+        reads_left -= 1
+        return list_grants(root)
+
+    with mock.patch.object(store, "list_grants", guarded):
+        yield
+
+
 class AcquireTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
@@ -64,7 +81,8 @@ class AcquireTest(unittest.TestCase):
 
     def test_same_request_key_returns_the_same_grant_with_a_new_token(self):
         first = self.site.grant()
-        code, second = self.site.acquire()
+        with guard_replay_reads(self):
+            code, second = self.site.acquire()
         self.assertEqual(code, 0)
         self.assertEqual(second["grant_id"], first["grant_id"])
         self.assertTrue(second["replayed"])
@@ -75,7 +93,8 @@ class AcquireTest(unittest.TestCase):
 
     def test_same_request_key_with_another_budget_is_a_conflict(self):
         self.site.grant()
-        code, document = self.site.acquire(cpu="3")
+        with guard_replay_reads(self):
+            code, document = self.site.acquire(cpu="3")
         self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
 
     def test_request_over_host_capacity_is_refused_with_details(self):
@@ -652,6 +671,28 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 for digest in live:  # the other grant's live pin is whole
                     self.assertEqual(self.object_info(path, digest).st_nlink, 2)
 
+    @contextlib.contextmanager
+    def guard_ledger_clock(self, site):
+        """Stop polling if a broken wait stalls the test clock or passes the client deadline."""
+        elapsed = site.elapsed
+        start = previous = elapsed()
+        unchanged = 0
+
+        def guarded():
+            nonlocal previous, unchanged
+            now = elapsed()
+            # A normal poll advances the clock. Allow repeated reads during setup and a poll's deadline checks.
+            unchanged = unchanged + 1 if now == previous else 0
+            if unchanged > 20:
+                self.fail("acquire kept polling the ledger without advancing the test clock")
+            if now - start > 120:
+                self.fail("acquire waited longer than the client's timeout")
+            previous = now
+            return now
+
+        with mock.patch.object(site, "elapsed", guarded):
+            yield
+
     def under_held_ledger_lock(self, site, call):
         """`call()` while another holds the ledger lock, let go at the first wait: (its result, the waits)."""
         from progon_server import imagestore
@@ -665,7 +706,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 os.close(holder)
         site.on_sleep = release
         try:
-            result = call()
+            with self.guard_ledger_clock(site):
+                result = call()
         finally:
             if not released:
                 os.close(holder)
@@ -685,11 +727,9 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     nonlocal previous
                     self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
                     previous = now
-                    if now - start > 120:
-                        self.fail("acquire waited longer than the client's timeout")
 
                 site.on_sleep = prevent_an_unbounded_wait
-                with imagestore.hold(site.image_store / "ledger.lock", shared=shared):
+                with self.guard_ledger_clock(site), imagestore.hold(site.image_store / "ledger.lock", shared=shared):
                     result = site.acquire(key="retry-ledger", disk="512")
                 self.assertEqual(result[0], 10)
                 self.refusal(result, [])
@@ -722,7 +762,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     return replace(ctx.capacity_sampler(ctx), own_usage={grant["grant_id"]: None for grant in active})
 
                 with_sampler(site, sample)
-                with contextlib.ExitStack() as held:
+                with self.guard_ledger_clock(site), contextlib.ExitStack() as held:
                     held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
 
                     def finish_eviction(now):
@@ -759,7 +799,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             return ctx.capacity_sampler(ctx)
 
         with_sampler(site, sample)
-        with imagestore.hold(site.image_store / "ledger.lock", shared=False), \
+        with self.guard_ledger_clock(site), imagestore.hold(site.image_store / "ledger.lock", shared=False), \
                 mock.patch.object(grants.random, "uniform", return_value=0.125):
             result = site.acquire(key="busy-until-deadline", disk="512")
 
@@ -773,7 +813,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         site = self.make_site(6144)
         self.bind(site)
         start = site.clock()
-        with contextlib.ExitStack() as held:
+        with self.guard_ledger_clock(site), contextlib.ExitStack() as held:
             held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
 
             def sample(ctx, _active):
@@ -1419,9 +1459,13 @@ class ReplayTest(unittest.TestCase):
         self.site = Site(self)
         self.site.spawned = []  # the gc pass only started, never run
 
+    def replay(self):
+        with guard_replay_reads(self):
+            return self.site.acquire()
+
     def replay_refused(self, grant, code):
         before = self.site.stored(grant)["token_hash"]
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["error"]["code"]), (4, code))
         self.assertEqual(self.site.stored(grant)["token_hash"], before)  # the token was not rotated
         self.assertNotIn(grant["grant_id"], self.site.broker.cleaned)  # acquire cleaned nothing itself
@@ -1444,7 +1488,7 @@ class ReplayTest(unittest.TestCase):
     def test_its_cleanup_has_begun(self):
         grant = self.site.grant()
         store.open_path(self.site.root, grant["grant_id"]).unlink()  # a cleanup's first step, not yet recorded
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["error"]["code"]), (10, "cleanup_pending"))
         recorded = self.site.stored(grant)
         recorded["closing"] = "released"
@@ -1454,7 +1498,7 @@ class ReplayTest(unittest.TestCase):
     def test_a_live_grant_still_gets_a_new_token(self):
         grant = self.site.grant()
         self.site.clock.advance(800)
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["grant_id"], document["replayed"]), (0, grant["grant_id"], True))
         self.assertNotEqual(document["token"], grant["token"])
 
