@@ -662,6 +662,40 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(side, self.site.docker.images)
         self.assertNotIn("images_left", self.site.stored(self.grant))
 
+    def test_a_failed_discovery_update_does_not_hold_up_the_next_grant(self):
+        site = self.site
+        other = site.grant(key="other")
+        first, second = sorted((self.grant, other), key=lambda grant: grant["grant_id"])
+        images = ["sha256:" + digit * 64 for digit in "89"]
+        with mock.patch.object(site.docker, "list_dangling_images",
+                               side_effect=ProgonError("docker_unavailable", "inventory timed out")):
+            for grant, image in zip((first, second), images):
+                gid = grant["grant_id"]
+                site.docker.images[image] = {"Id": image, "Config": {"Labels": {"progon.grant": gid}}}
+                write_job(site.root, image[-24:], gid, state="succeeded", kind="build")
+                site.ok(site.call("release", *site.cred(grant)))
+                self.assertFalse(site.stored(grant)["images_left"]["discovery"]["listed"])
+
+        write = store.write_grant
+
+        def fail_first_update(root, grant):
+            discovery = (grant.get("images_left") or {}).get("discovery") or {}
+            if grant["grant_id"] == first["grant_id"] and discovery.get("listed"):
+                raise OSError(errno.ENOSPC, "cannot write the discovered candidates")
+            return write(root, grant)
+
+        site.clock.advance(300)
+        with mock.patch.object(store, "write_grant", side_effect=fail_first_update):
+            site.ok(site.call("gc"))
+        self.assertIn(images[0], site.docker.images)
+        self.assertFalse(site.stored(first)["images_left"]["discovery"]["listed"])
+        self.assertNotIn(images[1], site.docker.images)
+        self.assertNotIn("images_left", site.stored(second))
+
+        site.ok(site.call("gc"))
+        self.assertNotIn(images[0], site.docker.images)
+        self.assertNotIn("images_left", site.stored(first))
+
     def test_gc_processes_known_images_while_legacy_discovery_is_unavailable(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
         final, grant_step, _ = self.grant_build()
@@ -711,17 +745,27 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotIn(base, buildcache.read(site.root))
                 self.assertEqual(site.docker.removed_by_id, [])
 
-    def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
-        imagestore.bind(config.load(self.site.root), self.site.docker)
-        peer = Site(self, toml=self.site.toml)
-        peer.docker = self.site.docker
-        peer.ok(peer.call("gc"))
+    def leave_recoverable_build_history(self):
         start = self.site.clock.now
         self.site.clock.advance(4)
         write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", grant_steps=[],
                   started_at=store.iso(start), finished_at=store.iso(start + 3))
         self.site.ok(self.site.call("release", *self.cred))
         store.delete_grant(self.site.root, self.gid)
+        return start
+
+    def add_orphaned_classic_step(self, image_id, created):
+        self.site.docker.images[image_id] = {"Id": image_id,
+                                           "Config": {"Labels": {"progon.grant": self.gid}},
+                                           "CreatedEpoch": int(created),
+                                           "CreatedBy": f"/bin/sh -c #(nop)  LABEL progon.grant={self.gid}"}
+
+    def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        peer.ok(peer.call("gc"))
+        start = self.leave_recoverable_build_history()
         broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only = (
             "sha256:" + digit * 64 for digit in "3456789cde")
         for image_id in (broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only):
@@ -791,6 +835,46 @@ class ReleaseTest(unittest.TestCase):
         self.assertTrue({broken, spoofed, other, too_late, shared, named, wrong_owner, update_only}
                         <= self.site.docker.images.keys())
         self.assertFalse({wrong_owner, update_only} & {call.args[0] for call in commands.call_args_list})
+
+    def test_gc_recovers_a_queue_larger_than_one_turn_over_multiple_passes(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        images = {"sha256:%064x" % number for number in range(1, 66)}
+        for image in images:
+            self.add_orphaned_classic_step(image, start)
+
+        site.ok(site.call("gc"))
+        self.assertEqual(len(site.docker.removed_by_id), 64)
+        self.assertEqual(len(images & site.docker.images.keys()), 1)
+
+        site.ok(site.call("gc"))
+        self.assertEqual(len(site.docker.removed_by_id), 65)
+        self.assertEqual(set(site.docker.removed_by_id), images)
+        self.assertTrue(images.isdisjoint(site.docker.images))
+
+    def test_gc_rescans_when_a_pending_recovery_belongs_to_the_old_daemon(self):
+        site = self.site
+        old = imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        formerly_listed, newly_listed = ("sha256:" + digit * 64 for digit in "89")
+        self.add_orphaned_classic_step(formerly_listed, start)
+        with imagestore.hold(old.path / "builds.lock", shared=True):
+            site.ok(site.call("gc"))
+        self.assertIn(formerly_listed, site.docker.images)
+        original_daemon = site.docker
+
+        replacement = Site(self)
+        site.docker = replacement.docker
+        site.docker.info["ID"] = "daemon-" + "a" * 12
+        (site.root / "server.toml").write_text(replacement.toml)
+        imagestore.bind(config.load(site.root), site.docker)
+        self.add_orphaned_classic_step(newly_listed, start)
+
+        site.ok(site.call("gc"))
+        self.assertEqual(site.docker.removed_by_id, [newly_listed])
+        self.assertNotIn(newly_listed, site.docker.images)
+        self.assertIn(formerly_listed, original_daemon.images)
 
     def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
         # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
