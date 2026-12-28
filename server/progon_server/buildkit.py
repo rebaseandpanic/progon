@@ -205,6 +205,7 @@ def derived_dockerfile(ref, uid, gid, subuid, subgid):
 
 def runner_image(ctx, grant, base, stop=None):
     """The daemon's image derived from `base` (protocol §6): built once per host, base and runner ids, then reused."""
+    imageownership.note_use(imageownership.cache_path(ctx.root), base, ctx.now())
     uid, gid = ctx.config.runner_uid, ctx.config.runner_gid
     if uid == 0 or gid == 0:
         raise ProgonError("buildkit_unavailable", "buildkitd does not run as root: runner_uid and runner_gid "

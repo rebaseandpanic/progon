@@ -293,6 +293,7 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, space=None
                 if unpacked > unpacked_limit:
                     raise invalid("unpacked_limit", path, "the folders are larger than %d bytes" % unpacked_limit)
                 if space is not None:
+                    reader.pulse.check()
                     space.cover(member.size)
                 else:
                     _require_room(contexts, floor_bytes, member.size, statvfs)

@@ -1,8 +1,10 @@
 """Periodic image eviction through the operator command and a fake Docker daemon."""
 
 import unittest
+from unittest import mock
 
-from progon_server import imageownership, imagestore, store
+from progon_server import imageownership, imagestage, imagestore, store
+from progon_server.errors import ProgonError
 from tests.support import SERVER_TOML, Site
 
 
@@ -41,6 +43,7 @@ class ImageGCTest(unittest.TestCase):
         self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
         self.assertIsNotNone(self.docker.image_inspect(old))
         self.assertFalse((store.state_dir(self.site.root) / "image-gc.json").exists())
+        self.assertFalse((store.state_dir(self.site.root) / "history" / "meta.json").exists())
         self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
         self.assertIsNone(self.docker.image_inspect(old))
         for kept in (borrowed, retagged, replaced, stopped, young):
@@ -59,3 +62,32 @@ class ImageGCTest(unittest.TestCase):
         marker.unlink()
         self.assertEqual(self.gc()["removed"], 1)
         self.assertIsNone(self.docker.image_inspect(image))
+
+    def test_known_pulls_can_be_removed_when_build_inventory_is_unavailable(self):
+        image = self.put("example.test/owned:old", "1")
+        self.site.clock.advance(61)
+        with mock.patch.object(self.docker, "labelled_image_summaries",
+                               side_effect=ProgonError("docker_unavailable", "Docker timed out")):
+            self.assertEqual(self.gc(), {"eligible": 1, "removed": 1, "partial": True})
+        self.assertIsNone(self.docker.image_inspect(image))
+
+    def test_a_managed_key_image_with_its_synthesized_digest_is_collectible(self):
+        key = "a" * 64
+        tag = "progon-image:" + key
+        image_id = "sha256:" + "c" * 64
+        self.docker.images[tag] = {"Id": image_id, "CreatedEpoch": int(self.site.clock.now),
+                                   "Config": {"Labels": {"progon.image.root": imagestage.root_hash(self.site.root)}}}
+        bound = imagestore.Store(self.site.image_store, self.docker.info["ID"])
+        bound.write_record(key, {"key": key, "image_id": image_id, "projects": [],
+                                 "used_at": store.iso(self.site.clock.now)})
+        inspect = self.docker.image_inspect
+
+        def with_digest(ref, stop=None):
+            found = inspect(ref, stop=stop)
+            return dict(found, RepoDigests=["progon-image@" + image_id]) if found else None
+
+        self.site.clock.advance(61)
+        with mock.patch.object(self.docker, "image_inspect", side_effect=with_digest):
+            self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
+        self.assertIsNone(self.docker.image_inspect(image_id))
+        self.assertIsNone(bound.read_record(key))

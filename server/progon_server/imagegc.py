@@ -93,7 +93,7 @@ def _has_live_grants(roots, stop):
 
 def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, position):
     identity = imagestage.root_hash(root)
-    candidates = _candidates(ctx, bound, identity, stop)
+    candidates = _candidates(ctx, bound, identity, stop, report)
     if not candidates:
         return
     image_path = imagestore.image_dir(info, ctx.config.docker_image_dir)
@@ -159,19 +159,29 @@ def _single_name(names):
             and all(name == tagged[0] or name.split("@")[0] == tagged[0].rsplit(":", 1)[0] for name in names))
 
 
-def _candidates(ctx, bound, identity, stop):
+def _candidates(ctx, bound, identity, stop, report):
     result = []
     for path in (bound.path / imageownership.DIRECTORY).glob("*.json"):
         imagestore.check_stop(stop)
         item = imageownership.read(path)
         if item is not None and item["root"] == identity and item.get("daemon") == bound.daemon_id:
             result.append((item["last_used"], item["image_id"], set(item["references"]), path, None))
-    for item in ctx.docker.labelled_image_summaries(f"{imageownership.ROOT_LABEL}={identity}", stop):
+    inventory_deadline = ctx.monotonic() + 1
+
+    def stop_inventory():
+        return stop() or ("label_inventory_timeout" if ctx.monotonic() >= inventory_deadline else None)
+
+    try:
+        built = ctx.docker.labelled_image_summaries(f"{imageownership.ROOT_LABEL}={identity}", stop_inventory)
+    except (OSError, ProgonError, imagestore.Stopped):
+        report["partial"] = True
+        built = []  # the independently known pull records can still be checked in this turn
+    for item in built:
         imagestore.check_stop(stop)
         names = imageownership.references(item)
-        if not names or len(names) != 1:
+        if not names or not _single_name(names):
             continue
-        name, = names
+        name = next((name for name in names if "@" not in name), "")
         image_id = item.get("Id")
         created = item.get("Created")
         if not isinstance(image_id, str) or not imageownership.IMAGE_ID.fullmatch(image_id) or type(created) is not int:
