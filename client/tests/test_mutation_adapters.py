@@ -929,7 +929,9 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
                 path = self.cache_file(cache)
                 with self.assertRaises(ValueError) as raised:
                     read_cache(path, "")
-                self.assertIn(str(path), str(raised.exception))
+                diagnostic = str(raised.exception)
+                self.assertIn(str(path), diagnostic)
+                self.assertNotEqual(diagnostic, str(path))
 
     def test_a_utf8_cache_reads_non_ascii_edits_in_a_c_locale(self):
         from progon.adapters.gomutants import read_cache
