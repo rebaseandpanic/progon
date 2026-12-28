@@ -414,7 +414,8 @@ class GomutantsAdapter(MutationAdapter):
                     restored = state.given(report_dir.parent.parent / "src" / Path(SNAPSHOT_STATE).parent, CACHE)
                     count = REUSED_RE.search(stream)
                     result = read_cache(report_dir / cache_file, stream, restored_entries(restored),
-                                        int(count.group(1)) if count else None)
+                                        int(count.group(1)) if count else None,
+                                        exact_resume=bool((selection or {}).get("resume_restored")))
                 else:
                     result = read_cache(report_dir / cache_file, stream)
                 used.append(cache_file)
@@ -628,7 +629,7 @@ def restored_entries(path):
     return entries if isinstance(entries, list) else UNREADABLE
 
 
-def read_cache(path, stream, restored=None, reused=None):
+def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
     """What a run that died left in its cache: a mutant per entry; a mutant of a `[N/M]` console line with no entry
     (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
     are unlisted. None when there is no cache; ValueError when it is not one.
@@ -650,7 +651,10 @@ def read_cache(path, stream, restored=None, reused=None):
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
     unchanged = {i for i, entry in enumerate(entries) if json.dumps(entry, sort_keys=True) in given} if given else set()
-    tested, complete_groups, uncertain_previews, lost = _console_entries(entries, matches, unchanged)
+    # On a retry of the same selection, if the tool reused every given entry and those entries are all intact,
+    # a console completion belongs to fresh work, even if it has the same truncated preview as a reused edit.
+    reused_indexes = unchanged if exact_resume and reused == len(given) == len(unchanged) else set()
+    tested, complete_groups, uncertain_previews, lost = _console_entries(entries, matches, unchanged, reused_indexes)
     candidates = unchanged - tested
     if len(candidates) != (reused or 0):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
@@ -678,7 +682,8 @@ def read_cache(path, stream, restored=None, reused=None):
         if index in lost:
             _mark_uncheckpointed(mutant, lost[index])
         mutants.append(mutant)
-        unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
+        if index not in reused_indexes:
+            unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
     ambiguous = 0
     for match in matches:
@@ -747,11 +752,11 @@ def _console_place(match):
     return match.group(4), int(match.group(5)), int(match.group(6))
 
 
-def _console_entries(entries, matches, unchanged):
+def _console_entries(entries, matches, unchanged, reused=()):
     """Matched cache indexes, resolved preview groups, ambiguous old previews and contradicted old outcomes."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
-        if isinstance(entry, dict):
+        if index not in reused and isinstance(entry, dict):
             rel, line, col = entry.get("rel_file"), entry.get("line"), entry.get("col")
             if isinstance(rel, str) and isinstance(line, int) and isinstance(col, int):
                 at_place[(rel, line, col)].append(index)

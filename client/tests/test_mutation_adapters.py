@@ -603,7 +603,7 @@ def gm_line(number, total, status, place, change=""):
 class GomutantsConsoleAndCacheTest(unittest.TestCase):
     """How collect ties gomutants' console lines to the entries of a cache, when the run died before its reports."""
 
-    def collect(self, entries, console, given=None):
+    def collect(self, entries, console, given=None, exact_resume=False):
         """A run that left `entries` in its cache and `console` on its console: its own cache, or with `given` (the
         entries it was given) a --baseline run's kept cache."""
         directory = Path(tempfile.mkdtemp())
@@ -619,7 +619,8 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         (directory / "results" / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": entries}))
         (directory / "src" / ".progon-run" / "state").mkdir(parents=True)
         (directory / "src" / ".progon-run" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": given}))
-        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True,
+                                                       "resume_restored": exact_resume})[2]
 
     @staticmethod
     def lost(mutation):
@@ -684,6 +685,15 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual(self.lost(self.collect(entries, console)), [])
         mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
+
+    def test_an_exact_retry_distinguishes_a_new_completion_from_a_reused_preview(self):
+        kept = gm_entry(5, 7, "select {\n  first()", "a")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", "select {")]
+        mutation = self.collect([kept], console, given=[kept], exact_resume=True)
+        self.assertEqual([(m["status"], m.get("replacement")) for m in mutation["mutants"]],
+                         [("Killed", "a"), ("Pending", None)])
+        self.assertEqual(mutation["reused"], 1)
 
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
