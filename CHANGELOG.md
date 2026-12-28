@@ -13,6 +13,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
 - Added: StrykerJS can refuse an oversized part after the dry run and show how many parts the observed test duration calls for. (progon-283)
+- Fixed: legacy gomutants baseline failures keep the FAILED verdict when the diagnostic rerun reaches the run deadline or stalls. (progon-254)
 - Fixed: bounded cache cleanup reclaims independently expired raw results before standalone preservation, including when a standalone still holds raw files and no group is due. (progon-603)
 - Fixed: live Playwright progress retries a failed update of its failure list on the next test event or at the end of the run. (progon-605)
 - Fixed: interrupted gomutants baseline runs leave old outcomes unlisted when the console cannot distinguish mutators that made the same edit. (progon-608)

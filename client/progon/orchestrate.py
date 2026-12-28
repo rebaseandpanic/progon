@@ -1619,7 +1619,10 @@ def _follow(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, sta
             live.update({"vm": outcome["vm"], "vm_host": outcome.get("vm_host"), "grant_id": outcome["grant_id"],
                          "idle_seconds": printer.quiet})
             # a phase the tool logs nothing in: named where `no progress` would be, and no stall
-            printer.quiet_phase = adapter.quiet_phase(live["activity"], printer.quiet_phase)
+            if live["phase"] in (script.BASELINE_DIAGNOSTIC, script.COMPARISON_DIAGNOSTIC):
+                printer.quiet_phase = None
+            else:
+                printer.quiet_phase = adapter.quiet_phase(live["activity"], printer.quiet_phase)
             if printer.quiet_phase:
                 live["quiet_phase"] = outcome["quiet_phase"] = printer.quiet_phase
             else:
@@ -1827,6 +1830,12 @@ def _stage_log(results, name, adapter):
         console = results / (adapter.name + "-baseline") / (getattr(adapter, "console_file", None) or "stream.log")
         if console.is_file() and console.stat().st_size:
             return console
+    diagnostic_log = adapter.baseline_diagnostic_log
+    if diagnostic_log and name in (script.BASELINE_DIAGNOSTIC, script.COMPARISON_DIAGNOSTIC):
+        directory = adapter.name if name == script.BASELINE_DIAGNOSTIC else adapter.name + "-baseline"
+        log = results / directory / diagnostic_log
+        if log.is_file():
+            return log
     log = results / "progon" / ("%s.log" % name)
     if log.is_file():
         return log
@@ -2047,6 +2056,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
     activity = _quiet_activity(exported[0] if exported else activity, results, adapter)
     last = "; last activity: %s" % activity if activity else ""
     quiet = outcome.get("quiet_seconds") or 0
+    timeout_stage = None
     if run_state == "timeout":
         # how long the run had made no progress when it was stopped: a run still going, or one stuck
         still = "; %s before it" % quiet_text(quiet) if quiet >= QUIET_SHOWN_SECONDS else ""
@@ -2060,6 +2070,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         # ahead of a stage the runner failed on its way out after the stop, as a stall's
         failed = next((i for i, kept in enumerate(stages) if kept["status"] == "fail"), len(stages))
         stages.insert(failed, stage)
+        timeout_stage = stage
     elif run_state == "stalled":
         # the stage the read that saw the stall was in, whatever the results say (they may be missing): its phase
         # line names it, alone or with what it does (`test: locating the mutants`)
@@ -2082,6 +2093,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         # ahead of a stage the runner failed on its way out after the stop: the verdict is the first failed stage's
         failed = next((i for i, kept in enumerate(stages) if kept["status"] == "fail"), len(stages))
         stages.insert(failed, stage)
+        timeout_stage = stage
     elif run_state == "interrupted" or cancelled:
         reason = "cancelled" if cancelled else "interrupted"
         where = phase or outcome.get("interrupted_stage")
@@ -2116,6 +2128,11 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         tests = _collect_mutation(report, results, plan, adapter, export, run_dir)
         if tests is None or "test" not in runner_stages:
             return
+        if timeout_stage and not cancelled and _diagnostic_stop(timeout_stage, runner_stages, results, adapter, tests):
+            stages.remove(timeout_stage)
+            report["meta"].pop("death", None)
+            report["meta"].setdefault("warnings", []).append(
+                "baseline diagnostic incomplete: " + timeout_stage["reason"])
         mutation = report["mutation"]
         if run_state == "exited" and not report["meta"].get("death"):
             # the stage ended, its tool not: a non-zero exit with mutants of the plan not run (SC-001)
@@ -2209,6 +2226,23 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 report["baseline"] = compare(adapter, results, plan, runner_stages, tests)
             except Exception as exc:  # noqa: BLE001 - as the main reports: an unreadable baseline is no verdict
                 stages.append(model.new_stage("collection", "fail", _parse_failure("the baseline's reports", exc)))
+
+
+def _diagnostic_stop(stage, runner_stages, results, adapter, tests):
+    """Only a stop of the main diagnostic can leave an earlier, confirmed baseline failure as the verdict."""
+    diagnostic = script.BASELINE_DIAGNOSTIC
+    if not adapter.baseline_diagnostic_log or stage["name"] != diagnostic or diagnostic not in runner_stages:
+        return False
+    if not stage.get("stalled") and runner_stages[diagnostic]["status"] not in ("start", script.STAGE_STOPPED):
+        return False
+    test = runner_stages["test"]
+    code = _exit_code(test["exit"])
+    if test["status"] != "done" or code is None or not 1 <= code <= 128:
+        return False
+    status = death.read_tool_status(results / "progon")
+    return ((status is None or status[0] == "unknown" or status == ("exit", str(code)))
+            and any(t.get("rawStatus") == INITIAL_RUN and t["status"] == model.FAILED and model.is_counted(t)
+                    for t in tests))
 
 
 def _internal_text(when, exc):

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Let real go test emit its failures, then hold the diagnostic open. The coverage and baseline calls go straight to
+# Go: neither can see the failure that gomutants prints after its baseline call has returned.
+set -eu
+stream=/work/results/gomutants/stream.log
+if [ "${1:-}" = test ] && [ -f "$stream" ] &&
+    grep -Eq '^(Measuring baseline[.][.][.])?gomutants: baseline test failed:' "$stream"; then
+    "$REAL_GO" "$@" || :
+    exec sleep 600
+fi
+exec "$REAL_GO" "$@"

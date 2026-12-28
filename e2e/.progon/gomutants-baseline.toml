@@ -6,6 +6,10 @@ root = "../.."
 [[source]]
 repo = "client/tests/samples/go-mutation-baseline"
 
+[[source]]
+repo = "e2e/projects/gomutants-baseline"
+dest = "diagnostic-fixture"
+
 [defaults]
 adapter = "gomutants"
 image = "golang:latest"
@@ -14,7 +18,30 @@ timeout_seconds = 1800
 prepare = [
     '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
     '''v=$(go version -m /work/.progon/go/bin/gomutants | awk '$1 == "mod" {print $3}') && [ -n "$v" ] && echo "e2e-version: gomutants $v"''',
+    '''if [ "${HOLD_BASELINE_DIAGNOSTIC:-}" = yes ]; then
+    go=$(command -v go) && printf 'REAL_GO=%s\nPATH=%s/diagnostic-fixture:%s\n' "$go" "$PWD" "$PATH" >> "$PROGON_ENV"
+fi''',
 ]
 
 [kind.mutation.options]
 version = "latest"
+
+# Versions before v0.8.0 reproduce the failed baseline separately.
+[kind.legacy.options]
+version = "v0.7.5"
+
+[kind.deadline]
+timeout_seconds = 180
+test_timeout_seconds = 60
+env = { HOLD_BASELINE_DIAGNOSTIC = "yes" }
+[kind.deadline.options]
+version = "v0.7.5"
+
+[kind.stall]
+timeout_seconds = 240
+test_timeout_seconds = 60
+stall_timeout_seconds = 60
+progress_interval_seconds = 5
+env = { HOLD_BASELINE_DIAGNOSTIC = "yes" }
+[kind.stall.options]
+version = "v0.7.5"

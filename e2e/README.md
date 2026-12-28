@@ -310,6 +310,10 @@ the one `upload` builds) is checked by hand: `client/docs/verification.md`, "Sou
 | `e2e/.work/` | not in git: external repositories, the copies `--since` rows run on, the profiles with their images pinned, the table, the runs, the JUnit XML and the summaries of the last set |
 | `e2e/run.sh`, `client/scripts/e2e_check.py` | the entry point and the checker, the two-roots mode included (its comparison is tested by `progon client unit`, `tests.test_e2e_check`) |
 
+The `gomutants-baseline` rows check the latest release's own baseline output and the legacy diagnostic on v0.7.5.
+The deadline and stall rows hold the diagnostic open after Go reports the failed test. Both expect `FAILED`,
+the named test, and the reason the diagnostic was incomplete.
+
 Before anything runs, the set must be whole: the matrix and the expectations agree, every adapter of progon
 (`progon.adapters`) is the adapter of at least one row (a new adapter is not done until it has its project here,
 client/docs/adapters.md), and every image with a tag is resolved to the digest its registry serves now; the rows
