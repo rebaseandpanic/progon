@@ -3007,6 +3007,11 @@ class QuietRunTest(RunFlowCase):
              test + [("baseline", "done", "1", "5"), ("baseline-comparison-diagnostic", "start", "", "5")],
              files, "TIMEOUT"),
         ]
+        for tool_exit, expected in (("128", "FAILED"), ("129", "TIMEOUT")):
+            boundary_files = dict(files, **{"progon/test-exit": f"{tool_exit}\n".encode(),
+                                            "progon/test-exit.status": f"main\texit\t{tool_exit}\t4\n".encode()})
+            cases.append((f"diagnostic with tool exit {tool_exit}", 60, 0, False,
+                          [test[0], ("test", "done", tool_exit, "4")] + diagnostic, boundary_files, expected))
         for case, timeout, stall, cancel, rows, exported, expected in cases:
             with self.subTest(case=case):
                 self.setUp()

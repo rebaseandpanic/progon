@@ -1497,7 +1497,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
 
     def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
                      tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False,
-                     compare_patch=False, go_script=None):
+                     compare_patch=False, go_script=None, missing_tool=None):
         """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
@@ -1527,6 +1527,12 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
             date.chmod(0o755)
         if config is not None:
             (directory / "repo" / ".gomutants.yml").write_text(config)
+        if watch:
+            sleep = directory / "bin" / "sleep"
+            sleep.write_text('#!/bin/sh\nif [ "$1" = 2 ] && [ -f "$STUB_DIR/results/gomutants/baseline-rerun.status" ]; then\n'
+                             '  printf "watcher probe\\n" >&2\nfi\n'
+                             'exec %s "$@"\n' % shlex.quote(shutil.which("sleep")))
+            sleep.chmod(0o755)
         patch = None
         if compare_patch:
             (directory / "repo" / "patched.txt").write_text("applied\n")
@@ -1539,11 +1545,19 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
         with (mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")),
-              mock.patch.object(script, "ACTIVITY_SECONDS", 1)):
+              mock.patch.object(script, "ACTIVITY_SECONDS", 2 if watch else 1)):
             text = script.generate(profile, GomutantsAdapter(), {"targets": ["./a", "./b/..."]},
                                    "example-mutation", "gomutants", paths=paths,
                                    baseline_patch=str(patch) if patch else None)
-        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+        runner_bin = directory / "bin"
+        if missing_tool:
+            for name in (*script.RUNNER_TOOLS, "awk", "cp", "grep", "setsid", "sh", "tee", "timeout"):
+                if name != missing_tool and (tool := shutil.which(name)):
+                    (runner_bin / name).symlink_to(tool)
+            runner_path = str(runner_bin)
+        else:
+            runner_path = "%s:%s" % (runner_bin, os.environ.get("PATH", ""))
+        env = dict(os.environ, PATH=runner_path,
                    STUB_DIR=str(directory), STUB_WATCH="yes" if watch else "no",
                    STUB_DIAGNOSTIC_EXIT=str(diagnostic_exit), STUB_AT_DEADLINE="yes" if deadline else "no")
         result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
@@ -1565,6 +1579,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.assertEqual(cwd, str((directory / "repo").resolve()))  # where gomutants ran
         self.assertEqual((status, log), ("exit 1", "--- FAIL: TestSaveOnce (0.00s)\n"))
         self.assertIn("TestSaveOnce", (directory / "go-activity").read_text())
+        self.assertIn("watcher probe", (directory / "results/progon/loop-activity.log").read_text())
         self.assertTrue((directory / "go-diagnostic-status").read_text().startswith("incomplete: "))
         rows = [row.split("\t")[:3] for row in (directory / "results/progon/stages.tsv").read_text().splitlines()]
         self.assertEqual(rows[-3:], [["test", "done", "1"], ["baseline-diagnostic", "start", ""],
@@ -1599,6 +1614,17 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.assertTrue(status.startswith("incomplete: "), status)
         tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
         self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+
+    def test_an_image_without_a_diagnostic_tool_keeps_the_main_failure(self):
+        for missing in ("timeout", "setsid"):
+            with self.subTest(missing=missing):
+                argv, _, status, _, directory = self.run_fragment(missing_tool=missing)
+
+                self.assertIsNone(argv)
+                self.assertTrue(status.startswith("incomplete: "), status)
+                tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
+                self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+                self.assertFalse((directory / "results/gomutants/baseline-rerun.log").exists())
 
     def test_a_bounded_diagnostic_reports_its_stop_and_keeps_the_failures_it_captured(self):
         cases = [(124, True, True), (137, True, True), (137, False, True), (125, False, False)]
