@@ -650,6 +650,9 @@ class ReleaseTest(unittest.TestCase):
             self.site.ok(self.site.call("gc"))
             self.site.ok(self.site.call("gc"))
             self.assertEqual(inventory.call_count, 2)
+        events = [event for event in self.site.stored(self.grant)["events"] if event["kind"] == "image_list_failed"]
+        self.assertEqual([(event["code"], event["message"]) for event in events],
+                         [("image_list_failed", "inventory timed out")] * 2)
         self.assertIn(side, self.site.docker.images)
         self.site.clock.advance(300)
         self.site.ok(self.site.call("gc"))
@@ -716,19 +719,26 @@ class ReleaseTest(unittest.TestCase):
                   started_at=store.iso(start), finished_at=store.iso(start + 3))
         self.site.ok(self.site.call("release", *self.cred))
         store.delete_grant(self.site.root, self.gid)
-        broken, recovered, spoofed, other, too_late, shared, named = ("sha256:" + digit * 64 for digit in "3456789")
-        for image_id in (broken, recovered, spoofed, other, too_late, shared, named):
-            gid = "f" * 32 if image_id == other else self.gid
+        broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only = (
+            "sha256:" + digit * 64 for digit in "3456789cde")
+        for image_id in (broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only):
+            gid = {other: "f" * 32, update_only: "e" * 32}.get(image_id, self.gid)
             command = (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}"
                        if image_id != spoofed else "/bin/sh -c echo unrelated")
-            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": {"progon.grant": gid}},
-                                               "CreatedEpoch": int(start + (5 if image_id == too_late else 3)),
+            labels = {"progon.grant": gid}
+            if image_id == wrong_owner:
+                labels["progon.owner"] = "bob"
+            offset = {recovered: 0, at_end: 4, too_late: 5}.get(image_id, 3)
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": labels},
+                                               "CreatedEpoch": int(start + offset),
                                                "CreatedBy": command}
         self.site.docker.images["external:test"] = self.site.docker.images[named]
         buildcache.write(peer.root, {shared: {"parent": None, "used_at": peer.clock.now}})
 
         [record] = history_lines(self.site.root, self.gid, "grant")
         self.assertEqual(record["preparation_seconds"], {"build": 3})
+        with history.writer(self.site.root, wait=True) as writer:
+            writer.append(dict(record, grant_id="e" * 32, kind="update", fseq=2), self.site.clock.now)
         self.site.clock.advance(3600)
         inspect_command = self.site.docker.image_creation_command
         find_protected = release._peer_images
@@ -742,7 +752,7 @@ class ReleaseTest(unittest.TestCase):
             self.site.clock.advance(3)
             return find_protected(*args, **kwargs)
 
-        with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command):
+        with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command) as commands:
             fence = self.site.image_store / "builds.lock"
             with imagestore.hold(fence, shared=True):
                 self.site.ok(self.site.call("gc"))
@@ -751,9 +761,12 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images", side_effect=peer_images):
                 self.site.ok(self.site.call("gc"))
-        self.assertEqual(self.site.docker.removed_by_id, [recovered])
+        self.assertEqual(self.site.docker.removed_by_id, [recovered, at_end])
         self.assertNotIn(recovered, self.site.docker.images)
-        self.assertTrue({broken, spoofed, other, too_late, shared, named} <= self.site.docker.images.keys())
+        self.assertNotIn(at_end, self.site.docker.images)
+        self.assertTrue({broken, spoofed, other, too_late, shared, named, wrong_owner, update_only}
+                        <= self.site.docker.images.keys())
+        self.assertFalse({wrong_owner, update_only} & {call.args[0] for call in commands.call_args_list})
 
     def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
         # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
@@ -2823,6 +2836,10 @@ class GcHistoryTest(unittest.TestCase):
                 self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
                 base = history.month_path(site.root, "2026-12")
                 base.rename(base.with_suffix(".missing"))
+                with mock.patch.object(history, "read_meta", return_value=None):
+                    with self.assertRaises(history.HistoryUnavailable) as caught:
+                        history.DurabilityCheck(site.root, site.clock(), 6).verify(record)
+                self.assertEqual(caught.exception.code, "history_fsync_failed")
 
                 result = self.gc(site)
 
