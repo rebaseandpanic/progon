@@ -1311,6 +1311,7 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
                     if restored:
                         (Path(tmp) / state.RESUME_DIR).rename(tooling / state.RESUME_DIR)
                         plan["selection"]["resume_restored"] = True
+                        outcome["resume_restored"] = True
                         emit("resuming mutation results: %s (--fresh starts again)" % ", ".join(restored))
             except state.TooLarge:
                 emit("mutation resume skipped: kept results exceed snapshot.max_mib")
@@ -1873,6 +1874,8 @@ def _finalize(report, run_dir, plan, adapter, outcome, cancelled, activity=None,
     """
     if outcome and outcome.get("notes"):
         report["meta"]["vm_notes"] = list(outcome["notes"])
+    if outcome and outcome.get("resume_restored"):
+        report["meta"]["resume_restored"] = True
     if outcome and outcome.get("image"):
         report["meta"]["image"] = dict(outcome["image"])
     if outcome and outcome.get("image_stage") is not None:

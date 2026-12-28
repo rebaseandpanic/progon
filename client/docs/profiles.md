@@ -2027,14 +2027,15 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 | `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes in the files mutmut mutates (its source paths, `source_paths`, else `paths_to_mutate`, else its guess, less what `only_mutate` and `do_not_mutate` keep out, read from the snapshot's `[tool.mutmut]` or `[mutmut]` as mutmut reads them; none known when they cannot be told), for any mutant number it matches (a pattern of one mutant, its function's; `x_f__mutmut_[2-9]`, those of `x_f`); not known (counted as 1, the run kept out of the estimate's history) for a pattern that takes no function read, may reach a file the client's Python cannot parse, neither has `__mutmut_` nor ends in `*`, ends in `*` with a `?`, a `[` or, after its first `*`, a digit (`x_*2*`: whether it takes a function may depend on the mutant's number), and a run (or a part) weighs each function its patterns take once, as mutmut selects each mutant once; each pattern keeps its whole weight for the split | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
-`--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
+`--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 usable runs
 of the same project, kind and basis of weight (`since`, `lines`, the basis of named targets — `function-lines` for
 mutmut, `package-lines` for gomutants, `file-lines` for Stryker.NET and StrykerJS, `explicit` for Cosmic Ray — or
 `default`; they are not comparable: an earlier run of named targets recorded as `explicit` with 1 per target is not
 used for mutmut, gomutants, Stryker.NET or StrykerJS; named gomutants packages with `--since` use `since-package-lines`,
-and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`) that had no
-failed stage, measured at least one mutant and has complete
-mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
+and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`).
+The rate is multiplied by the selection's weight. A timeout, cancel or partial report with measured progress
+and a known plan contributes the elapsed time divided by the fraction of weight actually measured.
+Infrastructure failures and outcomes that cannot be attributed to tests do not contribute.
 The weight of one run counts each function its mutmut patterns take once, each package its gomutants targets take once,
 and each covered line of a Stryker.NET or StrykerJS file once, including overlaps between ranges and whole-file targets.
 StrykerJS applies patterns in order. A later include can select a file again after a `!` exclusion, and each
@@ -2042,9 +2043,7 @@ split part preserves that order. A Stryker.NET glob with a character span weighs
 product file.
 `--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
-(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
-did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
-its seconds are the ceiling or the moment it died. Each
+(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. Each
 part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or

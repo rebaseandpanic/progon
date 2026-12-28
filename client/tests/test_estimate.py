@@ -108,6 +108,27 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "infra", 1, 8000, stage_status="fail")                 # an OOM, a dead VM
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
 
+    def test_interrupted_progress_is_normalized_to_the_fraction_of_work_done(self):
+        record(self.runs, "partial", 100, 120, stage_status="fail", stage_marks=("timeout",))
+        path = self.runs / "partial" / "report.json"
+        report = model.read_report(path)
+        report["mutation"] = model.new_mutation("t", [
+            model.new_mutant("1", "f", "m", "Killed", 1),
+            model.new_mutant("2", "f", "m", "Survived", 1),
+            model.new_mutant("3", "f", "m", "Pending", 2),
+            model.new_mutant("4", "f", "m", "Pending", 2),
+        ], model.PARTIAL, "per-mutant", plan_size=4, reused=1)
+        model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (4.8, 1))
+
+    def test_a_cancelled_run_with_only_a_progress_counter_can_supply_an_estimate(self):
+        record(self.runs, "partial", 200, 400, stage_status="fail", stage_marks=("cancelled",))
+        path = self.runs / "partial" / "report.json"
+        report = model.read_report(path)
+        report["mutation"] = model.new_mutation("t", [], model.COUNTER, "counter", plan_size=80, done=20)
+        model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (8.0, 1))
+
 
 class AutoPartsTest(unittest.TestCase):
     UNITS = [("u%d" % i, 100) for i in range(6)]  # weight 600

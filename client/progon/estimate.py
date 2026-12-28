@@ -3,12 +3,11 @@
 Nothing here contacts a VM. Every mutation run records the work it was given in its plan
 (`work`: the weight of its units and the basis the weight was counted on); with the seconds the run
 took, that is a speed. The estimate for a new selection is the slowest speed of the last few
-finished runs of the same project, kind and basis, times the weight of the selection. Without such
-a run there is no estimate, and progon says so instead of inventing one.
+comparable runs of the same project, kind and basis, times the weight of the selection.
 
-A finished run is one that reached its end: no failed stage. A run stopped by its timeout, cancelled, or
-ended by the infrastructure (an OOM, a lost VM) took the ceiling or the moment it died, not the time its
-work takes, and says nothing of the speed, whatever it measured before.
+A timeout or cancel with a known plan gives a sample of the fraction measured before it stopped.
+The elapsed time is divided by that fraction of the selection's weight. Infrastructure failures
+and partial reports without a trustworthy fraction give no sample.
 
 The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
 (Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, the lines of the functions a
@@ -36,7 +35,7 @@ from pathlib import Path
 
 from . import model, store, targets
 
-HISTORY = 5            # finished runs the speed is taken from: the slowest of them
+HISTORY = 5            # usable runs the speed is taken from: the slowest of them
 AUTO_FILL = 0.6        # `--split auto` aims each part at this share of timeout_seconds; the rest is margin
 AUTO_MAX_PARTS = 4     # the most parts `--split auto` starts
 AUTO_PARTS_WITHOUT_ESTIMATE = 2  # parts when there is nothing to estimate from
@@ -88,6 +87,28 @@ def work_of(units, basis, unknown=(), covers=None):
     return work
 
 
+def _weight_measured(report, plan, work):
+    mutation = report.get("mutation") or {}
+    if mutation.get("unbound_oom") or mutation.get("unbound_signal") or mutation.get("work_comparable") is False:
+        return None
+    failed = [stage for stage in report["stages"] if stage["status"] == "fail"]
+    if any(stage["name"] != "test" or not (stage.get("timeout") or stage.get("cancelled")) for stage in failed):
+        return None
+    counts = model.measured_counts(mutation)
+    exercised = (counts["killed"] or 0) + (counts["survived"] or 0) + (counts["timeout"] or 0)
+    reused = counts["reused"]
+    if reused is None and ((plan.get("selection") or {}).get("baseline") or report["meta"].get("resume_restored")):
+        return None  # the time cannot be attributed to fresh tests
+    if not failed and counts["completeness"] == model.COMPLETE and exercised and not reused:
+        return work["weight"]
+    total = mutation.get("plan_size")  # must come from the tool for a partial sample
+    measured = counts["done"] if counts["completeness"] == model.COUNTER else exercised
+    fresh = (measured or 0) - (reused or 0)
+    if total and 0 < fresh <= measured <= total:
+        return work["weight"] * (fresh / total)
+    return None
+
+
 def _sample(path, key=None):
     """A comparable run's project, kind, basis, date and rate, or None."""
     plan_path, report_path = path / "plan.json", path / "report.json"
@@ -101,17 +122,10 @@ def _sample(path, key=None):
         report = model.read_report(report_path)
         ended = plan_path.stat().st_mtime
         seconds = report["meta"].get("seconds")
-        mutation = report.get("mutation") or {}
-        mutants = mutation.get("mutants") or []
-        # a run whose data is not complete (a mutant whose tests died, Pending), or with a kill no mutant explains
-        # (the mutant it hit is not known: its work may be missing), did not do the work it weighs
-        if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
-                or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants) \
-                or model.completeness(mutation) != model.COMPLETE \
-                or mutation.get("unbound_oom") or mutation.get("unbound_signal") \
-                or mutation.get("work_comparable") is False:
+        measured_weight = _weight_measured(report, plan, work)
+        if not seconds or not measured_weight:
             return None
-        rate = seconds / work["weight"]
+        rate = seconds / measured_weight
         if rate > 0 and math.isfinite(rate):
             return {"run": path.name, "key": list(scope), "at": ended, "rate": rate}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
@@ -179,7 +193,7 @@ class Archive:
 
 
 def speed(runs_dir, project, kind, basis):
-    """(seconds per unit of weight, runs used) from the last finished runs, or (None, 0)."""
+    """(seconds per unit of weight, runs used) from the last usable runs, or (None, 0)."""
     runs_dir = Path(runs_dir)
     key = (project, kind, basis)
     rows = {}
