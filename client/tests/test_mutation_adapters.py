@@ -657,19 +657,25 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
 
         self.assertEqual([(m["replacement"], m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
                          [("<=", "Pending", "result lost"), (">=", "Killed", None)])
+        self.assertIn("LIVED", mutation["mutants"][0]["statusReason"])
         self.assertEqual((mutation["reused"], mutation["unlisted"]), (1, 0))
 
-    def test_a_single_cached_multiline_preview_does_not_identify_a_fresh_edit(self):
-        old = gm_entry(5, 7, "select {\n  first()", "a")
-        fresh = gm_entry(8, 1, ">", ">=")
-        console = ["Discovering mutants... 2 found", "Cache: 0 mutant outcomes reused",
-                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
-                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+    def test_single_cached_multiline_previews_do_not_identify_fresh_edits(self):
+        first = gm_entry(5, 7, "select {\n  first()", "a")
+        second = gm_entry(6, 1, "select {\n  second()", "b")
+        exact = gm_entry(8, 1, ">", ">=")
+        console = ["Discovering mutants... 4 found", "Cache: 0 mutant outcomes reused",
+                   gm_line(1, 4, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 4, "LIVED", "calc.go:7:1", "<" + GM_ARROW + "<="),
+                   gm_line(3, 4, "KILLED", "calc.go:6:1", "select {"),
+                   gm_line(4, 4, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
 
-        mutation = self.collect([old, fresh], console, given=[old])
+        cache = [first, second, exact]
+        mutation = self.collect(cache, console, given=cache)
 
-        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
-        self.assertEqual((mutation["ambiguous_console_results"], mutation["unlisted"]), (1, 1))
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
+                         [(">=", "Killed"), ("<=", "Pending")])
+        self.assertEqual((mutation["ambiguous_console_results"], mutation["unlisted"]), (2, 2))
 
     def test_an_ambiguous_first_line_cannot_identify_a_given_entry_as_retested(self):
         first = 'case s == "left → right":'

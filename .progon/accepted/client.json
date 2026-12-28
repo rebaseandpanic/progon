@@ -195,6 +195,50 @@
       "run": "client-mutation-20261227-115643-8847"
     },
     {
+      "date": "2026-12-28T08:05:17Z",
+      "digest": "sha256:2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:245b6fc14b31d3872dd4c54472575332bfcb3de38563a3e5a68242945d1452af",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 81,
+            "whole_lines": true
+          },
+          "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 691,
+        "mutator": "mutmut",
+        "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+        "source": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)"
+      },
+      "reason": "For an infrastructure error the constructed status is RuntimeError in both cases. Every other console result passes through _mark_uncheckpointed before being added to the report; it unconditionally sets the status to Pending and assigns the same reason and diagnostic.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
       "date": "2026-12-26T15:13:37Z",
       "digest": "sha256:8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
       "fingerprint": {
