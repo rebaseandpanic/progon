@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import contextvars
 import dataclasses
 import errno
 import fcntl
@@ -17,7 +18,6 @@ import select
 import shutil
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import threading
@@ -664,28 +664,43 @@ class ControlledStream(io.RawIOBase):
         return size
 
 
+_acquire_reads_left = contextvars.ContextVar("acquire_reads_left", default=None)
+_acquire_guard_lock = threading.Lock()
+_acquire_guard_patch = contextlib.ExitStack()
+_acquire_calls = 0
+
+
+def _bounded_grant_list(list_grants):
+    def guarded(root):
+        left = _acquire_reads_left.get()
+        if left is not None:
+            if left == 0:
+                raise AssertionError("acquire kept rereading the grant list during replay or admission")
+            _acquire_reads_left.set(left - 1)
+        return list_grants(root)
+
+    return guarded
+
+
 @contextlib.contextmanager
 def guard_acquire_reads():
     """Stop a replay that keeps rereading grants, with a separate read budget for each CLI call."""
-    list_grants = store.list_grants.__code__
-    previous_profile = sys.getprofile()
-    reads_left = 64
-
-    def profile(frame, event, arg):
-        nonlocal reads_left
-        if event == "call" and frame.f_code is list_grants:
-            if reads_left == 0:
-                raise AssertionError("acquire kept rereading the grant list during replay or admission")
-            reads_left -= 1
-        if previous_profile is not None:
-            previous_profile(frame, event, arg)
-
-    # Profiling is thread-local: a concurrent acquire can run even if a replay is waiting for its grant lock.
-    sys.setprofile(profile)
+    global _acquire_calls
+    # Concurrent calls share one wrapper even when they finish out of order. It only counts reads in an acquire.
+    with _acquire_guard_lock:
+        if _acquire_calls == 0:
+            _acquire_guard_patch.enter_context(mock.patch.object(store, "list_grants",
+                                                                 _bounded_grant_list(store.list_grants)))
+        _acquire_calls += 1
+    budget = _acquire_reads_left.set(64)
     try:
         yield
     finally:
-        sys.setprofile(previous_profile)
+        _acquire_reads_left.reset(budget)
+        with _acquire_guard_lock:
+            _acquire_calls -= 1
+            if _acquire_calls == 0:
+                _acquire_guard_patch.close()
 
 
 class BackgroundCall(threading.Thread):
