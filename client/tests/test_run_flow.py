@@ -2992,6 +2992,11 @@ class QuietRunTest(RunFlowCase):
             ("before diagnostic", 60, 0, False, test[:1], files, "TIMEOUT"),
             ("missing tool exit", 60, 0, False, [test[0], ("test", "done", "unknown", "4")] + diagnostic, files,
              "TIMEOUT"),
+            ("tool signal contradicts stage exit", 60, 0, False, test + diagnostic,
+             dict(files, **{"progon/test-exit.status": b"main\tsignal\t15\t4\n"}), "TIMEOUT"),
+            ("comparison diagnostic", 60, 0, False,
+             test + [("baseline", "done", "1", "5"), ("baseline-comparison-diagnostic", "start", "", "5")],
+             files, "TIMEOUT"),
         ]
         for case, timeout, stall, cancel, rows, exported, expected in cases:
             with self.subTest(case=case):
