@@ -1442,39 +1442,66 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         pwd > "$STUB_DIR/go-cwd"
         printf '%s\\n' "$@" > "$STUB_DIR/go-args"
         echo '--- FAIL: TestSaveOnce (0.00s)'
+        cp "$STUB_DIR/results/gomutants/baseline-rerun.status" "$STUB_DIR/go-diagnostic-status"
+        if [ "$STUB_WATCH" = yes ]; then
+            activity="$STUB_DIR/results/progon/activity.txt"
+            for attempt in 1 2 3 4 5; do
+                grep -q '^baseline-diagnostic: --- FAIL:' "$activity" && break
+                sleep 1
+            done
+            cp "$activity" "$STUB_DIR/go-activity"
+        fi
         exit 1
         """)
 
-    def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5"):
-        """The fragment over targets ./a and ./b/...: (go's argv or None when it did not run, its cwd, the status)."""
+    def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
+                     tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False):
+        """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
-        stub = self.GOMUTANTS.replace("gomutants v0.7.5", version)
+        stub = self.GOMUTANTS.replace("gomutants v0.7.5", version).replace("exit 1", "exit %d" % tool_exit)
         for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")), ("go", self.GO)):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
+        if diagnostic_exit is not None:
+            timeout = directory / "bin" / "timeout"
+            timeout.write_text(textwrap.dedent("""\
+                #!/bin/sh
+                if [ "$STUB_DIAGNOSTIC_EXIT" -lt 125 ] || [ "$STUB_DIAGNOSTIC_EXIT" -gt 127 ]; then
+                    shift 3
+                    "$@" || :
+                fi
+                if [ "$STUB_AT_DEADLINE" = yes ]; then : > "$STUB_DIR/deadline"; fi
+                exit "$STUB_DIAGNOSTIC_EXIT"
+                """))
+            timeout.chmod(0o755)
+            date = directory / "bin" / "date"
+            date.write_text('#!/bin/sh\nif [ -f "$STUB_DIR/deadline" ]; then echo 160; else echo 100; fi\n')
+            date.chmod(0o755)
         if config is not None:
             (directory / "repo" / ".gomutants.yml").write_text(config)
-        options = GomutantsAdapter().validate_options({"args": list(args)}, lambda key, msg: self.fail(msg))
-        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
+        options = GomutantsAdapter().validate_options({"args": list(args), "install": ""}, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048, "env": {},
+                                 "fixture": [], "prepare": [], "timeout_seconds": timeout_seconds})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
-        ctx = script.test_context(profile, "gomutants", paths)
-        with mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")):
-            fragment = GomutantsAdapter().test_fragment(profile, {"targets": ["./a", "./b/..."]}, ctx)
-        text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
-                         + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
+        with (mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")),
+              mock.patch.object(script, "ACTIVITY_SECONDS", 1)):
+            text = script.generate(profile, GomutantsAdapter(), {"targets": ["./a", "./b/..."]},
+                                   "example-mutation", "gomutants", paths=paths)
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
-                   STUB_DIR=str(directory))
-        subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60, check=True)
+                   STUB_DIR=str(directory), STUB_WATCH="yes" if watch else "no",
+                   STUB_DIAGNOSTIC_EXIT=str(diagnostic_exit), STUB_AT_DEADLINE="yes" if deadline else "no")
+        result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
         report = directory / "results" / "gomutants"
         ran = (directory / "go-args").is_file()
         status = report / "baseline-rerun.status"
-        self.assertEqual((directory / "results/progon/test-exit").read_text().strip(), "1")  # gomutants' exit, kept
+        self.assertEqual(result.returncode, int(tool_exit != 0), result.stderr.decode(errors="replace"))
+        self.assertEqual((directory / "results/progon/test-exit").read_text().strip(), str(tool_exit))
         return ((directory / "go-args").read_text().splitlines() if ran else None,
                 (directory / "go-cwd").read_text().strip() if ran else None,
                 status.read_text().strip() if status.is_file() else None,
@@ -1482,11 +1509,16 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
 
     def test_the_go_test_of_the_baseline_runs_again_with_its_tags_and_test_flags(self):
         argv, cwd, status, log, directory = self.run_fragment(
-            ["-w", "2", "--tags", "integration,db", "--test-flags=-short -run Test", "--test-flags", "-v"])
-        self.assertEqual(argv, ["test", "-count=1", "-tags=integration,db", "./a", "./b/...", "-short", "-run", "Test",
+            ["-w", "2", "--tags", "integration,db", "--test-flags=-short -run Test", "--test-flags", "-v"], watch=True)
+        self.assertEqual(argv, ["test", "-json", "-count=1", "-tags=integration,db", "./a", "./b/...", "-short", "-run", "Test",
                                 "-v"])
         self.assertEqual(cwd, str((directory / "repo").resolve()))  # where gomutants ran
         self.assertEqual((status, log), ("exit 1", "--- FAIL: TestSaveOnce (0.00s)\n"))
+        self.assertIn("TestSaveOnce", (directory / "go-activity").read_text())
+        self.assertTrue((directory / "go-diagnostic-status").read_text().startswith("incomplete: "))
+        rows = [row.split("\t")[:3] for row in (directory / "results/progon/stages.tsv").read_text().splitlines()]
+        self.assertEqual(rows[-3:], [["test", "done", "1"], ["baseline-diagnostic", "start", ""],
+                                     ["baseline-diagnostic", "ok", "0"]])
 
     def test_a_gomutants_that_shows_its_baseline_s_output_is_not_run_again(self):
         # (progon-356) from v0.8.0 gomutants prints the output of its failed baseline: no second go test; an earlier
@@ -1500,14 +1532,40 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                         "gomutants (devel)", ""):
             with self.subTest(version=version):
                 argv, _, status, _, _ = self.run_fragment(version=version)
-                self.assertEqual((argv, status), (["test", "-count=1", "./a", "./b/..."], "exit 1"))
+                self.assertEqual((argv, status), (["test", "-json", "-count=1", "./a", "./b/..."], "exit 1"))
         # its scope progon does not reproduce matters only to a rerun
         argv, _, status, _, _ = self.run_fragment(["--integration"], version="gomutants v0.8.0")
         self.assertEqual((argv, status), (None, "shown"))
 
     def test_no_rerun_without_a_failed_baseline(self):
-        argv, _, status, _, _ = self.run_fragment(failed=False)
-        self.assertEqual((argv, status), (None, None))
+        for failed, tool_exit in ((False, 1), (True, 0), (True, 137)):
+            with self.subTest(failed=failed, tool_exit=tool_exit):
+                argv, _, status, _, _ = self.run_fragment(failed=failed, tool_exit=tool_exit)
+                self.assertEqual((argv, status), (None, None))
+
+    def test_an_expired_diagnostic_budget_skips_go_test_and_keeps_the_baseline_failure(self):
+        argv, _, status, _, directory = self.run_fragment(timeout_seconds=1)
+        self.assertIsNone(argv)
+        self.assertTrue(status.startswith("incomplete: "), status)
+        tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
+        self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+
+    def test_a_bounded_diagnostic_reports_its_stop_and_keeps_the_failures_it_captured(self):
+        cases = [(124, True, True), (137, True, True), (137, False, True), (125, False, False)]
+        outcomes = []
+        for code, deadline, ran in cases:
+            with self.subTest(code=code, deadline=deadline):
+                argv, _, status, _, directory = self.run_fragment(diagnostic_exit=code, deadline=deadline)
+                outcomes.append(status)
+                self.assertEqual(argv is not None, ran)
+                self.assertTrue(status.startswith("incomplete: "), status)
+                tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
+                self.assertEqual([t["name"] for t in tests],
+                                 ["baseline test run", "TestSaveOnce"] if ran else ["baseline test run"])
+        _, _, no_budget, _, _ = self.run_fragment(timeout_seconds=1)
+        term, kill_at_deadline, kill_early, could_not_start = outcomes
+        self.assertEqual(term, kill_at_deadline)
+        self.assertEqual(len({term, kill_early, could_not_start, no_budget}), 4)
 
     def test_a_scope_progon_does_not_reproduce_skips_the_rerun_and_says_why(self):
         cases = {"--integration": (["--integration"], None, "--integration"),
@@ -1524,7 +1582,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         # gomutants' example config lists those keys commented out: a comment sets nothing
         argv, _, status, _, _ = self.run_fragment(config='workers: 2\n# tags: "integration,debug"\n'
                                                          '# test-flags: "-short"\n# integration: true\n')
-        self.assertEqual((argv, status), (["test", "-count=1", "./a", "./b/..."], "exit 1"))
+        self.assertEqual((argv, status), (["test", "-json", "-count=1", "./a", "./b/..."], "exit 1"))
 
 
 class GomutantsBaselineScopeTest(unittest.TestCase):
