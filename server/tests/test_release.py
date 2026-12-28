@@ -647,6 +647,9 @@ class ReleaseTest(unittest.TestCase):
                                side_effect=ProgonError("docker_unavailable", "inventory timed out")) as inventory:
             self.site.ok(self.site.call("release", *self.cred))
             self.assertNotIn(grant_step, self.site.docker.images)
+            discovery_fence = self.site.root / "state" / "grant-image-recovery.lock"
+            with failing_open(lambda path: path == str(discovery_fence), error=errno.EIO):
+                self.site.ok(self.site.call("gc"))
             self.site.ok(self.site.call("gc"))
             self.site.ok(self.site.call("gc"))
             self.assertEqual(inventory.call_count, 2)
@@ -747,6 +750,7 @@ class ReleaseTest(unittest.TestCase):
         self.site.clock.advance(3600)
         inspect_command = self.site.docker.image_creation_command
         find_protected = release._peer_images
+        remove_image = self.site.docker.remove_image
 
         def image_command(image_id):
             if image_id == broken:
@@ -757,6 +761,11 @@ class ReleaseTest(unittest.TestCase):
             self.site.clock.advance(3)
             return find_protected(*args, **kwargs)
 
+        def slow_removal(image_id):
+            removed = remove_image(image_id)
+            self.site.clock.advance(3)
+            return removed
+
         with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command) as commands:
             fence = self.site.image_store / "builds.lock"
             with imagestore.hold(fence, shared=True):
@@ -764,8 +773,23 @@ class ReleaseTest(unittest.TestCase):
                 with failing_open(lambda path: path == str(fence), error=errno.EIO):
                     self.site.ok(self.site.call("gc"))
             self.assertIn(recovered, self.site.docker.images)
-            with mock.patch.object(release, "_peer_images", side_effect=peer_images):
+            recovery_lock = self.site.root / "state" / "grant-image-recovery.lock"
+            with imagestore.hold(recovery_lock, shared=True):
                 self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with preparation.preparation_lock(self.site.root, None, 0):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images",
+                                   side_effect=ProgonError("docker_unavailable", "image ownership unavailable")):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images", side_effect=peer_images), \
+                    mock.patch.object(self.site.docker, "remove_image", side_effect=slow_removal):
+                self.site.ok(self.site.call("gc"))
+            self.assertEqual(self.site.docker.removed_by_id, [recovered])
+            self.assertIn(at_end, self.site.docker.images)
+            self.site.ok(self.site.call("gc"))
         self.assertEqual(self.site.docker.removed_by_id, [recovered, at_end])
         self.assertNotIn(recovered, self.site.docker.images)
         self.assertNotIn(at_end, self.site.docker.images)

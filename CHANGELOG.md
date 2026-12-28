@@ -8,7 +8,6 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
-- Fixed: the `--top-root` acceptance run uses a fast drain when supported and shows how to check the drain state after a timeout. (progon-589)
 - Added: repeat an interrupted mutation run to reuse verified outcomes for the same source, selection, command and runner image. (progon-283)
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
@@ -26,6 +25,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: gomutants cache recovery detects a positive reuse count even when every checkpoint entry appears to have been retested. (progon-573)
 - Fixed: gomutants cache recovery leaves shared-preview outcomes unlisted when an interrupted checkpoint cannot establish the latest result for an edit. (progon-574)
 - Added: gomutants cache recovery records how many console completions could not be matched to a distinct edit or a fully evidenced group. (progon-584)
+- Fixed: the `--top-root` acceptance run uses a fast drain when supported and shows how to check the drain state after a timeout. (progon-589)
 
 ### 0.35.0 - 2026-12-26
 
@@ -590,6 +590,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 - Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
 - Fixed: image steps retry a transient inventory failure before requiring extra free space for peer reserves. (progon-575)
 - Fixed: image steps with no source byte claim skip the Docker lookup used to verify that claim. (progon-578)
@@ -600,7 +601,6 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: garbage collection retries failed grant image discovery and recovers abandoned classic builder label steps confirmed by retained grant history. (progon-596)
 - Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
 - Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
-- Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 
 ### 0.22.3 - 2026-12-26
 
