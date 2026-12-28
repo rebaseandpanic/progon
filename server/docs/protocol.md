@@ -1663,7 +1663,8 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   `image_builder_unavailable` (exit 10, `details.reason` `builder_failed`) and is recorded in `health.json`, so
   `status` says `builder_failed`; the next start that succeeds records that it did.
 - The build: `buildctl build --frontend dockerfile.v0` with `--opt platform=linux/amd64` and
-  `--opt label:progon.image.format=1`, run with `docker exec` in that container as the server's uid and gid. buildctl
+  `--opt label:progon.image.format=1` and a `progon.image.root` ownership label, run with `docker exec` in that
+  container as the server's uid and gid. buildctl
   is the client that reads the folder, the Dockerfile and `oci/` and sends them to buildkitd, so only it needs the
   image store's files; buildkitd and every RUN step stay the runner's, in the runner's user namespace. Its
   `--progress rawjson` output is the folder's log as plain lines (`#<n> <step>`, what a step prints, `#<n> DONE`,
@@ -1726,7 +1727,7 @@ and full forms, with and without its tag or digest; several values match any; on
 an image with none is left out); a malformed pattern is `invalid_filters` (400). Other filters go to the daemon. Another
 project's key image is not one the grant sees: `not_found` by its id too. A name outside the repository goes the
 ordinary way, though its image is a key image (its id that of the run image): its own names are shown, never the key's.
-The config of a key image carries one label of progon, `progon.image.format=1`, beside those of its base and the
+The config of a key image carries `progon.image.format=1` and `progon.image.root` beside the labels of its base and the
 project's `LABEL`s; key, folder and project are in the image store's record only, since the config's digest is the
 image's id. A broker build reads its base images from the daemon's local images as before: a Dockerfile's `FROM`
 is not checked against these names.

@@ -135,7 +135,6 @@ class StartTest(BuildkitCase):
         [(tag, dockerfile, labels)] = self.site.docker.builds
         self.assertTrue(tag.startswith("progon-buildkit:"))
         self.assertEqual(labels["progon.buildkit.base"], "sha256:" + "9" * 64)
-        self.assertEqual(labels["progon.image.grant"], self.gid)
         self.assertRegex(labels["progon.image.root"], r"^[0-9a-f]{16}$")
         lines = dockerfile.splitlines()
         self.assertEqual((lines[0], lines[1], lines[-1]), ("FROM " + BUILDKIT_IMAGE, "USER 0:0", "USER 4321:4322"))

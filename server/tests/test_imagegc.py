@@ -3,8 +3,9 @@
 import unittest
 from unittest import mock
 
-from progon_server import imageownership, imagestage, imagestore, store
+from progon_server import imageownership, imagestage, imagestore, preparation, store
 from progon_server.errors import ProgonError
+from tests.broker_fakes import FakeNative
 from tests.support import SERVER_TOML, Site
 
 
@@ -91,3 +92,27 @@ class ImageGCTest(unittest.TestCase):
             self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
         self.assertIsNone(self.docker.image_inspect(image_id))
         self.assertIsNone(bound.read_record(key))
+
+    def test_a_native_pull_records_new_content_only_even_without_a_docker_tag_timestamp(self):
+        native = FakeNative()
+        native.images = self.docker.images
+        native.eviction_docker = self.docker
+        grant_id = self.site.grant()["grant_id"]
+        grant = store.read_grant(self.site.root, grant_id)
+        new_ref, borrowed_ref = "example.test/new:one", "example.test/borrowed:one"
+        native.registry.update({new_ref: "c", borrowed_ref: "b"})
+        for ref, digit in ((new_ref, "c"), (borrowed_ref, "b")):
+            result = preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
+            self.assertEqual(result["image_id"], "sha256:" + digit * 64)
+        self.assertEqual([path.stem for path in self.cache.glob("*.json")], ["c" * 64])
+
+    def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
+        grant_id = self.site.grant()["grant_id"]
+        grant = store.read_grant(self.site.root, grant_id)
+        (self.site.image_store / "format").write_text("999\n")
+        result = preparation.pull(self.site.root, grant, "alpine:3.20", native=FakeNative(), now=self.site.clock)
+        self.assertTrue(result["pulled"])
+        document = self.site.ok(self.site.call("gc"))
+        self.assertEqual(document["owned_images"]["skipped"], "image_store_unavailable")
+        self.assertIn("source_store", document)
+        self.assertIn("build_cache", document)

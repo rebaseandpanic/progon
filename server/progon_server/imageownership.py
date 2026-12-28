@@ -14,12 +14,16 @@ ROOT_LABEL = "progon.image.root"
 GRANT_LABEL = "progon.image.grant"
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 DIRECTORY = "owned-pulls"
+DERIVED_USES = "derived-image-uses"
 
 
-def build_labels(root, gid):
+def build_labels(root, gid=None):
     from .imagestage import root_hash
 
-    return {ROOT_LABEL: root_hash(root), GRANT_LABEL: gid}
+    labels = {ROOT_LABEL: root_hash(root)}
+    if gid is not None:
+        labels[GRANT_LABEL] = gid
+    return labels
 
 
 def references(image):
@@ -69,7 +73,7 @@ def cache_path(root):
     """The cache shared by the roots on a daemon. The collector verifies its Docker binding before removal."""
     try:
         return imagestore.check_files(config.load(root)) / DIRECTORY
-    except (OSError, ValueError, ProgonError):
+    except (OSError, ValueError, ProgonError, imagestore.Unusable):
         return None
 
 
@@ -108,7 +112,7 @@ def note_pull(cache, root, image, reference, digest, before, now):
         expected = {dockerfile.normalize_reference(ref) for ref in (reference, digest) if ref}
     except ValueError:
         return
-    if not names or not names <= expected or tag_time is None:
+    if not names or not names <= expected:
         return
     from .imagestage import root_hash
 
@@ -117,13 +121,14 @@ def note_pull(cache, root, image, reference, digest, before, now):
         # A concurrent pull can observe the same new image. Only the first proven claim establishes its owner.
         record = cache / (image_id.removeprefix("sha256:") + ".json")
         with imagestore.hold(cache / "records.lock", shared=False):
-            if not os.path.lexists(record):
+            prior = read(record)
+            if prior is None or prior.get("daemon") != daemon or prior.get("last_tag_time") != tag_time:
                 store.write_json(record, {"root": root_hash(root), "image_id": image_id, "daemon": daemon,
                                           "last_tag_time": tag_time,
                                           "references": sorted(names), "pulled_at": now, "last_used": now})
 
 
-def note_use(cache, image, now):
+def note_use(cache, image, now, previous=None):
     image_id = image.get("Id")
     if cache is None or not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
         return
@@ -133,6 +138,24 @@ def note_use(cache, image, now):
     with contextlib.suppress(OSError):
         with imagestore.hold(cache / "records.lock", shared=False):
             item = read(record)
-            if item is not None and now > item["last_used"]:
-                item["last_used"] = now
+            if item is None:
+                return
+            changed = now > item["last_used"]
+            names = references(image) if previous is not None else None
+            if (previous is not None and previous.get("Id") == image_id and names is not None
+                    and names <= set(item["references"]) and last_tag_time(previous) == item.get("last_tag_time")):
+                changed = changed or last_tag_time(image) != item.get("last_tag_time")
+                item["last_tag_time"] = last_tag_time(image)
+            if changed:
+                item["last_used"] = max(item["last_used"], now)
                 store.write_json(record, item)
+
+
+def note_derived_use(cache, image, now):
+    image_id = image.get("Id")
+    if cache is not None and isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
+        stamp = cache.parent / DERIVED_USES / image_id.removeprefix("sha256:")
+        with contextlib.suppress(OSError):
+            store.make_private_dirs(stamp.parent)
+            stamp.touch()
+            os.utime(stamp, (now, now))

@@ -646,8 +646,8 @@ class FakeNative:
                          if i.get("Id") == image_id(char)), None)
             digests = [d for d in (same or {}).get("RepoDigests") or [] if d != digest] + [digest]
             self._store(reference, char, digests)
-            stdout = b"%s: Pulling from %s\nDigest: sha256:%s\nStatus: Downloaded\n" % (
-                reference.encode(), name.encode(), manifest.encode() * 64)
+            stdout = b"%s: Pulling from %s\nDigest: sha256:%s\nStatus: Downloaded newer image for %s\n" % (
+                reference.encode(), name.encode(), manifest.encode() * 64, reference.encode())
         elif self.pull_exit == 0 and self.image_inspect(reference) is None:
             self._store(reference, "c")
         if self.after_pull:

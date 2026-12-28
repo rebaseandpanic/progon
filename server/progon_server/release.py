@@ -1256,6 +1256,7 @@ def _recover_grant_images(ctx, now):
 
     ready = {}
     examined = 0
+    scope = imagestage.root_hash(ctx.root)
     for image_id, gid, owner in todo[:buildcache.GC_AT_ONCE]:
         if ctx.monotonic() >= until:
             break
@@ -1266,6 +1267,8 @@ def _recover_grant_images(ctx, now):
                 # The step's command is immutable for its full id. Check this outside the build fences.
                 command = ctx.docker.image_creation_command(image_id)
                 if command in (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}",
+                               f"/bin/sh -c #(nop)  LABEL progon.image.grant={gid}",
+                               f"/bin/sh -c #(nop)  LABEL progon.image.root={scope}",
                                f"/bin/sh -c #(nop)  LABEL progon.owner={owner}"):
                     ready[examined] = (image_id, gid, owner)
         examined += 1
@@ -1306,6 +1309,7 @@ def _grant_image_candidates(ctx, now):
     if not finished:
         return []
     candidates = []
+    scope = imagestage.root_hash(ctx.root)
     for gid, image_id, labels, created in _dangling_grant_images(ctx):
         grant = finished.get(gid)
         if grant is None:
@@ -1314,6 +1318,7 @@ def _grant_image_candidates(ctx, now):
         acquired = stats.moment_of(grant.get("acquired_at"))
         ended = stats.moment_of(grant.get("ended_at"))
         if (isinstance(owner, str) and owner and labels.get(grants.LABEL_OWNER) in (None, owner)
+                and labels.get("progon.image.root") in (None, scope)
                 and type(created) is int and acquired is not None and ended is not None
                 and acquired <= created <= ended):
             candidates.append((image_id, gid, owner))
@@ -1416,8 +1421,11 @@ def _gc_image_turns(ctx, now, left, enough):
 
 
 def _reclaim_old_cache(ctx, now, enough):
-    if not buildcache.read(ctx.root):  # nothing to remove: the image store is not touched for its lock
+    entries = buildcache.read(ctx.root)
+    if not entries:  # nothing to remove: the image store is not touched for its lock
         return {"removed": 0, "kept": 0}
+    if ctx.config.image_gc_mode == "dry-run":
+        return {"skipped": "dry_run", "kept": len(entries)}
     with preparation.no_build_reuses_steps(ctx.root, ctx.docker) as free_of_builds:
         if not free_of_builds:
             return {"skipped": "builds_running"}

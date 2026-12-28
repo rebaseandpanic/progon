@@ -355,7 +355,7 @@ def _run(ctx, job, cid, inputs, temporary, attempt):
             reasons.append(reason)
         return reason
     user = "%d:%d" % (os.getuid(), os.getgid())
-    labels = build_labels(ctx.root, job.grant["grant_id"])
+    labels = build_labels(ctx.root)
     code = ctx.docker.exec_stream(cid, user, buildctl_command(inputs, temporary, labels), stream.feed, stopped)
     stream.close()
     if code is None:

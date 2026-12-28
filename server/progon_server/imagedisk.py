@@ -486,7 +486,7 @@ class Room:
                 self.require("image_store", path, minimum, publish=False)
         raise self.refusal(ProgonError("image_insufficient_disk", "the image store has no room for the folder",
                                       {"fs": "image_store", "available_bytes": have,
-                                       "required_bytes": line + minimum, "evictable_bytes": 0}))
+                                       "required_bytes": line + minimum}))
 
     def refusal(self, error):
         """`error` once `refused(code, details)` noted it, when given."""

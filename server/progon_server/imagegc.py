@@ -5,13 +5,12 @@ import os
 import re
 from pathlib import Path
 
-from . import diskledger, grants, imagedisk, imageownership, imagestage, imagestore, store
+from . import diskledger, dockerfile, grants, imagedisk, imageownership, imagestage, imagestore, store
 from .errors import ProgonError
 
-INTERVAL = 600
+INTERVAL = 480
 MIB = 1024 ** 2
 DERIVED_TAG = re.compile(r"docker\.io/library/progon-buildkit:[a-f0-9]{16}")
-KEY_TAG = re.compile(r"docker\.io/library/progon-image:([a-f0-9]{64})")
 
 
 def collect(ctx, *, dry_run=False):
@@ -62,6 +61,8 @@ def collect(ctx, *, dry_run=False):
                 return dict(report, skipped="busy")
             previous = last.get("after") if not dry_run and isinstance(last, dict) else None
             _collect(ctx, root, bound, info, now, report, stop, preview, previous, position)
+    except imagestore.Unusable:
+        report["skipped"] = "image_store_unavailable"
     except imagestore.Stopped:
         report["partial"] = True
     except (OSError, ValueError, ProgonError) as exc:
@@ -125,7 +126,7 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
                 if image_claimed or record is None or record["image_id"] != image_id:
                     continue
             ownership = imageownership.read(pull_record) if pull_record is not None else None
-            if pull_record is not None and (ownership is None or not ownership.get("last_tag_time")):
+            if pull_record is not None and ownership is None:
                 continue
             image = ctx.docker.image_inspect(image_id, stop=stop)
             if image is None:
@@ -135,7 +136,12 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             actual = imageownership.references(image)
             if image.get("Id") != image_id or actual is None or not actual <= names or not _single_name(actual):
                 continue
-            if ownership is not None and ownership["last_tag_time"] != imageownership.last_tag_time(image):
+            if pull_record is None:
+                labels = (image.get("Config") or {}).get("Labels") or {}
+                if labels.get(imageownership.ROOT_LABEL) != identity:
+                    continue
+            if (ownership is not None and actual and ownership.get("last_tag_time") is not None
+                    and ownership["last_tag_time"] != imageownership.last_tag_time(image)):
                 continue
             report["eligible"] += 1
             if dry_run or not ctx.docker.remove_image(image_id, stop=stop):
@@ -148,6 +154,9 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if key is not None:
                 bound.record_path(key).unlink(missing_ok=True)
                 imagedisk.touch(bound.keymeta_path(key), now)
+            if pull_record is None and key is None:
+                stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+                stamp.unlink(missing_ok=True)
 
 
 def _single_name(names):
@@ -166,6 +175,21 @@ def _candidates(ctx, bound, identity, stop, report):
         item = imageownership.read(path)
         if item is not None and item["root"] == identity and item.get("daemon") == bound.daemon_id:
             result.append((item["last_used"], item["image_id"], set(item["references"]), path, None))
+    builders = set()
+    for path in (bound.path / "keys").glob("*.json"):
+        imagestore.check_stop(stop)
+        key = path.stem
+        record = bound.read_record(key) if imagestore.valid_key(key) else None
+        if record is None:
+            continue
+        builder = record.get("builder")
+        if isinstance(builder, str):
+            builders.add(builder)
+        tag = dockerfile.normalize_reference(imagestore.image_reference(key))
+        image_id = record["image_id"]
+        names = {tag, tag.rsplit(":", 1)[0] + "@" + image_id}
+        used = imagedisk._moment(record.get("used_at"))
+        result.append((used, image_id, names, None, key))
     inventory_deadline = ctx.monotonic() + 1
 
     def stop_inventory():
@@ -189,12 +213,9 @@ def _candidates(ctx, bound, identity, stop, report):
         labels = item.get("Labels")
         if not isinstance(labels, dict) or labels.get(imageownership.ROOT_LABEL) != identity:
             continue
-        key_match = KEY_TAG.fullmatch(name)
-        if key_match:
-            key = key_match[1]
-            record = bound.read_record(key)
-            if record is not None and record["image_id"] == image_id:
-                result.append((store.epoch(record.get("used_at")) or created, image_id, names, None, key))
-        elif DERIVED_TAG.fullmatch(name) and labels.get("progon.buildkit.base"):
+        if DERIVED_TAG.fullmatch(name) and labels.get("progon.buildkit.base") and image_id not in builders:
+            stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+            with contextlib.suppress(FileNotFoundError):
+                created = max(created, stamp.stat().st_mtime)
             result.append((created, image_id, names, None, None))
     return sorted(result, key=lambda row: (row[0], row[1]))

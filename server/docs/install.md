@@ -503,12 +503,14 @@ snapshot is stale or a live grant is past its deadline, with `status`.
 
 Each root's timer runs `gc --detached` under the same SSH user and uses the existing GC lock. For an existing
 host, enable lingering for the SSH user as in §2 and re-run the installer if the user manager was unavailable.
-`systemctl --user list-timers 'progon-gc-*'` shows the timers. Set `PROGON_INSTALL_GC_TIMER=0` when the root
-already has an external scheduler invoking the detached command.
+`systemctl --user list-timers 'progon-gc-*'` shows the timers. To move a root to another scheduler or retire the root,
+identify its timer from the service's command and run `systemctl --user disable --now <unit>.timer`. Set
+`PROGON_INSTALL_GC_TIMER=0` on future installs to skip setting it up again.
 
 A pull keeps its original image ID and digest. Progon records ownership only when it observes a new ID from
-its pull, with the exact repository references and Docker's tag timestamp. Build outputs carry root and grant
-labels. The periodic collector checks age and available space on the Docker image filesystem, starting with the
+its pull, with the exact repository references and Docker's tag timestamp when available. Build outputs carry
+a root label. Classic grant-private builds also carry a grant label. The periodic collector checks age and
+available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
 stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
 pass also removes proven dangling grant build steps using retained history and the original creation command.

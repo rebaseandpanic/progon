@@ -1328,7 +1328,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                     _write_check(root, record)
                 if b"Status: Downloaded newer image for " in stdout:
                     imageownership.note_pull(cache, root, image_object, reference, digest, previous_ids, clock())
-                imageownership.note_use(cache, image_object, clock())
+                imageownership.note_use(cache, image_object, clock(), previous=before_object)
                 job.update(state="succeeded", image_id=image_id, refreshed=refreshed)
                 return _reply(image_id, previous is None or refreshed, refreshed, digest,
                               None if pinned else record["checked_at"])
