@@ -55,3 +55,21 @@ test('one mutant over the remaining budget cannot be made to fit by splitting', 
   assert.equal(report.projected, 110);
   assert.equal(report.parts, 0);
 });
+
+test('a completed mutation report times setup and execution separately', (t) => {
+  const timing = join(mkdtempSync(join(tmpdir(), 'progon-timing-')), 'timing.json');
+  process.env.PROGON_STRYKER_RUN_STARTED = '1000';
+  process.env.PROGON_STRYKER_TIMING = timing;
+  t.mock.method(Date, 'now', () => 1_800_000);
+  t.mock.method(process, 'uptime', () => 7);
+  let now = 1234;
+  t.mock.method(performance, 'now', () => now);
+  const reporter = new BudgetReporter({});
+  reporter.onMutationTestingPlanReady({ mutantPlans: [] });
+  assert.equal(existsSync(timing), false);
+
+  now += 525_000;
+  reporter.onMutationTestReportReady();
+
+  assert.deepEqual(JSON.parse(readFileSync(timing, 'utf8')), { setup: 800, execution: 525 });
+});
