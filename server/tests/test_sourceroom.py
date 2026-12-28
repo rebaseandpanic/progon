@@ -1388,6 +1388,32 @@ class ImageStepSourceTest(SourceRoomCase):
 
         self.assertEqual(self.present(path, contents), contents)
 
+    def test_an_image_step_checks_the_binding_for_one_byte_or_an_unreadable_claim(self):
+        site = self.make_site()
+        bound = self.bind(site)
+        self.make_store(site)
+        gid = site.grant(key="building")["grant_id"]
+        ctx = self.ctx(site)
+        fs = ctx.device(site.root)
+        realize = sourceroom.promise_for_image_step(ctx, gid)
+        claim = diskledger.source_claim_path(bound.path, site.root, gid)
+
+        for claim_fs, count, verifies in ((fs, 0, False), (fs + 1, 1, False), (fs, 1, True), (fs, None, True)):
+            with self.subTest(claim_fs=claim_fs, count=count):
+                if count is None:
+                    claim.write_text("{")
+                else:
+                    diskledger.source_claim(bound.path, site.root, gid, claim_fs, count, 1)
+                with mock.patch.object(site.docker, "daemon_info",
+                                       side_effect=ProgonError("docker_unavailable", "daemon query failed")) as daemon:
+                    if verifies:
+                        with self.assertRaises(ProgonError) as caught:
+                            realize(fs, site.root, 0, contextlib.nullcontext)
+                        self.assertEqual(caught.exception.code, "docker_unavailable")
+                    else:
+                        realize(fs, site.root, 0, contextlib.nullcontext)
+                        daemon.assert_not_called()
+
     def test_an_image_step_waits_for_a_verified_ledger_before_using_its_source_claim(self):
         site = self.make_site()
         bound = self.bind(site)

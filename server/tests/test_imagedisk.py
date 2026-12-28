@@ -811,7 +811,7 @@ class StepsTest(DiskCase):
         image_disk_usage = self.docker.image_disk_usage
 
         for operation in ("preflight", "watch"):
-            for failure in ("timeout", "docker_unavailable"):
+            for failure in ("timeout", "docker_unavailable", "docker_error"):
                 with self.subTest(operation=operation, failure=failure):
                     transient = True
 
@@ -823,7 +823,7 @@ class StepsTest(DiskCase):
                         if failure == "timeout":
                             self.clock[0] += imagedisk.WATCH_SECONDS
                             imagestore.check_stop(stop)
-                        raise ProgonError("docker_unavailable", "inventory unavailable")
+                        raise ProgonError(failure, "inventory unavailable")
 
                     with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
                         if operation == "preflight":
@@ -851,8 +851,9 @@ class StepsTest(DiskCase):
                 imagestore.check_stop(stop)
             return image_disk_usage()
 
-        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage) as usage:
             self.assertEqual(watch(), imagedisk.DISK_FULL)
+        self.assertEqual(usage.call_count, 2)
         self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
 
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
