@@ -105,6 +105,7 @@ NOT_RUN_LINE = "mutation: not run, tests failed in the tool's initial test run"
 
 PROGON = CLIENT / "bin" / "progon"
 QUOTA_WAIT = 3600
+GROUP_ROWS = ("python-unittest unit", "python-files calc", "shell exit scripts/pass.sh")
 # Runs going at once, and the pause between two starts: every run that waits for a grant asks each VM's status every
 # few seconds over ssh, and a set that starts all its rows together exceeds sshd's MaxStartups (connections reset).
 PARALLEL = 12
@@ -2598,6 +2599,45 @@ def run_set(rows, config, env, run=subprocess.run, out=say, whole=True, work=Non
     return _report_set(results, config, out, whole, files)
 
 
+def run_group(rows, config, env, run=subprocess.run, out=say, work=None, resolve=resolve_digest):
+    """Run the three group acceptance rows with one foreground command and check each ordinary run."""
+    by_key = {row_key(project, row): (project, row, source, workspace, profile)
+              for project, row, source, workspace, profile in rows}
+    work = Path(work or E2E / ".work")
+    prepared = _prepare([by_key[key] for key in GROUP_ROWS], work, resolve)
+    files = _Files(work, "-group")
+    argv = [sys.executable, str(PROGON), "--group", "--quota-wait", str(QUOTA_WAIT)]
+    for project, row, _, _, (profile, _) in prepared:
+        argv.extend(["--part", project, row["kind"], "--profile", str(profile), "--keep", *row.get("args", [])])
+    out("e2e: one group of %d rows on VM root %s" % (len(prepared), config.root))
+    finished = run(argv, env=env, cwd=str(REPO), capture_output=True, text=True)
+    log = finished.stdout + finished.stderr
+    files.write(files.log, log)
+    match = re.search(r"^started group (\S+):", finished.stdout, re.MULTILINE)
+    if not match:
+        raise SetError("the group did not start (exit %d): %s" % (finished.returncode, log.strip()))
+    group_id = match[1]
+    status = run([sys.executable, str(PROGON), "status", group_id, "--json"], env=env, cwd=str(REPO),
+                 capture_output=True, text=True)
+    if status.returncode:
+        raise SetError("status of %s: %s" % (group_id, status.stdout + status.stderr))
+    parts = json.loads(status.stdout)["parts"]
+    actual = [(part["project"], part["kind"]) for part in parts]
+    expected = [(project, row["kind"]) for project, row, *_ in prepared]
+    if actual != expected or len({part["run_id"] for part in parts}) != len(expected):
+        raise SetError("%s: expected one run for each of %s, got %s" % (group_id, expected, actual))
+    show = _build_log_shower(run, env)
+    results = [_collect_row((project, row, part["run_id"], adapter, source, images), config.hosts, config, show, {})
+               for part, (project, row, adapter, source, (_, images)) in zip(parts, prepared)]
+    files.write(files.runs, "\n".join("%s %s" % (part["run_id"], key) for part, key in zip(parts, GROUP_ROWS)) + "\n")
+    if finished.returncode != 1:
+        results[0]["problems"].append("group: expected exit 1, got %d" % finished.returncode)
+    for part, result in zip(parts, results):
+        if not any(part["run_id"] in line and " passed, " in line and " failed" in line for line in log.splitlines()):
+            result["problems"].append("group: no counter line for %s" % part["run_id"])
+    return _report_set(results, config, out, False, files)
+
+
 def _progon_wait(ids, env, run, files, append, sleep, progress, runs_dir, ended):
     """`progon wait` for the runs of `ids` as soon as they have started: besides waiting, it releases a grant a run
     left unreleased, which another run's quota wait may need. It runs in a thread, started before anything else,
@@ -3868,6 +3908,9 @@ def each_vm(rows, config, env, run=subprocess.run, out=say, work=None, resolve=r
 
 def main(argv=None, run=subprocess.run, out=say):
     names = list(sys.argv[1:] if argv is None else argv)
+    grouped = names == ["--group"]
+    if grouped:
+        names = ["python-unittest", "python-files", "shell"]
     every = "--each-vm" in names
     names = [n for n in names if n != "--each-vm"]
     try:
@@ -3894,6 +3937,8 @@ def main(argv=None, run=subprocess.run, out=say):
         if not config.hosts:
             raise SetError("no VM is configured (vm.hosts, PROGON_VM_HOSTS)")
         env = config.child_environment(dict(os.environ))  # absolute settings: every progon of the set, one context
+        if grouped:
+            return run_group(rows, config, env, run, out)
         if top_root is not None:
             return run_top_root(entry, top_root, config, env, run, out)
         if root2 is not None:

@@ -191,6 +191,7 @@ rows = [
     "rust-broken libtest",
     "ext-rust-uuid unit",
     "shell exit",
+    "shell exit scripts/pass.sh",
     "shell tap",
     "shell links",
     "shell junit",
