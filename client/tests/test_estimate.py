@@ -368,6 +368,17 @@ class PlanTest(unittest.TestCase):
         warned_parts = [int(line.split()[2]) for line in plan.lines if line.startswith("warning: part ")]
         self.assertEqual(warned_parts, [1, 2])
 
+    def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 1800, budget=(0.65, 0))
+
+        # A retry has six seconds beyond setup. Ten subsecond mutants need 6.5 seconds.
+        plan = self.stryker_plan(source, 1806)
+
+        self.assertEqual(len(plan.selections), 2)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
