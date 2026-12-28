@@ -647,6 +647,9 @@ class ReleaseTest(unittest.TestCase):
                                side_effect=ProgonError("docker_unavailable", "inventory timed out")) as inventory:
             self.site.ok(self.site.call("release", *self.cred))
             self.assertNotIn(grant_step, self.site.docker.images)
+            discovery_fence = self.site.root / "state" / "grant-image-recovery.lock"
+            with failing_open(lambda path: path == str(discovery_fence), error=errno.EIO):
+                self.site.ok(self.site.call("gc"))
             self.site.ok(self.site.call("gc"))
             self.site.ok(self.site.call("gc"))
             self.assertEqual(inventory.call_count, 2)
@@ -758,6 +761,10 @@ class ReleaseTest(unittest.TestCase):
                 self.site.ok(self.site.call("gc"))
                 with failing_open(lambda path: path == str(fence), error=errno.EIO):
                     self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images",
+                                   side_effect=ProgonError("docker_unavailable", "image ownership unavailable")):
+                self.site.ok(self.site.call("gc"))
             self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images", side_effect=peer_images):
                 self.site.ok(self.site.call("gc"))
