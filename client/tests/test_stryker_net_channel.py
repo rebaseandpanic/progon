@@ -381,6 +381,7 @@ class TestRunnerTest(unittest.TestCase):
         self.assertNotIn(stryker_net.RUNNER_NOTE, mutation.get("notes") or [])
 
     def test_a_null_or_commented_test_runner_of_the_config_chooses_none(self):
+        # These cases exercise config parsing. The enabled live channel is exercised by the runner matrix above.
         for config in ('{"stryker-config": {"test-runner": null}}',
                        '{"stryker-config": {\n  // "test-runner": "vstest",\n  "thresholds": {"break": 0}}}',
                        '{"stryker-config": {\n  "thresholds": {"break": 0} // "test-runner": "vstest"\n}}',
@@ -397,7 +398,7 @@ class TestRunnerTest(unittest.TestCase):
                        # not JSON: Stryker.NET says so itself, the runner does not wait on it
                        '{"stryker-config": {/}}'):
             with self.subTest(config=config):
-                directory, report = self.run_fragment(config=config, selection=self.MTP)
+                directory, report = self.run_fragment(config=config, selection=self.MTP, curl=False)
                 argv = self.argv(directory)
                 self.assertEqual(argv[argv.index("--test-runner") + 1], "mtp")
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "mtp")
@@ -410,7 +411,7 @@ class TestRunnerTest(unittest.TestCase):
                        # a byte order mark, which Stryker.NET's reader skips
                        '\ufeff{"stryker-config": {"test-runner": "vstest"}}'):
             with self.subTest(config=config):
-                directory, report = self.run_fragment(config=config, selection=self.MTP)
+                directory, report = self.run_fragment(config=config, selection=self.MTP, curl=False)
                 self.assertNotIn("--test-runner", self.argv(directory))
                 self.assertEqual((report / stryker_net.RUNNER_RECORD).read_text().strip(), "config")
 
@@ -421,7 +422,7 @@ class TestRunnerTest(unittest.TestCase):
                              ("stryker-config:\n  # test-runner: vstest\n  concurrency: 2\n", "mtp")):
             with self.subTest(text=text):
                 directory, report = self.run_fragment(config=text, config_name="stryker-config.yaml",
-                                                      selection=self.MTP)
+                                                      selection=self.MTP, curl=False)
                 argv = self.argv(directory)
                 self.assertEqual(argv[argv.index("--test-runner") + 1] if "--test-runner" in argv else None, runner)
 
