@@ -46,6 +46,8 @@ plan_native = true
 
 [[row]]
 kind = "mutationbudget"
+# Strict pnpm installs the API only as a transitive dependency. Preparation also checks the budget callback
+# against fixed timings for concurrent work, zero-duration entries, bail and a checker.
 # Keep one glob unit so a previous plan cannot split the file before this row checks the in-tool refusal.
 args = ["src/number?.js"]
 selection = "src/number?.js"
