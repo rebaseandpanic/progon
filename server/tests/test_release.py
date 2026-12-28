@@ -891,6 +891,26 @@ class ReleaseTest(unittest.TestCase):
             site.ok(site.call("gc"))
             self.assertEqual(inventory.call_count, 3)
 
+    def test_gc_rebuilds_invalid_recovery_queues_from_docker_and_retained_history(self):
+        site = self.site
+        bound = imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        cursor = store.state_dir(site.root) / "grant-image-recovery.json"
+        after_build = "sha256:" + "7" * 64
+        self.add_orphaned_classic_step(after_build, start + 5)
+        invalid_queue = {"daemon": bound.daemon_id, "images": [
+            [after_build, self.gid, "alice"], ["malformed", self.gid, "alice"],
+        ]}
+
+        for data, digit in (("{", "8"), (json.dumps(invalid_queue), "9")):
+            with self.subTest(digit=digit):
+                image_id = "sha256:" + digit * 64
+                self.add_orphaned_classic_step(image_id, start)
+                cursor.write_text(data)
+                site.ok(site.call("gc"))
+                self.assertNotIn(image_id, site.docker.images)
+                self.assertIn(after_build, site.docker.images)
+
     def test_gc_rescans_when_a_pending_recovery_belongs_to_the_old_daemon(self):
         site = self.site
         old = imagestore.bind(config.load(site.root), site.docker)
