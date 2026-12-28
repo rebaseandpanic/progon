@@ -7,6 +7,7 @@ profile in a git repository with its registry beside it.
 
 import copy
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon import acceptance, model, registry, store
+from progon import acceptance, cli, model, registry, store
 from progon.errors import UsageError
 
 AREA_DIGEST = "sha256:" + "a1" * 32
@@ -110,18 +111,23 @@ class Runs:
             model.write_report(run_dir / "report.json", report)
         return run_dir
 
-    def group(self, group_id, parts):
+    def group(self, group_id, parts, independent=False):
         """A group of `parts`, each (status, mutants, mode): its parts are runs `<group_id>-p<n>`."""
         infos = []
         for number, (status, mutants, mode) in enumerate(parts, 1):
             run_id = "%s-p%d" % (group_id, number)
-            self.run(run_id, status, mutants, context(mode=mode, group=group_id),
-                     group={"id": group_id, "part": number, "parts": len(parts)})
+            membership = {"id": group_id, "part": number, "parts": len(parts)}
+            if independent:
+                membership["independent"] = True
+            self.run(run_id, status, mutants, context(mode=mode, group=None if independent else group_id), group=membership)
             infos.append({"part": number, "run_id": run_id, "selection_text": "part %d" % number})
         directory = self.config.groups_dir / group_id
         directory.mkdir()
-        store.write_json(directory / "group.json", {"group_id": group_id, "project": "demo", "kind": "mutation",
-                                                    "adapter": "mutmut", "parts": infos, "created": time.time()})
+        info = {"group_id": group_id, "project": "demo", "kind": "mutation", "adapter": "mutmut", "parts": infos,
+                "created": time.time()}
+        if independent:
+            info["independent"] = True
+        store.write_json(directory / "group.json", info)
         return directory
 
     def repository(self, entries=()):
@@ -776,6 +782,20 @@ class RunHistoryTest(HistoryCase):
         self.finished_run("demo-k", T0 + 50, [numbered(1, "Killed"), numbered(2, "Killed")])
         self.assertEqual(self.marks(early, late), {early["id"]: ("killed", "demo-k")})
 
+    def test_comparison_passes_over_a_part_whose_diff_had_nothing_to_mutate(self):
+        survivor = dict(numbered(1), mutatorName="Boundary", replacement="v >= hi", sourceLine="v > hi")
+        earlier = self.finished_run("demo-earlier", T0, [survivor])
+        empty = self.finished_run("demo-empty-p1", T0 + 1, [], with_context=False)
+        current = self.finished_run("demo-current", T0 + 2, [survivor])
+        plan = store.read_json(empty / "plan.json")
+        store.write_json(empty / "plan.json", dict(plan, nothing_to_mutate=True))
+        for at, directory in enumerate((earlier, empty, current), T0):
+            os.utime(directory / "plan.json", (at, at))
+        with mock.patch("progon.cli._emit") as output:
+            self.assertEqual(cli.cmd_show(self.runs.config, [current.name, "--survived", "--new", "--json"]), 0)
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual(result["compared_with"], earlier.name)
+
     def test_killed_and_timeout_both_disprove(self):
         first, second = dated(1, T0), dated(2, T0)
         self.finished_run("demo-k", T0 + 10, [numbered(1, "Killed"), numbered(2, "Timeout")])
@@ -1074,6 +1094,23 @@ class KeptEvidenceTest(HistoryCase):
         for number in (1, 2):
             shutil.rmtree(self.runs.config.runs_dir / ("demo-g-p%d" % number))
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("timeout", "demo-g")})
+
+    def test_independent_group_parts_keep_their_own_mutation_history(self):
+        first, second = dated(1, T0), dated(2, T0)
+        directory = self.runs.group("demo-i", [("finished", [numbered(1, "Timeout")], "full"),
+                                               ("finished", [numbered(2, "Killed")], "full")], independent=True)
+        parts = [self.runs.config.runs_dir / name for name in ("demo-i-p1", "demo-i-p2")]
+        for part in parts:
+            self.finished(part, T0 + 10)
+        decision = acceptance.resolve(self.runs.config, parts[0].name)
+        self.assertEqual((decision.kind, decision.id), ("run", "demo-i-p1"))
+        expected = {first["id"]: ("timeout", "demo-i-p1"), second["id"]: ("killed", "demo-i-p2")}
+        self.assertEqual(self.marks(first, second), expected)
+        self.assertTrue(self.keep("group", directory))
+        shutil.rmtree(directory)
+        for part in parts:
+            shutil.rmtree(part)
+        self.assertEqual(self.marks(first, second), expected)
 
     def test_a_run_that_measured_nothing_a_mark_is_made_of_keeps_nothing(self):
         survived = self.finished_run("demo-s", T0 + 10, [numbered(1, "Survived")])

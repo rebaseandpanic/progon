@@ -257,7 +257,7 @@ fresh token (the earlier token stops working), a changed request is refused with
 `idempotency_conflict`, and a grant that has already ended is not given again.
 
 With a quota wait (`quota_wait_seconds`, `--quota-wait`; 0 for a single run
-unless set, 900 s for a split run) progon asks again every 10 seconds until a VM
+unless set, 900 s per part of `--split` or `--group`) progon asks again every 10 seconds until a VM
 grants or the wait ends; the progress line says what each VM lacks and names a VM whose acquire did not answer by
 its label and configured host. It waits
 while some VM refused for capacity or is drained, or did not answer because of
@@ -341,7 +341,7 @@ prints the environment.
 
 `notify_command` runs after a background run ends, with `PROGON_RUN_ID`,
 `PROGON_EXIT` and `PROGON_SUMMARY` (path of the summary file) in its environment.
-For a split run (`--split N|auto`) it runs once, when every part has ended, with
+For a group (`--group` or `--split N|auto`) it runs once, when every part has ended, with
 the group id in `PROGON_RUN_ID`, the group's exit code and its combined summary;
 the parts always run in the background, so this holds also when the command waits
 in the foreground. The last finisher allows an unstarted part's launch grace period
@@ -544,14 +544,14 @@ the key `upload`; `progon status <run> --json` leaves it out.
 - `<home>/runs/<run-id>/` — one directory per run, see `progon/store.py`.
   A green run keeps only `plan.json`, `state.json` (with its `state.lock`),
   `report.json` and `summary.txt`, plus `progress.log` for a background run or a
-  split part, and for a kind with `image_build` `images/` (the archived folders) and `image/<folder>.log`
+  group part, and for a kind with `image_build` `images/` (the archived folders) and `image/<folder>.log`
   (each folder's build log) until raw cleanup; other runs, or runs with `--keep`, also keep
   `results/` (raw reports and logs, `runner.log`) and `server/` (`calls.log`: one line per
   server call, never the grant token; `live-errors.txt`; `diagnostics.json`) until the
   run cache removes them (`run.keep_results_days`, see [Run cache](#run-cache)).
-- `<home>/groups/<group-id>/` — a split run: `group.json` with its parts, which
-  are runs named `<group-id>-p<n>`, and `images/` with any shared image folder archives; with `notify_command`, also the combined
-  `summary.txt` and the `notified` marker.
+- `<home>/groups/<group-id>/` — `group.json` with its parts, which are runs named `<group-id>-p<n>`.
+  A split stores shared image archives here in `images/`; an independent part holds its own archives in
+  its run directory. With `notify_command`, a group also stores the combined `summary.txt` and `notified` marker.
 - `<home>/clean.stamp`, `<home>/clean.lock` — when the run cache's last automatic pass went through
   everything, and the lock that keeps two passes apart ("Run cache").
 - `<home>/evidence/<project>/<kind>.json` — what the history marks of accepted mutants read of the runs
@@ -565,16 +565,18 @@ the key `upload`; `progon status <run> --json` leaves it out.
 in one container, for example), and progon removes what is old there itself, in two tiers:
 
 - the raw results of a run — `results/`, `server/`, `run.json`, a `src/` a run left behind, `images/` and
-  the build logs in `image/` — once it ended more than `run.keep_results_days` ago (default 2). For a split
-  run the same tier removes the shared `images/` directory and the parts' raw files once the group ends.
+  the build logs in `image/` — once it ended more than `run.keep_results_days` ago (default 2). For a
+  group, this tier removes its parts' raw files and any shared `images/` directory after the group ends.
   What stays is what `progon show`, `show --new`,
   `accept` and the time estimate read: `plan.json`, `state.json`, `report.json`, `summary.txt`,
   `progress.log`, `snapshot-files.json`; the project's files the profile names (`results/<adapter>/files`)
   stay too, including files copied before an interrupted collection could finish its report. `show` marks
   a removed log or attachment with `(not on disk)`, including build logs shown by `show --build-log`;
-- the whole directory of a run, or of a split run's group with all its parts, once it ended more than
+- the whole directory of a run, or of a group with all its parts, once it ended more than
   `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever
-  their age. The cache keeps the previous comparable group for `show --new` and the most recent group for the next
+  their age. A group of independent parts is kept if it is among the five newest for any part's project and kind.
+  The cache keeps the previous comparable split group for
+  `show --new` and the most recent split group for the next
   split run even if they fall outside those five. Older groups kept for comparison retain their summaries and metadata.
   Their raw results, project files and image directories go when the groups would otherwise expire. The cache also
   keeps up to five comparable timings per project, kind and weight basis in `estimates.json` for `--split auto`
@@ -619,15 +621,16 @@ newest of each project and kind stay`.
 
 **Free space.** Before a grant is requested, progon checks the free space of the filesystem `<home>/runs` is on,
 where the snapshot, both archives (the upload and the results) and the results are. A single run is checked once
-its snapshot is made (sources, history bundle, kept state, runner script), before its plan is written; a split run
+its snapshot is made (sources, history bundle, kept state, runner script), before its plan is written; a group
 once, after every part's snapshot is made, before the group is written and any part starts. The snapshot is already
 on the disk; from then on the run needs, estimated, the larger of the archive its snapshot is sent in (about the
-snapshot's size measured on disk; a split's parts together) and twice its results (their archive, then unpacked; a
-split's parts each), and 64 MiB to spare. The results are what the last finished run of the same project and kind
+snapshot's size measured on disk; a group's parts together) and twice its results (their archive, then unpacked;
+a group's parts each), and 64 MiB to spare. For each part the results estimate uses its own project and kind.
+The results are what the last finished run of the same project and kind
 recorded (`results_disk_bytes` in its `state.json`, written only when its results arrived whole); 256 MiB when there
 is no such run or it recorded none. With less, progon makes a pass at once (whatever the hour, within about 30 s,
 the wait for another pass included; what is left goes in the next pass), then checks again; still too little ends
-the command with exit 2 and removes the snapshot (a split: every part and the group, none started):
+the command with exit 2 and removes the snapshot (for a group, all its parts and the group are removed):
 `infrastructure failure: stage=snapshot reason=estimated: only 263 MiB free on the disk of <home>/runs; the run
 needs 264 MiB: the larger of 10 MiB for the archive of its snapshot and 200 MiB for its results twice (archive and
 unpacked; 100 MiB, as the last run of demo unit recorded (<run>)), and 64 MiB to spare; largest in the cache: <run>

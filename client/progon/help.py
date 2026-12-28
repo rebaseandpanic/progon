@@ -26,6 +26,16 @@ FILES = tuple(name for name, _ in TOPICS.values())
 # command: its help, for `progon <command> --help` (or -h) and `progon help <command>`; the first line is its synopsis.
 # `<run>` is a run id, a unique prefix of one, or `last`; `<group>` the id of a split run. An id never starts with "-".
 COMMAND_HELP = {
+    "--group": r"""progon --group [--background] [--quota-wait S] --part PROJECT KIND [options] [narrowing...] --part ...
+
+Run the named parts independently on the VM pool and print one summary. Each part is one run and takes the
+usual run options and narrowing. `--part` starts a new part even after a part's `--`. Pass `\--part` as one
+quoted argument to send a literal `--part` to a test tool after `--`.
+  --background   return the group id for progon status, wait, show or cancel
+  --quota-wait S wait per part. A part's own override wins, then its profile, then 900 seconds
+Give --background before the first part. Splitting is disabled within each explicit part.
+A part that fails leaves the others running. The worst verdict decides the group's exit code.
+Use a part's run id for its full report or mutation results.""",
     "show": """\
 progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new | --all] |
                    --accepted [<file>] [--all] | --timeouts [<file>] | --errors [<file>] | --build-log] [--json]
@@ -33,7 +43,7 @@ progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survive
 progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted [<file>] [--all] | --timeouts [<file>] |
                      --errors [<file>] | --infra | --build-log] [--json] [-- <value>]
 
-Details of a run or of a group (--split); without a view, its summary.
+Details of a run or of a group (--group or --split); without a view, its summary.
   <test>                 every test whose name contains it: status, assertion, stack, last output
   --failed               the failed tests and stages (while running: the failures so far)
   --infra                where it ran, cleanup, each failed stage with the end of its log, broker refusals
@@ -51,7 +61,7 @@ Details of a run or of a group (--split); without a view, its summary.
                          none (nothing built: the key; no step begun; the log did not arrive: the code and its tail);
                          a group's per part; text only, not with --json
   --json                 the view (or the whole report) as JSON
-A group's other views take a part's run id. A test name or a filter that starts with "-" goes after `--`, where
+A group's other views take a part's run id, as do the mutation views for --group. A test name or a filter that starts with "-" goes after `--`, where
 nothing is read as a view: progon show <run> --skipped -- --slow, progon show <run> -- --failed""",
     "status": """\
 progon status <run|group> [--json]
@@ -85,6 +95,7 @@ progon accept <run|group> --drop <handle|entry id>...
 Accept surviving mutants of a finished mutation run that no test can or should kill: each is written to the
 registry beside the run's profile (`accepted/<project>.json`). Commit the registry with the change.
   <run|group>      a finished run, a split run's group, or a part of one (its handles are the group's)
+                   for --group, use the part run id and its own handles and registry
   <handle>...      mutants of the run (`progon help setup`, "Accepting survivors"); each must be a Survived mutant
                    with a full fingerprint that no other mutant of the run shares
   --reason TEXT    why the mutant is equivalent or not worth a test, for whoever reads the registry
@@ -154,6 +165,7 @@ The client's version and build, its protocol, and how it is installed (pyz, pack
 
 COMMANDS = """\
   progon <project> <kind> [options] [narrowing...]   run a kind of tests on the VMs (progon --help: options)
+  progon --group --part PROJECT KIND ...            run several profiles and kinds with one group id
   progon check <project> <kind> [narrowing...]       validate the profile, no VM contact
   progon show <run> [<test> | --failed | --infra | --skipped | --survived [--all] | --accepted [--all]] [--json]
                                                      details of a run; --accepted: its accepted survivors' reasons

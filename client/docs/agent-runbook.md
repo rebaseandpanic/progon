@@ -138,7 +138,7 @@ summary of about ten lines when green. The exit code is the verdict:
 | Exit | Meaning | Next |
 |---|---|---|
 | 0 | green | done |
-| 1 | tests failed, none ran, tests incomplete, no mutant measured, mutants incomplete (`NOT GREEN (incomplete mutants)`: a mutant not measured, or kills no evidence binds to a mutant), or a baseline not confirmed; or `NOT GREEN (nothing to mutate)`: a diff mutation run had nothing to mutate and no run was made | `progon show <run> --failed` (assertion, stack, last output per test); for incomplete mutants the summary's `mutation: measured N of M` line says what is missing, and a `cause of death` line, when the tool or runner is known to have ended early, why, `progon show <run> --survived` lists the survivors measured; for nothing to mutate there is no run: `--full` mutates everything |
+| 1 | tests failed, none ran, tests are incomplete, no mutant was measured, mutants are incomplete (`NOT GREEN (incomplete mutants)`, including kills that cannot be bound to a mutant), a baseline was not confirmed, or a diff mutation run had nothing to mutate | Use `progon show <run> --failed` for assertions, stacks and the last output. For incomplete mutants, `mutation: measured N of M` says what is missing and a `cause of death` line gives a known cause. `progon show <run> --survived` lists measured survivors. When there is nothing to mutate, `--full` mutates everything. A `--group` part still has a report at `progon show <part-run-id>`. |
 | 2 | infrastructure or cancelled: `infrastructure failure: stage=<stage> reason=<...>` (or `cancelled: ...`), with `log=<path>` when the stage has a log | `progon show <run> --infra`; table below |
 | 3 | timeout | raise `timeout_seconds` in the profile, or narrow the run |
 | 64 | usage or configuration: no run started (a run whose local checks passed may have asked the VMs `hello`; an installed package a VM refuses stops here with its upgrade command), or a run's verdict `CONFIGURATION ERROR` (stage `config`: a VM refuses this client's protocol, no `ssh`) | the message names the key or the command |
@@ -163,9 +163,14 @@ Fix the profile until the run is green or fails only on real tests, then commit
 Long runs: `progon <project> <kind> --background` returns a run id at once;
 `progon status <run>` prints its state, what it tests (`source:`) and its live progress, `progon wait <run>` the
 summary.
-Several runs at once: start each with `--background`, then wait for all of them
-with one command; it prints each summary as its run ends and exits with the worst
-code:
+Use `--group` to start several independent runs together and return one summary.
+
+```sh
+progon --group --part api unit --part app integration
+```
+
+Use the [group options](profiles.md#running-several-profiles-or-kinds-together) for
+per-part filters, quota waits and background groups. Use `wait` for already started runs.
 
 ```sh
 progon <project> unit --background          # started <run1> in the background
@@ -199,9 +204,10 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 
 - Run: `progon <project> <kind> [tests]`; kinds are in `.progon/<project>.toml`. Narrow to what you changed.
 - Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
-- Several runs: each with `--background`, then one `progon wait <run> <run>...` (or `--all`), as one background
-  command; never a `pgrep`/`sleep` loop.
-- Exit 0 green, 1 failed (`progon show <run> --failed`; `NOT GREEN (nothing to mutate)` has no run to show), 2 infrastructure (`progon show <run> --infra`).
+- Several runs: `progon --group --part <project> <kind> ... --part <project> <kind> ...`.
+  For already started runs, `progon wait <run> <run>...` or `progon wait --all`.
+- Exit 0 green, 1 failed (`progon show <run> --failed`), 2 infrastructure (`progon show <run> --infra`).
+- `NOT GREEN (nothing to mutate)` has a run id when it is a `--group` part. See `progon show <part-run-id>`.
 - Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
 - Mutation: `progon <project> mutation` mutates the diff to the main branch; `--full` everything, targets exactly
   the targets; `NOT GREEN (nothing to mutate)` means the diff holds no code the tool mutates.

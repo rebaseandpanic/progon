@@ -210,7 +210,8 @@ def keep(report, run_dir, plan, adapter, outcome):
     if not retry or not image or not outcome.get("results_whole"):
         return
     mutation = report.get("mutation") or {}
-    group = (plan.get("group") or {}).get("id")
+    group_info = plan.get("group") or {}
+    group = None if group_info.get("independent") else group_info.get("id")
     stopped = any(stage["name"] == "test" and (stage.get("timeout") or stage.get("cancelled"))
                   for stage in report["stages"])
     complete_part = (group and model.completeness(mutation) == model.COMPLETE

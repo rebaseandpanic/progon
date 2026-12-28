@@ -15,6 +15,7 @@ PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # the whole set, once over th
                                    # the root that enables the store ("The source store rows")
 e2e/run.sh go shell                # some projects (the names of e2e/expect/*.toml)
 e2e/run.sh --each-vm               # the whole set on each configured VM alone, one VM after the other
+e2e/run.sh --group                 # three rows with one progon --group invocation
 PROGON_VM_ROOT=/srv/progon-staging PROGON_SOURCE_ROOT=/srv/progon-source e2e/run.sh   # another root of the
                                    # same VMs, e.g. a staging server, once over the pool
 e2e/run.sh --parallel 6 go shell   # at most 6 runs at once (12 by default)
@@ -88,6 +89,14 @@ its table showing that every VM ran image build and mutation rows and naming the
 with `--each-vm` only when the release changes what depends on the machine (RELEASING.md, step 2); and when an
 adapter, the runner script or the protocol client changes. `--top-root` (below) runs when the client's wait for quota
 or `progon top` changes.
+
+## Independent runs in one group
+
+`e2e/run.sh --group` runs `python-unittest unit`, `python-files calc` and `shell exit scripts/pass.sh` through the
+checkout client in one foreground command. It expects two failing parts and one green part, the group exit code 1,
+and counters and distinct run ids for all three. The shell row checks that its filter leaves the failing script
+out. The harness compares each run with its row and writes the evidence with the `-group` suffix under `e2e/.work/`.
+Run this scenario when changing `progon --group` or the collection of its results.
 
 ## Two roots of one VM
 

@@ -47,6 +47,11 @@ the grant names the run's repository by itself (the `origin` URL without credent
    `progon <project> <kind> <test or filter>`. The project's agents need the rules for
    running tests once: the snippet in `progon help start`, step 6.
 
+Run independent profiles or kinds with one result using
+`progon --group --part api unit --part app integration`. Put the filters and run options after
+their own `--part`. Use `--quota-wait S` before the first part to set the wait for all parts.
+See [profiles.md](profiles.md#running-several-profiles-or-kinds-together).
+
 ## Templates
 
 `root = ".."` makes the repository the snapshot (tracked and untracked, not

@@ -224,7 +224,7 @@ that are not sources of their own do not contribute to the mark.
 | `timeout_seconds` | int | 1800 | how long the runner container may run, 60..86400; waiting for a grant, image preparation, the upload and collecting the results come on top |
 | `test_timeout_seconds` | int | 600 | below `timeout_seconds`; each adapter applies it its own way: Go `go test -timeout`; .NET the hang timeout (on MTP only with the HangDump package); Python per file or per discover run (needs `timeout` in the image), pytest only with `timeout_plugin`; Robot Framework the whole run (TERM to Robot and its child processes, KILL 5 s later); shell per script (default of `script_timeout_seconds`, needs `timeout` in the image); JS does not use it |
 | `stall_timeout_seconds` | int | 0 | 0 (off), or 60..86400: stop the run when it has made no progress this long. The usual verdict is `TIMEOUT` (its stage has `stalled: true`), with what it measured until then. A stalled legacy gomutants baseline diagnostic keeps the confirmed `FAILED` verdict. Progress is any change of what the runner writes live: a stage, the phase, the activity line or the size of the log it comes from, a counter, a failure, a mutant, a survivor. A tool may rightly be quiet a long time (mutmut's stats and clean tests: 15 to 90 min seen between two words), so set it above the longest quiet stretch of a healthy run of the kind; no effect when not below `timeout_seconds`. Without it the run is not stopped, but `progon status`, the heartbeat lines and a `TIMEOUT` reason say how long it has made no progress |
-| `quota_wait_seconds` | int | 0 | wait this long for capacity, or for a VM the network kept from answering, instead of failing at once (default 0; the parts of `--split` wait 900 s unless this or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining; no round begins after it (client/docs/configuration.md) |
+| `quota_wait_seconds` | int | 0 | wait this long for capacity, or for a VM the network kept from answering, instead of failing at once (default 0; parts of `--split` or `--group` wait 900 s unless this is positive or `--quota-wait` is set). The wait ends at once when every VM refused the budget as beyond its capacity and none was unreachable, unanswered or draining; no round begins after it (client/docs/configuration.md) |
 | `progress_interval_seconds` | int | 15 | live poll interval, 1..30 |
 | `workdir` | string | `"."` | directory under `/work/repo` where commands run, relative, no `..`; read without empty or `.` components for every path made from it (`./app` and `app/` are `app`); the run's context in `plan.json`, which accepted mutants are matched in, keeps the text as written (docs/model.md) |
 | `env` | table | `{}` | environment of every stage; kind entries are merged over defaults. Not `R`, `P`, `W`, `HOSTNAME`, a `PROGON_*` or a `progon_*` name: those are the runner script's own (also for `netrc_env`). Unless the image or `env` names one (`XDG_RUNTIME_DIR = ""` keeps it unset) or names a session bus (`DBUS_SESSION_BUS_ADDRESS`: systemd's user scope reads the variable first), every stage has `XDG_RUNTIME_DIR` set to a directory of the run's own (mode 0700): the run's uid has no passwd entry in most images, and a tool that looks its runtime directory up there fails without it (the .NET 8 SDK: `NuGet-Migrations` at its first `dotnet` command) |
@@ -641,6 +641,37 @@ the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unitte
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
 If a legacy gomutants diagnostic uses the remaining budget before the comparison starts, progon reports the
 comparison as skipped and keeps the main baseline failure. A comparison that starts is subject to the run deadline.
+
+### Running several profiles or kinds together
+
+```sh
+progon --group --quota-wait 120 \
+  --part api unit ./internal/search/ -run TestFind \
+  --part workers unit tests.test_jobs \
+  --part app integration --keep
+```
+
+Each `--part PROJECT KIND` names one run. Its options and narrowing use the same syntax as
+`progon PROJECT KIND`. Use `--` within the part for test-tool options. `--part` starts a new
+part even after `--`. To pass a literal `--part` as a tool argument, write `'\--part'` after
+`--`. For a literal backslash before it, add an extra backslash.
+
+The parts enter the VM pool independently, each with its own grant and quota deadline. A
+part's `--quota-wait S` overrides the option before the first part. With neither, a positive
+`quota_wait_seconds` in that part's profile applies, with 900 seconds as the fallback. Pass
+`--quota-wait 0` to fail immediately when quota is unavailable. Each part is one run even if a
+mutation estimate would normally split it. Run `--split` as a separate command.
+
+Local validation and preparation finish before the group launches. A failing run or expired
+quota wait leaves the other parts going. By default the command waits for every part and prints
+the overall verdict and one line per part with its profile, kind, run id, counters and failure
+cause when available. In descending precedence, the verdicts are configuration error,
+infrastructure failure, timeout, failed tests or other non-green result, and green.
+
+Put `--background` before the first `--part` to return the group id after launch. Use
+`progon status <group>`, `progon wait <group>`, `progon show <group> --failed`, or
+`progon cancel <group>`. Each part's id works with `progon show <run>` for its full report and
+with the mutation views and `progon accept` for that run's own registry.
 
 ### Narrowing in prepare steps
 
