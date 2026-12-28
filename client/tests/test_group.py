@@ -7,11 +7,12 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, images, model, retention, store
+from progon import cli, group, images, model, retention, store
 from progon.config import Config
 
 
@@ -287,3 +288,23 @@ class GroupCommandTest(unittest.TestCase):
             os.utime(manifest, (1, 1))
         whole, _ = retention.due(retention.units(self.config), 3 * retention.DAY, 1, 1)
         self.assertEqual([unit.path for unit in whole], [old_main])
+
+    def test_expired_no_work_groups_do_not_displace_a_measured_run(self):
+        project, kind = "api", "mutation"
+        measured = store.create_run_dir(self.config.runs_dir, "measured")
+        store.write_json(measured / "plan.json", {"project": project, "kind": kind})
+        report = model.new_report({"run_id": measured.name, "project": project, "kind": kind})
+        report["mutation"] = model.new_mutation("mutmut", [
+            model.new_mutant("first", "sample.py", "replace", "Killed", 2),
+        ], model.COMPLETE, "final")
+        model.write_report(measured / "report.json", report)
+        store.update_state(measured, status="finished", finished=1)
+
+        no_work = set()
+        for _ in range(5):  # five newer groups would take every protected slot
+            directory = group.create_independent(self.config, [group.EmptyMutation(project, kind, "no changes")])
+            no_work.add(directory)
+
+        # Both the measured run and the newer groups are past the age limit.
+        whole, _ = retention.due(retention.units(self.config), time.time() + 2 * retention.DAY, 1, 1)
+        self.assertEqual({unit.path for unit in whole}, no_work)

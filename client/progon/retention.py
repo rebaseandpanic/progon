@@ -226,7 +226,8 @@ def units(config, out_of_time=_no_deadline, retiring=()):
         ended = None if None in times or own is None else max(times + [own])
         info = infos[path.name]
         if (info or {}).get("independent"):
-            keys = {_key(plans[part.name]) for part in paths} - {None}
+            keys = {_key(plans[part.name]) for part in paths
+                    if not (plans[part.name] or {}).get("nothing_to_mutate")} - {None}
             found.append(Unit("group", path, paths, ended, None, tuple(sorted(keys))))
         else:
             found.append(Unit("group", path, paths, ended, _key(info)))
