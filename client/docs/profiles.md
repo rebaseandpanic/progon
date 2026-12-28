@@ -1373,18 +1373,17 @@ Notes per tool:
   measured a mutant (with none measured, the run is the tool's failure, as any other), else as a note. Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
-  written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
-  cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
-  only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why.
-  A positive reuse count also conflicts with a checkpoint that leaves no reuse candidates. Edits
-  that share a console preview can be counted as retested together when their distinct console completions
-  account for the whole group and agree with the cached outcomes. A matching group can still contain unchanged kept
-  entries whose current outcomes cannot be attributed. Those entries and reuse candidates that cannot be told
-  apart from them remain unlisted; progon
-  reads either only in a format it reads, above) (after a SIGKILL: gomutants writes it
-  every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
-  cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
-  `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own
+  written on SIGTERM, the unmeasured mutants `Pending`), else a readable cache, else the live counter (K of M, no
+  mutant). gomutants checkpoints every 10 s, so the last batch may be missing. A `[N/M] STATUS file:line:col`
+  completion with no checkpointed outcome is `Pending`, `result lost`. This includes an exact retest whose console
+  outcome contradicts the unchanged entry in a `--full --baseline` cache.
+  For a baseline, unchanged entries left after matching the console are reuse candidates. Their count must agree
+  with gomutants' `Cache: N mutant outcomes reused` (R), or the result has no per-mutant data and explains why.
+  Edits sharing a console preview can be counted as retested together when distinct console completions account for
+  the whole group and agree with the cached outcomes. A truncated preview can still name a different edit even
+  when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other reuse
+  candidates when their reuse cannot be distinguished from those matched by the preview. The plan's other mutants
+  are unlisted and count as not measured. M is the console's `N found`. gomutants stopped by an error of its own
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
   infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was
   given is the earlier run's then, not read as this run's).
