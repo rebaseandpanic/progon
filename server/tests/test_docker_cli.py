@@ -119,6 +119,14 @@ class CopyTest(unittest.TestCase):
 
 
 class ImageRemovalTest(unittest.TestCase):
+    def test_a_host_pull_returns_the_registry_reply_for_the_requested_platform(self):
+        reply = b"Digest: sha256:" + b"a" * 64 + b"\n"
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=reply)) as run:
+            self.assertEqual(Docker().pull("example.test/project:latest", "linux/arm64", 19), reply)
+        self.assertEqual(run.call_args.args[0],
+                         ["docker", "pull", "--platform", "linux/arm64", "example.test/project:latest"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 19)
+
     def test_disk_usage_names_the_tags_and_unique_bytes_of_each_image(self):
         used_id = "sha256:" + "d" * 64
         unused_id = "sha256:" + "e" * 64
@@ -155,6 +163,26 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual((method, path.path), ("GET", "/images/json"))
         self.assertEqual(json.loads(parse_qs(path.query)["filters"][0]),
                          {"dangling": ["true"], "label": ["progon.grant"]})
+
+    def test_the_owned_image_inventory_queries_docker_for_the_root_label(self):
+        label = "progon.image.root=1234567890abcdef"
+        images = [{"Id": "sha256:" + "e" * 64, "Created": 42}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.return_value = images
+            self.assertEqual(Docker().labelled_image_summaries(label, lambda: None), images)
+            method, url = request.call_args.args
+        path = urlsplit(url)
+        self.assertEqual((method, path.path), ("GET", "/images/json"))
+        query = parse_qs(path.query)
+        self.assertEqual(query["all"], ["1"])
+        self.assertEqual(json.loads(query["filters"][0]), {"label": [label]})
+
+    def test_the_owned_image_inventory_stops_before_querying_docker(self):
+        with mock.patch("progon_server.docker.DockerClient") as client, self.assertRaises(Stopped) as stopped:
+            Docker().labelled_image_summaries("progon.image.root", lambda: "budget")
+        self.assertEqual(stopped.exception.reason, "budget")
+        client.assert_not_called()
 
     def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
         image_id = "sha256:" + "e" * 64

@@ -218,6 +218,24 @@ class DiskWriteTest(Case):
 class GrantRoomTest(Case):
     """A folder reserves write room across multiple files, including when a peer's reserve needs backing."""
 
+    def test_a_folder_member_must_fit_complete_allocation_blocks_and_the_entry(self):
+        # A 4097-byte Dockerfile on a 4096-byte filesystem needs two data blocks and one entry block.
+        dockerfile = DOCKERFILE + b"#" + b" " * (4096 - len(DOCKERFILE))
+        data = archive(member("Dockerfile", dockerfile))
+        tree = imagecontext.tree_of({"Dockerfile": (0o644, hashlib.sha256(dockerfile).hexdigest())}, {})
+        fake = FakeDocker(FakeClock())
+        free = Room(2, 4096)
+        room = imagedisk.Room(self.store, fake, "a" * 32, "demo", 0, statvfs=lambda _path: free,
+                              device=lambda _path: 1)
+
+        error = self.refused(data, tree, room=room, root=self.dir)
+        self.assertEqual(error.code, "image_insufficient_disk")
+        self.assertEqual(error.details["required_bytes"], 12288)
+        self.assertEqual(self.contexts(), ([], []))
+
+        free = Room(3, 4096)
+        self.assertEqual(self.receive(data, tree, room=room, root=self.dir), {"tree": tree, "stored": True})
+
     def test_a_folder_of_many_files_measures_the_backing_for_a_peer_claim_once(self):
         key = "1" * 64
         image_id = "sha256:" + "2" * 64

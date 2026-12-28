@@ -674,6 +674,19 @@ class OtherRootTest(unittest.TestCase):
         with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
             self.assertEqual(self.reclaim(), [])
 
+    def test_a_classic_build_runs_when_there_is_no_shared_store(self):
+        from tests.support import SERVER_TOML
+
+        (self.building / "server.toml").write_text(SERVER_TOML)
+        native = FakeNative()
+        native.eviction_docker = self.docker
+        grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
+        with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+            result = preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
+                                       preparation.parse_build_query({}), native=native,
+                                       caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda _: None)
+        self.assertEqual(result["image_id"], image_id("d"))
+
     def test_a_grant_released_while_its_build_waits_for_a_removal_builds_nothing(self):
         native = FakeNative()
         grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
