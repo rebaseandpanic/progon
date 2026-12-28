@@ -664,9 +664,12 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
                                                                       reused)
     candidates = unchanged - tested
     if len(candidates) != (reused or 0):
-        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+        error = "count_missing" if reused is None else "count_mismatch"
+        result = model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
-            "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+            "run's is not known" % (len(candidates), "an unknown number" if error == "count_missing" else reused)))
+        result["cache_reuse_error"] = error
+        return result
     uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
     for indexes in uncertain_edits.values():
         uncertain.update(indexes)

@@ -765,6 +765,19 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertTrue(provenance)
         self.assertIn(provenance, ambiguous["incomplete_reason"])
 
+    def test_refused_baseline_cache_distinguishes_missing_and_conflicting_reuse_counts(self):
+        old = gm_entry(5, 7, "<", "<=")
+        for count, error in ((None, "count_missing"), (0, "count_mismatch"), (2, "count_mismatch")):
+            with self.subTest(count=count):
+                console = ["Discovering mutants... 2 found"]
+                if count is not None:
+                    console.append(f"Cache: {count} mutant outcomes reused")
+
+                mutation = self.collect([old], console, given=[old])
+
+                self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+                self.assertEqual((mutation.get("cache_reuse_error"), mutation["reused"]), (error, count))
+
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
