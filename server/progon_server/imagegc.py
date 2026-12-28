@@ -145,6 +145,7 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if ownership is not None and actual:
                 tag_time = ownership.get("last_tag_time")
                 if tag_time is None or tag_time != imageownership.last_tag_time(image):
+                    report["retained_unproven_pull"] = report.get("retained_unproven_pull", 0) + 1
                     continue  # a reused registry identity does not prove that the local name still belongs to this pull
             report["eligible"] += 1
             if dry_run or not ctx.docker.remove_image(image_id, stop=stop):

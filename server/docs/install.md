@@ -514,8 +514,9 @@ available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
 stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
 pass also removes proven dangling grant build steps using retained history and the original creation command.
-When Docker omits the tag timestamp, a recorded pull retains its named image because the same ID could have been
-pulled again by another client.
+The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
+because another client could have pulled the same ID and name again. `owned_images.retained_unproven_pull` in `gc`
+and `gc --dry-run` counts images this check alone kept in that pass, when the count is nonzero.
 
 Progon inspects the image immediately before unforced removal by ID with `--no-prune`; an external Docker
 client can still lose a single tag it adds between those operations. Operators who need the periodic collector

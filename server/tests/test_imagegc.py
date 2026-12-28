@@ -41,11 +41,11 @@ class ImageGCTest(unittest.TestCase):
         self.docker.images["example.test/replaced:old"]["Metadata"] = {"LastTagTime": store.iso(self.site.clock.now)}
         young = self.put("example.test/owned:young", "6")
 
-        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0, "retained_unproven_pull": 1})
         self.assertIsNotNone(self.docker.image_inspect(old))
         self.assertFalse((store.state_dir(self.site.root) / "image-gc.json").exists())
         self.assertFalse((store.state_dir(self.site.root) / "history" / "meta.json").exists())
-        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1, "retained_unproven_pull": 1})
         self.assertIsNone(self.docker.image_inspect(old))
         for kept in (borrowed, retagged, replaced, stopped, young):
             self.assertIsNotNone(self.docker.image_inspect(kept))
@@ -130,9 +130,30 @@ class ImageGCTest(unittest.TestCase):
             self.assertIsNone(imageownership.read(self.cache / (digit * 64 + ".json"))["last_tag_time"])
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
-        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0, "retained_unproven_pull": 3})
         for ref, _, _ in cases:
             self.assertIsNotNone(self.docker.image_inspect(ref))
+
+    def test_a_reintroduced_classic_pull_without_a_timestamp_is_reported_as_unproven(self):
+        ref = "example.test/owned:old"
+        digest = "example.test/owned@sha256:" + "a" * 64
+        image_id = "sha256:" + "a1" * 32
+        image = {"Id": image_id}
+        self.docker.images.update({ref: image, digest: image})
+        imageownership.note_pull(self.cache, self.site.root, self.docker.image_inspect(ref), ref, digest,
+                                 (self.docker.info["ID"], set()), self.site.clock.now)
+
+        del self.docker.images[ref], self.docker.images[digest]
+        self.assertIsNone(self.docker.image_inspect(image_id))
+        self.site.clock.advance(61)
+        replacement = {"Id": image_id}
+        self.docker.images.update({ref: replacement, digest: replacement})
+
+        expected = {"eligible": 0, "removed": 0, "retained_unproven_pull": 1}
+        self.assertEqual(self.gc("--dry-run"), expected)
+        self.assertEqual(self.gc(), expected)
+        self.assertIsNotNone(self.docker.image_inspect(ref))
+        self.assertIsNotNone(self.docker.image_inspect(digest))
 
     def test_a_pull_tag_and_digest_from_a_registry_with_a_port_are_one_name(self):
         repository = "example.test:5000/owned"

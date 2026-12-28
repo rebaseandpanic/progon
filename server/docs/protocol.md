@@ -1166,8 +1166,10 @@ SSH access to the server's user on the VM, as for every command. A client never 
 ## 4. Admission
 
 The installer schedules `gc --detached` for each root every ten minutes (see [install.md](install.md)). The pass
-reports periodic image eviction in `owned_images{eligible, removed, skipped?, error?, partial?}`. Pulls can be
-eligible only after the server records the new image ID, references, and tag timestamp of its own pull. The
+reports periodic image eviction in `owned_images{eligible, removed, retained_unproven_pull?, skipped?, error?, partial?}`.
+The optional `retained_unproven_pull` counts otherwise eligible named pulls with an absent or changed Docker tag
+timestamp, in both ordinary and dry-run reports. Pulls can be eligible only after the server records the new image
+ID, references, and tag timestamp of its own pull. The
 collector also considers labelled build outputs with a matching key record or derived BuildKit tag. Docker
 checks references and container use before removal, and the collector defers while any registered root has a live
 grant. `gc --dry-run` reports the periodic plan and the legacy dangling-image inventory candidates without

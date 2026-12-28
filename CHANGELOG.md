@@ -602,6 +602,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
 - Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
 - Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)
+- Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
 
 ### 0.22.3 - 2026-12-26
 
