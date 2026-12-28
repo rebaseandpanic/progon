@@ -1731,21 +1731,36 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
     @needs_diagnostic_tools
     def test_comparison_does_not_inherit_a_child_of_the_killed_diagnostic(self):
-        # Kill only the diagnostic's main process, as a PID-only timeout does.
-        go_script = self.GO.removesuffix("exit 1\n") + textwrap.dedent("""\
-            if [ -f patched.txt ]; then
-                sleep 60 &
-                printf '%s\\n' "$!" > "$STUB_DIR/diagnostic-child"
-                kill -KILL "$$"
-            fi
-            exit 1
-            """)
-        _, _, _, _, directory = self.run_fragment(compare_patch=True, go_script=go_script)
-        child = int((directory / "diagnostic-child").read_text())
-        self.addCleanup(self.kill_diagnostic_child, child)
+        for process_group in (-1, 0):
+            with self.subTest(process_group=process_group):
+                go_script = f"#!{sys.executable}\n" + textwrap.dedent(f"""\
+                    import os
+                    import signal
+                    import subprocess
+                    from pathlib import Path
 
-        self.assertFalse((directory / "repo/patched.txt").is_file())
-        self.assertFalse(self.diagnostic_child_lives(child))
+                    directory = Path(os.environ["STUB_DIR"])
+                    child_file = directory / "diagnostic-child"
+                    if Path("patched.txt").is_file():
+                        child = subprocess.Popen(["sleep", "60"], process_group={process_group})
+                        child_file.write_text(str(child.pid))
+                        # Like a PID-only timeout, stop the diagnostic without signalling its child.
+                        os.kill(os.getpid(), signal.SIGKILL)
+
+                    child = int(child_file.read_text())
+                    try:
+                        stat = Path(f"/proc/{{child}}/stat").read_text()
+                    except FileNotFoundError:
+                        state = "ended"
+                    else:
+                        state = stat.rsplit(") ", 1)[1].split()[0]
+                    (directory / "child-at-comparison").write_text(state)
+                    raise SystemExit(1)
+                    """)
+                _, _, _, _, directory = self.run_fragment(compare_patch=True, go_script=go_script)
+                child = int((directory / "diagnostic-child").read_text())
+                self.addCleanup(self.kill_diagnostic_child, child)
+                self.assertIn((directory / "child-at-comparison").read_text(), {"ended", "Z"})
 
     @staticmethod
     def diagnostic_child_lives(pid):

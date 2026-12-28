@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: legacy gomutants baseline diagnostics also stop children in other process groups of the diagnostic session before a baseline comparison. (progon-640)
 - Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
 - Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
 - Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)

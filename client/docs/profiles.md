@@ -1437,7 +1437,7 @@ Notes per tool:
   `results/gomutants/baseline-rerun.log`. It asks for Go test JSON events to show progress as tests run and also
   accepts plain output. The diagnostic uses the image's `timeout` and `setsid` utilities and only the remaining run
   time, with time reserved for stopping and recording the outcome. It stops remaining processes in the diagnostic's
-  process group before the comparison can start. If either utility is missing, the report marks the diagnostic
+  Linux session before the comparison can start. If either utility is missing, the report marks the diagnostic
   incomplete. A deadline or stall in this stage keeps `FAILED` (exit 1).
   The report says when the diagnostic is incomplete and lists failures already captured. The message also says
   when the rerun passed (the
