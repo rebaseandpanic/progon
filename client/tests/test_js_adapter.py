@@ -792,7 +792,7 @@ class JsProgressTest(unittest.TestCase):
                                           "  \u2713 a test's own output\n", "playwright")
         self.assertEqual((counts, failures), ([], []))
 
-    def live(self, failed_command=None, *, test_runner=None):
+    def live(self, failed_command=None, *, test_runner=None, framed=False):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
         has passed the line through, so the line before it is published."""
         directory = Path(tempfile.mkdtemp(prefix="progon JS's "))
@@ -816,15 +816,17 @@ class JsProgressTest(unittest.TestCase):
         # as the runner runs it: mawk reads its input line by line only with -W interactive
         version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True).stdout
         flags = ["-W", "interactive"] if "mawk" in version else []
-        runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+        runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=",
+                                                      "-v", "FRAMED=%d" % framed, "-f", str(program)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(runner.wait)
         self.addCleanup(runner.stdin.close)
 
-        def feed(line):
-            runner.stdin.write(line + "\n")
+        def feed(line, *, tick=False):
+            runner.stdin.write(("T" if tick else "L" + line if framed else line) + "\n")
             runner.stdin.flush()
-            self.assertEqual(runner.stdout.readline(), line + "\n")
+            if not tick:
+                self.assertEqual(runner.stdout.readline(), line + "\n")
         def finish():
             runner.stdin.close()
             self.assertEqual(runner.wait(timeout=10), 0)
@@ -858,6 +860,50 @@ class JsProgressTest(unittest.TestCase):
             self.assertEqual(first_failures.read(), "a.spec.js [c]\tflaky test\n")
         finish()
         self.assertEqual(counts.read_text(), "a.spec.js [c]\t4\t0\t0\t-\nb.spec.js [c]\t31\t0\t5\t-\n")
+
+    def test_a_clock_tick_publishes_the_pending_counts_and_failures(self):
+        directory, feed, _ = self.live(test_runner="node", framed=True)
+        counts = directory / "counts.tsv"
+        failures = directory / "failures.tsv"
+        for i in range(4):
+            feed(f"PROGON-NODE pass test/a.test.js\tpass-{i}")
+        feed("PROGON-NODE fail test/b.test.js\tfailed during a burst")
+        feed("T")  # a tool can print a literal T; only a framed tick flushes the burst
+        self.assertEqual(counts.read_text(), "test/a.test.js\t4\t0\t0\t-\n")
+        self.assertFalse(failures.exists())
+        feed("", tick=True)
+        feed("output when the tool resumes")
+        self.assertEqual(counts.read_text(), "test/a.test.js\t4\t0\t0\t-\ntest/b.test.js\t0\t1\t0\t-\n")
+        self.assertEqual(failures.read_text(), "test/b.test.js\tfailed during a burst\n")
+
+    @unittest.skipUnless(shutil.which("node"), "the JavaScript progress clock requires Node")
+    def test_the_clock_emits_ticks_during_a_pause_and_preserves_a_split_console_line(self):
+        import selectors
+
+        with tempfile.TemporaryDirectory() as work, selectors.DefaultSelector() as ready:
+            name, code = JsAdapter().progress_input()
+            clock = Path(work) / name
+            clock.write_text(code)
+            with subprocess.Popen(["node", str(clock)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  bufsize=0) as program:
+                try:
+                    program.stdin.write(b"output \xff")
+                    ready.register(program.stdout, selectors.EVENT_READ)
+                    self.assertTrue(ready.select(10), "the clock did not forward the partial line")
+                    self.assertEqual(program.stdout.read(len(b"Loutput \xff")), b"Loutput \xff")
+                    program.stdin.write(b" continued\n")
+                    output = bytearray()
+                    while b"\nT\n" not in output:
+                        self.assertTrue(ready.select(10), "the clock did not send a tick while stdin was open")
+                        data = program.stdout.read(4096)
+                        self.assertTrue(data, "the clock stopped before sending a tick")
+                        output.extend(data)
+                    self.assertTrue(output.startswith(b" continued\nT\n"))
+                    program.stdin.close()
+                    self.assertEqual(program.wait(timeout=10), 0)
+                finally:
+                    if program.poll() is None:
+                        program.kill()
 
     def test_javascript_failures_recover_after_a_failed_write(self):
         cases = (

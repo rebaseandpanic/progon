@@ -129,17 +129,21 @@ function outcome(s, id, name, kind,    k, was) {
 	publish_progress()
 }
 
+function flush_progress() {
+	writecounts()
+	writefailures()
+	pending_events = 0
+	publication_failed = counts_dirty || failures_dirty
+}
+
 # Make small runs visible immediately, then amortize each full snapshot across a
-# batch of outcomes. Retry on the next outcome if either publication failed.
+# batch of outcomes or until the next clock tick. Retry on the next outcome if
+# either publication failed.
 function publish_progress() {
 	events_seen++
 	pending_events++
-	if (events_seen <= 4 || pending_events >= 32 || publication_failed) {
-		writecounts()
-		writefailures()
-		pending_events = 0
-		publication_failed = counts_dirty || failures_dirty
-	}
+	if (events_seen <= 4 || pending_events >= 32 || publication_failed)
+		flush_progress()
 }
 
 BEGIN {
@@ -158,6 +162,13 @@ BEGIN {
 }
 
 {
+	if (FRAMED) {
+		if ($0 == "T") {
+			flush_progress()
+			next
+		}
+		$0 = substr($0, 2)
+	}
 	print
 	fflush()
 	if (runner != "" && runner != "node" && runner != "playwright") {

@@ -236,8 +236,8 @@ runner = "playwright"
 
 Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
 --grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
-JavaScript live progress publishes the first four test outcomes as they arrive, then in batches of 32 and at the end
-of the stream. An I/O failure is retried on the next test outcome or at the end of the stream.
+JavaScript live progress publishes the first four test outcomes as they arrive, then in batches of up to 32 outcomes
+or about one second, and at the end of the stream. An I/O failure is retried on the next update.
 
 JVM (Gradle or Maven, found from the project's files; JUnit 5/6, Kotest, Spock):
 

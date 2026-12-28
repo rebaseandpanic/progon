@@ -243,6 +243,10 @@ class JsAdapter(Adapter):
     def progress_awk(self):
         return resource_text("js_progress.awk")
 
+    def progress_input(self):
+        """Time-based flushes even while the test runner has no console output."""
+        return "js_progress_clock.mjs", resource_text("js_progress_clock.mjs")
+
     def collect(self, report_dir, options, selection):
         report_dir = Path(report_dir)
         stream = report_dir / STREAM_FILE

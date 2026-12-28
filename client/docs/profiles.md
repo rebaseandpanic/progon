@@ -1096,8 +1096,8 @@ The runner's own per-test timeout applies (vitest, jest and Playwright have one 
 configuration); `timeout_seconds` bounds the whole run. vitest's verbose output
 does not list skipped tests, so live progress counts them only at the end.
 All four runners publish complete live snapshots after each of the first four test outcomes, then after each
-batch of 32 outcomes and at the end of the stream. The console is forwarded line by line. If a snapshot cannot be
-published, the filter retries on the next test outcome or at the end of the stream.
+batch of 32 outcomes, on a one-second timer between console lines, and at the end of the stream. The console is
+forwarded line by line. The filter retries a failed publication on the next update.
 
 **Node test runner** (`runner = "node"`): `node --enable-source-maps --test` with progon's reporter, which records
 each test as Node completes it into the run's results (the report is made of these records) and prints one line per
