@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import contextvars
 import dataclasses
 import errno
 import fcntl
@@ -663,6 +664,45 @@ class ControlledStream(io.RawIOBase):
         return size
 
 
+_acquire_reads_left = contextvars.ContextVar("acquire_reads_left", default=None)
+_acquire_guard_lock = threading.Lock()
+_acquire_guard_patch = contextlib.ExitStack()
+_acquire_calls = 0
+
+
+def _bounded_grant_list(list_grants):
+    def guarded(root):
+        left = _acquire_reads_left.get()
+        if left is not None:
+            if left == 0:
+                raise AssertionError("acquire kept rereading the grant list during replay or admission")
+            _acquire_reads_left.set(left - 1)
+        return list_grants(root)
+
+    return guarded
+
+
+@contextlib.contextmanager
+def guard_acquire_reads():
+    """Stop a replay that keeps rereading grants, with a separate read budget for each CLI call."""
+    global _acquire_calls
+    # Concurrent calls share one wrapper even when they finish out of order. It only counts reads in an acquire.
+    with _acquire_guard_lock:
+        if _acquire_calls == 0:
+            _acquire_guard_patch.enter_context(mock.patch.object(store, "list_grants",
+                                                                 _bounded_grant_list(store.list_grants)))
+        _acquire_calls += 1
+    budget = _acquire_reads_left.set(64)
+    try:
+        yield
+    finally:
+        _acquire_reads_left.reset(budget)
+        with _acquire_guard_lock:
+            _acquire_calls -= 1
+            if _acquire_calls == 0:
+                _acquire_guard_patch.close()
+
+
 class BackgroundCall(threading.Thread):
     """A `Site.call` in a thread of its own; `result()` waits for it and gives what the call gave."""
 
@@ -921,7 +961,8 @@ class Site:
         err = io.BytesIO()
         argv = [command, "--protocol", protocol, "--root", str(self.root), *arguments]
         source = io.BytesIO(stdin) if isinstance(stdin, (bytes, bytearray)) else io.BufferedReader(stdin)
-        code = cli.main(argv, stdin=source, stdout=out, stderr=err, make_context=self.context)
+        with guard_acquire_reads() if command == "acquire" else contextlib.nullcontext():
+            code = cli.main(argv, stdin=source, stdout=out, stderr=err, make_context=self.context)
         raw = out.getvalue()
         text = err.getvalue() if command in cli.STREAM_COMMANDS else raw
         document = None

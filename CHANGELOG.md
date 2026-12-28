@@ -12,6 +12,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
 - Added: StrykerJS can refuse an oversized part after the dry run and show how many parts the observed test duration calls for. (progon-283)
+- Fixed: bounded cache cleanup reclaims independently expired raw results before standalone preservation, including when a standalone still holds raw files and no group is due. (progon-603)
+- Fixed: live Playwright progress retries a failed update of its failure list on the next test event or at the end of the run. (progon-605)
+- Fixed: interrupted gomutants baseline runs leave old outcomes unlisted when the console cannot distinguish mutators that made the same edit. (progon-608)
 - Fixed: bounded cache cleanup reclaims expired raw results even when blocked standalone retirements consume the remaining time and no group is due. (progon-593)
 - Fixed: live Playwright progress publishes complete failure lists while tests run and when retries clear all failures. (progon-592)
 - Fixed: interrupted gomutants baseline runs report exact retests with conflicting cached outcomes as pending. Truncated previews leave outcomes unlisted when they make a retest or reuse ambiguous. (progon-591)
@@ -582,6 +585,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 
 ### 0.22.3 - 2026-12-26
 

@@ -253,11 +253,25 @@ class AcquireTest(ReadyCase):
         anchor = json.loads((self.store_path() / "anchor.json").read_text())
         self.assertEqual(anchor["daemon_id"], self.site.docker.info["ID"])
 
-    def test_a_replay_names_image_build_again(self):
-        self.acquire()
-        code, document = self.acquire()
-        self.assertEqual((code, document["replayed"]), (0, True))
-        self.assertIn("image_build", document["features"])
+    def test_a_replay_accepts_the_released_image_build_fingerprint(self):
+        code, first = self.acquire()
+        self.assertEqual(code, 0, first)
+        # Server 0.22.3 persisted this fingerprint for demo/unit with 2 CPU, 2048/1024 MiB and --image-build.
+        record = self.site.stored(first)
+        self.assertEqual(record["request_fingerprint"],
+                         "2e9090a0516b345a2cebbd16683553a7e499cfcccda8daa8cf55d469dedf58b9")
+        self.assertTrue(record["image_build"])
+
+        code, refused = self.acquire(image_build=False)
+        self.assertEqual((code, refused["error"]["code"]), (4, "idempotency_conflict"))
+        self.site.ok(self.site.call("diagnostics", *self.site.cred(first)))
+
+        code, replay = self.acquire()
+        self.assertEqual((code, replay["grant_id"], replay["replayed"]), (0, first["grant_id"], True))
+        self.assertIn("image_build", replay["features"])
+        code, invalid, _ = self.site.call("diagnostics", *self.site.cred(first))
+        self.assertEqual((code, invalid["error"]["code"]), (3, "invalid_credential"))
+        self.site.ok(self.site.call("diagnostics", *self.site.cred(replay)))
 
     def test_a_replay_answers_as_its_grant_whatever_readiness_is_now(self):
         _, first = self.acquire()

@@ -10,13 +10,14 @@ import json
 import os
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
 from progon_server.errors import ProgonError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
-from tests.support import FakeClock, FakeDocker, Site, host_sample
+from tests.support import START, FakeClock, FakeDocker, Site, host_sample
 
 GIB = 1024 ** 3
 
@@ -768,6 +769,75 @@ class GrantAdmissionTest(unittest.TestCase):
         code, grant = self.site.acquire(disk="400")
         self.assertEqual(code, 0, grant)
         self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
+
+
+class ReclaimBoundaryTest(unittest.TestCase):
+    def test_acquire_keeps_cache_after_the_short_resources_are_replenished(self):
+        from progon_server import admission, diskledger
+
+        mib = 1024 * 1024
+        budget_and_reserve = (5120 + 1 + 1024) * mib
+        older, newer = image_id("6"), image_id("7")
+        cases = (
+            # Block size, bytes and inodes relative to the target, changes on each removal, survivors, shortfall.
+            ("fits", 1, 0, 10, [(0, 0), (0, 0)], [older, newer], []),
+            ("one byte short", 1, -1, 10, [(1, -1), (0, 0)], [newer], []),
+            ("one block short", 4096, -4096, 10, [(4096, 0), (0, 0)], [newer], []),
+            ("one inode short", 1, 256, 0, [(-256, 1), (0, 0)], [newer], []),
+            ("both short", 4096, -4096, 0, [(4096, 0), (0, 1)], [], []),
+            ("still one byte short after eviction", 1, -2, 10, [(1, 0), (0, 0)], [], ["disk_mib"]),
+            ("bytes exhausted during inode reclaim", 1, 256, 0,
+             [(-budget_and_reserve - 256, 1), (budget_and_reserve, 0)], [newer], ["disk_mib"]),
+            ("inodes exhausted during byte reclaim", 1, -1, 10,
+             [(1, -admission.MIN_FREE_INODES - 10), (0, admission.MIN_FREE_INODES + 1)], [newer], ["inodes"]),
+        )
+        for label, block_size, bytes_delta, inodes_delta, changes, remaining, shortfall in cases:
+            with self.subTest(shortfall=label):
+                site = Site(self)
+                site.spawned = []
+                site.docker.info["DockerRootDir"] = str(site.root)
+                fs = os.stat(site.root).st_dev
+                writer = site.grant(key="writer", disk="1")
+                # The writer still needs one inode. The kernel reports it free until its write lands.
+                diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "write", fs,
+                                              0, 1, None, None)
+                buildcache.write(site.root, {ref: dict(entry(None, START + age), bytes=mib, fs=fs)
+                                             for age, ref in enumerate((older, newer))})
+                for ref in (older, newer):
+                    site.docker.images[ref] = {"Id": ref, "Config": {}}
+                raw_bytes = budget_and_reserve + bytes_delta
+                raw_inodes = admission.MIN_FREE_INODES + inodes_delta
+                site.sample = host_sample(disk_free_mib=raw_bytes / mib, inodes_free=raw_inodes)
+
+                def measure(path):
+                    if path != site.root:
+                        return os.statvfs(path)
+                    return SimpleNamespace(f_bavail=raw_bytes // block_size, f_frsize=block_size, f_favail=raw_inodes)
+
+                remove = site.docker.remove_image
+                effects = dict(zip((older, newer), changes))
+
+                def reclaim(ref):
+                    nonlocal raw_bytes, raw_inodes
+                    done = remove(ref)
+                    if done:
+                        freed_bytes, freed_inodes = effects[ref]
+                        raw_bytes += freed_bytes
+                        raw_inodes += freed_inodes
+                    return done
+
+                site.sampled_statvfs = measure
+                site.docker.remove_image = reclaim
+                code, document = site.acquire(key="new", disk="1024")
+                if shortfall:
+                    error = document.get("error", {})
+                    self.assertEqual((code, error.get("code")), (10, "insufficient_capacity"), document)
+                    self.assertEqual(error["details"]["resources"], shortfall)
+                    self.assertEqual(store.list_grant_ids(site.root), [writer["grant_id"]])
+                else:
+                    self.assertEqual(code, 0, document)
+                self.assertEqual(sorted(buildcache.read(site.root)), remaining)
+                self.assertEqual(sorted(ref for ref in (older, newer) if ref in site.docker.images), remaining)
 
 
 class GcTest(unittest.TestCase):

@@ -729,6 +729,9 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         whole, raw = due(found, now, keep_days, keep_results_days)
         if deadline is not None:
             # Report scans may exhaust every pass's budget. Do the work that does not need the scan first.
+            _remove_raw_units(raw, set(), result, dry_run, out_of_time)
+            _checkpoint(out_of_time)
+            raw.clear()
             with_raw, compact, grouped = [], [], []
             for unit in whole:
                 _checkpoint(out_of_time)
@@ -738,13 +741,6 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
                     with_raw.append(unit)
                 else:
                     compact.append(unit)
-            if not grouped:
-                _remove_whole_units(config, with_raw, archive, result, dry_run, out_of_time, raw_on_failure=True)
-                _checkpoint(out_of_time)
-                with_raw.clear()
-            _remove_raw_units(raw, set(), result, dry_run, out_of_time)
-            _checkpoint(out_of_time)
-            raw.clear()
             # Retry already compact runs after those that can still reclaim raw data, even if the archive stays down.
             _remove_whole_units(config, with_raw + compact, archive, result, dry_run, out_of_time, raw_on_failure=True)
             _checkpoint(out_of_time)

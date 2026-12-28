@@ -1,5 +1,6 @@
 """Mapped-port relay: grant gateway IP + published port reaches 127.0.0.1:port, for grant containers only."""
 
+import contextlib
 import errno
 import resource
 import socket
@@ -83,6 +84,19 @@ def ended(sock):
         return sock.recv(64) == b""
     except ConnectionResetError:
         return True
+
+
+def accept_backlogs(relay):
+    backlogs = {}
+
+    class Listener(socket.socket):
+        def listen(self, backlog):
+            super().listen(backlog)
+            backlogs[self.getsockname()] = backlog
+
+    with unittest.mock.patch.object(relay_module.socket, "socket", Listener):
+        relay.sync()
+    return backlogs
 
 
 class RelayTest(unittest.TestCase):
@@ -199,9 +213,30 @@ class ParallelLoadTest(RelayTest):
         self.assertEqual(self.relay_events(), [])
 
 
+class AcceptQueueTest(RelayTest):
+    limits = (1024, 1024)
+
+    def test_a_full_grant_sizes_its_kernel_accept_queues_within_budget(self):
+        container = next(iter(self.docker.containers.values()))
+        ports = container["NetworkSettings"]["Ports"]["5432/tcp"]
+        with contextlib.ExitStack() as reservations:
+            for _ in range(63):
+                bound = reservations.enter_context(socket.socket())
+                bound.bind(("127.0.0.1", 0))
+                ports.append({"HostIp": "127.0.0.1", "HostPort": str(bound.getsockname()[1])})
+
+            backlogs = accept_backlogs(self.relay)
+
+        self.assertEqual(len(backlogs), 64)
+        self.assertEqual(set(backlogs.values()), {256})
+
+
 class WaitingTest(RelayTest):
     limits = (2, 4)
     wait_seconds = 20
+
+    def test_the_kernel_accept_queue_respects_a_lower_connection_limit(self):
+        self.assertEqual(accept_backlogs(self.relay), {(GATEWAY, self.echo.port): 2})
 
     def test_a_connection_over_the_limit_waits_for_a_slot_and_is_then_served(self):
         self.relay.sync()
