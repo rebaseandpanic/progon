@@ -2058,6 +2058,11 @@ An estimate beyond the representable range still takes the maximum useful split 
 For named mutmut patterns, the runner must confirm the same source file set that the estimate weighed.
 A different or missing set excludes the run from future estimates.
 
+With the built-in StrykerJS command, a supported tool version and a configuration the client can inspect,
+progon also checks the test plan immediately after the initial test run. If the planned tests exceed
+`timeout_seconds` at the observed duration and concurrency, it stops before testing mutants and reports
+the projected time and number of parts. The saved plan lets a subsequent `--split auto` size those parts.
+
 Without `--split`, a run that has such an estimate beyond `timeout_seconds` and at least two units is divided
 as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate
 exceeds the timeout (estimated ... in total, the largest part about ...); --no-split runs it as one`, with the parts'

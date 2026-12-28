@@ -1,6 +1,7 @@
 """StrykerJS's event channel in the runner: the generated fragment in sh, with stand-ins for `node` (which answers the
 version of @stryker-mutator/core with $STUB_VERSION) and `npx` (which records the arguments it got)."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -9,7 +10,45 @@ import unittest
 from pathlib import Path
 
 from progon import script
-from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, StrykerJsAdapter, VERSION_FILE
+
+
+class BudgetAndResumeTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
+        (self.root / VERSION_FILE).write_text("10.1.1")
+        (self.root / BUDGET_REPORT).write_text(json.dumps({
+            "count": 1, "seconds": 150, "projected": 150, "rate": 150, "parts": 2,
+            "mutants": [{"id": "0", "fileName": "/work/repo/src/x.js", "status": "Pending",
+                         "location": {"start": {"line": 0, "column": 4}, "end": {"line": 1, "column": 1}}}],
+        }))
+        _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
+        self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
+        self.assertEqual(mutation["plan_size"], 1)
+        self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
+        self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
+
+    def test_repartitioned_part_gets_verified_outcomes_inside_its_new_span(self):
+        documents = []
+        for index, records in enumerate((((2, 2, "Killed"), (4, 6, "Killed")),
+                                         ((3, 3, "Survived"), (2, 2, "Survived"), (8, 8, "Killed")))):
+            path = self.root / str(index)
+            path.mkdir()
+            documents.append(path)
+            mutants = [{"id": str(i), "mutatorName": "m", "replacement": "0", "status": status, "location": {
+                "start": {"line": first, "column": 1}, "end": {"line": last, "column": 2},
+            }} for i, (first, last, status) in enumerate(records)]
+            (path / INCREMENTAL).write_text(json.dumps({"files": {"app.js": {"source": "app", "mutants": mutants}}}))
+        output = self.root / "output"
+        self.assertEqual(StrykerJsAdapter().combine_resume(documents, output, {"targets": ["app.js:1-5"]}, None),
+                         [INCREMENTAL])
+        report = json.loads((output / INCREMENTAL).read_text())
+        kept = report["files"]["app.js"]["mutants"]
+        self.assertEqual([(m["location"]["start"]["line"], m["status"]) for m in kept], [(3, "Survived")])
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")

@@ -96,7 +96,13 @@ next run tests it again.
 
 `meta.resume` is present when an interrupted mutation run saved a checkpoint. Its `key`
 contains the source and selection fingerprint and the resolved image ID. `measured`
-counts the measured outcomes considered when constructing the checkpoint.
+counts the measured outcomes considered when constructing the checkpoint. `scope` identifies the original
+selection when StrykerJS can reuse the checkpoint across a change in partitioning.
+`meta.resume_restored` says whether the client gave the runner a checkpoint.
+
+A StrykerJS budget refusal sets the test stage's `cause` to `mutation_budget_exceeded`.
+The partial mutation plan includes the estimated wall-clock `seconds_per_mutant_estimate` for the
+requested concurrency.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has

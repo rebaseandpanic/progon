@@ -9,6 +9,10 @@ import { clamp, probe, sign } from "./numbers.js";
 const TEST_TIMEOUT_MS = 600 * 1000;
 
 async function gate() {
+  const delay = Number(process.env.E2E_BUDGET_DELAY_MS);
+  if (delay) {
+    await new Promise(resolve => setTimeout(resolve, delay));
+  }
   const after = Number(process.env.E2E_SLOW_AFTER);
   if (!after) {
     return;

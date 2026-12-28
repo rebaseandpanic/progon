@@ -43,3 +43,16 @@ cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }
 plan_native = true
+
+[[row]]
+kind = "mutationbudget"
+args = ["src/numbers.js"]
+selection = "src/numbers.js"
+failed_stages = ["test"]
+stage_reason = "will not finish"
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["node", "@stryker-mutator/core 10.1.1"]
+completeness = "partial"
+measured = 0
+pending_reasons = { "not reached" = { min = 1 } }

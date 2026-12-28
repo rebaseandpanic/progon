@@ -244,7 +244,7 @@ def line_history(runs_dir, profile, tool):
             locations.append((targets, counts, checksums))
             weighted = _weight_measured(report, plan, {"weight": len(mutants)})
             seconds = report["meta"].get("seconds")
-            rate = seconds / weighted if weighted and seconds else None
+            rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
             if rate is not None and math.isfinite(rate) and rate > 0:
                 rates.append(rate)
             if len(locations) == HISTORY:

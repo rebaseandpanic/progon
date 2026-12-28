@@ -36,6 +36,7 @@ go to every part in their original positions relative to the includes.
 
 import fnmatch
 import json
+import math
 import posixpath
 import re
 from collections import Counter
@@ -69,6 +70,9 @@ CONFIG_NAMES = tuple("%s.%s" % (stem, ext) for stem in ("stryker.conf", ".stryke
 DEFAULT_EVENTS = "reports/mutation/events"  # eventReporter.baseDir's default, relative to the working directory
 EVENT_RE = re.compile(r"^(\d+)-(\w+)\.json$")
 SOURCE_MISMATCH = "split-source-mismatch.txt"
+BUDGET_REPORT = "mutation-budget.json"
+BUDGET_PLUGIN = "stryker_js_budget.mjs"
+BUDGET_ARGS_MARK = "@PROGON_SJS_BUDGET_ARGS@"
 
 
 def _bool_option(value, fail, key):
@@ -300,6 +304,7 @@ class StrykerJsAdapter(MutationAdapter):
         names = [profile.options["config"]] if profile.options["config"] else list(CONFIG_NAMES)
         found = {name: Path(src) / prefix / name for name in names if (Path(src) / prefix / name).is_file()}
         refused, directory = None, DEFAULT_EVENTS
+        plugins = ["@stryker-mutator/*"]
         if any(a == "--reporters" or a.startswith("--reporters=") for a in given):
             refused = "the profile's command line sets --reporters"
         elif profile.options["command"] != DEFAULT_COMMAND:
@@ -313,6 +318,7 @@ class StrykerJsAdapter(MutationAdapter):
             else:
                 try:
                     config = json.loads(path.read_text(encoding="utf-8"))
+                    plugins = config.get("plugins", plugins)
                     base = (config.get("eventReporter") or {}).get("baseDir", DEFAULT_EVENTS)
                     if not isinstance(base, str) or not base:
                         raise ValueError("eventReporter.baseDir is not a path")
@@ -332,6 +338,9 @@ class StrykerJsAdapter(MutationAdapter):
         expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
                     for name, path in ((n, Path(src) / prefix / n) for n in names)}
         selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
+        if (not refused and not any(a.split("=", 1)[0] == "--plugins" for a in given)
+                and isinstance(plugins, list) and all(isinstance(p, str) and p and "," not in p for p in plugins)):
+            selection["budget_plugins"] = plugins
         files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
                  if (path := targets_module.split_span(target)[0]) and not path.startswith(("/", "..", "!"))
                  and (Path(src) / prefix / path).is_file()}
@@ -477,6 +486,9 @@ class StrykerJsAdapter(MutationAdapter):
         if profile.options["config"]:
             argv.append(profile.options["config"])
         argv += ["--concurrency", workers(profile), "--reporters", REPORTERS_MARK]
+        plugins = selection.get("budget_plugins")
+        if plugins is not None:
+            argv.append(BUDGET_ARGS_MARK)
         isolated = None
         if ctx.state_dir:
             argv += ["--incremental", "--incrementalFile", ctx.state_dir + "/" + INCREMENTAL]
@@ -499,11 +511,27 @@ class StrykerJsAdapter(MutationAdapter):
         if selection.get("split_sources_required"):
             lines.append("if [ -s %s ]; then printf '1\\n' > %s; exit 0; fi"
                          % (quote([ctx.report_dir + "/" + SOURCE_MISMATCH]), quote([ctx.exit_file])))
+        lines.append("progon_sjs_budget=")
+        if plugins is not None:
+            plugin = ctx.scratch_dir + "/" + BUDGET_PLUGIN
+            lines += [
+                "set --",
+                'if [ -n "$progon_sjs_events" ]; then',
+                "  cat > %s <<'PROGON_STRYKER_BUDGET_EOF'" % quote([plugin]),
+                resource_text(BUDGET_PLUGIN).rstrip("\n"),
+                "PROGON_STRYKER_BUDGET_EOF",
+                "  export PROGON_STRYKER_TIMEOUT=%d" % profile.timeout_seconds,
+                "  export PROGON_STRYKER_BUDGET=%s" % quote([ctx.report_dir + "/" + BUDGET_REPORT]),
+                "  set -- --plugins %s" % quote([",".join([*plugins, plugin])]),
+                "  progon_sjs_budget=,progon-budget",
+                "fi",
+            ]
         if isolated:
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
             tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
-                REPORTERS_MARK, '"%s$progon_sjs_events"' % REPORTERS, 1),
+                REPORTERS_MARK, '"%s$progon_sjs_events$progon_sjs_budget"' % REPORTERS, 1).replace(
+                    BUDGET_ARGS_MARK, '"$@"', 1),
             "if [ -f %s ]; then cp %s \"%s/%s\"; fi" % (quote([profile.options["report"]]),
                                                          quote([profile.options["report"]]), ctx.report_dir, REPORT),
         ])
@@ -524,6 +552,11 @@ class StrykerJsAdapter(MutationAdapter):
             return [], [stage], None
         stream = read_stream(report_dir / STREAM)
         tests = initial_failures(stream)
+        budget = read_budget(report_dir, selection, export)
+        if budget is not None:
+            if mismatch:
+                budget[1]["work_comparable"] = False
+            return tests, *budget
         problems = []
         try:
             read = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
@@ -676,6 +709,36 @@ def _version(report_dir):
         return (Path(report_dir) / VERSION_FILE).read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+def read_budget(report_dir, selection, export):
+    """The budget reporter's pre-test refusal and the mutant plan that led to it."""
+    path = report_dir / BUDGET_REPORT
+    if "budget_plugins" not in (selection or {}):
+        return None
+    if _version(report_dir) not in SUPPORTED_VERSIONS or changed_inputs(export, report_dir, [BUDGET_REPORT]):
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        seconds, projected, rate = (value[key] for key in ("seconds", "projected", "rate"))
+        count, parts = value["count"], value["parts"]
+        if not (type(count) is int and count > 0 and type(parts) is int and parts > 1
+                and all(math.isfinite(n) and n > 0 for n in (seconds, projected, rate))):
+            return None
+        strip = REPO_PREFIX + selection.get("workdir_prefix", "")
+        mutants = [_event_mutant(item, strip, 1, item["status"],
+                                 "not reached" if item["status"] == "Pending" else None)
+                   for item in value["mutants"]]
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+        return None
+    reason = "will not finish (%d mutants x %.2f s = %.2f h with current workers), split into %d" % (
+        count, seconds, projected / 3600, parts)
+    stage = model.new_stage("test", "fail", reason)
+    stage["cause"] = "mutation_budget_exceeded"
+    result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
+                                plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
+    result["seconds_per_mutant_estimate"] = rate
+    return [stage], result
 
 
 def read_incremental(report_dir, selection, export):
