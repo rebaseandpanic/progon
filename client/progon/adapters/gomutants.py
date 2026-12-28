@@ -9,8 +9,9 @@ or newer in the project. `--since REF` maps to
 A full run with `--baseline` keeps the incremental cache (`--cache <file>`) between runs as state:
 gomutants skips mutants whose source package and covering tests are byte-identical to the cached run.
 Before a run the client drops every cached outcome other than KILLED and TIMED OUT (`prune_state`), so
-survivors are tested again. Any other run writes a cache of its own to `results/gomutants/gomutants-run-cache.json`
-(never reused). progon reads a cache by its format, whatever gomutants' version (cache_format_problem): a cache of
+survivors are tested again. An exact retry can reuse outcomes from its own prior checkpoint. With incremental
+support disabled, the run writes only `results/gomutants/gomutants-run-cache.json`. progon reads a cache by its
+format, whatever gomutants' version (cache_format_problem): a cache of
 another format is not read, the reason with the version that wrote it; the runner's decision is `progon-channel.txt`.
 A `--cache` of the profile's `args` is the project's own: progon adds none.
 

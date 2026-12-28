@@ -337,8 +337,7 @@ again (`results/gomutants/baseline-rerun.log`) for an earlier gomutants, which s
 config setting is disabled in progon runs, and its ratchet flags are rejected in `args`. Use `progon accept`
 for known survivors. Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
-used. gomutants keeps each run's results in a cache progon reads when the run dies
-(`results/gomutants/gomutants-run-cache.json`, never reused), whatever its version: progon reads the cache by its
+used. gomutants keeps each run's results in a cache progon reads when the run dies. progon reads the cache by its
 format, and one of another format is not read, with one line; a `--cache` of your own in `args` runs without it, with
 one line. A run that measured a mutant quotes
 the console's `no space left on device` error line. A StrykerJS run that dies keeps the mutants tested so far when its

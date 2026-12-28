@@ -15,8 +15,8 @@ A full run with `--baseline` keeps the incremental file between runs as state: w
 covering tests changed. StrykerJS keeps a survivor's verdict when only the tests
 changed, so the client drops every kept result other than Killed and Timeout before the run
 (`prune_state`) and those mutants are tested again. `force` passes `--force`,
-which runs every mutant and rewrites the file. Any other run gets `--incrementalFile` of a new file in the
-scratch directory, so a project config with `incremental: true` reuses nothing either.
+which runs every mutant and rewrites the file. An exact retry can use the interrupted run's incremental
+report. A run with incremental support disabled uses an isolated scratch file.
 
 Results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or none) whose
 `eventReporter.baseDir` stays inside workdir, and @stryker-mutator/core of a version progon reads, the runner adds
