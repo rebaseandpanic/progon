@@ -9,11 +9,14 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import codecs
 import contextlib
 import hashlib
 import io
 import json
+import locale
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -902,28 +905,43 @@ class GomutantsOwnReportRecordsTest(unittest.TestCase):
 class GomutantsCacheRecordsTest(unittest.TestCase):
     """A run's cache read with its console, entry by entry and line by line."""
 
-    def read(self, cache, stream, restored=None, reused=None):
-        from progon.adapters.gomutants import read_cache
-        directory = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        (directory / "cache.json").write_text(json.dumps(cache))
-        return read_cache(directory / "cache.json", stream, restored, reused)
-
-    def test_a_document_without_entries_is_no_cache(self):
-        for cache in ([1], {"entries": {}}):
-            with self.subTest(cache=cache):
-                with self.assertRaises(ValueError):
-                    self.read(cache, "")
-
-    def test_a_utf8_cache_reads_non_ascii_edits_in_a_c_locale(self):
+    def cache_file(self, cache):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         path = directory / "cache.json"
-        path.write_text(json.dumps({"entries": [gm_entry(5, 7, '"café"', '"thé"')]}, ensure_ascii=False),
-                        encoding="utf-8")
+        path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def read(self, cache, stream, restored=None, reused=None):
+        from progon.adapters.gomutants import read_cache
+        return read_cache(self.cache_file(cache), stream, restored, reused)
+
+    def test_a_document_without_entries_is_no_cache(self):
+        from progon.adapters.gomutants import read_cache
+        for cache in ([1], {"entries": {}}):
+            with self.subTest(cache=cache):
+                path = self.cache_file(cache)
+                with self.assertRaises(ValueError) as raised:
+                    read_cache(path, "")
+                self.assertIn(str(path), str(raised.exception))
+
+    def test_a_utf8_cache_reads_non_ascii_edits_in_a_c_locale(self):
+        from progon.adapters.gomutants import read_cache
+        path = self.cache_file({"entries": [gm_entry(5, 7, '"café"', '"thé"')]})
+        if not sys.flags.utf8_mode:
+            self.addCleanup(locale.setlocale, locale.LC_CTYPE, locale.setlocale(locale.LC_CTYPE))
+            locale.setlocale(locale.LC_CTYPE, "C")
+            with path.open() as handle:
+                self.assertEqual(codecs.lookup(handle.encoding).name, "ascii")
+            mutation = read_cache(path, "")
+            self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [('"thé"', "Killed")])
+            return
+
+        # UTF-8 mode is set at interpreter startup. Only that mode needs a child to exercise a non-UTF-8 default.
         command = (
-            "import json, sys; "
+            "import codecs, json, locale, sys; "
             "from progon.adapters.gomutants import read_cache; "
+            "assert codecs.lookup(locale.getpreferredencoding(False)).name == 'ascii'; "
             "result = read_cache(sys.argv[1], ''); "
             "print(json.dumps([(m['replacement'], m['status']) for m in result['mutants']]))"
         )
@@ -947,7 +965,18 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
                 mutation = self.read({"entries": [entry]}, "", restored, reused)
                 self.assertEqual((mutation["tool"], mutation["completeness"], mutation["source"], mutation["mutants"]),
                                  ("gomutants", "none", "per-mutant", []))
+                counts = re.findall(r"\b\d+\b", mutation["incomplete_reason"])
+                expected = [] if restored == UNREADABLE else (["1"] if reused is None else ["1", "2"])
+                self.assertEqual(counts, expected)
         self.assertEqual(len(self.read({"entries": [entry]}, "", [entry], 1)["mutants"]), 1)
+
+    def test_a_lost_result_diagnostic_keeps_the_console_outcome(self):
+        stream = gm_line(1, 1, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")
+        mutation = self.read({"entries": []}, stream)
+
+        mutant, = mutation["mutants"]
+        self.assertEqual((mutant["status"], mutant["pendingReason"]), ("Pending", "result lost"))
+        self.assertIn("LIVED", mutant["statusReason"])
 
     def test_entries_and_console_lines_become_mutants(self):
         a, k = GM_ARROW, "calc.go"
