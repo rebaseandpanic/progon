@@ -701,6 +701,21 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
         self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 1))
 
+    def test_partial_cache_provenance_remains_in_the_reason_alongside_ambiguity(self):
+        old = gm_entry(5, 7, "select {\n  first()", "a")
+        fresh = gm_entry(8, 1, ">", ">=")
+        known = gm_line(1, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")
+        preview = gm_line(2, 2, "KILLED", "calc.go:5:7", "select {")
+
+        recovered = self.collect([fresh], [known], given=[old])
+        ambiguous = self.collect([fresh, old], [known, preview], given=[old])
+
+        self.assertEqual((recovered["completeness"], ambiguous["completeness"]), ("partial", "partial"))
+        self.assertEqual((recovered["ambiguous_console_results"], ambiguous["ambiguous_console_results"]), (0, 1))
+        provenance = recovered["incomplete_reason"]
+        self.assertTrue(provenance)
+        self.assertIn(provenance, ambiguous["incomplete_reason"])
+
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
