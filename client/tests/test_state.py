@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, images, model, resume, script, state, store
+from progon import cli, group, images, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
@@ -219,6 +219,58 @@ class PrepareTest(unittest.TestCase):
                 target = next_run / ("retry-" + field)
                 self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
                 self.assertEqual((target / filename).read_bytes(), CACHE)
+
+    def test_independent_mutation_retries_restore_only_the_interrupted_parts_checkpoint(self):
+        from progon.adapters.gomutants import read_cache
+
+        other_repo = self.directory / "other-repo"
+        other_repo.mkdir()
+        git(other_repo, "init", "-q")
+        (other_repo / "go.mod").write_text("module example.com/other\n")
+        other_profile = self.directory / "other.toml"
+        other_profile.write_text(PROFILE.replace('root = "repo"', 'root = "other-repo"'))
+        adapter = GomutantsAdapter()
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+
+        def part(profile_path):
+            profile = load_profile(profile_path, "mutation")
+            return group.RunSpec(profile, adapter, adapter.parse_narrowing([], profile), {})
+
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            results = run_dir / "results"
+            native = results / state.RESULTS_DIR / filename
+            native.parent.mkdir(parents=True)
+            native.write_bytes(CACHE)
+            manifest = results / state.MANIFEST_DIR / (filename + ".txt")
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text("file\n")
+            report = model.new_report({"project": plan["project"], "kind": plan["kind"]})
+            interrupted = plan["project"] == "demo"
+            if interrupted:
+                report["stages"].append(dict(model.new_stage("test", "fail"), timeout=True))
+            report["mutation"] = model.new_mutation("gomutants", read_cache(native, "")["mutants"],
+                                                   model.PARTIAL if interrupted else model.COMPLETE, "per-mutant")
+            resume.keep(report, run_dir, plan, adapter, {"results_whole": True, "resume_image": image})
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            group.create_independent(self.config, [part(self.profile_file), part(other_profile)])
+
+        restored = {}
+
+        def retry(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            target = run_dir / "checkpoint"
+            restored[plan["project"]] = {name: (target / name).read_bytes() for name in
+                                         resume.restore(run_dir, plan, image, target, adapter=adapter)}
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=retry):
+            group.create_independent(self.config, [part(other_profile), part(self.profile_file)])
+
+        self.assertEqual(restored, {"demo": {filename: CACHE}, "other": {}})
 
     def test_exact_gomutants_retry_preserves_its_checkpoint_before_implicit_splitting(self):
         project = self.directory / "repo"
