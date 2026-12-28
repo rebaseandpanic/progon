@@ -13,6 +13,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
 - Added: StrykerJS can refuse an oversized part after the dry run and show how many parts the observed test duration calls for. (progon-283)
 - Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
+- Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)
 - Fixed: legacy gomutants baseline failures keep the FAILED verdict when the diagnostic rerun reaches the run deadline or stalls. (progon-254)
 - Fixed: bounded cache cleanup reclaims independently expired raw results before standalone preservation, including when a standalone still holds raw files and no group is due. (progon-603)
 - Fixed: live Playwright progress retries a failed update of its failure list on the next test event or at the end of the run. (progon-605)

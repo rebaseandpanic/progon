@@ -1891,12 +1891,14 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
 This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
 snapshot, selection, test settings and resolved runner image must match. An implicit retry of a gomutants or
-Cosmic Ray run keeps its previous partition when an interrupted part saved a checkpoint. Use `--split auto`
+Cosmic Ray run keeps its previous partition when an interrupted part or one of its completed siblings saved a
+checkpoint. Changes to the image build inputs or the included Git history allow the planner to repartition.
+Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
 An exact retry can carry verified Survived outcomes. A missing or unreadable checkpoint leaves the affected
 mutants to be measured again. StrykerJS also remeasures mutants whose results only reached the event stream
-before the run stopped. If a group timed out, was cancelled or failed a mutation budget check, its completed
-parts can also supply checkpoints to retries with matching selections.
+before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
+completed siblings can also supply checkpoints to retries with matching selections and resolved images.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
 
