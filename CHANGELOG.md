@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.36.0 - 2026-12-28
 
 - Added: repeat an interrupted mutation run to reuse verified outcomes for the same source, selection, command and runner image. (progon-283)
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
@@ -588,7 +588,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.23.0 - 2026-12-28
 
 - Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 - Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
