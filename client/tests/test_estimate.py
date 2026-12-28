@@ -1,5 +1,6 @@
 """The time estimate from earlier runs, and `--split auto`."""
 
+import re
 import shutil
 import sys
 import tempfile
@@ -135,6 +136,18 @@ class AutoPartsTest(unittest.TestCase):
         count, text = estimate.parts_for(self.UNITS, sys.float_info.max, 7200)
         self.assertEqual(count, 4)
         self.assertIn("do not fit", text)
+
+    def test_auto_plan_reports_total_and_largest_part_only_for_a_split(self):
+        cases = (
+            ([("a", 30), ("b", 30)], 1000, 1, ["1m"]),
+            ([("a", 300), ("b", 300)], 500, 2, ["10m", "5m"]),
+            ([("a", 600), ("b", 60)], 300, 2, ["11m", "10m"]),
+        )
+        for units, timeout, expected_parts, expected_durations in cases:
+            with self.subTest(units=units, timeout=timeout):
+                count, text = estimate.parts_for(units, 1.0, timeout)
+                self.assertEqual(count, expected_parts)
+                self.assertEqual(re.findall(r"\b(?:\d+h )?\d+m\b", text), expected_durations)
 
 
 class WarningTest(unittest.TestCase):
