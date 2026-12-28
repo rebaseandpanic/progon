@@ -351,6 +351,17 @@ class PlanTest(unittest.TestCase):
         # A larger timeout gets the same observed 800s setup estimate and a larger mutation budget.
         self.assertFalse(self.stryker_plan(source, 2800).grouped)
 
+    def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        source.write_text("x--;\n" * 10)
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+
     def test_split_takes_a_number_or_auto(self):
         self.assertEqual(cli._parse_run_args(["--split", "auto"]), ({"split": "auto"}, []))
         with self.assertRaises(UsageError):

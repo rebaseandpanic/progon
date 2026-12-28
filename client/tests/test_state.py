@@ -137,7 +137,18 @@ class PrepareTest(unittest.TestCase):
         report["stages"].append(stage)
         report["mutation"] = model.new_mutation("gomutants", [survivor], model.PARTIAL, "per-mutant")
         image = "sha256:" + "a" * 64
-        resume.keep(report, source, plan, adapter, {"results_whole": True, "resume_image": image})
+        outcome = {"results_whole": True, "resume_image": image}
+        for field, value in (("results_whole", False), ("resume_image", None)):
+            with self.subTest(unverified=field):
+                resume.keep(report, source, plan, adapter, dict(outcome, **{field: value}))
+                self.assertNotIn("resume", report["meta"])
+        for field, value in (("unreadable", 1), ("unbound_signal", True), ("unbound_oom", True)):
+            with self.subTest(unverified=field):
+                unverified = dict(report, mutation=dict(report["mutation"], **{field: value}))
+                resume.keep(unverified, source, plan, adapter, outcome)
+                self.assertNotIn("resume", report["meta"])
+        self.assertFalse((results / resume.DIRECTORY).exists())
+        resume.keep(report, source, plan, adapter, outcome)
         model.write_report(source / "report.json", report)
 
         same, _ = self.prepare("mutation", baseline=False, timeout=3600)
@@ -148,6 +159,9 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(resume.restore(same, retry, "sha256:" + "b" * 64, same / "other-image"), [])
         fresh, _ = self.prepare("mutation", baseline=False, fresh=True)
         self.assertEqual(resume.restore(fresh, store.read_json(fresh / "plan.json"), image, fresh / "retry"), [])
+        narrowed, _ = self.prepare("mutation", baseline=False, narrowing=["./..."])
+        self.assertEqual(resume.restore(narrowed, store.read_json(narrowed / "plan.json"), image, narrowed / "retry"),
+                         [])
         (self.directory / "repo" / "go.mod").write_text("module example.com/changed\n")
         changed, _ = self.prepare("mutation", baseline=False)
         self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])

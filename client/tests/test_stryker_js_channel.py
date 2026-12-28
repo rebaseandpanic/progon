@@ -20,13 +20,17 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
-    def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
-        (self.root / VERSION_FILE).write_text("10.1.1")
-        (self.root / BUDGET_REPORT).write_text(json.dumps({
+    def write_budget(self, version="10.1.1", **changes):
+        (self.root / VERSION_FILE).write_text(version)
+        value = {
             "count": 1, "seconds": 150, "projected": 150, "rate": 150, "parts": 0, "remaining": 60,
             "mutants": [{"id": "0", "fileName": "/work/repo/src/x.js", "status": "Pending",
                          "location": {"start": {"line": 0, "column": 4}, "end": {"line": 1, "column": 1}}}],
-        }))
+        }
+        (self.root / BUDGET_REPORT).write_text(json.dumps(dict(value, **changes)))
+
+    def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
+        self.write_budget()
         _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertIn("60 s left", failures[0]["reason"])
@@ -35,6 +39,20 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual(mutation["budget_remaining_seconds"], 60)
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
+
+    def test_unverified_budget_reports_cannot_refuse_the_run(self):
+        for fields, selection in (
+            ({"version": "11.0.0"}, {"budget_plugins": []}),
+            ({}, {}),
+            ({"count": 0}, {"budget_plugins": []}),
+            ({"parts": -1}, {"budget_plugins": []}),
+            ({"remaining": 150}, {"budget_plugins": []}),
+        ):
+            with self.subTest(fields=fields, selection=selection):
+                self.write_budget(**fields)
+                _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, selection)
+                self.assertEqual(failures, [])
+                self.assertIsNone(mutation)
 
     def test_repartitioned_part_gets_verified_outcomes_inside_its_new_span(self):
         documents = []
