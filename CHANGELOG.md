@@ -610,6 +610,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
 - Fixed: a registry refresh that keeps the image ID can add a proven manifest digest to its image GC ownership record. (progon-632)
 - Fixed: reusing an owned BuildKit image restores its usage mark after interrupted preparation or a failed stamp write. (progon-633)
+- Fixed: garbage collection distinguishes an unavailable classic build lock from a lock held by another build. (progon-655)
 
 ### 0.23.0 - 2026-12-28
 

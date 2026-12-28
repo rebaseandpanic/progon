@@ -17,7 +17,7 @@ from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
 from progon_server.errors import ProgonError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
-from tests.support import START, FakeClock, FakeDocker, Site, host_sample
+from tests.support import START, FakeClock, FakeDocker, Site, failing_open, host_sample
 
 GIB = 1024 ** 3
 
@@ -945,6 +945,17 @@ class GcTest(unittest.TestCase):
         code, document, _ = self.site.call("gc")
         self.assertEqual((code, document["build_cache"]), (0, {"skipped": "builds_running"}))
         self.assertEqual(len(buildcache.read(self.site.root)), 2)
+
+    def test_gc_reports_an_unavailable_build_lock_and_keeps_old_steps(self):
+        lock = str(self.site.image_store / "builds.lock")
+        with failing_open(lambda path: path == lock, error=errno.EIO):
+            code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"skipped": "build_lock_unavailable"}))
+        self.assertIn(image_id("6"), self.site.docker.images)
+        self.assertIn(image_id("6"), buildcache.read(self.site.root))
+
+        self.site.ok(self.site.call("gc"))
+        self.assertNotIn(image_id("6"), self.site.docker.images)
 
     def test_gc_leaves_the_cache_while_a_preparation_holds_the_flock(self):
         fd = os.open(preparation.lock_path(self.site.root), os.O_CREAT | os.O_RDWR, 0o600)

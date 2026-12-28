@@ -721,8 +721,17 @@ def _reusing_steps(root, grant, docker):
 
 @contextlib.contextmanager
 def no_build_reuses_steps(root, docker=None):
-    """Yields whether no classic build of any root on the daemon runs (tried once, never waited for); none starts
-    until the end of the block. A root without a store and a daemon without a binding have no lock to take."""
+    """Yield whether classic build steps can be reclaimed under the shared store's build lock."""
+    with build_lock_blocker(root, docker) as blocker:
+        yield blocker is None
+
+
+@contextlib.contextmanager
+def build_lock_blocker(root, docker=None):
+    """Yield the reason cleanup must defer, or None while holding the exclusive build lock.
+
+    Try once without waiting. A root without a store and a daemon without a binding have no lock to take.
+    """
     from progon_server import config, imagestore
     from progon_server.errors import ProgonError
     with contextlib.ExitStack() as stack:
@@ -731,13 +740,15 @@ def no_build_reuses_steps(root, docker=None):
             try:
                 path = (imagestore.check_files(conf) if docker is None else imagestore.check_binding(conf, docker)[0])
             except imagestore.Unusable as exc:
-                free = (exc.details.get("cause") == "no_home"
-                        and docker is not None and docker.inspect_volume(imagestore.VOLUME) is None)
+                no_store = (exc.details.get("cause") == "no_home"
+                            and docker is not None and docker.inspect_volume(imagestore.VOLUME) is None)
+                blocker = None if no_store else "build_lock_unavailable"
             else:
-                free = stack.enter_context(imagestore.attempt(path / "builds.lock", shared=False))
+                held = stack.enter_context(imagestore.attempt(path / "builds.lock", shared=False))
+                blocker = None if held else "builds_running"
         except (ProgonError, OSError, ValueError):
-            free = False
-        yield free
+            blocker = "build_lock_unavailable"
+        yield blocker
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):

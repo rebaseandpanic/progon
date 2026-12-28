@@ -60,6 +60,8 @@ only to give the build cache on it back (below):
   (protocol.md §2 "Build cache"); nor can it once the server process of that build has died.
   `gc` records each root in `roots.json` after validating the shared image store against its Docker daemon. Legacy cleanup
   checks those roots' cache and job records before removing a dangling image based on the grant label.
+  In the `gc` report, `build_cache.skipped = builds_running` means a build holds the lock.
+  `build_lock_unavailable` means the store or lock could not be verified or opened.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,
 the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
