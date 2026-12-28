@@ -31,7 +31,7 @@ OTHER = "kernel-operator"  # the owner of a drain another operator set
 SSH_LATENCY_MS = 100       # the time each answer takes on the test's clock
 TOKEN = "rollout-test"     # a walk's token, as --resume takes it
 
-FAKE_SSH = r'''#!%(python)s
+FAKE_SSH = r'''#!%(python)s -S
 """ssh [-o OPTION]... HOST COMMAND: answers progon-server commands from the state file, as progon-server would."""
 import json, os, sys, time
 
@@ -202,8 +202,10 @@ sys.exit(exit_code)
 # tests that signal a walk while it waits.
 FAKE_SLEEP = '''#!/bin/sh
 echo "$1" >> "$FAKE_SLEEPS"
-echo $$ > "$FAKE_SLEEP_PID.tmp" && mv "$FAKE_SLEEP_PID.tmp" "$FAKE_SLEEP_PID"
-[ -n "${FAKE_SLEEP_REAL:-}" ] && exec %(sleep)s "$@"
+if [ -n "${FAKE_SLEEP_REAL:-}" ]; then
+    echo $$ > "$FAKE_SLEEP_PID.tmp" && mv "$FAKE_SLEEP_PID.tmp" "$FAKE_SLEEP_PID"
+    exec %(sleep)s "$@"
+fi
 read -r now < "$FAKE_CLOCK"
 echo $(( now + $1 * 1000 )) > "$FAKE_CLOCK.sleep" && mv "$FAKE_CLOCK.sleep" "$FAKE_CLOCK"
 '''
@@ -211,9 +213,11 @@ echo $(( now + $1 * 1000 )) > "$FAKE_CLOCK.sleep" && mv "$FAKE_CLOCK.sleep" "$FA
 # The script's clock (`now`, its own python3 command) reads the test's clock; every other python3 is python.
 FAKE_PYTHON3 = '''#!/bin/sh
 if [ "$#" -eq 2 ] && [ "$1" = -c ] && [ "$2" = "$FAKE_NOW_CODE" ]; then
-    exec cat "$FAKE_CLOCK"
+    IFS= read -r now < "$FAKE_CLOCK" || exit 1
+    printf '%%s\\n' "$now"
+    exit 0
 fi
-exec %(python)s "$@"
+exec %(python)s -S "$@"
 '''
 
 # With FAKE_INSTALL_HOLD the install says it started and holds until the test releases it (see `hold`).
@@ -264,6 +268,16 @@ def alive(pid):
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("sleep"), "needs sh and sleep")
 class RolloutTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        base = Path(tempfile.mkdtemp(prefix="progon-rollout-pyz-"))
+        cls.addClassCleanup(force_remove, base)
+        stage = base / "stage"
+        stage.mkdir()
+        cls.server_fixture = base / "progon-server.pyz"
+        # Every walk starts the real server package. Zip imports can use sibling bytecode compiled once here.
+        build_server_pyz(cls.server_fixture, stage, precompile=True)
+
     def setUp(self):
         self.base = Path(tempfile.mkdtemp(prefix="progon-rollout-test-"))
         self.addCleanup(force_remove, self.base)
@@ -283,8 +297,7 @@ class RolloutTest(unittest.TestCase):
         self.clock = self.base / "clock"
         self.clock.write_text("1000000\n")  # ms; only the doubles move it
         self.server_pyz, self.client_pyz = self.base / "progon-server.pyz", self.base / "progon.pyz"
-        (self.base / "stage").mkdir()
-        build_server_pyz(self.server_pyz, self.base / "stage")
+        shutil.copyfile(self.server_fixture, self.server_pyz)
         build_client_pyz(self.client_pyz)
         for name in ("vm1.toml", "vm2.toml"):
             (self.base / name).write_text(SERVER_TOML)

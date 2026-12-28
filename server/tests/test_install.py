@@ -3,6 +3,7 @@
 The server pyz is a zipapp of this checkout's package; the client pyz a small zip that names a version.
 """
 
+import compileall
 import json
 import os
 import re
@@ -38,9 +39,12 @@ cp "$4" "$target"
 '''
 
 
-def build_server_pyz(target, stage):
-    shutil.copytree(Path(progon_server.__file__).resolve().parent, stage / "progon_server",
+def build_server_pyz(target, stage, *, precompile=False):
+    package = stage / "progon_server"
+    shutil.copytree(Path(progon_server.__file__).resolve().parent, package,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    if precompile and not compileall.compile_dir(package, legacy=True, quiet=1):
+        raise RuntimeError("could not compile the server zipapp fixture")
     zipapp.create_archive(stage, target, main="progon_server.cli:run")
 
 
