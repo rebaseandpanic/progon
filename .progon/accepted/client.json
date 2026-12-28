@@ -2203,6 +2203,50 @@
       "run": "client-mutation-20261227-115643-3448"
     },
     {
+      "date": "2026-12-28T11:58:59Z",
+      "digest": "sha256:c1c150e8eedfabfd91d491ab140f178a6327294307bef579e8f3d39a565f29a1",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c3a492470047b82e23021888ad12e33f8529e921aa33075cd416cf50d855a52d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                printer.quiet_phase = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 80,
+            "whole_lines": true
+          },
+          "replacement": "                printer.quiet_phase = \"\"",
+          "scope": "progon.orchestrate.x__follow",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc1c150e8eedfabfd91d491ab140f178a6327294307bef579e8f3d39a565f29a1",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1589,
+        "mutator": "mutmut",
+        "replacement": "                printer.quiet_phase = \"\"",
+        "source": "                printer.quiet_phase = None"
+      },
+      "reason": "The watcher, stall decision and output use the quiet phase's truthiness. An empty string and None both give false.",
+      "run": "client-mutation-20261228-104531-22dd-p2"
+    },
+    {
       "date": "2026-12-25T12:39:18Z",
       "digest": "sha256:15bab4128c2cb13a374a41f4502a8e6d2734ea5efc09738364a62238f4b2e058",
       "fingerprint": {
@@ -2289,6 +2333,94 @@
       },
       "reason": "Without runner stages, every read of the initial phase uses a truthiness check or a fallback. With stages, the loop assigns the phase before it is read. None and the empty string select the same outputs.",
       "run": "client-mutation-20261227-115643-3448"
+    },
+    {
+      "date": "2026-12-28T11:59:00Z",
+      "digest": "sha256:0a617560ba0b49438bfde3692f6791e0a29c65b5735953df09feceb881923b99",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:94d6fc820993cb9660deb03e4b44998d4c9ceb50deade2647fa01313edf2f848",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    timeout_stage = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 69,
+            "whole_lines": true
+          },
+          "replacement": "    timeout_stage = \"\"",
+          "scope": "progon.orchestrate.x__finalize_results",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0a617560ba0b49438bfde3692f6791e0a29c65b5735953df09feceb881923b99",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 2019,
+        "mutator": "mutmut",
+        "replacement": "    timeout_stage = \"\"",
+        "source": "    timeout_stage = None"
+      },
+      "reason": "Before a stop the empty string and None are only tested for truthiness. A deadline or stall replaces either value with its stage record.",
+      "run": "client-mutation-20261228-104531-22dd-p2"
+    },
+    {
+      "date": "2026-12-28T11:59:01Z",
+      "digest": "sha256:e5df96304a2e7cff1463f112aa28c961c5d7e596a68c14db4c99e4df89104025",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:94d6fc820993cb9660deb03e4b44998d4c9ceb50deade2647fa01313edf2f848",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            report[\"meta\"].pop(\"death\", None)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 143,
+            "whole_lines": true
+          },
+          "replacement": "            report[\"meta\"].pop(\"death\", )",
+          "scope": "progon.orchestrate.x__finalize_results",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re5df96304a2e7cff1463f112aa28c961c5d7e596a68c14db4c99e4df89104025",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 2093,
+        "mutator": "mutmut",
+        "replacement": "            report[\"meta\"].pop(\"death\", )",
+        "source": "            report[\"meta\"].pop(\"death\", None)"
+      },
+      "reason": "A timeout or stall always records meta.death before the diagnostic stop is recognized. The default argument to pop is unreachable on this path.",
+      "run": "client-mutation-20261228-104531-22dd-p2"
     },
     {
       "date": "2026-12-25T12:43:38Z",
