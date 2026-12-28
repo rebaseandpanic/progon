@@ -45,23 +45,6 @@ def with_sampler(site, sampler):
     site.context = context
 
 
-@contextlib.contextmanager
-def guard_replay_reads(testcase):
-    """Bound the grant-list reads of a replay that fails to return."""
-    list_grants = store.list_grants
-    reads_left = 20
-
-    def guarded(root):
-        nonlocal reads_left
-        if reads_left == 0:
-            testcase.fail("acquire kept rereading the grant list during replay")
-        reads_left -= 1
-        return list_grants(root)
-
-    with mock.patch.object(store, "list_grants", guarded):
-        yield
-
-
 class AcquireTest(unittest.TestCase):
     def setUp(self):
         self.site = Site(self)
@@ -81,8 +64,7 @@ class AcquireTest(unittest.TestCase):
 
     def test_same_request_key_returns_the_same_grant_with_a_new_token(self):
         first = self.site.grant()
-        with guard_replay_reads(self):
-            code, second = self.site.acquire()
+        code, second = self.site.acquire()
         self.assertEqual(code, 0)
         self.assertEqual(second["grant_id"], first["grant_id"])
         self.assertTrue(second["replayed"])
@@ -93,8 +75,7 @@ class AcquireTest(unittest.TestCase):
 
     def test_same_request_key_with_another_budget_is_a_conflict(self):
         self.site.grant()
-        with guard_replay_reads(self):
-            code, document = self.site.acquire(cpu="3")
+        code, document = self.site.acquire(cpu="3")
         self.assertEqual((code, document["error"]["code"]), (4, "idempotency_conflict"))
 
     def test_request_over_host_capacity_is_refused_with_details(self):
@@ -1480,8 +1461,7 @@ class ReplayTest(unittest.TestCase):
         self.site.spawned = []  # the gc pass only started, never run
 
     def replay(self):
-        with guard_replay_reads(self):
-            return self.site.acquire()
+        return self.site.acquire()
 
     def replay_refused(self, grant, code):
         before = self.site.stored(grant)["token_hash"]
@@ -1555,22 +1535,18 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(new_code, 0)
 
     def test_waiting_for_the_grant_lock_holds_no_other_acquire(self):
-        import threading
         grant = self.site.grant()
-        results = {}
+        common = ("--owner", "alice", "--project", "demo", "--task", "unit", "--disk-mib", "1024")
         with store.grant_lock(self.site.root, grant["grant_id"]):  # as a cleanup holds it through Docker calls
-            replay = threading.Thread(target=lambda: results.update(replay=self.site.acquire()))
-            replay.start()
+            replay = self.site.call_in_thread("acquire", *common, "--request-key", "request-1", "--cpu", "2",
+                                              "--memory-mib", "2048")
             replay.join(0.5)
             self.assertTrue(replay.is_alive())  # the replay waits for the grant
-            other = threading.Thread(target=lambda: results.update(other=self.site.acquire(key="request-2",
-                                                                                           cpu="1", memory="512")))
-            other.start()
-            other.join(10)
-            self.assertFalse(other.is_alive())  # another request is not held behind it
-            self.assertEqual(results["other"][0], 0)
-        replay.join(10)
-        self.assertEqual(results["replay"][0], 0)
+            other = self.site.call_in_thread("acquire", *common, "--request-key", "request-2", "--cpu", "1",
+                                              "--memory-mib", "512")
+            self.site.ok(other.result(timeout=10))  # another request is not held behind the replay
+        answer = self.site.ok(replay.result(timeout=10))
+        self.assertEqual((answer["grant_id"], answer["replayed"]), (grant["grant_id"], True))
 
 
 class StatusTest(unittest.TestCase):

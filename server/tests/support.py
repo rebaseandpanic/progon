@@ -17,6 +17,7 @@ import select
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -663,6 +664,30 @@ class ControlledStream(io.RawIOBase):
         return size
 
 
+@contextlib.contextmanager
+def guard_acquire_reads():
+    """Stop a replay that keeps rereading grants, with a separate read budget for each CLI call."""
+    list_grants = store.list_grants.__code__
+    previous_profile = sys.getprofile()
+    reads_left = 64
+
+    def profile(frame, event, arg):
+        nonlocal reads_left
+        if event == "call" and frame.f_code is list_grants:
+            if reads_left == 0:
+                raise AssertionError("acquire kept rereading the grant list during replay or admission")
+            reads_left -= 1
+        if previous_profile is not None:
+            previous_profile(frame, event, arg)
+
+    # Profiling is thread-local: a concurrent acquire can run even if a replay is waiting for its grant lock.
+    sys.setprofile(profile)
+    try:
+        yield
+    finally:
+        sys.setprofile(previous_profile)
+
+
 class BackgroundCall(threading.Thread):
     """A `Site.call` in a thread of its own; `result()` waits for it and gives what the call gave."""
 
@@ -921,7 +946,8 @@ class Site:
         err = io.BytesIO()
         argv = [command, "--protocol", protocol, "--root", str(self.root), *arguments]
         source = io.BytesIO(stdin) if isinstance(stdin, (bytes, bytearray)) else io.BufferedReader(stdin)
-        code = cli.main(argv, stdin=source, stdout=out, stderr=err, make_context=self.context)
+        with guard_acquire_reads() if command == "acquire" else contextlib.nullcontext():
+            code = cli.main(argv, stdin=source, stdout=out, stderr=err, make_context=self.context)
         raw = out.getvalue()
         text = err.getvalue() if command in cli.STREAM_COMMANDS else raw
         document = None
