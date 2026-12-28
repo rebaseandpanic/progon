@@ -735,6 +735,26 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Survived")])
         self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 0))
 
+    def test_partial_exact_edit_recovery_is_independent_of_checkpoint_order(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        other_old = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="C")
+        for count, given, outcome in ((None, [old], "KILLED"), (0, [old], "KILLED"),
+                                      (1, [old], "LIVED"), (2, [old, other_old], "LIVED")):
+            for entries in (given + [fresh], [fresh] + given):
+                with self.subTest(count=count, first=entries[0]["type"]):
+                    console = [f"Discovering mutants... {len(entries)} found"]
+                    if count is not None:
+                        console.append(f"Cache: {count} mutant outcomes reused")
+                    console.append(gm_line(1, len(entries), outcome, "calc.go:5:7", "<" + GM_ARROW + "<="))
+
+                    mutation = self.collect(entries, console, given=given)
+
+                    self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Killed")])
+                    self.assertEqual(mutation["completeness"], "partial")
+                    self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
+                                     (count, len(given), 1))
+
     def test_a_multiline_edit_can_make_an_exact_completion_ambiguous(self):
         preview = "<" + GM_ARROW + "<="
         old = gm_entry(5, 7, preview + "\nnext line", "", type_="A")
