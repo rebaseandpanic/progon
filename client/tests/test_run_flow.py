@@ -2982,16 +2982,25 @@ class QuietRunTest(RunFlowCase):
             "gomutants/baseline-rerun.log": (
                 b"--- FAIL: TestSaveOnce (0.00s)\n    store_test.go:14: save: record already exists\n"
                 b"FAIL\texample.com/mgo/calc\t0.001s\n"),
+            "gomutants-baseline/baseline-rerun.log": b"comparison diagnostic output\n",
         }
+        diagnostic_done = test + diagnostic + [("baseline-diagnostic", "ok", "0", "7")]
         cases = [
             ("deadline", 60, 0, False, test + diagnostic, files, "FAILED"),
             ("stall", 300, 30, False, test + diagnostic, files, "FAILED"),
             ("cancel", 300, 30, True, test + diagnostic, files, "CANCELLED"),
+            ("deadline after diagnostic completed", 60, 0, False, diagnostic_done, files, "TIMEOUT"),
+            ("stall seen before diagnostic completed", 300, 30, False, diagnostic_done, files, "FAILED"),
             ("no baseline failure", 60, 0, False, test + diagnostic,
              dict(files, **{"gomutants/stream.log": b"gomutants: other error\n"}), "TIMEOUT"),
             ("before diagnostic", 60, 0, False, test[:1], files, "TIMEOUT"),
+            ("no completed test stage", 60, 0, False, test[:1] + diagnostic, files, "TIMEOUT"),
             ("missing tool exit", 60, 0, False, [test[0], ("test", "done", "unknown", "4")] + diagnostic, files,
              "TIMEOUT"),
+            ("unknown raw tool status", 60, 0, False, test + diagnostic,
+             dict(files, **{"progon/test-exit.status": b"main\tunknown\t-\t4\n"}), "FAILED"),
+            ("missing raw tool status", 60, 0, False, test + diagnostic,
+             {key: value for key, value in files.items() if key != "progon/test-exit.status"}, "FAILED"),
             ("tool signal contradicts stage exit", 60, 0, False, test + diagnostic,
              dict(files, **{"progon/test-exit.status": b"main\tsignal\t15\t4\n"}), "TIMEOUT"),
             ("comparison diagnostic", 60, 0, False,
@@ -3002,9 +3011,11 @@ class QuietRunTest(RunFlowCase):
             with self.subTest(case=case):
                 self.setUp()
                 phase = rows[-1][0]
-                journal = "".join("\t".join(row) + "\n" for row in rows)
-                results = results_tar(rows + [(phase, "stopped", "143", "61")], [], files=exported,
-                                      phase=phase + " stopped")
+                closed = rows[-1][1] == "ok"
+                live_rows = rows[:-1] if closed else rows
+                exported_rows = rows if closed else rows + [(phase, "stopped", "143", "61")]
+                journal = "".join("\t".join(row) + "\n" for row in live_rows)
+                results = results_tar(exported_rows, [], files=exported, phase=phase + " stopped")
                 reply = live_reply(phase + ": waiting for a test", phase=phase, stages=journal)
                 on_live = (lambda: os.kill(os.getpid(), signal.SIGTERM)) if cancel else None
                 code, report, _, _ = self.run_quiet([reply], timeout=timeout, stall=stall, results=results,
@@ -3016,12 +3027,19 @@ class QuietRunTest(RunFlowCase):
                 if expected == "FAILED":
                     tests = {t["name"]: t for t in report["results"]["tests"]}
                     self.assertEqual(tests["baseline test run"]["rawStatus"], "initial-run")
+                    self.assertIn("exit status 1", tests["baseline test run"]["message"])
+                    self.assertIn("results/gomutants/baseline-rerun.log", tests["baseline test run"]["message"])
                     self.assertEqual(tests["TestSaveOnce"]["line"], 14)
                     self.assertFalse(any(s.get("timeout") for s in report["stages"]))
                     self.assertNotIn("death", report["meta"])
                     self.assertIsNone(report["mutation"])
                     limit = "stall_timeout_seconds=30" if stall else "timeout_seconds=60"
                     self.assertTrue(any(limit in warning for warning in report["meta"]["warnings"]))
+                elif phase in ("baseline-diagnostic", "baseline-comparison-diagnostic"):
+                    stage = self.failed(report)
+                    self.assertEqual(stage["name"], phase)
+                    directory = "gomutants-baseline" if phase == "baseline-comparison-diagnostic" else "gomutants"
+                    self.assertEqual(Path(stage["log"]), self.run_dir / "results" / directory / "baseline-rerun.log")
 
     def test_a_mutation_startup_oom_stops_before_the_run_timeout(self):
         memory = "cgroup\tv2\nphase\ttest\tbegin\t1\t1000\t268435456\t0\t0\nperiodic\t2\t268435456\t268435456\t1\t1\n"
