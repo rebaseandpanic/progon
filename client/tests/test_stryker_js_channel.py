@@ -115,7 +115,8 @@ class BudgetAndResumeTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
 class EventsRunnerTest(unittest.TestCase):
-    def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None, args=(), refused=None):
+    def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None, args=(), refused=None,
+                     *, snapshot=None, command=None, no_split=False):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
@@ -124,20 +125,30 @@ class EventsRunnerTest(unittest.TestCase):
         (directory / "bin" / "npx").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGS\"\necho stub-ran\n")
         for name in ("node", "npx"):
             (directory / "bin" / name).chmod(0o755)
+        (directory / "bin" / "custom-stryker").symlink_to("npx")
+        self.repo = directory / "repo"
+        adapter = StrykerJsAdapter()
+        raw_options = {"args": list(args)}
+        if command is not None:
+            raw_options["command"] = command
+        options = adapter.validate_options(raw_options, lambda key, msg: self.fail(msg))
+        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048,
+                                 "timeout_seconds": 1800})()
+        selection = {"targets": [], "events": {"refused": refused, "dir": "reports/mutation/events",
+                                               "configs": configs or {"stryker.config.json": "absent"}}}
+        if snapshot is not None:
+            for name, content in snapshot.items():
+                (self.repo / name).write_text(content)
+            selection = {"targets": [], "budget_disabled": no_split}
+            adapter.snapshot_extras(profile, selection, self.repo)
         for name, text in (prepared or {}).items():  # what `prepare` left in workdir
             (directory / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
             (directory / "repo" / name).write_text(text)
         if made:
             made(directory / "repo")
-        self.repo = directory / "repo"
-        options = StrykerJsAdapter().validate_options({"args": list(args)}, lambda key, msg: self.fail(msg))
-        profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
-        selection = {"targets": [], "events": {"refused": refused, "dir": "reports/mutation/events",
-                                               "configs": configs or {"stryker.config.json": "absent"}}}
-        fragment = StrykerJsAdapter().test_fragment(profile, selection, script.test_context(profile, "stryker-js",
-                                                                                            paths))
+        fragment = adapter.test_fragment(profile, selection, script.test_context(profile, "stryker-js", paths))
         text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
                          + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), HOME=str(directory),
@@ -145,8 +156,34 @@ class EventsRunnerTest(unittest.TestCase):
         subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
         report = directory / "results" / "stryker-js"
         self.stream = (report / "stream.log").read_text() if (report / "stream.log").is_file() else ""
-        argv = (directory / "args").read_text().splitlines()
-        return argv[argv.index("--reporters") + 1], (report / "progon-channel.txt").read_text().strip()
+        self.argv = (directory / "args").read_text().splitlines()
+        return self.argv[self.argv.index("--reporters") + 1], (report / "progon-channel.txt").read_text().strip()
+
+    def test_budget_reporter_preserves_the_projects_plugin_options(self):
+        project_plugins = ["@stryker-mutator/vitest-runner", "./custom plugin.mjs"]
+        snapshot = {"stryker.config.json": json.dumps({"plugins": project_plugins})}
+        cli_plugins = "--plugins=@stryker-mutator/*"
+        cases = (
+            ("explicit config plugins", {}, True, True),
+            ("explicit CLI plugins", {"args": [cli_plugins]}, True, False),
+            ("custom command", {"command": ["custom-stryker", "project-arg"]}, False, False),
+            ("no split", {"no_split": True}, True, False),
+        )
+        for case, options, events, budget in cases:
+            with self.subTest(case=case):
+                reporters, _ = self.run_fragment(snapshot=snapshot, **options)
+                self.assertEqual("event-recorder" in reporters.split(","), events)
+                self.assertEqual("progon-budget" in reporters.split(","), budget)
+                plugin = self.repo.parent / "W/stryker_js_budget.mjs"
+                if budget:
+                    plugins = self.argv[self.argv.index("--plugins") + 1].split(",")
+                    self.assertEqual(plugins, [*project_plugins, str(plugin)])
+                else:
+                    self.assertNotIn("--plugins", self.argv)
+                self.assertEqual([arg for arg in self.argv if arg.startswith("--plugins=")], options.get("args", []))
+                if "command" in options:
+                    self.assertEqual(self.argv[0], "project-arg")
+                self.assertEqual(plugin.is_file(), budget)
 
     def test_reporters_of_the_profile_run_the_tool_without_the_recorder_and_say_why(self):
         reporters, channel = self.run_fragment(args=["--reporters=clear-text"],
